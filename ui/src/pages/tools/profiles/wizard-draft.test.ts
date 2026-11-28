@@ -3,11 +3,7 @@ import { readWizardMeta, resumeStep, withWizardMeta } from "./wizard-draft";
 
 describe("readWizardMeta", () => {
   it("reads a stored step and template", () => {
-    expect(
-      readWizardMeta({
-        metadata: { wizard: { lastCompletedStep: 2, template: "everyday" } },
-      }),
-    ).toEqual({
+    expect(readWizardMeta({ metadata: { wizard: { lastCompletedStep: 2, template: "everyday" } } })).toEqual({
       lastCompletedStep: 2,
       template: "everyday",
     });
@@ -16,17 +12,13 @@ describe("readWizardMeta", () => {
   it("returns null for missing or malformed metadata", () => {
     expect(readWizardMeta(null)).toBeNull();
     expect(readWizardMeta({ metadata: null })).toBeNull();
-    expect(
-      readWizardMeta({ metadata: { wizard: { lastCompletedStep: 9 } } }),
-    ).toBeNull();
+    expect(readWizardMeta({ metadata: { wizard: { lastCompletedStep: 9 } } })).toBeNull();
   });
 });
 
 describe("withWizardMeta", () => {
   it("merges progress without dropping other metadata keys", () => {
-    expect(
-      withWizardMeta({ other: 1 }, { lastCompletedStep: 1, template: null }),
-    ).toEqual({
+    expect(withWizardMeta({ other: 1 }, { lastCompletedStep: 1, template: null })).toEqual({
       other: 1,
       wizard: { lastCompletedStep: 1, template: null },
     });
