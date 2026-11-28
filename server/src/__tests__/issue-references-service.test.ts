@@ -17,15 +17,10 @@ import {
 import { issueReferenceService } from "../services/issue-references.ts";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
-async function ensureIssueReferenceMentionsTable(
-  db: ReturnType<typeof createDb>,
-) {
-  await db.execute(
-    sql.raw(`
+async function ensureIssueReferenceMentionsTable(db: ReturnType<typeof createDb>) {
+  await db.execute(sql.raw(`
     CREATE TABLE IF NOT EXISTS "issue_reference_mentions" (
       "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "company_id" uuid NOT NULL,
@@ -46,8 +41,7 @@ async function ensureIssueReferenceMentionsTable(
       ON "issue_reference_mentions" ("company_id", "source_issue_id", "target_issue_id");
     CREATE UNIQUE INDEX IF NOT EXISTS "issue_reference_mentions_company_source_mention_uq"
       ON "issue_reference_mentions" ("company_id", "source_issue_id", "target_issue_id", "source_kind", "source_record_id");
-  `),
-  );
+  `));
 }
 
 if (!embeddedPostgresSupport.supported) {
@@ -59,9 +53,7 @@ if (!embeddedPostgresSupport.supported) {
 describeEmbeddedPostgres("issueReferenceService", () => {
   let db!: ReturnType<typeof createDb>;
   let refs!: ReturnType<typeof issueReferenceService>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
     tempDb = await startEmbeddedPostgresTestDatabase("taskcore-issue-refs-");
@@ -167,35 +159,167 @@ describeEmbeddedPostgres("issueReferenceService", () => {
 
     const summary = await refs.listIssueReferenceSummary(sourceIssueId);
 
-    expect(summary.outbound.map((item) => item.issue.identifier)).toEqual([
-      "PAP-2",
-      "PAP-3",
-    ]);
+    expect(summary.outbound.map((item) => item.issue.identifier)).toEqual(["PAP-2", "PAP-3"]);
     expect(summary.outbound[0]?.mentionCount).toBe(2);
-    expect(summary.outbound[0]?.sources.map((source) => source.label)).toEqual([
-      "title",
-      "comment",
-    ]);
+    expect(summary.outbound[0]?.sources.map((source) => source.label)).toEqual(["title", "comment"]);
     expect(summary.outbound[1]?.mentionCount).toBe(2);
-    expect(summary.outbound[1]?.sources.map((source) => source.label)).toEqual([
-      "description",
-      "plan",
-    ]);
-    expect(summary.inbound.map((item) => item.issue.identifier)).toEqual([
-      "PAP-4",
-    ]);
+    expect(summary.outbound[1]?.sources.map((source) => source.label)).toEqual(["description", "plan"]);
+    expect(summary.inbound.map((item) => item.issue.identifier)).toEqual(["PAP-4"]);
 
     await refs.deleteDocumentSource(documentId);
 
     const withoutDocument = await refs.listIssueReferenceSummary(sourceIssueId);
-    const pap3 = withoutDocument.outbound.find(
-      (item) => item.issue.identifier === "PAP-3",
-    );
+    const pap3 = withoutDocument.outbound.find((item) => item.issue.identifier === "PAP-3");
 
     expect(pap3?.mentionCount).toBe(1);
-    expect(pap3?.sources.map((source) => source.label)).toEqual([
-      "description",
+    expect(pap3?.sources.map((source) => source.label)).toEqual(["description"]);
+  });
+
+  it("serializes concurrent syncs for a description with repeated references", async () => {
+    const companyId = randomUUID();
+    const sourceIssueId = randomUUID();
+    const targetIssueId = randomUUID();
+
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Taskcore Concurrent References",
+      issuePrefix: `C${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+
+    await db.insert(issues).values([
+      {
+        id: sourceIssueId,
+        companyId,
+        title: "Source issue",
+        description: "Coordinate COM-2 and confirm COM-2 again.",
+        status: "todo",
+        priority: "medium",
+        identifier: "COM-1",
+      },
+      {
+        id: targetIssueId,
+        companyId,
+        title: "Target issue",
+        status: "todo",
+        priority: "medium",
+        identifier: "COM-2",
+      },
     ]);
+
+    await expect(Promise.all(
+      Array.from({ length: 20 }, () => refs.syncIssue(sourceIssueId)),
+    )).resolves.toHaveLength(20);
+
+    const mentions = await db
+      .select()
+      .from(issueReferenceMentions);
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0]?.targetIssueId).toBe(targetIssueId);
+  });
+
+  it("does not block mention foreign-key checks while an issue sync holds its lock", async () => {
+    const companyId = randomUUID();
+    const heldIssueId = randomUUID();
+    const mentioningIssueId = randomUUID();
+
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Taskcore Reference Locks",
+      issuePrefix: `L${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(issues).values([
+      {
+        id: heldIssueId,
+        companyId,
+        title: "Held issue",
+        description: "Depends on LCK-2.",
+        status: "todo",
+        priority: "medium",
+        identifier: "LCK-1",
+      },
+      {
+        id: mentioningIssueId,
+        companyId,
+        title: "Mentioning issue",
+        description: "Blocked by LCK-1.",
+        status: "todo",
+        priority: "medium",
+        identifier: "LCK-2",
+      },
+    ]);
+
+    let releaseHolder!: () => void;
+    const holderReleased = new Promise<void>((resolve) => { releaseHolder = resolve; });
+    let markHolderLocked!: () => void;
+    const holderLocked = new Promise<void>((resolve) => { markHolderLocked = resolve; });
+    const holder = db.transaction(async (tx) => {
+      await refs.syncIssue(heldIssueId, tx);
+      markHolderLocked();
+      await holderReleased;
+    });
+
+    try {
+      await holderLocked;
+      const otherSync = refs.syncIssue(mentioningIssueId);
+      const outcome = await Promise.race([
+        otherSync.then(() => "completed" as const),
+        new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 1_500)),
+      ]);
+      releaseHolder();
+      await otherSync;
+      expect(outcome).toBe("completed");
+    } finally {
+      releaseHolder();
+      await holder;
+    }
+
+    const mentions = await db.select().from(issueReferenceMentions);
+    expect(mentions.map((row) => `${row.sourceIssueId}->${row.targetIssueId}`).sort()).toEqual([
+      `${heldIssueId}->${mentioningIssueId}`,
+      `${mentioningIssueId}->${heldIssueId}`,
+    ].sort());
+  });
+
+  it("syncs issues that mention each other concurrently without deadlocking", async () => {
+    const companyId = randomUUID();
+    const firstIssueId = randomUUID();
+    const secondIssueId = randomUUID();
+
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Taskcore Mutual References",
+      issuePrefix: `M${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(issues).values([
+      {
+        id: firstIssueId,
+        companyId,
+        title: "Parent MUT-2",
+        description: "Track MUT-2 until it lands.",
+        status: "todo",
+        priority: "medium",
+        identifier: "MUT-1",
+      },
+      {
+        id: secondIssueId,
+        companyId,
+        title: "Child of MUT-1",
+        description: "Reports back to MUT-1.",
+        status: "todo",
+        priority: "medium",
+        identifier: "MUT-2",
+      },
+    ]);
+
+    await expect(Promise.all(
+      Array.from({ length: 10 }, () => [refs.syncIssue(firstIssueId), refs.syncIssue(secondIssueId)]).flat(),
+    )).resolves.toHaveLength(20);
+
+    const mentions = await db.select().from(issueReferenceMentions);
+    expect(mentions).toHaveLength(4);
   });
 
   it("backfills existing references for a company without requiring write-time sync", async () => {
@@ -262,9 +386,6 @@ describeEmbeddedPostgres("issueReferenceService", () => {
     expect(summary.outbound).toHaveLength(1);
     expect(summary.outbound[0]?.issue.identifier).toBe("PAP-20");
     expect(summary.outbound[0]?.mentionCount).toBe(2);
-    expect(summary.outbound[0]?.sources.map((source) => source.label)).toEqual([
-      "plan",
-      "comment",
-    ]);
+    expect(summary.outbound[0]?.sources.map((source) => source.label)).toEqual(["plan", "comment"]);
   });
 });
