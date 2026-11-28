@@ -10,10 +10,7 @@ describe("migrationRefusalError", () => {
   const message = "PostgreSQL has pending migrations (…). Refusing to start.";
 
   it("classifies a never-migrated database as a supervised-transient refusal", () => {
-    const error = migrationRefusalError(
-      { appliedMigrations: [], tableCount: 0 },
-      message,
-    );
+    const error = migrationRefusalError({ appliedMigrations: [], tableCount: 0 }, message);
     expect(error).toBeInstanceOf(StartupRefusalError);
     expect((error as StartupRefusalError).kind).toBe("schema-not-yet-migrated");
     expect(error.message).toContain("Refusing to start");
@@ -28,18 +25,13 @@ describe("migrationRefusalError", () => {
       message,
     );
     expect(error).toBeInstanceOf(StartupRefusalError);
-    expect((error as StartupRefusalError).kind).toBe(
-      "schema-migration-pending",
-    );
+    expect((error as StartupRefusalError).kind).toBe("schema-migration-pending");
   });
 
   it("treats an empty journal beside existing tables as drift, not a fresh database", () => {
     // A wiped or never-populated migration journal next to real tables is
     // a persistent failure; it must keep reporting.
-    const error = migrationRefusalError(
-      { appliedMigrations: [], tableCount: 17 },
-      message,
-    );
+    const error = migrationRefusalError({ appliedMigrations: [], tableCount: 17 }, message);
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(StartupRefusalError);
   });
@@ -73,9 +65,7 @@ describe("shouldReportStartupFailure", () => {
   });
 
   it("treats a blank cloud origin as unset", () => {
-    expect(
-      shouldReportStartupFailure(refusal, { TASKCORE_CLOUD_API_ORIGIN: "   " }),
-    ).toBe(true);
+    expect(shouldReportStartupFailure(refusal, { TASKCORE_CLOUD_API_ORIGIN: "   " })).toBe(true);
   });
 
   it("reports non-Error throwables unconditionally", () => {
