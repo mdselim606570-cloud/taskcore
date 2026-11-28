@@ -13,10 +13,7 @@ const RECENT_WORKSPACE_CUTOFF_DAYS = 3;
 
 export type ReusableWorkspaceOptionGroupId = "recent" | "all";
 
-export interface ReusableWorkspaceOption<
-  TWorkspace extends ReusableExecutionWorkspaceLike =
-    ReusableExecutionWorkspaceLike,
-> {
+export interface ReusableWorkspaceOption<TWorkspace extends ReusableExecutionWorkspaceLike = ReusableExecutionWorkspaceLike> {
   key: string;
   value: string;
   workspaceId: string;
@@ -27,26 +24,18 @@ export interface ReusableWorkspaceOption<
   workspace: TWorkspace;
 }
 
-export interface ReusableWorkspaceOptionGroup<
-  TWorkspace extends ReusableExecutionWorkspaceLike =
-    ReusableExecutionWorkspaceLike,
-> {
+export interface ReusableWorkspaceOptionGroup<TWorkspace extends ReusableExecutionWorkspaceLike = ReusableExecutionWorkspaceLike> {
   id: ReusableWorkspaceOptionGroupId;
   label: string;
   options: ReusableWorkspaceOption<TWorkspace>[];
 }
 
-function workspaceLastUsedTime(
-  workspace: Pick<ReusableExecutionWorkspaceLike, "lastUsedAt">,
-) {
+function workspaceLastUsedTime(workspace: Pick<ReusableExecutionWorkspaceLike, "lastUsedAt">) {
   const time = new Date(workspace.lastUsedAt).getTime();
   return Number.isFinite(time) ? time : 0;
 }
 
-function compareWorkspaceNames(
-  a: ReusableExecutionWorkspaceLike,
-  b: ReusableExecutionWorkspaceLike,
-) {
+function compareWorkspaceNames(a: ReusableExecutionWorkspaceLike, b: ReusableExecutionWorkspaceLike) {
   const nameCompare = a.name.localeCompare(b.name, undefined, {
     numeric: true,
     sensitivity: "base",
@@ -55,10 +44,7 @@ function compareWorkspaceNames(
   return a.id.localeCompare(b.id);
 }
 
-function compareWorkspaceLastUsedDesc(
-  a: ReusableExecutionWorkspaceLike,
-  b: ReusableExecutionWorkspaceLike,
-) {
+function compareWorkspaceLastUsedDesc(a: ReusableExecutionWorkspaceLike, b: ReusableExecutionWorkspaceLike) {
   const timeCompare = workspaceLastUsedTime(b) - workspaceLastUsedTime(a);
   if (timeCompare !== 0) return timeCompare;
   return compareWorkspaceNames(a, b);
@@ -82,23 +68,18 @@ function workspaceSearchText(workspace: ReusableExecutionWorkspaceLike) {
     workspace.branchName,
     workspace.cwd,
     workspace.id,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  ].filter(Boolean).join(" ");
 }
 
-export function dedupeReusableExecutionWorkspaces<
-  T extends ReusableExecutionWorkspaceLike,
->(workspaces: readonly T[]): T[] {
+export function dedupeReusableExecutionWorkspaces<T extends ReusableExecutionWorkspaceLike>(
+  workspaces: readonly T[],
+): T[] {
   const deduplicatedByPath = new Map<string, T>();
 
   for (const workspace of workspaces) {
     const key = workspace.cwd ?? workspace.id;
     const existing = deduplicatedByPath.get(key);
-    if (
-      !existing ||
-      workspaceLastUsedTime(workspace) > workspaceLastUsedTime(existing)
-    ) {
+    if (!existing || workspaceLastUsedTime(workspace) > workspaceLastUsedTime(existing)) {
       deduplicatedByPath.set(key, workspace);
     }
   }
@@ -106,19 +87,15 @@ export function dedupeReusableExecutionWorkspaces<
   return Array.from(deduplicatedByPath.values());
 }
 
-export function orderReusableExecutionWorkspaces<
-  T extends ReusableExecutionWorkspaceLike,
->(workspaces: readonly T[]): T[] {
-  const alphabetized = dedupeReusableExecutionWorkspaces(workspaces).sort(
-    compareWorkspaceNames,
-  );
+export function orderReusableExecutionWorkspaces<T extends ReusableExecutionWorkspaceLike>(
+  workspaces: readonly T[],
+): T[] {
+  const alphabetized = dedupeReusableExecutionWorkspaces(workspaces).sort(compareWorkspaceNames);
   if (alphabetized.length <= 1) return alphabetized;
 
   let mostRecentlyUsed = alphabetized[0]!;
   for (const workspace of alphabetized.slice(1)) {
-    if (
-      workspaceLastUsedTime(workspace) > workspaceLastUsedTime(mostRecentlyUsed)
-    ) {
+    if (workspaceLastUsedTime(workspace) > workspaceLastUsedTime(mostRecentlyUsed)) {
       mostRecentlyUsed = workspace;
     }
   }
@@ -129,9 +106,7 @@ export function orderReusableExecutionWorkspaces<
   ];
 }
 
-export function buildReusableExecutionWorkspaceOptionGroups<
-  T extends ReusableExecutionWorkspaceLike,
->(
+export function buildReusableExecutionWorkspaceOptionGroups<T extends ReusableExecutionWorkspaceLike>(
   workspaces: readonly T[],
   options: { now?: Date | string; recentCutoffDays?: number } = {},
 ): ReusableWorkspaceOptionGroup<T>[] {
@@ -164,9 +139,7 @@ export function buildReusableExecutionWorkspaceOptionGroups<
     .map((workspace) => toOption(workspace, "all"));
 
   return [
-    ...(recent.length > 0
-      ? [{ id: "recent" as const, label: "Recent", options: recent }]
-      : []),
+    ...(recent.length > 0 ? [{ id: "recent" as const, label: "Recent", options: recent }] : []),
     { id: "all", label: "All workspaces", options: all },
   ];
 }
@@ -182,12 +155,9 @@ export function scoreReusableWorkspaceOptionMatch(
   option: Pick<ReusableWorkspaceOption, "label" | "description" | "searchText">,
   query: string,
 ) {
-  return scoreFuzzyTextFields(
-    [
-      { text: option.label, weight: 0 },
-      { text: option.description, weight: 20 },
-      { text: option.searchText, weight: 40 },
-    ],
-    query,
-  );
+  return scoreFuzzyTextFields([
+    { text: option.label, weight: 0 },
+    { text: option.description, weight: 20 },
+    { text: option.searchText, weight: 40 },
+  ], query);
 }
