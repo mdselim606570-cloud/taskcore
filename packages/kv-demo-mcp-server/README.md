@@ -1,7 +1,7 @@
 # KV Demo MCP Server
 
 A standalone, self-contained MCP server for demos. One process exposes four
-key/value MCP tools **and** a tiny web UI that renders the values those tools
+key/value MCP tools (plus a progress demo tool) **and** a tiny web UI that renders the values those tools
 mutate — so you can call a tool from a Taskcore agent and watch the value
 appear in a browser tab.
 
@@ -24,6 +24,10 @@ recorded walkthrough in [doc/MCP-DEMO-SCRIPT.md](../../doc/MCP-DEMO-SCRIPT.md).
   - `kv_set` (write) — set one key to a string value.
   - `kv_delete` (destructive) — delete a key. Carries `destructiveHint: true`
     so Taskcore's catalog quarantines it on first sight.
+- `slow_with_progress` (read) — waits `steps` × `stepMs` and sends MCP
+  `notifications/progress` after each step (`withTotal: false` leaves the total
+  out). For the task chat's tool progress; see
+  [doc/connections/MCP-PROGRESS.md](../../doc/connections/MCP-PROGRESS.md).
 - A Values UI at `/` — an auto-refreshing HTML table over the same store.
 - A JSON state route at `/api/state` — what the UI polls.
 
@@ -57,11 +61,11 @@ Open the Values UI in a browser tab and keep it visible. Every successful
 
 All configuration is via environment variables:
 
-| Variable                   | Default     | Purpose                                                                         |
-| -------------------------- | ----------- | ------------------------------------------------------------------------------- |
-| `PORT` (or `KV_DEMO_PORT`) | `8848`      | Listen port. Use `0` for a random free port.                                    |
-| `KV_DEMO_HOST`             | `127.0.0.1` | Bind host. Use `0.0.0.0` to accept connections from another machine on the LAN. |
-| `KV_DEMO_TOKEN`            | unset       | Optional shared secret. When set, data and MCP routes require it.               |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` (or `KV_DEMO_PORT`) | `8848` | Listen port. Use `0` for a random free port. |
+| `KV_DEMO_HOST` | `127.0.0.1` | Bind host. Use `0.0.0.0` to accept connections from another machine on the LAN. |
+| `KV_DEMO_TOKEN` | unset | Optional shared secret. When set, data and MCP routes require it. |
 
 When `KV_DEMO_TOKEN` is set, present it as `Authorization: Bearer <token>`.
 For the browser UI, open `http://127.0.0.1:8848/#token=<token>`; the fragment is
@@ -123,8 +127,8 @@ If a token is set, add the `credentialValues` block:
   the same loopback URL, so the UI always sees the same store the tools
   mutated.
 - **`local_stdio` (not used here)** — runs MCP servers as supervised child
-  processes inside Taskcore's runtime slots. Reserved for _trusted local
-  deployments_ (developer laptop, `local_trusted` or
+  processes inside Taskcore's runtime slots. Reserved for *trusted local
+  deployments* (developer laptop, `local_trusted` or
   `authenticated/private` with `TASKCORE_TRUSTED_MCP_RUNTIME_HOST` set on a
   single trusted worker). Each runtime slot has its own process, which would
   give each slot its own in-memory store — you would lose the shared-state
@@ -158,13 +162,13 @@ rows above.
 
 ## What lives where
 
-| Concern                                   | Stored in this package            | Stored in Taskcore                                                                                                                                                |
-| ----------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Key/value entries (`kv_*` data)           | In-memory `Map`, lost on restart. | Not stored. Taskcore never sees the values directly; the gateway only sees the MCP request/response envelope and the redacted-by-policy view the audit log keeps. |
-| Connection record (URL, token, transport) | Not stored.                       | Persisted in `tool_connections`. The optional token becomes a secret.                                                                                             |
-| Profile / policy / binding decisions      | Not stored.                       | Persisted under `tool_profiles`, `tool_policies`, and `tool_profile_bindings`.                                                                                    |
-| Approval action requests                  | Not stored.                       | Persisted under `tool_action_requests`, linked to issue-thread interactions.                                                                                      |
-| Audit rows for each call                  | Not stored.                       | Persisted under `tool_call_events`. Append-only.                                                                                                                  |
+| Concern | Stored in this package | Stored in Taskcore |
+| --- | --- | --- |
+| Key/value entries (`kv_*` data) | In-memory `Map`, lost on restart. | Not stored. Taskcore never sees the values directly; the gateway only sees the MCP request/response envelope and the redacted-by-policy view the audit log keeps. |
+| Connection record (URL, token, transport) | Not stored. | Persisted in `tool_connections`. The optional token becomes a secret. |
+| Profile / policy / binding decisions | Not stored. | Persisted under `tool_profiles`, `tool_policies`, and `tool_profile_bindings`. |
+| Approval action requests | Not stored. | Persisted under `tool_action_requests`, linked to issue-thread interactions. |
+| Audit rows for each call | Not stored. | Persisted under `tool_call_events`. Append-only. |
 
 ## Cleanup and reset
 
@@ -182,7 +186,6 @@ records stay intact unless you also archive the connection.
   lsof -nP -iTCP:8848 -sTCP:LISTEN
   kill <pid>
   ```
-
 - **Quiesce the Taskcore side** — disable the connection so the gateway
   stops trying to reach the now-stopped server:
 
@@ -193,7 +196,6 @@ records stay intact unless you also archive the connection.
     "$TASKCORE_URL/api/tool-connections/$CONNECTION_ID" \
     -d '{ "enabled": false, "status": "disabled" }'
   ```
-
 - **Archive the application** when you are fully done. Audit history is
   retained, but no new calls can land:
 
@@ -207,3 +209,53 @@ records stay intact unless you also archive the connection.
 
 The KV demo is a fixture, not a piece of infrastructure. Treat each session
 as disposable: start it, run the demo, kill it.
+
+## MCP Tasks demo server
+
+The same package ships a second server, `taskcore-tasks-demo-mcp-server`, for
+trying [MCP Tasks](../../doc/connections/MCP-TASKS.md): long tool calls that
+return a task, which the client polls until it finishes. It speaks the
+stateless MCP revision 2026-07-28 (`server/discover`, no session) and declares
+the `io.modelcontextprotocol/tasks` extension. It needs no credentials and
+calls nothing outside its own process: the "work" is a timer.
+
+| Tool | What it shows |
+| --- | --- |
+| `slow_report` | Returns a task, then a report after `seconds` (default 20). Polling. |
+| `needs_approval` | Asks a form question (approve or reject); finishes after the answer arrives with `tasks/update`. |
+| `will_fail` | Fails after `seconds` (default 5). A failed task. |
+| `cancellable` | Runs for `seconds` (default 600) and stops on `tasks/cancel`. |
+| `expires` | Its TTL (`ttlSeconds`, default 15) passes before it finishes, so the server forgets it. |
+| `quick_echo` | Answers at once, without a task. |
+
+It returns a task only to a request that declares the extension. Without it,
+the long tools answer with an error that says the client does not support
+MCP Tasks.
+
+Start it from the repo root:
+
+```sh
+pnpm --filter @taskcore/kv-demo-mcp-server build
+node packages/kv-demo-mcp-server/dist/tasks/main.js
+```
+
+It listens on `http://127.0.0.1:8849`:
+
+- **MCP endpoint**: `POST /mcp`
+- **Status page**: `GET /`, which lists every task, how many times each tool was
+  started, and the latest protocol events. It reloads every 2 seconds.
+- **JSON state**: `GET /api/state`, the same data for scripts.
+
+Task state is saved to a file (by default `~/.taskcore-tasks-demo/state.json`),
+so you can stop and start the server mid-task. A task's progress is worked out
+from the clock, so a restart neither resets nor repeats it.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TASKS_DEMO_PORT` (or `PORT`) | `8849` | Port to listen on. |
+| `TASKS_DEMO_HOST` | `127.0.0.1` | Interface to bind. |
+| `TASKS_DEMO_STATE_FILE` | `~/.taskcore-tasks-demo/state.json` | Where task state is saved. Its folder must be yours and not writable by others. `memory` keeps it in memory only. |
+| `TASKS_DEMO_TOKEN` | unset | When set, `/mcp` and `/api/state` require `Authorization: Bearer <token>`. |
+
+See "Try it yourself" in [MCP-TASKS.md](../../doc/connections/MCP-TASKS.md) for
+the full walkthrough with Taskcore.
