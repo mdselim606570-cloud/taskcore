@@ -1,7 +1,7 @@
 # In-app announcements
 
 Taskcore displays one optional announcement card in the board UI. Its feed is
-`https://pages.taskcore.ing/announcements/v1/current.json`. The instance fetches
+`https://pages.taskcore.khulnasoft.com/announcements/v1/current.json`. The instance fetches
 JSON on demand and renders it with native components.
 
 ## Operator configuration
@@ -27,16 +27,8 @@ The shared `announcementManifestSchema` defines the format:
     "eyebrow": "New in Taskcore",
     "title": "Your next idea starts here",
     "description": "Bring your agents and work together in a project.",
-    "secondaryLink": {
-      "kind": "external",
-      "label": "Learn more",
-      "url": "https://taskcore.ing"
-    },
-    "primaryAction": {
-      "kind": "route",
-      "label": "Open projects",
-      "path": "/projects"
-    }
+    "secondaryLink": { "kind": "external", "label": "Learn more", "url": "https://taskcore.khulnasoft.com" },
+    "primaryAction": { "kind": "route", "label": "Open projects", "path": "/projects" }
   }
 }
 ```
@@ -161,7 +153,7 @@ CloudFront already has permission to read:
 ```sh
 aws sso login --profile taskcore-dev
 export TASKCORE_PAGE_AWS_PROFILE=taskcore-dev
-export TASKCORE_PAGE_BUCKET=taskcore-runner-e2e-history-078455283791-us-east-1
+export TASKCORE_PAGE_BUCKET=khulnasoft-runner-e2e-history-078455283791-us-east-1
 export TASKCORE_PAGE_BASE_URL=https://d1p6rlowie26tp.cloudfront.net
 export TASKCORE_PAGE_DEFAULT_PREFIX=storybook/branches/codex-announcements
 
@@ -264,6 +256,13 @@ an adjacent app pane leaves the card visible and does not restart its settling
 period. A hidden tab clears the card; becoming visible fetches fresh dismissal
 state before showing anything, even if that lookup takes longer than three
 seconds.
+
+The Connectors promotion (`2026-09-14-connectors`) also waits for
+the user's second visit. In this browser, returning to Taskcore or interacting
+with it after 30 minutes of inactivity starts that visit. The board records
+first-visit activity per account across tabs and companies, including time in
+the onboarding wizard and the agent chat. Once eligible, the browser remembers
+that the account has returned. Clearing site data starts the visit history over.
 
 The instance caches the feed for an hour, deduplicates concurrent fetches, and
 uses conditional requests. Failed requests have a fifteen-minute cooldown; no
