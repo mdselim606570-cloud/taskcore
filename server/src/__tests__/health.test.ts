@@ -42,11 +42,9 @@ vi.mock("../dev-server-status.js", () => ({
 
 function createApp(
   db?: Db,
-  serverInfo = testServerInfo,
-  databaseBackupHealth?: Parameters<
-    typeof healthRoutes
-  >[1]["databaseBackupHealth"],
-  runtimeEnv?: Parameters<typeof healthRoutes>[1]["runtimeEnv"],
+  serverInfo: NonNullable<Parameters<typeof healthRoutes>[1]>["serverInfo"] = testServerInfo,
+  databaseBackupHealth?: NonNullable<Parameters<typeof healthRoutes>[1]>["databaseBackupHealth"],
+  runtimeEnv?: NonNullable<Parameters<typeof healthRoutes>[1]>["runtimeEnv"],
 ) {
   const app = express();
   app.use(
@@ -78,13 +76,7 @@ describe("GET /health", () => {
     const app = createApp();
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({
-      status: "ok",
-      version: serverVersion,
-      serverVersion: serverVersion,
-      commit: testServerInfo.git.fullSha,
-      serverInfo: testServerInfo,
-    });
+    expect(res.body).toEqual({ status: "ok", version: serverVersion, serverVersion: serverVersion, commit: testServerInfo.git.fullSha, serverInfo: testServerInfo });
   }, 15_000);
 
   it("keeps the self-hosted health response byte-identical and omits cloud", async () => {
@@ -124,19 +116,29 @@ describe("GET /health", () => {
     });
   });
 
+  it("publishes deployment harness policy and reflects configuration updates", async () => {
+    const env = {
+      TASKCORE_CLOUD_TENANT_SERVER_TOKEN: "tenant-token",
+      TASKCORE_PRIMARY_HOST: "example.taskcore.app",
+      TASKCORE_AVAILABLE_HARNESSES: '["gemini_local","plugin:example"]',
+    };
+    const app = createApp(undefined, testServerInfo, undefined, env);
+    expect((await request(app).get("/health")).body.cloud.availableHarnesses).toEqual(["gemini_local", "plugin:example"]);
+    env.TASKCORE_AVAILABLE_HARNESSES = "[]";
+    expect((await request(app).get("/health")).body.cloud.availableHarnesses).toEqual([]);
+    env.TASKCORE_AVAILABLE_HARNESSES = "invalid";
+    expect((await request(app).get("/health")).body.cloud.availableHarnesses).toEqual([]);
+  });
+
   it("lists operator-hidden settings and drops unknown keys", async () => {
     const app = createApp(undefined, testServerInfo, undefined, {
-      TASKCORE_HIDDEN_SETTINGS:
-        "instance.plugins,instance.adapters,instance.bogus",
+      TASKCORE_HIDDEN_SETTINGS: "instance.plugins,instance.adapters,instance.bogus",
     });
 
     const res = await request(app).get("/health");
 
     expect(res.status).toBe(200);
-    expect(res.body.hiddenSettings).toEqual([
-      "instance.plugins",
-      "instance.adapters",
-    ]);
+    expect(res.body.hiddenSettings).toEqual(["instance.plugins", "instance.adapters"]);
   });
 
   it("omits hiddenSettings entirely when nothing is hidden", async () => {
@@ -145,41 +147,46 @@ describe("GET /health", () => {
     const res = await request(app).get("/health");
 
     expect(res.status).toBe(200);
-    expect(
-      Object.prototype.hasOwnProperty.call(res.body, "hiddenSettings"),
-    ).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(res.body, "hiddenSettings")).toBe(false);
+  });
+
+  it("reveals staging experiments while retaining other Cloud settings restrictions", async () => {
+    const env = {
+      TASKCORE_CLOUD_TENANT_SERVER_TOKEN: "tenant-token",
+      TASKCORE_PRIMARY_HOST: "team.taskcore.app",
+      TASKCORE_HIDDEN_SETTINGS: "instance.plugins,instance.experimental,instance.experimental.*",
+    };
+    const app = createApp(undefined, testServerInfo, undefined, env);
+    const production = await request(app).get("/health");
+    expect(production.body.hiddenSettings).toContain("instance.experimental");
+    expect(production.body.hiddenSettings).toContain("instance.experimental.enableChatConnectors");
+
+    env.TASKCORE_PRIMARY_HOST = "team.staging.taskcore.app";
+    const staging = await request(app).get("/health");
+    expect(staging.body.hiddenSettings).toContain("instance.plugins");
+    expect(staging.body.hiddenSettings).toContain("instance.experimental.enableManagedSandboxOnly");
+    expect(staging.body.hiddenSettings).toContain("instance.experimental.enableOwnerInstanceAdmin");
+    expect(staging.body.hiddenSettings).not.toContain("instance.experimental");
+    expect(staging.body.hiddenSettings).not.toContain("instance.experimental.enableChatConnectors");
+
+    env.TASKCORE_PRIMARY_HOST = "team.taskcore.app";
+    expect((await request(app).get("/health")).body.hiddenSettings).toEqual(production.body.hiddenSettings);
   });
 
   it("publishes concrete wildcard restrictions to the UI and refreshes changed exceptions", async () => {
-    const env = {
-      TASKCORE_HIDDEN_SETTINGS:
-        "instance.plugins,instance.experimental.*,!instance.experimental.enableEnvironments",
-    };
+    const env = { TASKCORE_HIDDEN_SETTINGS: "instance.plugins,instance.experimental.*,!instance.experimental.enableEnvironments" };
     const app = createApp(undefined, testServerInfo, undefined, env);
     const first = await request(app).get("/health");
     expect(first.status).toBe(200);
     expect(first.body.hiddenSettings).toContain("instance.plugins");
-    expect(first.body.hiddenSettings).toContain(
-      "instance.experimental.enableMemoryConnectors",
-    );
-    expect(first.body.hiddenSettings).not.toContain(
-      "instance.experimental.enableEnvironments",
-    );
-    expect(
-      first.body.hiddenSettings.some(
-        (key: string) => key.includes("*") || key.startsWith("!"),
-      ),
-    ).toBe(false);
+    expect(first.body.hiddenSettings).toContain("instance.experimental.enableMemoryConnectors");
+    expect(first.body.hiddenSettings).not.toContain("instance.experimental.enableEnvironments");
+    expect(first.body.hiddenSettings.some((key: string) => key.includes("*") || key.startsWith("!"))).toBe(false);
 
-    env.TASKCORE_HIDDEN_SETTINGS =
-      "instance.experimental.*,!instance.experimental.enableMemoryConnectors";
+    env.TASKCORE_HIDDEN_SETTINGS = "instance.experimental.*,!instance.experimental.enableMemoryConnectors";
     const second = await request(app).get("/health");
-    expect(second.body.hiddenSettings).toContain(
-      "instance.experimental.enableEnvironments",
-    );
-    expect(second.body.hiddenSettings).not.toContain(
-      "instance.experimental.enableMemoryConnectors",
-    );
+    expect(second.body.hiddenSettings).toContain("instance.experimental.enableEnvironments");
+    expect(second.body.hiddenSettings).not.toContain("instance.experimental.enableMemoryConnectors");
   });
 
   it("returns 200 when the database probe succeeds", async () => {
@@ -242,9 +249,7 @@ describe("GET /health", () => {
   });
 
   it("surfaces a stale database backup warning in full health details", async () => {
-    const backupDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "taskcore-health-backups-"),
-    );
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-health-backups-"));
     const backupFile = path.join(backupDir, "taskcore-20260705-031702.sql.gz");
     fs.writeFileSync(backupFile, "backup");
     fs.utimesSync(
@@ -280,16 +285,11 @@ describe("GET /health", () => {
   });
 
   it("surfaces database backup failure markers in full health details", async () => {
-    const backupDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "taskcore-health-backups-"),
-    );
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-health-backups-"));
     const backupFile = path.join(backupDir, "taskcore-20260706-031702.sql.gz");
     const alertFile = path.join(backupDir, "db-backup-to-s3.failure");
     fs.writeFileSync(backupFile, "backup");
-    fs.writeFileSync(
-      alertFile,
-      "db-backup-to-s3 failed at 2026-07-06T03:17:00.000Z exit=1\n",
-    );
+    fs.writeFileSync(alertFile, "db-backup-to-s3 failed at 2026-07-06T03:17:00.000Z exit=1\n");
     const app = createApp(createHealthyDb(), testServerInfo, {
       enabled: true,
       backupDir,
@@ -317,9 +317,7 @@ describe("GET /health", () => {
   });
 
   it("finds conventional database backup failure markers without an explicit alert file", async () => {
-    const backupRoot = fs.mkdtempSync(
-      path.join(os.tmpdir(), "taskcore-health-backups-root-"),
-    );
+    const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-health-backups-root-"));
     const backupDir = path.join(backupRoot, "backups");
     fs.mkdirSync(backupDir);
     const backupFile = path.join(backupDir, "taskcore-20260706-031702.sql.gz");
@@ -352,9 +350,7 @@ describe("GET /health", () => {
   });
 
   it("surfaces redacted database backup warnings for anonymous authenticated probes", async () => {
-    const backupDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "taskcore-health-redacted-backups-"),
-    );
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-health-redacted-backups-"));
     const backupFile = path.join(backupDir, "taskcore-20260705-031702.sql.gz");
     fs.writeFileSync(backupFile, "backup");
     fs.utimesSync(
@@ -401,6 +397,7 @@ describe("GET /health", () => {
       deploymentMode: "authenticated",
       deploymentExposure: "public",
       localAiLoginSupported: false,
+      hostedGoogleAiLoginSupported: true,
       commit: testServerInfo.git.fullSha,
       bootstrapStatus: "ready",
       bootstrapInviteActive: false,
@@ -425,9 +422,7 @@ describe("GET /health", () => {
 
   it("redacts detailed metadata for anonymous requests in authenticated mode", async () => {
     const devServerStatus = await import("../dev-server-status.js");
-    vi.spyOn(devServerStatus, "readPersistedDevServerStatus").mockReturnValue(
-      undefined,
-    );
+    vi.spyOn(devServerStatus, "readPersistedDevServerStatus").mockReturnValue(null);
     const { healthRoutes } = await import("../routes/health.js");
     const db = {
       execute: vi.fn().mockResolvedValue([{ "?column?": 1 }]),
@@ -461,6 +456,7 @@ describe("GET /health", () => {
       deploymentMode: "authenticated",
       deploymentExposure: "public",
       localAiLoginSupported: false,
+      hostedGoogleAiLoginSupported: true,
       commit: testServerInfo.git.fullSha,
       bootstrapStatus: "ready",
       bootstrapInviteActive: false,
@@ -470,9 +466,7 @@ describe("GET /health", () => {
 
   it("redacts detailed metadata when authenticated mode is reached without auth middleware", async () => {
     const devServerStatus = await import("../dev-server-status.js");
-    vi.spyOn(devServerStatus, "readPersistedDevServerStatus").mockReturnValue(
-      undefined,
-    );
+    vi.spyOn(devServerStatus, "readPersistedDevServerStatus").mockReturnValue(null);
     const { healthRoutes } = await import("../routes/health.js");
     const db = {
       execute: vi.fn().mockResolvedValue([{ "?column?": 1 }]),
@@ -502,6 +496,7 @@ describe("GET /health", () => {
       deploymentMode: "authenticated",
       deploymentExposure: "public",
       localAiLoginSupported: false,
+      hostedGoogleAiLoginSupported: true,
       commit: testServerInfo.git.fullSha,
       bootstrapStatus: "ready",
       bootstrapInviteActive: false,
@@ -511,9 +506,7 @@ describe("GET /health", () => {
 
   it("keeps detailed metadata for authenticated requests in authenticated mode", async () => {
     const devServerStatus = await import("../dev-server-status.js");
-    vi.spyOn(devServerStatus, "readPersistedDevServerStatus").mockReturnValue(
-      undefined,
-    );
+    vi.spyOn(devServerStatus, "readPersistedDevServerStatus").mockReturnValue(null);
     const { healthRoutes } = await import("../routes/health.js");
     const db = {
       execute: vi.fn().mockResolvedValue([{ "?column?": 1 }]),
@@ -525,11 +518,7 @@ describe("GET /health", () => {
     } as unknown as Db;
     const app = express();
     app.use((req, _res, next) => {
-      (req as any).actor = {
-        type: "board",
-        userId: "user-1",
-        source: "session",
-      };
+      (req as any).actor = { type: "board", userId: "user-1", source: "session" };
       next();
     });
     app.use(
@@ -599,10 +588,7 @@ describe("GET /health", () => {
   });
 
   it("reports bootstrapStatus ready for cloud-managed instances regardless of instance admin count", async () => {
-    vi.stubEnv(
-      "TASKCORE_CLOUD_TENANT_SERVER_TOKEN",
-      "test-tenant-server-token",
-    );
+    vi.stubEnv("TASKCORE_CLOUD_TENANT_SERVER_TOKEN", "test-tenant-server-token");
     const { healthRoutes } = await import("../routes/health.js");
     const db = {
       execute: vi.fn().mockResolvedValue([{ "?column?": 1 }]),
