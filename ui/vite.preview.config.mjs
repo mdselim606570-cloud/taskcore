@@ -36,11 +36,7 @@ const OUT_DIR = "dist-preview";
 const previewAsIndex = {
   name: "preview-html-as-index",
   closeBundle() {
-    const built = path.resolve(
-      __dirname,
-      OUT_DIR,
-      "connect-model-preview.html",
-    );
+    const built = path.resolve(__dirname, OUT_DIR, "connect-model-preview.html");
     if (!fs.existsSync(built)) return;
     fs.renameSync(built, path.resolve(__dirname, OUT_DIR, "index.html"));
   },
@@ -51,10 +47,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      lexical: path.resolve(
-        __dirname,
-        "./node_modules/lexical/dist/Lexical.mjs",
-      ),
+      lexical: path.resolve(__dirname, "./node_modules/lexical/dist/Lexical.mjs"),
     },
   },
   build: {
