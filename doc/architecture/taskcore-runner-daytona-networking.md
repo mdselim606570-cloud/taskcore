@@ -1,4 +1,4 @@
-# TaskCore Runner in Daytona sandboxes
+# Taskcore Runner in Daytona sandboxes
 
 ## Intended topology
 
