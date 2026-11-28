@@ -1,4 +1,6 @@
-import type { Db } from "@taskcore/db";
+import { agents, plugins, type Db } from "@taskcore/db";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { conflict } from "../errors.js";
 import type {
   EnvironmentProbeResult,
   PluginEnvironmentConfig,
@@ -27,8 +29,60 @@ import {
   readConfigValueAtPath,
   writeConfigValueAtPath,
 } from "./json-schema-secret-refs.js";
+import { pluginManifestRevision } from "./plugin-manifest-revision.js";
 import { pluginRegistryService } from "./plugin-registry.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
+
+type AgentEnvironmentRef = { driver: string; config: Record<string, unknown> | null };
+type AgentEnvironmentPlugin = {
+  pluginKey: string;
+  manifestJson: { environmentDrivers?: Array<{ driverKey: string; kind?: string; requiresAgent?: boolean }> };
+};
+
+export function pluginHasAgentEnvironments(plugin: AgentEnvironmentPlugin) {
+  const drivers = plugin.manifestJson.environmentDrivers?.filter(driver => driver.requiresAgent === true) ?? [];
+  return drivers.length > 0 && drivers.every(driver => driver.kind !== "sandbox_provider");
+}
+
+export function pluginServesAgentEnvironment(plugin: AgentEnvironmentPlugin, environment: AgentEnvironmentRef | null | undefined) {
+  if (environment?.driver !== "plugin" || environment.config?.pluginKey !== plugin.pluginKey) return false;
+  return plugin.manifestJson.environmentDrivers?.some(driver => driver.requiresAgent === true && driver.kind !== "sandbox_provider"
+    && driver.driverKey === environment.config?.driverKey) ?? false;
+}
+
+export async function pluginForAgentEnvironment(db: Db, environment: AgentEnvironmentRef) {
+  const pluginKey = environment.config?.pluginKey;
+  if (environment.driver !== "plugin" || typeof pluginKey !== "string") return null;
+  const plugin = await pluginRegistryService(db).getByKey(pluginKey);
+  return plugin && pluginServesAgentEnvironment(plugin, environment) ? plugin : null;
+}
+
+/** Whether a saved environment change would give active agents a plugin that has not prepared them. */
+export async function agentsNeedSetupForEnvironmentChange(db: Db, before: AgentEnvironmentRef | null | undefined,
+  after: AgentEnvironmentRef | null | undefined, users: { environmentId?: string; inheritsDefault: boolean }) {
+  const plugin = after ? await pluginForAgentEnvironment(db, after) : null;
+  if (!plugin || (before && (await pluginForAgentEnvironment(db, before))?.id === plugin.id)) return false;
+  const usesEnvironment = or(users.environmentId ? eq(agents.defaultEnvironmentId, users.environmentId) : undefined,
+    users.inheritsDefault ? isNull(agents.defaultEnvironmentId) : undefined);
+  if (!usesEnvironment) return false;
+  const [waiting] = await db.select({ id: agents.id }).from(agents).where(and(usesEnvironment,
+    inArray(agents.lifecycleState, ["ready", "verifying"]),
+    sql`not coalesce(${agents.lifecycleRequiredPluginIds}, '[]'::jsonb) @> ${JSON.stringify([plugin.id])}::jsonb`)).limit(1);
+  return Boolean(waiting);
+}
+
+/** Throws when a saved environment would give active agents a plugin that has not prepared them. */
+export async function assertAgentsReadyForEnvironmentChange(db: Db, before: AgentEnvironmentRef | null | undefined,
+  after: AgentEnvironmentRef | null | undefined, users: { environmentId?: string; inheritsDefault: boolean }) {
+  if (await agentsNeedSetupForEnvironmentChange(db, before, after, users)) {
+    throw conflict("Agents that use this environment need setup first. Pause those agents, save this change, and then resume them.",
+      { code: "environment_requires_agent_setup" });
+  }
+}
+
+export async function pluginEnvironmentRequiresAgent(db: Db, environment: AgentEnvironmentRef) {
+  return await pluginForAgentEnvironment(db, environment) !== null;
+}
 
 /**
  * The worker methods a sandbox provider must advertise before the host reuses
@@ -80,6 +134,19 @@ export interface ReadyPluginWorkerRecovery {
   timeoutMs?: number;
 }
 
+/** Shared admission/presentation check for allocation, recovery, cleanup and PTY transport. */
+export function pluginSupportsLoginPty(
+  driver: Pick<PluginEnvironmentDriverDeclaration, "supportsLoginPty" | "creationOperationVersion">,
+  methods: readonly string[],
+  requireCredentialRead = false,
+): boolean {
+  return driver.supportsLoginPty === true && driver.creationOperationVersion === 1 && [
+    "environmentAcquireLease", "environmentInspectLease", "environmentReleaseLease",
+    "loginPtyOpen", "loginPtyInput", "loginPtyStop", "loginPtyClose",
+    ...(requireCredentialRead ? ["loginPtyReadCredential"] : []),
+  ].every(method => methods.includes(method));
+}
+
 export interface ReadyPluginEnvironmentDriver {
   pluginId: string;
   pluginKey: string;
@@ -97,6 +164,7 @@ export interface ReadyPluginEnvironmentDriver {
    * matches the acquisition guard, which also verifies the same methods live.
    */
   reusableLeaseMethodsVerified: boolean;
+  supportsCodexLogin?: boolean;
   supportsInteractiveSetup?: PluginEnvironmentDriverDeclaration["supportsInteractiveSetup"];
   interactiveSetupConnectionTypes?: PluginEnvironmentDriverDeclaration["interactiveSetupConnectionTypes"];
   supportsTemplateCapture?: PluginEnvironmentDriverDeclaration["supportsTemplateCapture"];
@@ -106,19 +174,13 @@ export interface ReadyPluginEnvironmentDriver {
   supportsLoginPty?: PluginEnvironmentDriverDeclaration["supportsLoginPty"];
 }
 
-export function pluginDriverProviderKey(
-  config: Pick<PluginEnvironmentConfig, "pluginKey" | "driverKey">,
-): string {
+export function pluginDriverProviderKey(config: Pick<PluginEnvironmentConfig, "pluginKey" | "driverKey">): string {
   return `${config.pluginKey}:${config.driverKey}`;
 }
 
 const DEFAULT_READY_PLUGIN_WORKER_RECOVERY_TIMEOUT_MS = 2_000;
 
-async function resolveWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  timeoutValue: T,
-): Promise<T> {
+async function resolveWithTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutValue: T): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return await promise;
   let timeout: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -141,22 +203,16 @@ export async function resolvePluginEnvironmentDriver(input: {
   const pluginRegistry = pluginRegistryService(input.db);
   const plugin = await pluginRegistry.getByKey(input.config.pluginKey);
   if (!plugin || plugin.status !== "ready") {
-    throw new Error(
-      `Plugin environment driver "${pluginDriverProviderKey(input.config)}" is not ready.`,
-    );
+    throw new Error(`Plugin environment driver "${pluginDriverProviderKey(input.config)}" is not ready.`);
   }
   const driver = plugin.manifestJson.environmentDrivers?.find(
     (candidate) => candidate.driverKey === input.config.driverKey,
   );
   if (!driver) {
-    throw new Error(
-      `Plugin "${input.config.pluginKey}" does not declare environment driver "${input.config.driverKey}".`,
-    );
+    throw new Error(`Plugin "${input.config.pluginKey}" does not declare environment driver "${input.config.driverKey}".`);
   }
   if (!input.workerManager.isRunning(plugin.id)) {
-    throw new Error(
-      `Plugin environment driver "${pluginDriverProviderKey(input.config)}" has no running worker.`,
-    );
+    throw new Error(`Plugin environment driver "${pluginDriverProviderKey(input.config)}" has no running worker.`);
   }
   return { plugin, driver };
 }
@@ -174,24 +230,90 @@ export async function resolvePluginEnvironmentDriverByKey(input: {
   });
 }
 
+type CachedProviderSchema = {
+  pluginId: string; revision: string; schema: Record<string, unknown> | null;
+  checkedAt: number; manifestRevision: number; lookup: number;
+};
+const providerSchemas = new WeakMap<Db, Map<string, CachedProviderSchema>>();
+const MAX_CACHED_PROVIDER_SCHEMAS = 32;
+const MAX_CACHED_PROVIDER_SCHEMA_BYTES = 64 * 1024;
+export const PROVIDER_SCHEMA_REUSE_MS = 5_000;
+let providerSchemaLookups = 0;
+
+export async function resolvePluginSandboxProviderConfigSchema(input: {
+  db: Db; driverKey: string;
+}): Promise<Record<string, unknown> | null> {
+  const { db, driverKey } = input;
+  let cache = providerSchemas.get(db);
+  const cached = cache?.get(driverKey);
+  const manifestRevision = pluginManifestRevision();
+  const startedAt = Date.now();
+  const lookup = ++providerSchemaLookups;
+  if (cached && cached.manifestRevision === manifestRevision
+    && startedAt >= cached.checkedAt && startedAt - cached.checkedAt < PROVIDER_SCHEMA_REUSE_MS) {
+    return structuredClone(cached.schema);
+  }
+  const unchanged = sql`coalesce(plugin_id = ${cached?.pluginId ?? null}::uuid
+    and revision = ${cached?.revision ?? null}, false)`;
+  const [row] = await db.execute<{
+    pluginId: string; revision: string; unchanged: boolean; configSchema: unknown;
+  }>(sql`with selected_provider as materialized (
+    select ${plugins.id} as plugin_id, (
+      select declaration.value->'configSchema'
+      from jsonb_array_elements(${plugins.manifestJson}->'environmentDrivers')
+        with ordinality as declaration(value, position)
+      where declaration.value->'driverKey' = to_jsonb(${driverKey}::text)
+        and declaration.value->>'kind' = 'sandbox_provider'
+      order by declaration.position limit 1
+    ) as schema_value
+    from ${plugins}
+    where ${plugins.manifestJson} @> ${JSON.stringify({ environmentDrivers: [{ driverKey, kind: "sandbox_provider" }] })}::jsonb
+    order by ${plugins.installOrder} limit 1
+  ), versioned_provider as materialized (
+    select plugin_id, schema_value,
+      encode(sha256(convert_to(coalesce(schema_value::text, 'null'), 'UTF8')), 'hex') as revision
+    from selected_provider
+  )
+  select plugin_id as "pluginId", revision, ${unchanged} as unchanged,
+    case when ${unchanged} then null else schema_value end as "configSchema"
+  from versioned_provider`);
+  if (!row) {
+    cache?.delete(driverKey);
+    return null;
+  }
+  if (row.unchanged) {
+    if (!cached || cached.pluginId !== row.pluginId || cached.revision !== row.revision) {
+      throw new Error("Sandbox provider schema revision did not match the retained definition");
+    }
+    if (cache!.get(driverKey) === cached) cache!.set(driverKey, { ...cached, checkedAt: startedAt, manifestRevision, lookup });
+    return structuredClone(cached.schema);
+  }
+  const schema = row.configSchema && typeof row.configSchema === "object" && !Array.isArray(row.configSchema)
+    ? row.configSchema as Record<string, unknown> : null;
+  const current = cache?.get(driverKey);
+  if (current && current.lookup > lookup) return schema;
+  cache?.delete(driverKey);
+  if (Buffer.byteLength(JSON.stringify(schema)) <= MAX_CACHED_PROVIDER_SCHEMA_BYTES) {
+    if (!cache) { cache = new Map(); providerSchemas.set(db, cache); }
+    if (cache.size >= MAX_CACHED_PROVIDER_SCHEMAS) cache.delete(cache.keys().next().value!);
+    cache.set(driverKey, {
+      pluginId: row.pluginId, revision: row.revision, schema: structuredClone(schema), checkedAt: startedAt, manifestRevision, lookup,
+    });
+  }
+  return schema;
+}
+
 export async function resolvePluginSandboxProviderDriverByKey(input: {
   db: Db;
   driverKey: string;
   workerManager?: PluginWorkerManager;
   requireRunning?: boolean;
-}): Promise<{
-  plugin: Awaited<
-    ReturnType<ReturnType<typeof pluginRegistryService>["list"]>
-  >[number];
-  driver: PluginEnvironmentDriverDeclaration;
-} | null> {
+}): Promise<{ plugin: Awaited<ReturnType<ReturnType<typeof pluginRegistryService>["list"]>>[number]; driver: PluginEnvironmentDriverDeclaration } | null> {
   const pluginRegistry = pluginRegistryService(input.db);
-  const plugins = await pluginRegistry.list();
+  const plugins = await pluginRegistry.list({ sandboxProviderDriverKey: input.driverKey });
   for (const plugin of plugins) {
     const driver = plugin.manifestJson.environmentDrivers?.find(
-      (candidate) =>
-        candidate.driverKey === input.driverKey &&
-        candidate.kind === "sandbox_provider",
+      (candidate) => candidate.driverKey === input.driverKey && candidate.kind === "sandbox_provider",
     ) as PluginEnvironmentDriverDeclaration | undefined;
     if (!driver) continue;
     if (input.requireRunning) {
@@ -221,25 +343,19 @@ export async function resolvePluginSandboxProviderDriverById(input: {
   db: Db;
   pluginId: string;
   driverKey: string;
-}): Promise<{
-  plugin: Awaited<
-    ReturnType<ReturnType<typeof pluginRegistryService>["getById"]>
-  >;
-  driver: PluginEnvironmentDriverDeclaration;
-} | null> {
+}): Promise<{ plugin: Awaited<ReturnType<ReturnType<typeof pluginRegistryService>["getById"]>>; driver: PluginEnvironmentDriverDeclaration } | null> {
   const pluginRegistry = pluginRegistryService(input.db);
   const plugin = await pluginRegistry.getById(input.pluginId);
   if (!plugin) return null;
   const driver = plugin.manifestJson.environmentDrivers?.find(
-    (candidate) =>
-      candidate.driverKey === input.driverKey &&
-      candidate.kind === "sandbox_provider",
+    (candidate) => candidate.driverKey === input.driverKey && candidate.kind === "sandbox_provider",
   ) as PluginEnvironmentDriverDeclaration | undefined;
   if (!driver) return null;
   return { plugin, driver };
 }
 
 export async function listReadyPluginEnvironmentDrivers(input: {
+  kind?: "sandbox_provider" | "environment_driver";
   db: Db;
   workerManager?: PluginWorkerManager;
   recoverMissingWorker?: ReadyPluginWorkerRecovery;
@@ -247,38 +363,30 @@ export async function listReadyPluginEnvironmentDrivers(input: {
   if (!input.workerManager) return [];
   const pluginRegistry = pluginRegistryService(input.db);
   const plugins = await pluginRegistry.list();
-  const recoverablePluginKeys = new Set(
-    input.recoverMissingWorker?.pluginKeys ?? [],
-  );
+  const recoverablePluginKeys = new Set(input.recoverMissingWorker?.pluginKeys ?? []);
   const readyPlugins = plugins.filter((plugin) => plugin.status === "ready");
   const recoveryAttempts: Promise<boolean>[] = [];
 
   for (const plugin of readyPlugins) {
-    const hasSandboxProviderDriver =
-      plugin.manifestJson.environmentDrivers?.some(
-        (driver) => driver.kind === "sandbox_provider",
-      ) ?? false;
+    const hasSandboxProviderDriver = plugin.manifestJson.environmentDrivers?.some(
+      (driver) => driver.kind === "sandbox_provider",
+    ) ?? false;
     const canRecover =
-      hasSandboxProviderDriver &&
-      !input.workerManager.isRunning(plugin.id) &&
-      recoverablePluginKeys.has(plugin.pluginKey) &&
-      !input.workerManager.getWorker(plugin.id);
+      hasSandboxProviderDriver
+      && !input.workerManager.isRunning(plugin.id)
+      && recoverablePluginKeys.has(plugin.pluginKey)
+      && !input.workerManager.getWorker(plugin.id);
     if (!canRecover || !input.recoverMissingWorker) continue;
     const timeoutMs =
-      input.recoverMissingWorker.timeoutMs ??
-      DEFAULT_READY_PLUGIN_WORKER_RECOVERY_TIMEOUT_MS;
-    recoveryAttempts.push(
-      resolveWithTimeout(
-        input.recoverMissingWorker
-          .startWorker({
-            id: plugin.id,
-            pluginKey: plugin.pluginKey,
-          })
-          .catch(() => false),
-        timeoutMs,
-        false,
-      ),
-    );
+      input.recoverMissingWorker.timeoutMs ?? DEFAULT_READY_PLUGIN_WORKER_RECOVERY_TIMEOUT_MS;
+    recoveryAttempts.push(resolveWithTimeout(
+      input.recoverMissingWorker.startWorker({
+        id: plugin.id,
+        pluginKey: plugin.pluginKey,
+      }).catch(() => false),
+      timeoutMs,
+      false,
+    ));
   }
 
   if (recoveryAttempts.length > 0) {
@@ -293,15 +401,13 @@ export async function listReadyPluginEnvironmentDrivers(input: {
     // The plugin is running, so read the live worker's verified methods once per
     // plugin. A provider advertises reusable leases only when its worker carries
     // all reuse lifecycle methods; the declaration alone never grants them.
-    const workerMethods = new Set(
-      input.workerManager.getWorker(plugin.id)?.supportedMethods ?? [],
-    );
+    const workerMethods = new Set(input.workerManager.getWorker(plugin.id)?.supportedMethods ?? []);
     const reusableLeaseMethodsVerified = REUSABLE_LEASE_WORKER_METHODS.every(
       (method) => workerMethods.has(method),
     );
     rows.push(
       ...(plugin.manifestJson.environmentDrivers ?? [])
-        .filter((driver) => driver.kind === "sandbox_provider")
+        .filter((driver) => driver.kind === (input.kind ?? "sandbox_provider"))
         .map((driver) => ({
           pluginId: plugin.id,
           pluginKey: plugin.pluginKey,
@@ -313,13 +419,13 @@ export async function listReadyPluginEnvironmentDrivers(input: {
           sandboxCapabilities: driver.sandboxCapabilities,
           reusableLeaseMethodsVerified,
           supportsInteractiveSetup: driver.supportsInteractiveSetup,
-          interactiveSetupConnectionTypes:
-            driver.interactiveSetupConnectionTypes,
+          interactiveSetupConnectionTypes: driver.interactiveSetupConnectionTypes,
           supportsTemplateCapture: driver.supportsTemplateCapture,
           templateRefKind: driver.templateRefKind,
           templateConfigBinding: driver.templateConfigBinding,
           supportsTemplateDelete: driver.supportsTemplateDelete,
-          supportsLoginPty: driver.supportsLoginPty,
+          supportsLoginPty: driver.kind === "environment_driver" ? pluginSupportsLoginPty(driver, [...workerMethods]) : driver.supportsLoginPty,
+          supportsCodexLogin: pluginSupportsLoginPty(driver, [...workerMethods], true),
         })),
     );
   }
@@ -344,9 +450,7 @@ export async function validatePluginSandboxProviderConfig(input: {
     requireRunning: true,
   });
   if (!resolved) {
-    throw unprocessable(
-      `Sandbox provider "${input.provider}" is not installed or its plugin worker is not running.`,
-    );
+    throw unprocessable(`Sandbox provider "${input.provider}" is not installed or its plugin worker is not running.`);
   }
 
   // Secret pickers submit `{ type: "secret_ref", secretId, version }` binding
@@ -354,16 +458,12 @@ export async function validatePluginSandboxProviderConfig(input: {
   // config values, so canonicalize bindings to the bare secret id (the
   // persisted shape) before the plugin validates.
   const configSchema =
-    resolved.driver.configSchema &&
-    typeof resolved.driver.configSchema === "object" &&
-    !Array.isArray(resolved.driver.configSchema)
-      ? (resolved.driver.configSchema as Record<string, unknown>)
+    resolved.driver.configSchema && typeof resolved.driver.configSchema === "object" && !Array.isArray(resolved.driver.configSchema)
+      ? resolved.driver.configSchema as Record<string, unknown>
       : null;
   let config = input.config;
   for (const path of collectSecretRefPaths(configSchema)) {
-    const binding = parseSecretRefBindingObject(
-      readConfigValueAtPath(config, path),
-    );
+    const binding = parseSecretRefBindingObject(readConfigValueAtPath(config, path));
     if (!binding) continue;
     if (binding.version !== "latest") {
       throw unprocessable(
@@ -373,19 +473,14 @@ export async function validatePluginSandboxProviderConfig(input: {
     config = writeConfigValueAtPath(config, path, binding.secretId);
   }
 
-  const result = await input.workerManager.call(
-    resolved.plugin.id,
-    "environmentValidateConfig",
-    {
-      driverKey: input.provider,
-      config,
-    },
-  );
+  const result = await input.workerManager.call(resolved.plugin.id, "environmentValidateConfig", {
+    driverKey: input.provider,
+    config,
+  });
 
   if (!result.ok) {
     throw unprocessable(
-      result.errors?.[0] ??
-        `Sandbox provider "${input.provider}" rejected its config.`,
+      result.errors?.[0] ?? `Sandbox provider "${input.provider}" rejected its config.`,
       {
         errors: result.errors ?? [],
         warnings: result.warnings ?? [],
@@ -407,19 +502,14 @@ export async function validatePluginEnvironmentDriverConfig(input: {
   config: PluginEnvironmentConfig;
 }): Promise<PluginEnvironmentConfig> {
   const { plugin } = await resolvePluginEnvironmentDriver(input);
-  const result = await input.workerManager.call(
-    plugin.id,
-    "environmentValidateConfig",
-    {
-      driverKey: input.config.driverKey,
-      config: input.config.driverConfig,
-    },
-  );
+  const result = await input.workerManager.call(plugin.id, "environmentValidateConfig", {
+    driverKey: input.config.driverKey,
+    config: input.config.driverConfig,
+  });
 
   if (!result.ok) {
     throw unprocessable(
-      result.errors?.[0] ??
-        `Plugin environment driver "${pluginDriverProviderKey(input.config)}" rejected its config.`,
+      result.errors?.[0] ?? `Plugin environment driver "${pluginDriverProviderKey(input.config)}" rejected its config.`,
       {
         errors: result.errors ?? [],
         warnings: result.warnings ?? [],
@@ -441,24 +531,17 @@ export async function probePluginEnvironmentDriver(input: {
   config: PluginEnvironmentConfig;
 }): Promise<EnvironmentProbeResult> {
   const { plugin } = await resolvePluginEnvironmentDriver(input);
-  const result = await input.workerManager.call(
-    plugin.id,
-    "environmentProbe",
-    {
-      driverKey: input.config.driverKey,
-      companyId: input.companyId,
-      environmentId: input.environmentId,
-      config: input.config.driverConfig,
-    },
-    120_000,
-  );
+  const result = await input.workerManager.call(plugin.id, "environmentProbe", {
+    driverKey: input.config.driverKey,
+    companyId: input.companyId,
+    environmentId: input.environmentId,
+    config: input.config.driverConfig,
+  }, 120_000);
 
   return {
     ok: result.ok,
     driver: "plugin",
-    summary:
-      result.summary ??
-      `Plugin environment driver "${pluginDriverProviderKey(input.config)}" probe ${result.ok ? "passed" : "failed"}.`,
+    summary: result.summary ?? `Plugin environment driver "${pluginDriverProviderKey(input.config)}" probe ${result.ok ? "passed" : "failed"}.`,
     details: {
       pluginKey: input.config.pluginKey,
       driverKey: input.config.driverKey,
@@ -493,24 +576,17 @@ export async function probePluginSandboxProviderDriver(input: {
   }
 
   const { provider: _provider, ...driverConfig } = input.config;
-  const result = await input.workerManager.call(
-    resolved.plugin.id,
-    "environmentProbe",
-    {
-      driverKey: input.provider,
-      companyId: input.companyId,
-      environmentId: input.environmentId,
-      config: driverConfig,
-    },
-    120_000,
-  );
+  const result = await input.workerManager.call(resolved.plugin.id, "environmentProbe", {
+    driverKey: input.provider,
+    companyId: input.companyId,
+    environmentId: input.environmentId,
+    config: driverConfig,
+  }, 120_000);
 
   return {
     ok: result.ok,
     driver: "sandbox",
-    summary:
-      result.summary ??
-      `Sandbox provider "${input.provider}" probe ${result.ok ? "passed" : "failed"}.`,
+    summary: result.summary ?? `Sandbox provider "${input.provider}" probe ${result.ok ? "passed" : "failed"}.`,
     details: {
       provider: input.provider,
       pluginKey: resolved.plugin.pluginKey,
@@ -529,6 +605,7 @@ export async function resumePluginEnvironmentLease(input: {
   config: PluginEnvironmentConfig;
   providerLeaseId: string;
   leaseMetadata?: Record<string, unknown>;
+  requestedCwd?: string;
 }): Promise<PluginEnvironmentLease> {
   const { plugin } = await resolvePluginEnvironmentDriver(input);
   return await input.workerManager.call(plugin.id, "environmentResumeLease", {
@@ -539,6 +616,7 @@ export async function resumePluginEnvironmentLease(input: {
     config: input.config.driverConfig,
     providerLeaseId: input.providerLeaseId,
     leaseMetadata: input.leaseMetadata,
+    ...(input.requestedCwd !== undefined ? { requestedCwd: input.requestedCwd } : {}),
   });
 }
 
@@ -578,11 +656,7 @@ export async function realizePluginEnvironmentWorkspace(input: {
         workerManager: input.workerManager,
         config: input.config,
       });
-  return await input.workerManager.call(
-    plugin.id,
-    "environmentRealizeWorkspace",
-    input.params,
-  );
+  return await input.workerManager.call(plugin.id, "environmentRealizeWorkspace", input.params);
 }
 
 export async function executePluginEnvironmentCommand(input: {
@@ -614,58 +688,42 @@ export async function startPluginEnvironmentInteractiveSetup(input: {
   db: Db;
   workerManager: PluginWorkerManager;
   config: PluginEnvironmentConfig;
-  params: Omit<
-    PluginEnvironmentStartInteractiveSetupParams,
-    "driverKey" | "config"
-  >;
+  params: Omit<PluginEnvironmentStartInteractiveSetupParams, "driverKey" | "config">;
 }): Promise<PluginEnvironmentInteractiveSetupSession> {
   const { plugin } = await resolvePluginEnvironmentDriver({
     db: input.db,
     workerManager: input.workerManager,
     config: input.config,
   });
-  return await input.workerManager.call(
-    plugin.id,
-    "environmentStartInteractiveSetup",
-    {
-      ...input.params,
-      driverKey: input.config.driverKey,
-      config: input.config.driverConfig,
-    },
-    resolvePluginExecuteRpcTimeoutMs({
-      requestedTimeoutMs: undefined,
-      config: input.config.driverConfig,
-    }),
-  );
+  return await input.workerManager.call(plugin.id, "environmentStartInteractiveSetup", {
+    ...input.params,
+    driverKey: input.config.driverKey,
+    config: input.config.driverConfig,
+  }, resolvePluginExecuteRpcTimeoutMs({
+    requestedTimeoutMs: undefined,
+    config: input.config.driverConfig,
+  }));
 }
 
 export async function getPluginEnvironmentInteractiveSetup(input: {
   db: Db;
   workerManager: PluginWorkerManager;
   config: PluginEnvironmentConfig;
-  params: Omit<
-    PluginEnvironmentGetInteractiveSetupParams,
-    "driverKey" | "config"
-  >;
+  params: Omit<PluginEnvironmentGetInteractiveSetupParams, "driverKey" | "config">;
 }): Promise<PluginEnvironmentInteractiveSetupSession> {
   const { plugin } = await resolvePluginEnvironmentDriver({
     db: input.db,
     workerManager: input.workerManager,
     config: input.config,
   });
-  return await input.workerManager.call(
-    plugin.id,
-    "environmentGetInteractiveSetup",
-    {
-      ...input.params,
-      driverKey: input.config.driverKey,
-      config: input.config.driverConfig,
-    },
-    resolvePluginExecuteRpcTimeoutMs({
-      requestedTimeoutMs: undefined,
-      config: input.config.driverConfig,
-    }),
-  );
+  return await input.workerManager.call(plugin.id, "environmentGetInteractiveSetup", {
+    ...input.params,
+    driverKey: input.config.driverKey,
+    config: input.config.driverConfig,
+  }, resolvePluginExecuteRpcTimeoutMs({
+    requestedTimeoutMs: undefined,
+    config: input.config.driverConfig,
+  }));
 }
 
 export async function capturePluginEnvironmentTemplate(input: {
@@ -679,48 +737,35 @@ export async function capturePluginEnvironmentTemplate(input: {
     workerManager: input.workerManager,
     config: input.config,
   });
-  return await input.workerManager.call(
-    plugin.id,
-    "environmentCaptureTemplate",
-    {
-      ...input.params,
-      driverKey: input.config.driverKey,
-      config: input.config.driverConfig,
-    },
-    resolvePluginExecuteRpcTimeoutMs({
-      requestedTimeoutMs: input.params.timeoutMs ?? undefined,
-      config: input.config.driverConfig,
-    }),
-  );
+  return await input.workerManager.call(plugin.id, "environmentCaptureTemplate", {
+    ...input.params,
+    driverKey: input.config.driverKey,
+    config: input.config.driverConfig,
+  }, resolvePluginExecuteRpcTimeoutMs({
+    requestedTimeoutMs: input.params.timeoutMs ?? undefined,
+    config: input.config.driverConfig,
+  }));
 }
 
 export async function cancelPluginEnvironmentInteractiveSetup(input: {
   db: Db;
   workerManager: PluginWorkerManager;
   config: PluginEnvironmentConfig;
-  params: Omit<
-    PluginEnvironmentCancelInteractiveSetupParams,
-    "driverKey" | "config"
-  >;
+  params: Omit<PluginEnvironmentCancelInteractiveSetupParams, "driverKey" | "config">;
 }): Promise<PluginEnvironmentCancelInteractiveSetupResult> {
   const { plugin } = await resolvePluginEnvironmentDriver({
     db: input.db,
     workerManager: input.workerManager,
     config: input.config,
   });
-  return await input.workerManager.call(
-    plugin.id,
-    "environmentCancelInteractiveSetup",
-    {
-      ...input.params,
-      driverKey: input.config.driverKey,
-      config: input.config.driverConfig,
-    },
-    resolvePluginExecuteRpcTimeoutMs({
-      requestedTimeoutMs: undefined,
-      config: input.config.driverConfig,
-    }),
-  );
+  return await input.workerManager.call(plugin.id, "environmentCancelInteractiveSetup", {
+    ...input.params,
+    driverKey: input.config.driverKey,
+    config: input.config.driverConfig,
+  }, resolvePluginExecuteRpcTimeoutMs({
+    requestedTimeoutMs: undefined,
+    config: input.config.driverConfig,
+  }));
 }
 
 export async function deletePluginEnvironmentTemplate(input: {
@@ -734,19 +779,14 @@ export async function deletePluginEnvironmentTemplate(input: {
     workerManager: input.workerManager,
     config: input.config,
   });
-  return await input.workerManager.call(
-    plugin.id,
-    "environmentDeleteTemplate",
-    {
-      ...input.params,
-      driverKey: input.config.driverKey,
-      config: input.config.driverConfig,
-    },
-    resolvePluginExecuteRpcTimeoutMs({
-      requestedTimeoutMs: undefined,
-      config: input.config.driverConfig,
-    }),
-  );
+  return await input.workerManager.call(plugin.id, "environmentDeleteTemplate", {
+    ...input.params,
+    driverKey: input.config.driverKey,
+    config: input.config.driverConfig,
+  }, resolvePluginExecuteRpcTimeoutMs({
+    requestedTimeoutMs: undefined,
+    config: input.config.driverConfig,
+  }));
 }
 
 const RPC_OVERHEAD_BUFFER_MS = 30_000;
@@ -756,21 +796,11 @@ export function resolvePluginExecuteRpcTimeoutMs(input: {
   config: Record<string, unknown>;
 }): number | undefined {
   let baseMs: number | undefined;
-  if (
-    Number.isFinite(input.requestedTimeoutMs) &&
-    (input.requestedTimeoutMs ?? 0) > 0
-  ) {
+  if (Number.isFinite(input.requestedTimeoutMs) && (input.requestedTimeoutMs ?? 0) > 0) {
     baseMs = Math.trunc(input.requestedTimeoutMs!);
   } else {
-    const configTimeoutMs =
-      typeof input.config.timeoutMs === "number"
-        ? input.config.timeoutMs
-        : null;
-    if (
-      configTimeoutMs &&
-      Number.isFinite(configTimeoutMs) &&
-      configTimeoutMs > 0
-    ) {
+    const configTimeoutMs = typeof input.config.timeoutMs === "number" ? input.config.timeoutMs : null;
+    if (configTimeoutMs && Number.isFinite(configTimeoutMs) && configTimeoutMs > 0) {
       baseMs = Math.trunc(configTimeoutMs);
     }
   }
