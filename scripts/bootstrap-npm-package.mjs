@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 
 export const PLACEHOLDER_VERSION = "0.0.0";
 
-const SCOPE_RE = /^@taskcore\/[a-z0-9][a-z0-9._-]*$/;
+const SCOPE_RE = /^@khulnasoft\/[a-z0-9][a-z0-9._-]*$/;
 
 const REGISTRY_POLL_INTERVAL_MS = 15_000;
 const REGISTRY_POLL_ATTEMPTS = 40; // ~10 minutes
@@ -105,7 +105,7 @@ export function validatePackageName(packageName) {
   if (!SCOPE_RE.test(packageName)) {
     throw new Error(
       `refusing to publish a placeholder for ${JSON.stringify(packageName)}: ` +
-        "the name must be a lowercase package inside the @taskcore scope " +
+        "the name must be a lowercase package inside the @khulnasoft scope " +
         "(this guard prevents accidental publishes to names we do not own).",
     );
   }
@@ -145,7 +145,7 @@ export function buildPlaceholderFiles(packageName) {
     "release ships from CI. It intentionally contains no functionality.",
     "",
     "Real versions are published by the release workflow of",
-    "[taskcore/taskcore](https://github.com/khulnasoft/taskcore).",
+    "[khulnasoft/taskcore](https://github.com/khulnasoft/taskcore).",
     "",
   ].join("\n");
 
@@ -189,7 +189,7 @@ export function ensureNpmAuth() {
       [
         "npm auth check failed.",
         "This usually means the machine is either not logged into npm yet or has a stale token in ~/.npmrc.",
-        "Run `npm logout --registry=https://registry.npmjs.org/` and then `npm login` or `npm adduser` on this maintainer machine with an npm account that can publish to the @taskcore scope, then rerun with --publish.",
+        "Run `npm logout --registry=https://registry.npmjs.org/` and then `npm login` or `npm adduser` on this maintainer machine with an npm account that can publish to the @khulnasoft scope, then rerun with --publish.",
         "Do not use this auth flow in CI; it is only for the one-time human bootstrap publish.",
       ].join(" "),
     );
@@ -227,9 +227,7 @@ export function inspectNpmPackage(packageName) {
 
 export async function promptOtp(rl, purpose) {
   for (;;) {
-    const answer = (
-      await rl.question(`Enter the npm one-time password to ${purpose}: `)
-    ).trim();
+    const answer = (await rl.question(`Enter the npm one-time password to ${purpose}: `)).trim();
     if (answer) return answer;
     process.stdout.write("A one-time password is required.\n");
   }
@@ -268,10 +266,7 @@ export async function waitForPackageVisible(
 
 async function publishPlaceholder(packageName, stageDir, rl) {
   for (let attempt = 1; attempt <= OTP_ATTEMPTS; attempt += 1) {
-    const otp = await promptOtp(
-      rl,
-      `publish ${packageName}@${PLACEHOLDER_VERSION}`,
-    );
+    const otp = await promptOtp(rl, `publish ${packageName}@${PLACEHOLDER_VERSION}`);
     // Hand the code to npm through its environment (npm_config_otp), not argv,
     // so it never appears in a process listing.
     const result = runNpm(["publish", "--access", "public"], {
@@ -282,14 +277,10 @@ async function publishPlaceholder(packageName, stageDir, rl) {
 
     const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
     if (/\bEOTP\b|one-time password/i.test(output) && attempt < OTP_ATTEMPTS) {
-      process.stdout.write(
-        "The code was rejected or expired. Try a fresh one.\n",
-      );
+      process.stdout.write("The code was rejected or expired. Try a fresh one.\n");
       continue;
     }
-    throw new Error(
-      `npm publish failed with status ${result.status ?? "unknown"}`,
-    );
+    throw new Error(`npm publish failed with status ${result.status ?? "unknown"}`);
   }
   throw new Error("npm publish failed: too many rejected one-time passwords");
 }
@@ -305,9 +296,7 @@ async function deprecatePlaceholder(packageName, deprecationNote, rl) {
 
     const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
     if (/\bEOTP\b|one-time password/i.test(output)) {
-      process.stdout.write(
-        "The code was rejected or expired. Try a fresh one.\n",
-      );
+      process.stdout.write("The code was rejected or expired. Try a fresh one.\n");
       continue;
     }
     if (/\bE404\b|404 Not Found/i.test(output)) {
@@ -340,7 +329,7 @@ function printNextSteps(packageName) {
       "Next:",
       `1. Open https://www.npmjs.com/package/${packageName}`,
       "2. Go to Settings -> Trusted publishing",
-      "3. Add repository taskcore/taskcore",
+      "3. Add repository khulnasoft/taskcore",
       "4. Set workflow filename to release.yml",
       "5. Optionally enable Settings -> Publishing access -> Require two-factor authentication and disallow tokens",
       `6. Only then flip the package to "publishFromCi": true in scripts/release-package-manifest.json`,
@@ -358,19 +347,11 @@ async function stageAndPublish(packageName, { publish }) {
       writeFileSync(join(stageDir, fileName), files[fileName]);
     }
 
-    process.stdout.write(
-      `Staged placeholder for ${packageName} in ${stageDir}\n`,
-    );
-    process.stdout.write(
-      `Previewing publish payload (npm publish --dry-run)...\n`,
-    );
-    const dryRun = runNpm(["publish", "--dry-run", "--access", "public"], {
-      cwd: stageDir,
-    });
+    process.stdout.write(`Staged placeholder for ${packageName} in ${stageDir}\n`);
+    process.stdout.write(`Previewing publish payload (npm publish --dry-run)...\n`);
+    const dryRun = runNpm(["publish", "--dry-run", "--access", "public"], { cwd: stageDir });
     if (dryRun.status !== 0) {
-      throw new Error(
-        `npm publish --dry-run failed with status ${dryRun.status ?? "unknown"}`,
-      );
+      throw new Error(`npm publish --dry-run failed with status ${dryRun.status ?? "unknown"}`);
     }
 
     if (!publish) {
@@ -385,15 +366,10 @@ async function stageAndPublish(packageName, { publish }) {
       return;
     }
 
-    const rl = createInterface({
-      input: process.stdin,
-      output: process.stdout,
-    });
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
       await publishPlaceholder(packageName, stageDir, rl);
-      process.stdout.write(
-        `Placeholder ${packageName}@${PLACEHOLDER_VERSION} published.\n`,
-      );
+      process.stdout.write(`Placeholder ${packageName}@${PLACEHOLDER_VERSION} published.\n`);
 
       process.stdout.write(
         "Waiting for the registry to show the package before deprecating (a first publish can take a few minutes)...\n",
@@ -402,21 +378,13 @@ async function stageAndPublish(packageName, { publish }) {
 
       let deprecated = false;
       if (visible) {
-        deprecated = await deprecatePlaceholder(
-          packageName,
-          files.deprecationNote,
-          rl,
-        );
+        deprecated = await deprecatePlaceholder(packageName, files.deprecationNote, rl);
       } else {
-        process.stdout.write(
-          "Timed out waiting for the registry to show the package.\n",
-        );
+        process.stdout.write("Timed out waiting for the registry to show the package.\n");
       }
 
       if (deprecated) {
-        process.stdout.write(
-          `Deprecated ${packageName}@${PLACEHOLDER_VERSION}.\n`,
-        );
+        process.stdout.write(`Deprecated ${packageName}@${PLACEHOLDER_VERSION}.\n`);
       } else {
         printManualDeprecateFallback(packageName, files.deprecationNote);
       }
@@ -458,9 +426,7 @@ async function main(argv) {
     );
   }
 
-  process.stdout.write(
-    `${packageName} is not on npm yet; continuing with placeholder bootstrap.\n`,
-  );
+  process.stdout.write(`${packageName} is not on npm yet; continuing with placeholder bootstrap.\n`);
 
   if (publish) {
     process.stdout.write("Checking npm auth with npm whoami...\n");
@@ -470,17 +436,13 @@ async function main(argv) {
   await stageAndPublish(packageName, { publish });
 }
 
-const isDirectRun =
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectRun) {
   try {
     await main(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);
   }
 }
