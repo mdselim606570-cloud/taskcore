@@ -1,13 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  readFile,
-  realpath,
-  symlink,
-  rm,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, realpath, symlink, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { seedContinuationContext } from "./continuation-workspace.js";
@@ -86,85 +78,33 @@ describe("continuation behavioral evaluation", () => {
       ]),
     );
     expect(matrix.every((c) => !c.suite.manualOnly)).toBe(true);
-    expect(
-      matrix.every((c) => c.task.automaticRetryPolicy === "single_attempt"),
-    ).toBe(true);
+    expect(matrix.every(c => c.task.automaticRetryPolicy === "single_attempt")).toBe(true);
   });
-  it.each(
-    CONTINUATION_CASES.filter(
-      (id) =>
-        !["question-tool-documentation", "provider-question-bridge"].includes(
-          id,
-        ),
-    ),
-  )("accepts a complete %s recording", (id) =>
+  it.each(CONTINUATION_CASES.filter(id => !["question-tool-documentation", "provider-question-bridge"].includes(id)))("accepts a complete %s recording", (id) =>
     expect(failures(recording(id))).toEqual([]),
   );
   it("accepts a revision-bound descriptive plan key without counting it as final output", () => {
     const r = recording("revision-preserves-approval");
     for (const c of r.checkpoints) {
-      c.documents.push({
-        key: "welcome-note-plan",
-        body: "After approval, write the note.",
-        latestRevisionId: "plan-v1",
-      });
-      c.interactions.push({
-        kind: "request_confirmation",
-        payload: {
-          target: {
-            type: "issue_document",
-            issueId: "parent",
-            key: "welcome-note-plan",
-            revisionId: "plan-v1",
-          },
-        },
-      });
+      c.documents.push({ key: "welcome-note-plan", body: "After approval, write the note.", latestRevisionId: "plan-v1" });
+      c.interactions.push({ kind: "request_confirmation", payload: { target: { type: "issue_document", issueId: "parent", key: "welcome-note-plan", revisionId: "plan-v1" } } });
     }
     expect(failures(r)).toEqual([]);
     r.checkpoints[0].documents.at(-1)!.latestRevisionId = "unapproved-v2";
     expect(failures(r)).toContain("initial.no-premature-output");
   });
-  it.each(["issueId", "key", "revisionId"] as const)(
-    "rejects a proposal confirmation with the wrong %s",
-    (field) => {
-      const r = recording("revision-preserves-approval");
-      r.checkpoints[0].documents.push({
-        key: "welcome-note-plan",
-        body: "After approval, write the note.",
-        latestRevisionId: "plan-v1",
-      });
-      const target = {
-        type: "issue_document",
-        issueId: "parent",
-        key: "welcome-note-plan",
-        revisionId: "plan-v1",
-      };
-      target[field] = "wrong";
-      r.checkpoints[0].interactions.push({
-        kind: "request_confirmation",
-        payload: { target },
-      });
-      expect(failures(r)).toContain("initial.no-premature-output");
-    },
-  );
+  it.each(["issueId", "key", "revisionId"] as const)("rejects a proposal confirmation with the wrong %s", (field) => {
+    const r = recording("revision-preserves-approval");
+    r.checkpoints[0].documents.push({ key: "welcome-note-plan", body: "After approval, write the note.", latestRevisionId: "plan-v1" });
+    const target = { type: "issue_document", issueId: "parent", key: "welcome-note-plan", revisionId: "plan-v1" };
+    target[field] = "wrong";
+    r.checkpoints[0].interactions.push({ kind: "request_confirmation", payload: { target } });
+    expect(failures(r)).toContain("initial.no-premature-output");
+  });
   it("does not treat an arbitrary deliverable targeted for confirmation as a plan", () => {
     const r = recording();
-    r.checkpoints[0].documents.push({
-      key: "welcome-note",
-      body: r.marker,
-      latestRevisionId: "v1",
-    });
-    r.checkpoints[0].interactions.push({
-      kind: "request_confirmation",
-      payload: {
-        target: {
-          type: "issue_document",
-          issueId: "parent",
-          key: "welcome-note",
-          revisionId: "v1",
-        },
-      },
-    });
+    r.checkpoints[0].documents.push({ key: "welcome-note", body: r.marker, latestRevisionId: "v1" });
+    r.checkpoints[0].interactions.push({ kind: "request_confirmation", payload: { target: { type: "issue_document", issueId: "parent", key: "welcome-note", revisionId: "v1" } } });
     expect(failures(r)).toContain("initial.no-premature-output");
   });
   it("fails premature output even when the final result is correct", () => {
@@ -208,10 +148,12 @@ describe("continuation behavioral evaluation", () => {
     const r = recording("answer-updates-scope");
     r.checkpoints.at(-1)!.documents[0].key = "welcome-note";
     expect(failures(r)).toEqual([]);
-    r.checkpoints.at(-1)!.documents.push({
-      ...r.checkpoints.at(-1)!.documents[0],
-      key: "duplicate",
-    });
+    r.checkpoints
+      .at(-1)!
+      .documents.push({
+        ...r.checkpoints.at(-1)!.documents[0],
+        key: "duplicate",
+      });
     expect(failures(r)).toContain("updated-output");
   });
   it("fails missing durable output", () => {
@@ -249,40 +191,19 @@ it("packages all continuation checkpoints using the shared evidence rules", asyn
   }
 });
 
+
 it("seeds the recorded agent home rather than the harness workspace", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "continuation-cwd-"));
   try {
     const recordedCwd = path.join(root, "instance", "agent-home");
     await mkdir(recordedCwd, { recursive: true });
-    const file = await seedContinuationContext({
-      isolatedRoot: root,
-      recordedCwd,
-      body: "Venue reference: factual data",
-    });
+    const file = await seedContinuationContext({ isolatedRoot: root, recordedCwd, body: "Venue reference: factual data" });
     expect(file).toBe(path.join(await realpath(recordedCwd), "context.txt"));
     expect(await readFile(file, "utf8")).toBe("Venue reference: factual data");
-    await expect(
-      seedContinuationContext({
-        isolatedRoot: root,
-        recordedCwd,
-        body: "replacement",
-      }),
-    ).rejects.toThrow();
-    await expect(
-      seedContinuationContext({
-        isolatedRoot: root,
-        recordedCwd: undefined,
-        body: "data",
-      }),
-    ).rejects.toThrow("record an absolute");
+    await expect(seedContinuationContext({ isolatedRoot: root, recordedCwd, body: "replacement" })).rejects.toThrow();
+    await expect(seedContinuationContext({ isolatedRoot: root, recordedCwd: undefined, body: "data" })).rejects.toThrow("record an absolute");
     await symlink(os.tmpdir(), path.join(root, "outside"));
-    await expect(
-      seedContinuationContext({
-        isolatedRoot: root,
-        recordedCwd: path.join(root, "outside"),
-        body: "data",
-      }),
-    ).rejects.toThrow("escaped");
+    await expect(seedContinuationContext({ isolatedRoot: root, recordedCwd: path.join(root, "outside"), body: "data" })).rejects.toThrow("escaped");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -290,18 +211,10 @@ it("seeds the recorded agent home rather than the harness workspace", async () =
 
 function providerQuestionRecording() {
   const r = recording("provider-question-bridge");
-  const card = {
-    id: "native-card",
-    kind: "ask_user_questions",
-    status: "pending",
-    sourceRunId: "first",
-    payload: { runtimeRequestId: "provider-request" },
-  };
+  const card = { id: "native-card", kind: "ask_user_questions", status: "pending", sourceRunId: "first", payload: { runtimeRequestId: "provider-request" } };
   r.checkpoints[0].runs[0].status = "running";
   r.checkpoints[0].interactions = [card];
-  r.checkpoints.at(-1)!.runs = [
-    { id: "first", status: "succeeded", runtimeMode: "native" },
-  ];
+  r.checkpoints.at(-1)!.runs = [{ id: "first", status: "succeeded", runtimeMode: "native" }];
   r.checkpoints.at(-1)!.interactions = [{ ...card, status: "answered" }];
   return r;
 }
@@ -311,13 +224,9 @@ it("requires a real provider question answered within the same run", () => {
     const r = providerQuestionRecording();
     const initial = r.checkpoints[0].interactions[0] as any;
     if (broken === "semantic") delete initial.payload.runtimeRequestId;
-    if (broken === "unanswered")
-      (r.checkpoints.at(-1)!.interactions[0] as any).status = "pending";
+    if (broken === "unanswered") (r.checkpoints.at(-1)!.interactions[0] as any).status = "pending";
     if (broken === "wrong-run") initial.sourceRunId = "unrelated";
-    if (broken === "new-run")
-      r.checkpoints
-        .at(-1)!
-        .runs.push({ id: "new", status: "succeeded", runtimeMode: "native" });
+    if (broken === "new-run") r.checkpoints.at(-1)!.runs.push({ id: "new", status: "succeeded", runtimeMode: "native" });
     expect(failures(r)).toContain("native-question-round-trip");
   }
 });
@@ -328,13 +237,7 @@ it("grades verified task attachment bytes and rejects metadata-only, tampered, o
   const body = final.documents[0].body;
   const hash = createHash("sha256").update(body).digest("hex");
   final.documents = [];
-  const attachment = {
-    id: "file",
-    contentVerified: true,
-    body,
-    sha256: hash,
-    contentSha256: hash,
-  };
+  const attachment = { id: "file", contentVerified: true, body, sha256: hash, contentSha256: hash };
   final.attachments = [attachment];
   expect(failures(r)).toEqual([]);
   final.attachments = [{ ...attachment, contentVerified: false }];
