@@ -4,20 +4,22 @@ import { buildLoginLeaseAcquireArgs } from "./adapter-login-lease.js";
 
 // A minimal environment stand-in. The helper copies the reference without a
 // read, so the test does not need a full environment row.
-const ENVIRONMENT = {
-  id: "env-1",
-  name: "Sandbox",
-  driver: "sandbox",
-} as unknown as Environment;
+const ENVIRONMENT = { id: "env-1", name: "Sandbox", driver: "sandbox" } as unknown as Environment;
 
 describe("buildLoginLeaseAcquireArgs", () => {
+  it("keeps plugin probes as ordinary Runner allocations", () => {
+    const args = buildLoginLeaseAcquireArgs({ metadata: { companyId: "co", environment: { ...ENVIRONMENT, driver: "plugin" }, adapterType: "taskcore_runner" } });
+    expect(args.purpose).toBeUndefined();
+    expect(args.loginCommandKey).toBeUndefined();
+    expect(args.adapterType).toBe("taskcore_runner");
+  });
+  it("binds an explicit browser login to its command and Runner target", () => {
+    const args = buildLoginLeaseAcquireArgs({ browserLogin: true, metadata: { companyId: "co", environment: { ...ENVIRONMENT, driver: "plugin" }, adapterType: "codex_local" }, targetAgentId: "computer" });
+    expect(args).toMatchObject({ purpose: "login", loginCommandKey: "codex", adapterType: "taskcore_runner", agentId: "computer" });
+  });
   it("sets the fixed lease arguments that both login services share", () => {
     const args = buildLoginLeaseAcquireArgs({
-      metadata: {
-        companyId: "co-1",
-        environment: ENVIRONMENT,
-        adapterType: "codex",
-      },
+      metadata: { companyId: "co-1", environment: ENVIRONMENT, adapterType: "codex" },
     });
 
     // A null issue, a null heartbeat run, and a null execution workspace disable
@@ -31,11 +33,7 @@ describe("buildLoginLeaseAcquireArgs", () => {
 
   it("passes the lease metadata through to the acquire arguments", () => {
     const args = buildLoginLeaseAcquireArgs({
-      metadata: {
-        companyId: "co-1",
-        environment: ENVIRONMENT,
-        adapterType: "claude",
-      },
+      metadata: { companyId: "co-1", environment: ENVIRONMENT, adapterType: "claude" },
     });
 
     expect(args.companyId).toBe("co-1");
