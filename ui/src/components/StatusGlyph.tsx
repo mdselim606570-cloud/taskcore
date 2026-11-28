@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import {
   Ban,
+  Clock,
   Circle,
   CircleCheck,
   CircleDashed,
@@ -10,10 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../lib/utils";
-import {
-  taskStatusIconVar,
-  taskStatusIconVarDefault,
-} from "../lib/status-colors";
+import { taskStatusIconVar, taskStatusIconVarDefault } from "../lib/status-colors";
 
 /**
  * Unified task status glyph — the single source-of-truth icon for every
@@ -23,7 +21,7 @@ import {
  *
  *   backlog → circle-dashed · todo → circle · in_progress → animated open circle ·
  *   in_review → circle-dot · done → circle-check · blocked → circle-minus ·
- *   cancelled → ban · in_queue → circle-minus (blocked recoloured blue).
+ *   cancelled → ban · monitoring → clock · in_queue → circle-minus (blocked recoloured blue).
  *
  * The in-progress animation represents task workflow status, independently of
  * run execution. It remains between runs until the task status changes; live
@@ -44,6 +42,7 @@ const SIZE_PX: Record<StatusGlyphSize, number> = { sm: 14, md: 16, lg: 20 };
 export type StatusGlyphStatus =
   | "backlog"
   | "todo"
+  | "monitoring"
   | "in_progress"
   | "in_review"
   | "done"
@@ -54,17 +53,7 @@ export type StatusGlyphStatus =
 // LoaderCircle uses a 9-unit radius. Keep its open arc, but use the same
 // 10-unit circle and unscaled stroke as the other task glyphs.
 const TaskProgressSpinner = createLucideIcon("TaskProgressSpinner", [
-  [
-    "circle",
-    {
-      cx: "12",
-      cy: "12",
-      r: "10",
-      pathLength: "100",
-      strokeDasharray: "80 20",
-      key: "progress",
-    },
-  ],
+  ["circle", { cx: "12", cy: "12", r: "10", pathLength: "100", strokeDasharray: "80 20", key: "progress" }],
 ]);
 
 /** Status → Lucide icon. `in_queue` borrows the blocked icon; its colour var resolves to blue. */
@@ -73,6 +62,7 @@ const STATUS_ICON: Record<string, LucideIcon> = {
   backlog: CircleDashed,
   todo: Circle,
   in_progress: TaskProgressSpinner,
+  monitoring: Clock,
   in_review: CircleDot,
   done: CircleCheck,
   blocked: CircleMinus,
@@ -92,12 +82,7 @@ interface StatusGlyphProps {
   title?: string;
 }
 
-export function StatusGlyph({
-  status,
-  size = "md",
-  className,
-  title,
-}: StatusGlyphProps) {
+export function StatusGlyph({ status, size = "md", className, title }: StatusGlyphProps) {
   const px = SIZE_PX[size];
   const Icon = STATUS_ICON[status] ?? STATUS_ICON_DEFAULT;
   const cssVar = taskStatusIconVar[status] ?? taskStatusIconVarDefault;
@@ -107,11 +92,7 @@ export function StatusGlyph({
   return (
     <Icon
       size={px}
-      className={cn(
-        "inline-block shrink-0 align-middle",
-        status === "in_progress" && "motion-safe:animate-spin",
-        className,
-      )}
+      className={cn("inline-block shrink-0 align-middle", status === "in_progress" && "motion-safe:animate-spin", className)}
       style={{ color: `var(${cssVar})` } as CSSProperties}
       {...a11y}
     >
