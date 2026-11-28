@@ -8,6 +8,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
+import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { ChevronRight, GitBranch } from "lucide-react";
 import { cn } from "../lib/utils";
 import { agentStatusDot, agentStatusDotDefault } from "../lib/status-colors";
@@ -59,10 +60,7 @@ function OrgTreeNode({
             }}
           >
             <ChevronRight
-              className={cn(
-                "h-3 w-3 transition-transform",
-                expanded && "rotate-90",
-              )}
+              className={cn("h-3 w-3 transition-transform", expanded && "rotate-90")}
             />
           </button>
         ) : (
@@ -95,29 +93,37 @@ export function Org() {
     setBreadcrumbs([{ label: "Org Chart" }]);
   }, [setBreadcrumbs]);
 
-  const { data, isLoading, error } = useQuery({
+  const orgQuery = useQuery({
     queryKey: queryKeys.org(selectedCompanyId!),
     queryFn: () => agentsApi.org(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
+  const { data, isLoading } = orgQuery;
+  const orgView = useQueryView(orgQuery);
 
   if (!selectedCompanyId) {
+    return <EmptyState icon={GitBranch} message="Select an organization to view org chart." />;
+  }
+
+  // Keep a loaded chart on screen through a failed refetch; only a real
+  // failure, or an outage before the first load, replaces the page.
+  if (isLoading || orgView.kind === "reconnecting") {
+    return <PageSkeleton variant="list" />;
+  }
+  if (orgView.kind === "error") {
     return (
-      <EmptyState
-        icon={GitBranch}
-        message="Select an organization to view org chart."
+      <QueryErrorState
+        size="page"
+        error={orgView.error}
+        action="load the org chart"
+        onRetry={orgView.retry}
+        retrying={orgView.isFetching}
       />
     );
   }
 
-  if (isLoading) {
-    return <PageSkeleton variant="list" />;
-  }
-
   return (
     <div className="space-y-4">
-      {error && <p className="text-sm text-destructive">{error.message}</p>}
-
       {data && data.length === 0 && (
         <EmptyState
           icon={GitBranch}
