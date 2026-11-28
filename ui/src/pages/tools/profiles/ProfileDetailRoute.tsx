@@ -22,20 +22,13 @@ export function ProfileDetailRoute() {
   }, [setBreadcrumbs, selectedCompany?.name]);
 
   if (!selectedCompanyId || !params.profileId) {
-    return (
-      <div className="p-6 text-sm text-muted-foreground">
-        Select an organization and profile.
-      </div>
-    );
+    return <div className="p-6 text-sm text-muted-foreground">Select an organization and profile.</div>;
   }
 
   return (
     <ToolsAdminGate>
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6">
-        <ProfileDetail
-          companyId={selectedCompanyId}
-          profileId={params.profileId}
-        />
+        <ProfileDetail companyId={selectedCompanyId} profileId={params.profileId} />
       </div>
     </ToolsAdminGate>
   );
