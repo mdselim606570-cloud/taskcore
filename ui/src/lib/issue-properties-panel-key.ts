@@ -4,6 +4,7 @@ type IssuePropertiesPanelKeyIssue = Pick<
   Issue,
   | "id"
   | "status"
+  | "displayStatus"
   | "priority"
   | "assigneeAgentId"
   | "assigneeUserId"
@@ -25,10 +26,7 @@ type IssuePropertiesPanelKeyIssue = Pick<
   | "watchdog"
 >;
 
-type IssuePropertiesPanelKeyChild = Pick<
-  Issue,
-  "id" | "updatedAt" | "identifier" | "title"
->;
+type IssuePropertiesPanelKeyChild = Pick<Issue, "id" | "updatedAt" | "identifier" | "title">;
 
 export function buildIssuePropertiesPanelKey(
   issue: IssuePropertiesPanelKeyIssue | null | undefined,
@@ -39,6 +37,7 @@ export function buildIssuePropertiesPanelKey(
   return JSON.stringify({
     id: issue.id,
     status: issue.status,
+    displayStatus: issue.displayStatus,
     priority: issue.priority,
     assigneeAgentId: issue.assigneeAgentId,
     assigneeUserId: issue.assigneeUserId,
@@ -56,13 +55,10 @@ export function buildIssuePropertiesPanelKey(
           id: issue.currentExecutionWorkspace.id,
           mode: issue.currentExecutionWorkspace.mode,
           status: issue.currentExecutionWorkspace.status,
-          projectWorkspaceId:
-            issue.currentExecutionWorkspace.projectWorkspaceId,
+          projectWorkspaceId: issue.currentExecutionWorkspace.projectWorkspaceId,
           branchName: issue.currentExecutionWorkspace.branchName,
           cwd: issue.currentExecutionWorkspace.cwd,
-          runtimeServices: (
-            issue.currentExecutionWorkspace.runtimeServices ?? []
-          ).map((service) => ({
+          runtimeServices: (issue.currentExecutionWorkspace.runtimeServices ?? []).map((service) => ({
             id: service.id,
             status: service.status,
             url: service.url,
@@ -83,12 +79,14 @@ export function buildIssuePropertiesPanelKey(
       identifier: relation.identifier ?? null,
       title: relation.title,
       status: relation.status,
+      displayStatus: relation.displayStatus,
     })),
     blockedBy: (issue.blockedBy ?? []).map((relation) => ({
       id: relation.id,
       identifier: relation.identifier ?? null,
       title: relation.title,
       status: relation.status,
+      displayStatus: relation.displayStatus,
     })),
     watchdog: issue.watchdog
       ? {
