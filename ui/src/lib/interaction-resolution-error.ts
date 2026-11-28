@@ -12,6 +12,7 @@
  * action is permitted, it only explains the answer the server already gave.
  */
 
+import { describeError, errorCopy, isRawErrorCode, isTransientError } from "@/api/errors";
 import type { InteractionAudienceDescription } from "./interaction-audience";
 
 /**
@@ -39,10 +40,11 @@ const INTERACTION_SETTLED_CODES = [
   "interaction_superseded",
   "interaction_stale_target",
   "interaction_issue_closed",
+  "approved_tool_target_changed",
+  "approved_tool_managed_arguments_changed",
 ] as const;
 
-export type InteractionResolutionFailureKind =
-  "audience_denied" | "settled" | "transient";
+export type InteractionResolutionFailureKind = "audience_denied" | "settled" | "transient";
 
 export interface InteractionResolutionFailure {
   kind: InteractionResolutionFailureKind;
@@ -54,7 +56,7 @@ export interface InteractionResolutionFailure {
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? value as Record<string, unknown>
     : null;
 }
 
@@ -64,9 +66,7 @@ export function interactionResolutionErrorCode(error: unknown): string | null {
   if (!body) return null;
   if (typeof body.code === "string" && body.code) return body.code;
   const details = record(body.details);
-  return typeof details?.code === "string" && details.code
-    ? details.code
-    : null;
+  return typeof details?.code === "string" && details.code ? details.code : null;
 }
 
 function errorStatus(error: unknown): number | null {
@@ -74,12 +74,15 @@ function errorStatus(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
-/** The server's human-readable reason, preserved verbatim apart from punctuation. */
+/**
+ * The server's human-readable reason, preserved verbatim apart from
+ * punctuation. A raw code (`tenant_app_unavailable`) is not a reason.
+ */
 function serverReason(error: unknown): string | null {
   const body = record(record(error)?.body);
   const fromBody = typeof body?.error === "string" ? body.error.trim() : "";
   const fromError = error instanceof Error ? error.message.trim() : "";
-  const reason = fromBody || fromError;
+  const reason = [fromBody, fromError].find((text) => text && !isRawErrorCode(text));
   if (!reason) return null;
   // The API writes reasons as bare clauses ("This interaction is human-only").
   return /[.!?]$/.test(reason) ? reason : `${reason}.`;
@@ -87,10 +90,7 @@ function serverReason(error: unknown): string | null {
 
 export function isInteractionAudienceDenial(error: unknown): boolean {
   const code = interactionResolutionErrorCode(error);
-  if (code)
-    return (INTERACTION_AUDIENCE_DENIAL_CODES as readonly string[]).includes(
-      code,
-    );
+  if (code) return (INTERACTION_AUDIENCE_DENIAL_CODES as readonly string[]).includes(code);
   // A 403 with no code is still an authorization refusal, not a hiccup.
   return errorStatus(error) === 403;
 }
@@ -122,24 +122,22 @@ export function describeInteractionResolutionFailure(
     // "You are not in this card's resolver audience. Anyone can respond." —
     // which happens whenever the snapshot the client holds is wider than the
     // policy the server just enforced (PAP-17289).
-    const responder =
-      audience && !audience.isOpen && audience.shortSummary
-        ? `${audience.shortSummary}.`
-        : null;
+    const responder = audience && !audience.isOpen && audience.shortSummary
+      ? `${audience.shortSummary}.`
+      : null;
     // Without a code the server has told us only that this is forbidden, not
     // *why*. Restate the status; do not invent a resolver-audience cause it
     // never claimed.
-    const coded =
-      code !== null &&
-      (INTERACTION_AUDIENCE_DENIAL_CODES as readonly string[]).includes(code);
+    const coded = code !== null
+      && (INTERACTION_AUDIENCE_DENIAL_CODES as readonly string[]).includes(code);
     return {
       kind: "audience_denied",
       code,
       message: [
-        reason ??
-          (coded
-            ? "You are not in this card's resolver audience."
-            : "You do not have permission to respond to this card."),
+        reason
+          ?? (coded
+            ? errorCopy("interaction_audience_denied").body
+            : errorCopy("interaction_forbidden").body),
         responder,
       ]
         .filter(Boolean)
@@ -151,14 +149,20 @@ export function describeInteractionResolutionFailure(
     return {
       kind: "settled",
       code,
-      message: reason ?? "This request is no longer waiting for a decision.",
+      message: reason ?? errorCopy("interaction_settled").body,
     };
+  }
+
+  // An outage or gateway blip: the server's text is a status line or a raw
+  // code, so use the shared copy (which already invites a retry).
+  if (isTransientError(error)) {
+    return { kind: "transient", code, message: describeError(error).body };
   }
 
   return {
     kind: "transient",
     code,
-    message: reason ? `${reason} Try again.` : "Couldn't submit. Try again.",
+    message: reason ? `${reason} Try again.` : errorCopy("interaction_submit_failed").body,
   };
 }
 
