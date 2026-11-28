@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { agentsApi } from "@/api/agents";
+import { useQueryView } from "@/components/QueryView";
 import { authApi } from "@/api/auth";
 import { useCompany } from "@/context/CompanyContext";
 import {
@@ -32,18 +33,14 @@ export function SidebarAgentChats() {
 }
 
 // A scope change unmounts the picker, including its open state and search.
-function CompanyAgentChats({
-  companyId,
-  userId,
-}: {
-  companyId: string | null;
-  userId?: string;
-}) {
+function CompanyAgentChats({ companyId, userId }: { companyId: string | null; userId?: string }) {
   const agentsQuery = useQuery({
     queryKey: queryKeys.agents.list(companyId!),
     queryFn: () => agentsApi.list(companyId!),
     enabled: !!companyId,
   });
+  // The picker keeps the last roster through an outage; it only reports a real failure.
+  const agentsView = useQueryView(agentsQuery);
   const agents = agentsQuery.data ?? [];
   const [pickerOpen, setPickerOpen] = useState(false);
   const navigate = useNavigate();
@@ -54,9 +51,7 @@ function CompanyAgentChats({
   const stars = memberships.data?.starredAgentIds ?? [];
   const location = useLocation();
   const activeRef = location.pathname.match(/\/chats\/([^/]+)/)?.[1];
-  const active = agents.find(
-    (agent) => agent.id === activeRef || agentRouteRef(agent) === activeRef,
-  );
+  const active = agents.find((agent) => agent.id === activeRef || agentRouteRef(agent) === activeRef);
   return (
     <>
       <AgentChatSidebar
@@ -69,8 +64,7 @@ function CompanyAgentChats({
           mutation.mutate({
             resourceType: "agent",
             resourceId: id,
-            resourceName:
-              agents.find((agent) => agent.id === id)?.name ?? "Agent",
+            resourceName: agents.find((agent) => agent.id === id)?.name ?? "Agent",
             starred: !stars.includes(id),
           });
         }}
@@ -79,11 +73,9 @@ function CompanyAgentChats({
         agents={agents}
         open={pickerOpen}
         onOpenChange={setPickerOpen}
-        loading={agentsQuery.isPending}
-        error={agentsQuery.error}
-        onRetry={() => {
-          void agentsQuery.refetch();
-        }}
+        loading={agentsView.kind === "loading" || agentsView.kind === "reconnecting"}
+        error={agentsView.kind === "error" ? agentsQuery.error : null}
+        onRetry={agentsView.retry}
         onSelect={(agent) => {
           if (isMobile) setSidebarOpen(false);
           navigate(`/chats/${encodeURIComponent(agentRouteRef(agent))}`);
