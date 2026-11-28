@@ -29,13 +29,13 @@ No Docker or external database required. Taskcore uses embedded PostgreSQL autom
 For a first-time install:
 
 ```sh
-pnpm taskcore run
+pnpm khulnasoft run
 ```
 
 This does:
 
 1. Auto-onboards if config is missing
-2. Runs `taskcore doctor` with repair enabled
+2. Runs `khulnasoft doctor` with repair enabled
 3. Starts the server when checks pass
 
 ## Bind Presets In Dev
@@ -64,7 +64,7 @@ pnpm dev --authenticated-private
 Allow additional private hostnames:
 
 ```sh
-npx taskcore allowed-hostname dotta-macbook-pro
+npx khulnasoft allowed-hostname dotta-macbook-pro
 ```
 
 For full setup and troubleshooting, see [Tailscale Private Access](/deploy/tailscale-private-access).
@@ -84,12 +84,12 @@ curl http://localhost:3100/api/companies
 For safer parallel local experiments, initialize a dedicated worktree instance instead of reusing your main checkout:
 
 ```sh
-npx taskcore worktree:make local-lab --seed-mode minimal
+npx khulnasoft worktree:make local-lab --seed-mode minimal
 cd ~/taskcore-local-lab
-pnpm taskcore worktree env                       # inspect generated env exports
-eval "$(npx taskcore worktree env)"             # bash/zsh
-pnpm taskcore run
-pnpm taskcore doctor
+pnpm khulnasoft worktree env                       # inspect generated env exports
+eval "$(npx khulnasoft worktree env)"             # bash/zsh
+pnpm khulnasoft run
+pnpm khulnasoft doctor
 ```
 
 If the experiment gets noisy, repair or reseed the worktree without touching the main branch:
@@ -97,13 +97,13 @@ If the experiment gets noisy, repair or reseed the worktree without touching the
 ```sh
 # worktree repair rebuilds the local checkout metadata, so run the checked-out CLI through the direct-exec form.
 node cli/node_modules/tsx/dist/cli.mjs cli/src/index.ts worktree repair --branch taskcore-local-lab
-npx taskcore worktree reseed --from . --to taskcore-local-lab
+npx khulnasoft worktree reseed --from . --to taskcore-local-lab
 ```
 
 When done, shut it down and remove the isolated state explicitly:
 
 ```sh
-npx taskcore worktree:cleanup local-lab --force
+npx khulnasoft worktree:cleanup local-lab --force
 ```
 
 ## Reset Dev Data
@@ -117,16 +117,16 @@ pnpm dev
 
 ## Data Locations
 
-| Data        | Path                                               |
-| ----------- | -------------------------------------------------- |
-| Config      | `~/.taskcore/instances/default/config.json`        |
-| Database    | `~/.taskcore/instances/default/db`                 |
-| Storage     | `~/.taskcore/instances/default/data/storage`       |
+| Data | Path |
+|------|------|
+| Config | `~/.taskcore/instances/default/config.json` |
+| Database | `~/.taskcore/instances/default/db` |
+| Storage | `~/.taskcore/instances/default/data/storage` |
 | Secrets key | `~/.taskcore/instances/default/secrets/master.key` |
-| Logs        | `~/.taskcore/instances/default/logs`               |
+| Logs | `~/.taskcore/instances/default/logs` |
 
 Override with environment variables:
 
 ```sh
-TASKCORE_HOME=/custom/path TASKCORE_INSTANCE_ID=dev pnpm taskcore run
+TASKCORE_HOME=/custom/path TASKCORE_INSTANCE_ID=dev pnpm khulnasoft run
 ```
