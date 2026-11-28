@@ -58,7 +58,7 @@ body:
     id: taskcore-version
     attributes:
       label: Taskcore version or commit
-      description: Output of `taskcore --version` or the commit SHA you are running.
+      description: Output of `khulnasoft --version` or the commit SHA you are running.
       placeholder: e.g. 0.42.0 or 78dc3625ac
     validations:
       required: true
