@@ -1,10 +1,6 @@
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  Daytona,
-  DaytonaNotFoundError,
-  DaytonaTimeoutError,
-} from "@daytonaio/sdk";
+import { Daytona, DaytonaNotFoundError, DaytonaTimeoutError } from "@daytonaio/sdk";
 import type {
   CreateSandboxBaseParams,
   CreateSandboxFromImageParams,
@@ -13,16 +9,12 @@ import type {
   Resources,
   Sandbox,
 } from "@daytonaio/sdk";
-import {
-  decodeChannelBytes,
-  definePlugin,
-  NOOP_PLUGIN_TRACER,
-  PluginEnvironmentCreationCleanupError,
-  readEnvironmentCreationCleanupError,
-} from "@taskcore/plugin-sdk";
+import { decodeChannelBytes, definePlugin, NOOP_PLUGIN_TRACER, PluginEnvironmentAcquisitionError, PluginEnvironmentCreationCleanupError, PluginEnvironmentRunnerIngressError, PluginEnvironmentStopError, readEnvironmentCreationCleanupError, withEnvironmentSyncTransferStep, preserveEnvironmentSyncErrorDiagnostic } from "@taskcore/plugin-sdk";
 import type {
   PluginContext,
   PluginEnvironmentCreationCleanup,
+  PluginEnvironmentAcquisitionDiagnostic,
+  PluginEnvironmentAcquisitionProviderState,
   PluginTracer,
   PluginEnvironmentAcquireLeaseParams,
   PluginEnvironmentCancelInteractiveSetupParams,
@@ -32,13 +24,17 @@ import type {
   PluginEnvironmentDeleteTemplateParams,
   PluginEnvironmentDeleteTemplateResult,
   PluginEnvironmentDestroyLeaseParams,
+  PluginEnvironmentInspectLeaseParams,
+  PluginEnvironmentLeaseObservation,
   PluginEnvironmentExecuteParams,
   PluginEnvironmentExecuteResult,
   PluginEnvironmentRunnerIngressEndpointParams,
   PluginEnvironmentRunnerIngressEndpoint,
+  PluginEnvironmentRunnerIngressFailure,
   PluginEnvironmentGetInteractiveSetupParams,
   PluginEnvironmentInteractiveSetupSession,
   PluginEnvironmentLease,
+  PluginEnvironmentWorkspaceAllocationFiles,
   PluginEnvironmentProbeParams,
   PluginEnvironmentProbeResult,
   PluginEnvironmentRealizeWorkspaceParams,
@@ -54,12 +50,11 @@ import type {
   PluginEnvironmentValidationResult,
   PluginSyncOperation,
 } from "@taskcore/plugin-sdk";
-import {
-  performSyncIn,
-  performSyncOut,
-  withProviderSpan,
-} from "./file-sync.js";
+import { performSyncIn, performSyncOut, withProviderSpan } from "./file-sync.js";
 import { DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS } from "./manifest.js";
+import { withLeaseSpan, leaseStateAttributes, type LeaseSpanName } from "./lease-tracing.js";
+import { observeSessionStreamExit } from "./session-stream-exit.js";
+import { DaytonaIdleActivity, trackDaytonaHooks, type DaytonaIdleProof } from "./idle-activity.js";
 
 // The Claude `setup-token` login pseudo-terminal (PTY) session for this provider.
 // The session runs the login command on a real pseudo-terminal, streams the
@@ -121,10 +116,9 @@ let timingNow: () => number = () => Date.now();
 // read the tracer through `getPluginTracer()`. Before `setup` runs (or in a
 // test) the tracer is a no-op, so a span never throws.
 let pluginContext: PluginContext | null = null;
-// Provider deadlines and terminal close failures do not prove remote work
-// stopped. Until those paths provide complete cleanup receipts, only a worker
-// which has never contacted the provider can opt into automatic idle sleep.
-let providerUsed = false;
+// A deadline does not settle the underlying request. Keep both that request
+// and its allocation until completion and scoped provider cleanup are proven.
+const idleActivity = new DaytonaIdleActivity();
 
 /**
  * Return the plugin tracer. It is the injected `ctx.tracer` after `setup`, or a
@@ -135,13 +129,15 @@ export function getPluginTracer(): PluginTracer {
   return pluginContext?.tracer ?? NOOP_PLUGIN_TRACER;
 }
 
+function traceLeaseStep<T>(name: LeaseSpanName, work: () => Promise<T>, attributes?: Record<string, string | number | boolean>): Promise<T> {
+  return withLeaseSpan(getPluginTracer(), name, work, attributes);
+}
+
 /**
  * Test seam: set the module-level plugin context, and return a restore function.
  * `plugin.test.ts` uses it to inject a recording tracer without running `setup`.
  */
-export function __setDaytonaPluginContextForTest(
-  ctx: PluginContext | null,
-): () => void {
+export function __setDaytonaPluginContextForTest(ctx: PluginContext | null): () => void {
   const previous = pluginContext;
   pluginContext = ctx;
   return () => {
@@ -171,9 +167,7 @@ let handleFreshnessNow: () => number = () => Date.now();
  * Test seam: override the handle-cache freshness clock and return a restore
  * function. Not used in production, where the default wall clock always applies.
  */
-export function setDaytonaHandleFreshnessClockForTest(
-  now: () => number,
-): () => void {
+export function setDaytonaHandleFreshnessClockForTest(now: () => number): () => void {
   const previous = handleFreshnessNow;
   handleFreshnessNow = now;
   return () => {
@@ -197,13 +191,28 @@ interface DaytonaDriverConfig {
   autoStopInterval: number | null;
   autoArchiveInterval: number | null;
   autoDeleteInterval: number | null;
+  ttlMinutes: number | null;
   reuseLease: boolean;
   archiveOnRelease: boolean;
+  /**
+   * Host-owned warm runner idle window (ms) for a reusable warm lease, or null
+   * when the host keeps no warm runner on this sandbox. Never persisted in the
+   * normalized provider config; it only raises the effective auto-stop.
+   */
+  warmIdleTimeoutMs: number | null;
+  /**
+   * Host-owned remote runner reconnect grace (ms): how long the host still
+   * reattaches a live remote runner after a controller outage. Null when the
+   * lease hosts no remote runner. Never persisted in the normalized provider
+   * config; it only raises the effective auto-stop.
+   */
+  runnerReconnectGraceMs: number | null;
 }
 
 type WorkspaceSentinelResult = {
   path: string;
   token: string | null;
+  allocationFiles?: PluginEnvironmentWorkspaceAllocationFiles;
   runId?: string;
   providerLeaseId?: string;
   result: "written" | "matched" | "missing" | "mismatch" | "skipped";
@@ -218,10 +227,7 @@ type DaytonaSshAccess = {
 
 type DaytonaInteractiveSandbox = Sandbox & {
   createSshAccess?: (expiresInMinutes?: number) => Promise<DaytonaSshAccess>;
-  _experimental_createSnapshot?: (
-    name: string,
-    timeout?: number,
-  ) => Promise<void>;
+  _experimental_createSnapshot?: (name: string, timeout?: number) => Promise<void>;
 };
 
 type DaytonaSnapshotService = {
@@ -229,8 +235,9 @@ type DaytonaSnapshotService = {
   delete?: (snapshot: unknown) => Promise<void>;
 };
 
-const WORKSPACE_SENTINEL_RELATIVE_PATH =
-  ".taskcore-runtime/reusable-sandbox-lease.json";
+type SnapshotIdentity = { provider: "daytona"; requestedRef: string; id: string; name: string; organizationId: string; createdAt: string };
+
+const WORKSPACE_SENTINEL_RELATIVE_PATH = ".taskcore-runtime/reusable-sandbox-lease.json";
 
 // Quota-safety defaults (minutes). Daytona counts *stopped* sandboxes against
 // the storage quota; only *archived* sandboxes move to cold object storage and
@@ -244,6 +251,66 @@ const WORKSPACE_SENTINEL_RELATIVE_PATH =
 // - autoArchive: archive *stopped* sandboxes so they leave the disk quota.
 // - autoDelete: backstop reaper for sandboxes nobody resumes.
 const DEFAULT_AUTO_STOP_INTERVAL_MINUTES = 15;
+
+// The host keeps a warm taskcore_runner on a reusable sandbox for
+// `runnerIdleTimeoutMs` after a turn (host default 300000 ms). If Daytona's
+// idle auto-stop fires at the same moment, a follow-up that arrives at the end
+// of the warm window resumes a sandbox the provider is stopping and the resume
+// is refused. Derive the provider auto-stop from the warm window so the
+// provider backstop always fires strictly after the host's own idle handling:
+// effective auto-stop >= ceil(warm idle) + this margin. Idle sandboxes still
+// stop; only the backstop moves later by the margin.
+export const DEFAULT_WARM_RUNNER_IDLE_TIMEOUT_MS = 300_000;
+export const WARM_IDLE_AUTO_STOP_MARGIN_MINUTES = 5;
+
+// A remote runner keeps working while its controller is offline, but Daytona
+// counts only SDK and lifecycle events as activity. With no controller there are
+// none, so an auto-stop shorter than the host's reconnect grace stops the
+// sandbox (and kills the runner) while the host would still reattach it. The
+// host forwards its grace for runner leases; the provider backstop then fires
+// only after the grace plus this margin. Idle sandboxes still stop.
+
+/**
+ * Host-owned floors (ms) the provider auto-stop must outlive: the warm runner
+ * idle window and the remote runner reconnect grace.
+ */
+function hostAutoStopFloorsMs(
+  config: Pick<DaytonaDriverConfig, "warmIdleTimeoutMs" | "runnerReconnectGraceMs">,
+): number[] {
+  return [config.warmIdleTimeoutMs, config.runnerReconnectGraceMs]
+    .filter((value): value is number => value != null && value > 0);
+}
+
+/**
+ * Effective Daytona auto-stop (minutes) for a sandbox. An explicit 0 (disabled)
+ * is preserved. A sandbox never auto-stops before a host-owned window (the warm
+ * idle window of a warm reusable lease, or the remote runner reconnect grace)
+ * plus {@link WARM_IDLE_AUTO_STOP_MARGIN_MINUTES}.
+ */
+export function effectiveAutoStopIntervalMinutes(
+  config: Pick<DaytonaDriverConfig, "autoStopInterval" | "warmIdleTimeoutMs" | "runnerReconnectGraceMs">,
+): number | null {
+  const configured = config.autoStopInterval;
+  const floorsMs = hostAutoStopFloorsMs(config);
+  if (configured === 0 || floorsMs.length === 0) return configured;
+  const floor = Math.ceil(Math.max(...floorsMs) / 60_000) + WARM_IDLE_AUTO_STOP_MARGIN_MINUTES;
+  return Math.max(configured ?? DEFAULT_AUTO_STOP_INTERVAL_MINUTES, floor);
+}
+
+function parseWarmIdleTimeoutMs(raw: Record<string, unknown>): number | null {
+  // Only a reusable lease can host a warm runner.
+  if (raw.reuseLease !== true) return null;
+  // The host forwards the run's resolved warm window (environment or agent
+  // setting) only when the run actually keeps a warm runner.
+  const forwarded = parseOptionalInteger(raw.warmRunnerIdleTimeoutMs);
+  if (forwarded != null && forwarded > 0) return forwarded;
+  // An environment that itself selects a warm runner (no host forwarding, for
+  // example a legacy warm lifecycle) uses its own window. Inherit and per_turn
+  // apply no floor: the host forwards the window when the run is warm.
+  if (raw.runnerLifecycleMode !== "warm") return null;
+  const configured = parseOptionalInteger(raw.runnerIdleTimeoutMs);
+  return configured != null && configured > 0 ? configured : DEFAULT_WARM_RUNNER_IDLE_TIMEOUT_MS;
+}
 const DEFAULT_AUTO_ARCHIVE_INTERVAL_MINUTES = 60;
 const DEFAULT_AUTO_DELETE_INTERVAL_MINUTES = 7 * 24 * 60; // 7 days
 
@@ -267,6 +334,10 @@ const GIT_NETWORK_TIMEOUT_MS = 120_000;
 // less disables the extra bound.
 const DEFAULT_LIVENESS_TIMEOUT_MS = 30_000;
 
+// Bound on the optional resume-time auto-stop update, so a slow provider
+// write cannot consume the host's resume budget.
+const AUTO_STOP_UPDATE_TIMEOUT_MS = 5_000;
+
 // Extra margin added to the SDK start/recover timeout when the plugin wraps
 // those lifecycle calls in its own per-call bound. The SDK call already carries
 // a `timeoutSeconds` deadline; the wrapper is a backstop for a connection-level
@@ -288,9 +359,7 @@ const DEFAULT_SSH_ACCESS_MINUTES = 60;
 const DAYTONA_SSH_GATEWAY_HOST = "ssh.app.daytona.io";
 
 function parseOptionalString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -305,13 +374,14 @@ function parseOptionalNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function parsePositiveInteger(value: unknown): number | null {
+  const parsed = parseOptionalInteger(value);
+  return parsed != null && parsed > 0 ? parsed : null;
+}
+
 function parseDriverConfig(raw: Record<string, unknown>): DaytonaDriverConfig {
-  const timeoutMs = Number(
-    raw.timeoutMs ?? DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS,
-  );
-  const livenessTimeoutMs = Number(
-    raw.livenessTimeoutMs ?? DEFAULT_LIVENESS_TIMEOUT_MS,
-  );
+  const timeoutMs = Number(raw.timeoutMs ?? DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS);
+  const livenessTimeoutMs = Number(raw.livenessTimeoutMs ?? DEFAULT_LIVENESS_TIMEOUT_MS);
   return {
     apiKey: parseOptionalString(raw.apiKey),
     apiUrl: parseOptionalString(raw.apiUrl),
@@ -319,27 +389,20 @@ function parseDriverConfig(raw: Record<string, unknown>): DaytonaDriverConfig {
     snapshot: parseOptionalString(raw.snapshot),
     image: parseOptionalString(raw.image),
     language: parseOptionalString(raw.language),
-    timeoutMs: Number.isFinite(timeoutMs)
-      ? Math.trunc(timeoutMs)
-      : DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS,
-    livenessTimeoutMs: Number.isFinite(livenessTimeoutMs)
-      ? Math.trunc(livenessTimeoutMs)
-      : DEFAULT_LIVENESS_TIMEOUT_MS,
+    timeoutMs: Number.isFinite(timeoutMs) ? Math.trunc(timeoutMs) : DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS,
+    livenessTimeoutMs: Number.isFinite(livenessTimeoutMs) ? Math.trunc(livenessTimeoutMs) : DEFAULT_LIVENESS_TIMEOUT_MS,
     cpu: parseOptionalNumber(raw.cpu),
     memory: parseOptionalNumber(raw.memory),
     disk: parseOptionalNumber(raw.disk),
     gpu: parseOptionalNumber(raw.gpu),
-    autoStopInterval:
-      parseOptionalInteger(raw.autoStopInterval) ??
-      DEFAULT_AUTO_STOP_INTERVAL_MINUTES,
-    autoArchiveInterval:
-      parseOptionalInteger(raw.autoArchiveInterval) ??
-      DEFAULT_AUTO_ARCHIVE_INTERVAL_MINUTES,
-    autoDeleteInterval:
-      parseOptionalInteger(raw.autoDeleteInterval) ??
-      DEFAULT_AUTO_DELETE_INTERVAL_MINUTES,
+    autoStopInterval: parseOptionalInteger(raw.autoStopInterval) ?? DEFAULT_AUTO_STOP_INTERVAL_MINUTES,
+    autoArchiveInterval: parseOptionalInteger(raw.autoArchiveInterval) ?? DEFAULT_AUTO_ARCHIVE_INTERVAL_MINUTES,
+    autoDeleteInterval: parseOptionalInteger(raw.autoDeleteInterval) ?? DEFAULT_AUTO_DELETE_INTERVAL_MINUTES,
+    ttlMinutes: raw.ttlMinutes == null || raw.ttlMinutes === "" ? null : Number(raw.ttlMinutes),
     reuseLease: raw.reuseLease === true,
     archiveOnRelease: raw.archiveOnRelease === true,
+    warmIdleTimeoutMs: parseWarmIdleTimeoutMs(raw),
+    runnerReconnectGraceMs: parsePositiveInteger(raw.runnerReconnectGraceMs),
   };
 }
 
@@ -349,15 +412,12 @@ function resolveApiKey(config: DaytonaDriverConfig): string {
   }
   const envApiKey = process.env.DAYTONA_API_KEY?.trim() ?? "";
   if (!envApiKey) {
-    throw new Error(
-      "Daytona sandbox environments require an API key in config or DAYTONA_API_KEY.",
-    );
+    throw new Error("Daytona sandbox environments require an API key in config or DAYTONA_API_KEY.");
   }
   return envApiKey;
 }
 
 function createDaytonaClient(config: DaytonaDriverConfig): Daytona {
-  providerUsed = true;
   const clientConfig: DaytonaConfig = {
     apiKey: resolveApiKey(config),
   };
@@ -367,12 +427,7 @@ function createDaytonaClient(config: DaytonaDriverConfig): Daytona {
 }
 
 function buildResources(config: DaytonaDriverConfig): Resources | undefined {
-  if (
-    config.cpu == null &&
-    config.memory == null &&
-    config.disk == null &&
-    config.gpu == null
-  ) {
+  if (config.cpu == null && config.memory == null && config.disk == null && config.gpu == null) {
     return undefined;
   }
   return {
@@ -390,9 +445,10 @@ function buildCreateParams(
   const base: CreateSandboxBaseParams = {
     labels,
     language: config.language ?? undefined,
-    autoStopInterval: config.autoStopInterval ?? undefined,
+    autoStopInterval: effectiveAutoStopIntervalMinutes(config) ?? undefined,
     autoArchiveInterval: config.autoArchiveInterval ?? undefined,
     autoDeleteInterval: config.autoDeleteInterval ?? undefined,
+    ...(config.ttlMinutes != null ? { ttlMinutes: config.ttlMinutes } : {}),
   };
   if (config.image) {
     return {
@@ -408,12 +464,7 @@ function buildCreateParams(
 }
 
 function hasResourceRequest(config: DaytonaDriverConfig): boolean {
-  return (
-    config.cpu != null ||
-    config.memory != null ||
-    config.disk != null ||
-    config.gpu != null
-  );
+  return config.cpu != null || config.memory != null || config.disk != null || config.gpu != null;
 }
 
 function validateResourceRequest(config: DaytonaDriverConfig): string | null {
@@ -421,15 +472,18 @@ function validateResourceRequest(config: DaytonaDriverConfig): string | null {
   return "Daytona resource settings require image-backed sandbox creation; snapshot/default sandbox creation cannot override CPU, memory, disk, or GPU.";
 }
 
-function validateRuntimeResourceRequest(
-  config: DaytonaDriverConfig,
-): string | null {
+function validateRuntimeResourceRequest(config: DaytonaDriverConfig): string | null {
   // A snapshot bakes in its own resource allocation, so resources are dropped at
   // create time (see buildCreateParams) rather than failing the run when a custom
   // image snapshot is layered over a base config that carries CPU/memory/disk/GPU.
-  if (!hasResourceRequest(config) || config.image || config.snapshot)
-    return null;
+  if (!hasResourceRequest(config) || config.image || config.snapshot) return null;
   return "Daytona resource settings require image-backed sandbox creation; default sandbox creation cannot override CPU, memory, disk, or GPU.";
+}
+
+function validateCreationTtl(config: DaytonaDriverConfig): string | null {
+  return config.ttlMinutes != null && (!Number.isSafeInteger(config.ttlMinutes) || config.ttlMinutes <= 0)
+    ? "ttlMinutes must be a positive integer when configured."
+    : null;
 }
 
 function buildSandboxLabels(input: {
@@ -446,9 +500,7 @@ function buildSandboxLabels(input: {
     "taskcore-environment-id": input.environmentId,
     "taskcore-reuse-lease": input.reuseLease ? "true" : "false",
     ...(input.runId ? { "taskcore-run-id": input.runId } : {}),
-    ...(input.setupSessionId
-      ? { "taskcore-setup-session-id": input.setupSessionId }
-      : {}),
+    ...(input.setupSessionId ? { "taskcore-setup-session-id": input.setupSessionId } : {}),
     ...(input.purpose ? { "taskcore-purpose": input.purpose } : {}),
   };
 }
@@ -457,19 +509,59 @@ function toTimeoutSeconds(timeoutMs: number): number {
   return Math.max(1, Math.ceil(timeoutMs / 1000));
 }
 
-function resolveTimeoutMs(
-  paramsTimeoutMs: number | undefined,
-  config: DaytonaDriverConfig,
-): number {
-  return paramsTimeoutMs != null &&
-    Number.isFinite(paramsTimeoutMs) &&
-    paramsTimeoutMs > 0
+function resolveSyncTimeoutSeconds(config: DaytonaDriverConfig, minimumTimeoutMs: number | undefined): number {
+  if (minimumTimeoutMs !== undefined && (!Number.isSafeInteger(minimumTimeoutMs)
+    || minimumTimeoutMs <= 0 || minimumTimeoutMs > 30 * 60_000)) {
+    throw new RangeError("Invalid sandbox sync timeout");
+  }
+  return toTimeoutSeconds(Math.max(config.timeoutMs, minimumTimeoutMs ?? 0));
+}
+
+function resolveTimeoutMs(paramsTimeoutMs: number | undefined, config: DaytonaDriverConfig): number {
+  return paramsTimeoutMs != null && Number.isFinite(paramsTimeoutMs) && paramsTimeoutMs > 0
     ? Math.trunc(paramsTimeoutMs)
     : config.timeoutMs;
 }
 
 function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The pinned SDK stores response statusCode as data; never read messages or headers. */
+function creationHttpStatus(error: unknown): number | undefined {
+  try {
+    if (!error || typeof error !== "object") return undefined;
+    const status = Object.getOwnPropertyDescriptor(error, "statusCode")?.value;
+    return typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
+      ? status : undefined;
+  } catch { return undefined; }
+}
+
+const DAYTONA_TRANSPORT_FAILURES = new Set(["DaytonaConnectionError", "DaytonaConnectionTimeoutError"]);
+
+class DaytonaTransportFailure extends Error {
+  readonly code: "ETIMEDOUT" | "CONNECTION_FAILED";
+
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = "DaytonaTransportFailure";
+    this.code = cause.name === "DaytonaConnectionTimeoutError" ? "ETIMEDOUT" : "CONNECTION_FAILED";
+  }
+}
+
+function withTransportFailureCode(error: unknown): unknown {
+  return error instanceof Error && DAYTONA_TRANSPORT_FAILURES.has(error.name) ? new DaytonaTransportFailure(error) : error;
+}
+
+async function acquireRunnerIngress<T>(phase: PluginEnvironmentRunnerIngressFailure["phase"], operation: () => Promise<T>): Promise<T> {
+  try { return await operation(); }
+  catch (error) {
+    const httpStatus = creationHttpStatus(error);
+    if (httpStatus !== undefined && httpStatus >= 400) {
+      throw new PluginEnvironmentRunnerIngressError({ phase, httpStatus });
+    }
+    throw error;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -481,10 +573,7 @@ function stableStringify(value: unknown): string {
     return `[${value.map((entry) => stableStringify(entry)).join(",")}]`;
   }
   if (isRecord(value)) {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
-      .join(",")}}`;
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
   }
   return JSON.stringify(value) ?? "null";
 }
@@ -502,10 +591,12 @@ function isValidUrl(value: string): boolean {
 // The message names the operation and the bound so an operator sees at once
 // that the sandbox connection is unresponsive, not that the operation is slow.
 class SandboxLivenessTimeoutError extends Error {
+  readonly code = "ETIMEDOUT";
+
   constructor(operation: string, timeoutMs: number) {
     super(
-      `Daytona sandbox liveness call "${operation}" did not respond within ${timeoutMs} ms; ` +
-        "the sandbox connection is unresponsive.",
+      `Daytona sandbox liveness call "${operation}" did not respond within ${timeoutMs} ms; `
+        + "the sandbox connection is unresponsive.",
     );
     this.name = "SandboxLivenessTimeoutError";
   }
@@ -522,17 +613,14 @@ async function withLivenessTimeout<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return run();
+    return idleActivity.track(run);
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new SandboxLivenessTimeoutError(operation, timeoutMs)),
-      timeoutMs,
-    );
+    timer = setTimeout(() => reject(new SandboxLivenessTimeoutError(operation, timeoutMs)), timeoutMs);
   });
   try {
-    return await Promise.race([run(), deadline]);
+    return await Promise.race([idleActivity.track(run), deadline]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -540,110 +628,188 @@ async function withLivenessTimeout<T>(
 
 /** A dead bridge must not prevent provider-level termination. Stop/delete is
  * the receipt boundary; timing out this drain is never termination evidence. */
-async function drainSandboxBeforeTermination(
-  sandbox: Sandbox,
-  scope: SandboxScope,
-) {
-  const timeoutMs = Math.max(
-    1,
-    Math.min(scope.config.livenessTimeoutMs || 10_000, 10_000),
-  );
+async function drainSandboxBeforeTermination(sandbox: Sandbox, scope: SandboxScope) {
+  const timeoutMs = Math.max(1, Math.min(scope.config.livenessTimeoutMs || 10_000, 10_000));
   const steps: [string, () => Promise<unknown>][] = [
-    [
-      "sandbox.activityDrain",
-      () => sandboxHandleActivityGates.waitForIdle(scope),
-    ],
+    ["sandbox.activityDrain", () => sandboxHandleActivityGates.waitForIdle(scope)],
     ["sandbox.sessionTeardown", () => teardownSession(sandbox, scope)],
-    [
-      "sandbox.channelTeardown",
-      () => closeDaytonaDuplexChannelsForLease(scope.providerLeaseId),
-    ],
+    ["sandbox.channelTeardown", () => closeDaytonaDuplexChannelsForLease(scope.providerLeaseId)],
   ];
   for (const [operation, action] of steps) {
-    try {
-      await withLivenessTimeout(operation, timeoutMs, action);
-    } catch {
+    try { await withLivenessTimeout(operation, timeoutMs, action); }
+    catch {
       // Each cleanup is independent; one hung bridge must not retain other routes.
-      console.warn(
-        "Sandbox bridge cleanup failed; continuing provider termination.",
-      );
+      console.warn("Sandbox bridge cleanup failed; continuing provider termination.");
     }
   }
 }
 
-async function terminateAtProvider<T>(
-  scope: SandboxScope,
-  operation: string,
-  action: () => Promise<T>,
-) {
-  const timeoutMs =
-    scope.config.timeoutMs > 0
-      ? scope.config.timeoutMs
-      : DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS;
-  return withLivenessTimeout(
-    operation,
-    timeoutMs + LIVENESS_START_TIMEOUT_MARGIN_MS,
-    action,
-  );
+async function terminateAtProvider<T>(scope: SandboxScope, operation: string, action: () => Promise<T>) {
+  const timeoutMs = scope.config.timeoutMs > 0 ? scope.config.timeoutMs : DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS;
+  return withLivenessTimeout(operation, timeoutMs + LIVENESS_START_TIMEOUT_MARGIN_MS, action);
 }
 
-async function ensureSandboxStarted(
-  sandbox: Sandbox,
-  timeoutSeconds: number,
-): Promise<void> {
+// Start (or recover) a sandbox that is not running. Every restart path goes
+// through here with the lease scope, because a restart destroys every Daytona
+// process session. The stored session id for the lease is dropped before the
+// restart, so the next command opens a fresh session instead of sending a dead
+// id and failing with "session not found". A running sandbox keeps its live
+// session, so the id is left in place when no restart happens.
+const SANDBOX_TRANSITION_STATES: ReadonlySet<string> = new Set([
+  "starting", "stopping", "restoring", "archiving", "creating", "pending_build", "pulling_snapshot", "building_snapshot", "resizing",
+]);
+const SANDBOX_TRANSITION_POLL_MS = 1_000;
+
+function isSandboxStateChangeInProgress(error: unknown): boolean {
+  return /state change in progress/i.test(error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * How long a sandbox may stay `stopping` before a start forces the stop. The
+ * host stops an idle sandbox gracefully with a 30 s budget, so a stop still
+ * pending after this is stuck, typically on a process that ignores SIGTERM.
+ * Daytona can leave such a sandbox `stopping` for many minutes.
+ */
+export const STUCK_STOPPING_FORCE_AFTER_MS = 30_000;
+const STUCK_STOPPING_FORCE_STOP_SECONDS = 30;
+/**
+ * One forced stop per stuck stop, whichever caller sends it. A confirmed start
+ * ends the episode early (see {@link endForcedStopEpisode}).
+ */
+export const FORCED_STOP_COOLDOWN_MS = 10 * 60_000;
+
+// Forced stops are owned by the sandbox, not by a caller. Several callers can
+// wait on one stuck sandbox at once (execute, sync, realize, resume). Only one
+// of them sends the forced stop, and no caller starts the sandbox while that
+// request is unsettled: a late stop would otherwise kill a sandbox another
+// caller has just restarted. The entry outlives its liveness timeout until
+// the SDK request itself settles.
+const forcedSandboxStops = new Map<string, { issuedAt: number; pending: Promise<void> | null }>();
+
+function forcedStopInFlight(key: string): Promise<void> | null {
+  return forcedSandboxStops.get(key)?.pending ?? null;
+}
+
+// A confirmed start ends the stuck stop. A later stuck stop is a new episode
+// and may be forced at once. An unsettled request still blocks every start.
+function endForcedStopEpisode(key: string): void {
+  if (forcedSandboxStops.get(key)?.pending === null) forcedSandboxStops.delete(key);
+}
+
+function claimForcedStop(key: string, now: number): boolean {
+  const previous = forcedSandboxStops.get(key);
+  if (previous && (previous.pending || now - previous.issuedAt < FORCED_STOP_COOLDOWN_MS)) return false;
+  forcedSandboxStops.set(key, { issuedAt: now, pending: null });
+  return true;
+}
+
+async function sendForcedStop(sandbox: Sandbox, key: string, deadline: number): Promise<void> {
+  const remainingSeconds = Math.max(1, Math.floor((deadline - Date.now()) / 1_000));
+  const stopSeconds = Math.min(STUCK_STOPPING_FORCE_STOP_SECONDS, remainingSeconds);
+  const entry = forcedSandboxStops.get(key)!;
+  // `request` settles only when the SDK call does, even past the liveness bound.
+  const request = Promise.resolve().then(() => sandbox.stop(stopSeconds, true));
+  entry.pending = request.then(() => undefined, () => undefined)
+    .finally(() => { if (forcedSandboxStops.get(key) === entry) entry.pending = null; });
+  try {
+    await traceLeaseStep("lease.force_stop", () => withLivenessTimeout("sandbox.stop",
+      stopSeconds * 1_000 + LIVENESS_START_TIMEOUT_MARGIN_MS, () => request));
+  } catch {
+    // Keep waiting within the same deadline; the next read reports the state.
+  }
+}
+
+async function waitOutSandboxTransition(sandbox: Sandbox, scope: SandboxScope, deadline: number,
+  readTimeoutMs: number): Promise<void> {
+  const key = sandboxHandleCacheKey(scope);
+  const mustWait = () => SANDBOX_TRANSITION_STATES.has(sandbox.state ?? "") || forcedStopInFlight(key) !== null;
+  if (!mustWait()) return;
+  await traceLeaseStep("lease.wait_transition", async () => {
+    let stoppingSince: number | null = null;
+    while (mustWait() && Date.now() + SANDBOX_TRANSITION_POLL_MS < deadline) {
+      stoppingSince = sandbox.state === "stopping" ? stoppingSince ?? Date.now() : null;
+      // The sandbox is about to be started, so killing what holds the stop
+      // loses nothing a graceful stop would keep: the disk survives a stop.
+      // A refusal leaves the plain wait unchanged.
+      if (stoppingSince !== null && Date.now() - stoppingSince >= STUCK_STOPPING_FORCE_AFTER_MS
+        && claimForcedStop(key, Date.now())) {
+        await sendForcedStop(sandbox, key, deadline);
+        continue;
+      }
+      const pending = forcedStopInFlight(key);
+      await Promise.race([
+        new Promise(resolve => setTimeout(resolve, SANDBOX_TRANSITION_POLL_MS)),
+        ...(pending ? [pending] : []),
+      ]);
+      await withLivenessTimeout("sandbox.refreshData", Math.min(readTimeoutMs, Math.max(1, deadline - Date.now())),
+        () => sandbox.refreshData());
+    }
+  }, leaseStateAttributes(sandbox.state));
+}
+
+async function ensureSandboxStarted(sandbox: Sandbox, timeoutSeconds: number, scope: SandboxScope): Promise<void> {
   if (sandbox.state === "started") return;
+  sandboxHandleSessionStore.clear(scope);
+  const deadline = Date.now() + timeoutSeconds * 1_000;
+  const readTimeoutMs = Math.min(scope.config.livenessTimeoutMs, 30_000);
+  for (;;) {
+    await waitOutSandboxTransition(sandbox, scope, deadline, readTimeoutMs);
+    if (SANDBOX_TRANSITION_STATES.has(sandbox.state ?? "") || forcedStopInFlight(sandboxHandleCacheKey(scope))
+      || Date.now() >= deadline) {
+      throw new Error(`Daytona sandbox ${sandbox.id} is still ${sandbox.state ?? "changing state"} at its start deadline`);
+    }
+    const remainingSeconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1_000));
+    try {
+      await startSettledSandbox(sandbox, remainingSeconds, scope);
+      endForcedStopEpisode(sandboxHandleCacheKey(scope));
+      return;
+    } catch (error) {
+      if (!isSandboxStateChangeInProgress(error) || Date.now() + SANDBOX_TRANSITION_POLL_MS >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, SANDBOX_TRANSITION_POLL_MS));
+      await withLivenessTimeout("sandbox.refreshData", Math.min(readTimeoutMs, Math.max(1, deadline - Date.now())),
+        () => sandbox.refreshData());
+    }
+  }
+}
+
+async function startSettledSandbox(sandbox: Sandbox, timeoutSeconds: number, scope: SandboxScope): Promise<void> {
+  if (sandbox.state === "started") return;
+  sandboxHandleSessionStore.clear(scope);
   // Bound the lifecycle call just past its own SDK deadline. A normal slow start
   // finishes within `timeoutSeconds`; only a connection-level hang the SDK
   // deadline misses reaches this wrapper bound.
-  const startBoundMs =
-    timeoutSeconds * 1_000 + LIVENESS_START_TIMEOUT_MARGIN_MS;
+  const startBoundMs = timeoutSeconds * 1_000 + LIVENESS_START_TIMEOUT_MARGIN_MS;
   if (sandbox.state === "error") {
     if (sandbox.recoverable) {
-      await withLivenessTimeout("sandbox.recover", startBoundMs, () =>
-        sandbox.recover(timeoutSeconds),
-      );
+      await traceLeaseStep("lease.recover", () =>
+        withLivenessTimeout("sandbox.recover", startBoundMs, () => sandbox.recover(timeoutSeconds)),
+        leaseStateAttributes(sandbox.state));
       return;
     }
-    throw new Error(
-      `Daytona sandbox ${sandbox.id} is in an unrecoverable error state: ${sandbox.errorReason ?? "unknown error"}`,
-    );
+    throw new Error(`Daytona sandbox ${sandbox.id} is in an unrecoverable error state: ${sandbox.errorReason ?? "unknown error"}`);
   }
-  await withLivenessTimeout("sandbox.start", startBoundMs, () =>
-    sandbox.start(timeoutSeconds),
-  );
+  await traceLeaseStep("lease.start", () =>
+    withLivenessTimeout("sandbox.start", startBoundMs, () => sandbox.start(timeoutSeconds)),
+    leaseStateAttributes(sandbox.state));
 }
 
 function hasMissingSandboxContainer(sandbox: Sandbox): boolean {
-  if (
-    sandbox.state !== "error" ||
-    sandbox.recoverable !== false ||
-    typeof sandbox.errorReason !== "string"
-  )
-    return false;
+  if (sandbox.state !== "error" || sandbox.recoverable !== false || typeof sandbox.errorReason !== "string") return false;
   if (typeof sandbox.id !== "string" || !sandbox.id) return false;
-  return (
-    sandbox.errorReason ===
-    `not found: failed to inspect sandbox container ${sandbox.id}: Error response from daemon: No such container: ${sandbox.id}`
-  );
+  return sandbox.errorReason ===
+    `not found: failed to inspect sandbox container ${sandbox.id}: Error response from daemon: No such container: ${sandbox.id}`;
 }
 
-async function resolveSandboxWorkingDirectory(
-  sandbox: Sandbox,
-  create = true,
-): Promise<string> {
-  const root =
-    (await sandbox.getWorkDir())?.trim() ||
-    (await sandbox.getUserHomeDir())?.trim() ||
-    "/home/daytona";
+async function resolveSandboxWorkingDirectory(sandbox: Sandbox, create = true): Promise<string> {
+  const root = (await sandbox.getWorkDir())?.trim()
+    || (await sandbox.getUserHomeDir())?.trim()
+    || "/home/daytona";
   const remoteCwd = path.posix.join(root, "taskcore-workspace");
   if (create) await sandbox.fs.createFolder(remoteCwd, "755");
   return remoteCwd;
 }
 
-async function detectSandboxShellCommand(
-  sandbox: Sandbox,
-  timeoutSeconds: number,
-): Promise<"bash" | "sh"> {
+async function detectSandboxShellCommand(sandbox: Sandbox, timeoutSeconds: number): Promise<"bash" | "sh"> {
   try {
     const result = await sandbox.process.executeCommand(
       "if command -v bash >/dev/null 2>&1; then printf bash; else printf sh; fi",
@@ -667,56 +833,34 @@ function parseProbeInteger(value: string | undefined | null): number | null {
 }
 
 function workspaceSentinelToken(input: {
-  params: Pick<
-    PluginEnvironmentAcquireLeaseParams,
-    | "companyId"
-    | "environmentId"
-    | "agentId"
-    | "executionWorkspaceId"
-    | "issueId"
-    | "adapterType"
-    | "runId"
-  >;
+  params: Pick<PluginEnvironmentAcquireLeaseParams, "companyId" | "environmentId" | "agentId" | "executionWorkspaceId" | "issueId" | "adapterType" | "runId">;
   providerLeaseId: string;
   config: DaytonaDriverConfig;
 }): string | null {
-  if (
-    (!input.config.reuseLease && !input.params.runId) ||
-    !input.params.agentId ||
-    (!input.params.executionWorkspaceId && !input.params.issueId)
-  ) {
+  if ((!input.config.reuseLease && !input.params.runId) || !input.params.agentId || (!input.params.executionWorkspaceId && !input.params.issueId)) {
     return null;
   }
   return createHash("sha256")
-    .update(
-      stableStringify({
-        provider: "daytona",
-        ...(!input.config.reuseLease
-          ? {
-              ephemeralRunId: input.params.runId,
-              ephemeralProviderLeaseId: input.providerLeaseId,
-            }
-          : {}),
-        companyId: input.params.companyId,
-        environmentId: input.params.environmentId,
-        agentId: input.params.agentId,
-        executionWorkspaceId: input.params.executionWorkspaceId,
-        ...(input.params.executionWorkspaceId
-          ? {}
-          : { projectlessIssueId: input.params.issueId }),
-        adapterType: input.params.adapterType ?? null,
-        image: input.config.image,
-        snapshot: input.config.snapshot,
-        target: input.config.target,
-        // Include resource-shaping inputs so changing the requested allocation
-        // expires old reusable leases and forces a fresh sandbox instead of
-        // reusing a previously provisioned (e.g. one-CPU) sandbox.
-        cpu: input.config.cpu,
-        memory: input.config.memory,
-        disk: input.config.disk,
-        gpu: input.config.gpu,
-      }),
-    )
+    .update(stableStringify({
+      provider: "daytona",
+      ...(!input.config.reuseLease ? { ephemeralRunId: input.params.runId, ephemeralProviderLeaseId: input.providerLeaseId } : {}),
+      companyId: input.params.companyId,
+      environmentId: input.params.environmentId,
+      agentId: input.params.agentId,
+      executionWorkspaceId: input.params.executionWorkspaceId,
+      ...(input.params.executionWorkspaceId ? {} : { projectlessIssueId: input.params.issueId }),
+      adapterType: input.params.adapterType ?? null,
+      image: input.config.image,
+      snapshot: input.config.snapshot,
+      target: input.config.target,
+      // Include resource-shaping inputs so changing the requested allocation
+      // expires old reusable leases and forces a fresh sandbox instead of
+      // reusing a previously provisioned (e.g. one-CPU) sandbox.
+      cpu: input.config.cpu,
+      memory: input.config.memory,
+      disk: input.config.disk,
+      gpu: input.config.gpu,
+    }))
     .digest("hex");
 }
 
@@ -732,48 +876,32 @@ async function writeWorkspaceSentinel(input: {
   timeoutSeconds: number;
 }): Promise<WorkspaceSentinelResult> {
   const sentinelPath = workspaceSentinelPath(input.remoteCwd);
-  const token = workspaceSentinelToken({
-    params: input.params,
-    config: input.config,
-    providerLeaseId: input.sandbox.id,
-  });
+  const token = workspaceSentinelToken({ params: input.params, config: input.config, providerLeaseId: input.sandbox.id });
   if (!token) {
     return { path: sentinelPath, token: null, result: "skipped" };
   }
   await input.sandbox.fs.createFolder(path.posix.dirname(sentinelPath), "755");
+  const content = Buffer.from(JSON.stringify({
+    version: 1,
+    token,
+    companyId: input.params.companyId,
+    environmentId: input.params.environmentId,
+    agentId: input.params.agentId,
+    executionWorkspaceId: input.params.executionWorkspaceId,
+    ...(input.params.executionWorkspaceId ? {} : { projectlessIssueId: input.params.issueId }),
+    adapterType: input.params.adapterType ?? null,
+    provider: "daytona",
+    writtenAt: new Date().toISOString(),
+  }, null, 2), "utf8");
   await input.sandbox.fs.uploadFile(
-    Buffer.from(
-      JSON.stringify(
-        {
-          version: 1,
-          token,
-          companyId: input.params.companyId,
-          environmentId: input.params.environmentId,
-          agentId: input.params.agentId,
-          executionWorkspaceId: input.params.executionWorkspaceId,
-          ...(input.params.executionWorkspaceId
-            ? {}
-            : { projectlessIssueId: input.params.issueId }),
-          adapterType: input.params.adapterType ?? null,
-          provider: "daytona",
-          writtenAt: new Date().toISOString(),
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    ),
+    content,
     sentinelPath,
     input.timeoutSeconds,
   );
-  return {
-    path: sentinelPath,
-    token,
-    result: "written",
-    ...(!input.config.reuseLease
-      ? { runId: input.params.runId!, providerLeaseId: input.sandbox.id }
-      : {}),
-  };
+  return { path: sentinelPath, token, result: "written",
+    allocationFiles: { providerLeaseId: input.sandbox.id, remoteCwd: input.remoteCwd,
+      files: [{ relativePath: WORKSPACE_SENTINEL_RELATIVE_PATH, sha256: createHash("sha256").update(content).digest("hex") }] },
+    ...(!input.config.reuseLease ? { runId: input.params.runId!, providerLeaseId: input.sandbox.id } : {}) };
 }
 
 async function verifyWorkspaceSentinel(input: {
@@ -785,20 +913,12 @@ async function verifyWorkspaceSentinel(input: {
   const metadataSentinel = isRecord(input.leaseMetadata?.workspaceSentinel)
     ? input.leaseMetadata.workspaceSentinel
     : null;
-  const sentinelPath =
-    typeof metadataSentinel?.path === "string"
-      ? metadataSentinel.path
-      : workspaceSentinelPath(input.remoteCwd);
-  const binding =
-    typeof metadataSentinel?.runId === "string" &&
-    typeof metadataSentinel?.providerLeaseId === "string"
-      ? {
-          runId: metadataSentinel.runId,
-          providerLeaseId: metadataSentinel.providerLeaseId,
-        }
-      : {};
-  const expectedToken =
-    typeof metadataSentinel?.token === "string" ? metadataSentinel.token : null;
+  const sentinelPath = typeof metadataSentinel?.path === "string"
+    ? metadataSentinel.path
+    : workspaceSentinelPath(input.remoteCwd);
+  const binding = typeof metadataSentinel?.runId === "string" && typeof metadataSentinel?.providerLeaseId === "string"
+    ? { runId: metadataSentinel.runId, providerLeaseId: metadataSentinel.providerLeaseId } : {};
+  const expectedToken = typeof metadataSentinel?.token === "string" ? metadataSentinel.token : null;
   if (!expectedToken) {
     return { path: sentinelPath, token: null, result: "missing" };
   }
@@ -813,13 +933,8 @@ async function verifyWorkspaceSentinel(input: {
     return { path: sentinelPath, token: expectedToken, result: "missing" };
   }
   try {
-    const parsed = JSON.parse(
-      result.result ?? result.artifacts?.stdout ?? "",
-    ) as unknown;
-    const actualToken =
-      isRecord(parsed) && typeof parsed.token === "string"
-        ? parsed.token
-        : null;
+    const parsed = JSON.parse(result.result ?? result.artifacts?.stdout ?? "") as unknown;
+    const actualToken = isRecord(parsed) && typeof parsed.token === "string" ? parsed.token : null;
     return {
       path: sentinelPath,
       token: expectedToken,
@@ -840,6 +955,7 @@ function leaseMetadata(input: {
   resumedFromState?: string | null;
   sandboxState?: string | null;
   workspaceSentinel?: WorkspaceSentinelResult;
+  snapshotIdentity?: SnapshotIdentity;
 }) {
   return {
     provider: "daytona",
@@ -849,8 +965,10 @@ function leaseMetadata(input: {
     sandboxState: input.sandboxState ?? input.sandbox.state ?? null,
     image: input.config.image,
     snapshot: input.config.snapshot,
+    ...(input.snapshotIdentity ? { snapshotIdentity: input.snapshotIdentity } : {}),
     target: input.sandbox.target,
     timeoutMs: input.config.timeoutMs,
+    ...(input.config.ttlMinutes != null ? { ttlMinutes: input.config.ttlMinutes } : {}),
     reuseLease: input.config.reuseLease,
     // Persisted so the release path (which rebuilds config from lease
     // metadata) still knows to archive instead of delete.
@@ -866,9 +984,8 @@ function leaseMetadata(input: {
     ...(input.config.memory != null ? { memory: input.config.memory } : {}),
     ...(input.config.disk != null ? { disk: input.config.disk } : {}),
     ...(input.config.gpu != null ? { gpu: input.config.gpu } : {}),
-    ...(input.workspaceSentinel
-      ? { workspaceSentinel: input.workspaceSentinel }
-      : {}),
+    ...(input.workspaceSentinel ? { workspaceSentinel: input.workspaceSentinel } : {}),
+    ...(input.workspaceSentinel?.allocationFiles ? { workspaceAllocationFiles: input.workspaceSentinel.allocationFiles } : {}),
   };
 }
 
@@ -876,11 +993,8 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
-function resolveConnectionExpiresInMinutes(
-  value: number | null | undefined,
-): number {
-  if (typeof value !== "number" || !Number.isFinite(value))
-    return DEFAULT_SSH_ACCESS_MINUTES;
+function resolveConnectionExpiresInMinutes(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_SSH_ACCESS_MINUTES;
   return Math.min(24 * 60, Math.max(1, Math.trunc(value)));
 }
 
@@ -888,24 +1002,17 @@ function expiresAtForMinutes(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
 }
 
-// Configure a provider-side time-to-live so Daytona destroys the sandbox at or
-// before the caller-requested deadline, even after a Taskcore crash or outage.
-// `setTtl` counts wall-clock time regardless of the sandbox state, so the destroy
-// happens even when the sandbox is stopped, paused, or archived. The function
-// returns the real provider destroy time (`autoDestroyAt`) as evidence of the
-// provider-side bound. It returns null when the caller sets no deadline, when the
-// deadline is invalid, or when the deadline is less than one minute away (Daytona
-// TTL granularity is one minute, so a nearer deadline maps to no valid TTL). The
-// server then fails closed on a null expiry and releases the lease.
 async function configureSandboxExpiry(input: {
   sandbox: Sandbox;
   requestedExpiresAt: string | null | undefined;
   nowMs: number;
+  preserveCreationExpiry: boolean;
 }): Promise<string | null> {
-  const requestedMs = input.requestedExpiresAt
-    ? Date.parse(input.requestedExpiresAt)
-    : Number.NaN;
-  if (!Number.isFinite(requestedMs)) return null;
+  const creationExpiry = input.preserveCreationExpiry ? input.sandbox.autoDestroyAt : undefined;
+  const creationExpiryMs = creationExpiry ? Date.parse(creationExpiry) : Number.NaN;
+  const requestedMs = input.requestedExpiresAt ? Date.parse(input.requestedExpiresAt) : Number.NaN;
+  if (!Number.isFinite(requestedMs)) return Number.isFinite(creationExpiryMs) ? creationExpiry! : null;
+  if (Number.isFinite(creationExpiryMs) && creationExpiryMs <= requestedMs) return creationExpiry!;
   // Round DOWN so the provider destroy time never lands after the deadline.
   const ttlMinutes = Math.floor((requestedMs - input.nowMs) / 60_000);
   if (ttlMinutes < 1) return null;
@@ -917,10 +1024,7 @@ async function configureSandboxExpiry(input: {
     : null;
 }
 
-function sanitizeSnapshotName(
-  value: string | null | undefined,
-  fallback: string,
-): string {
+function sanitizeSnapshotName(value: string | null | undefined, fallback: string): string {
   const cleaned = (value ?? fallback)
     .trim()
     .toLowerCase()
@@ -932,10 +1036,7 @@ function sanitizeSnapshotName(
 
 function withSetupSourceTemplate(
   config: DaytonaDriverConfig,
-  params: Pick<
-    PluginEnvironmentStartInteractiveSetupParams,
-    "sourceTemplateRef" | "sourceTemplateKind"
-  >,
+  params: Pick<PluginEnvironmentStartInteractiveSetupParams, "sourceTemplateRef" | "sourceTemplateKind">,
 ): DaytonaDriverConfig {
   if (!params.sourceTemplateRef) return config;
   const sourceKind = params.sourceTemplateKind ?? "snapshot";
@@ -947,9 +1048,7 @@ function withSetupSourceTemplate(
     };
   }
   if (sourceKind !== "snapshot") {
-    throw new Error(
-      `Daytona interactive setup can start from image or snapshot templates only, not ${sourceKind}.`,
-    );
+    throw new Error(`Daytona interactive setup can start from image or snapshot templates only, not ${sourceKind}.`);
   }
   return {
     ...config,
@@ -961,14 +1060,8 @@ function withSetupSourceTemplate(
 async function createSshConnection(
   sandbox: Sandbox,
   expiresInMinutes: number,
-): Promise<
-  Pick<
-    PluginEnvironmentInteractiveSetupSession,
-    "connectionSummary" | "connectionPayload"
-  >
-> {
-  const createSshAccess = (sandbox as DaytonaInteractiveSandbox)
-    .createSshAccess;
+): Promise<Pick<PluginEnvironmentInteractiveSetupSession, "connectionSummary" | "connectionPayload">> {
+  const createSshAccess = (sandbox as DaytonaInteractiveSandbox).createSshAccess;
   if (typeof createSshAccess !== "function") {
     throw new Error(
       "Daytona interactive setup requires @daytonaio/sdk Sandbox.createSshAccess support.",
@@ -977,29 +1070,22 @@ async function createSshConnection(
 
   const fallbackExpiresAt = expiresAtForMinutes(expiresInMinutes);
   const access = await createSshAccess.call(sandbox, expiresInMinutes);
-  const token =
-    typeof access.token === "string" && access.token.trim().length > 0
-      ? access.token.trim()
-      : null;
+  const token = typeof access.token === "string" && access.token.trim().length > 0
+    ? access.token.trim()
+    : null;
   const commandFromAccess =
     typeof access.command === "string" && access.command.trim().length > 0
       ? access.command.trim()
-      : typeof access.sshCommand === "string" &&
-          access.sshCommand.trim().length > 0
+      : typeof access.sshCommand === "string" && access.sshCommand.trim().length > 0
         ? access.sshCommand.trim()
         : null;
-  const command =
-    commandFromAccess ??
-    (token ? `ssh ${token}@${DAYTONA_SSH_GATEWAY_HOST}` : null);
+  const command = commandFromAccess ?? (token ? `ssh ${token}@${DAYTONA_SSH_GATEWAY_HOST}` : null);
   if (!command) {
-    throw new Error(
-      "Daytona SSH access did not return a token or SSH command.",
-    );
+    throw new Error("Daytona SSH access did not return a token or SSH command.");
   }
-  const expiresAt =
-    typeof access.expiresAt === "string" && access.expiresAt.trim().length > 0
-      ? access.expiresAt.trim()
-      : fallbackExpiresAt;
+  const expiresAt = typeof access.expiresAt === "string" && access.expiresAt.trim().length > 0
+    ? access.expiresAt.trim()
+    : fallbackExpiresAt;
 
   return {
     connectionSummary: {
@@ -1053,13 +1139,7 @@ function isValidShellEnvKey(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
 }
 
-const GIT_NETWORK_SUBCOMMANDS = new Set([
-  "push",
-  "fetch",
-  "pull",
-  "ls-remote",
-  "clone",
-]);
+const GIT_NETWORK_SUBCOMMANDS = new Set(["push", "fetch", "pull", "ls-remote", "clone"]);
 
 function isGitNetworkCommand(command: string, args: string[]): boolean {
   if (path.basename(command) !== "git") return false;
@@ -1067,12 +1147,7 @@ function isGitNetworkCommand(command: string, args: string[]): boolean {
   let i = 0;
   while (i < args.length) {
     const arg = args[i];
-    if (
-      arg === "-C" ||
-      arg === "-c" ||
-      arg === "--git-dir" ||
-      arg === "--work-tree"
-    ) {
+    if (arg === "-C" || arg === "-c" || arg === "--git-dir" || arg === "--work-tree") {
       i += 2;
       continue;
     }
@@ -1082,11 +1157,11 @@ function isGitNetworkCommand(command: string, args: string[]): boolean {
     }
     if (GIT_NETWORK_SUBCOMMANDS.has(arg)) return true;
     if (arg === "remote") {
-      const next = args.slice(i + 1).find((a) => !a.startsWith("-"));
+      const next = args.slice(i + 1).find(a => !a.startsWith("-"));
       return next === "update";
     }
     if (arg === "submodule") {
-      const next = args.slice(i + 1).find((a) => !a.startsWith("-"));
+      const next = args.slice(i + 1).find(a => !a.startsWith("-"));
       return next === "update";
     }
     return false;
@@ -1120,22 +1195,18 @@ function buildLoginShellScript(input: {
   const envArgs = Object.entries(env)
     .filter((entry): entry is [string, string] => typeof entry[1] === "string")
     .map(([key, value]) => `${key}=${shellQuote(value)}`);
-  const commandParts = [
-    shellQuote(input.command),
-    ...input.args.map(shellQuote),
-  ].join(" ");
+  const commandParts = [shellQuote(input.command), ...input.args.map(shellQuote)].join(" ");
   const redirectedCommand = input.stdinPath
     ? `${commandParts} < ${shellQuote(input.stdinPath)}`
     : commandParts;
   // Each `executeCommand` call runs in its own shell, so we don't `exec`-
   // replace it; running the command as the last `&&`-chained line is enough to
   // surface the right exit code.
-  const finalLine =
-    envArgs.length > 0
-      ? `env ${envArgs.join(" ")} ${redirectedCommand}`
-      : redirectedCommand;
+  const finalLine = envArgs.length > 0
+    ? `env ${envArgs.join(" ")} ${redirectedCommand}`
+    : redirectedCommand;
   const lines = [
-    "if [ -f /etc/profile ]; then . /etc/profile >/dev/null 2>&1 || true; fi",
+    'if [ -f /etc/profile ]; then . /etc/profile >/dev/null 2>&1 || true; fi',
     'if [ -f "$HOME/.profile" ]; then . "$HOME/.profile" >/dev/null 2>&1 || true; fi',
     // .bash_profile typically sources .bashrc itself; only source .bashrc
     // directly when no .bash_profile exists to avoid double-running setup.
@@ -1152,80 +1223,110 @@ function buildLoginShellScript(input: {
 // The workspace remote dir is the confinement root for native file sync. It is
 // recorded on the lease metadata at acquire/resume time; require it so a sync can
 // never run without a concrete root to confine every sandbox path against.
-function resolveSyncRemoteDir(lease: {
-  metadata?: Record<string, unknown> | null;
-}): string {
+function resolveSyncRemoteDir(lease: { metadata?: Record<string, unknown> | null }): string {
   const remoteCwd = lease.metadata?.remoteCwd;
   if (typeof remoteCwd === "string" && remoteCwd.trim().length > 0) {
     return remoteCwd.trim();
   }
-  throw new Error(
-    "Daytona file sync requires a workspace remote dir on the lease metadata.",
-  );
+  throw new Error("Daytona file sync requires a workspace remote dir on the lease metadata.");
 }
 
 async function createSandbox(
-  params:
-    | PluginEnvironmentAcquireLeaseParams
-    | PluginEnvironmentProbeParams
-    | PluginEnvironmentStartInteractiveSetupParams,
+  params: PluginEnvironmentAcquireLeaseParams | PluginEnvironmentProbeParams | PluginEnvironmentStartInteractiveSetupParams,
   config: DaytonaDriverConfig,
   options: {
     purpose?: string;
     onCreateAttempt?: (cleanup: PluginEnvironmentCreationCleanup) => void;
+    onCreateFailure?: () => PluginEnvironmentAcquisitionDiagnostic;
+    onSnapshotIdentity?: (identity: SnapshotIdentity) => void;
+    claimCleanup?: () => boolean;
   } = {},
 ): Promise<Sandbox> {
-  const resourceRequestError = validateRuntimeResourceRequest(config);
+  const resourceRequestError = validateCreationTtl(config) ?? validateRuntimeResourceRequest(config);
   if (resourceRequestError) {
     throw new Error(resourceRequestError);
   }
   const client = createDaytonaClient(config);
+  let createConfig = config;
+  if ("resolveSnapshotIdentity" in params && params.resolveSnapshotIdentity && config.snapshot && !config.image) {
+    // This read happens only during explicit qualification. The SDK does not
+    // bound snapshot.get; a timed-out read must never continue into allocation.
+    const snapshot = await withLivenessTimeout("snapshot.identity", Math.min(config.timeoutMs || 10_000, 10_000),
+      () => client.snapshot.get(config.snapshot!));
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(snapshot.id ?? "")
+      || !snapshot.name || !snapshot.organizationId || !snapshot.createdAt
+      || (config.snapshot !== snapshot.id && config.snapshot !== snapshot.name)
+      || !Number.isFinite(Date.parse(String(snapshot.createdAt)))) {
+      throw new Error("Daytona did not return an immutable snapshot identity. Retry the connection probe or select Legacy runner.");
+    }
+    const identity: SnapshotIdentity = { provider: "daytona", requestedRef: config.snapshot,
+      id: snapshot.id, name: snapshot.name, organizationId: snapshot.organizationId, createdAt: new Date(snapshot.createdAt).toISOString() };
+    createConfig = { ...config, snapshot: identity.id };
+    options.onSnapshotIdentity?.(identity);
+  }
   // The SDK can create a sandbox and then throw while waiting for it to start.
   // Keep an attempt-specific provider name so that failure cannot lose ownership.
-  const attemptId = randomUUID();
+  const attemptId = "creationOperationId" in params && params.creationOperationId ? params.creationOperationId : randomUUID();
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(attemptId)) throw new Error("Invalid creation operation identity");
   const name = `taskcore-create-${attemptId}`;
-  const labels = {
-    ...buildSandboxLabels({
-      companyId: params.companyId,
-      environmentId: params.environmentId,
-      runId: "runId" in params ? params.runId : undefined,
-      setupSessionId: "sessionId" in params ? params.sessionId : undefined,
-      purpose: options.purpose,
-      reuseLease: config.reuseLease,
-    }),
-    "taskcore-create-attempt": attemptId,
-  };
-  // The SDK mutates params.labels (for example, code-toolbox-language).
-  // Preserve our immutable ownership snapshot for validation and retry.
-  const createParams = { ...buildCreateParams(config, { ...labels }), name };
-  const cleanup: PluginEnvironmentCreationCleanup = {
-    providerLeaseId: name,
+  const labels = { ...buildSandboxLabels({
     companyId: params.companyId,
     environmentId: params.environmentId,
+    runId: "runId" in params ? params.runId : undefined,
+    setupSessionId: "sessionId" in params ? params.sessionId : undefined,
+    purpose: options.purpose,
+    reuseLease: config.reuseLease,
+  }), "taskcore-create-attempt": attemptId };
+  // The SDK mutates params.labels (for example, code-toolbox-language).
+  // Preserve our immutable ownership snapshot for validation and retry.
+  const createParams = { ...buildCreateParams(createConfig, { ...labels }), name };
+  const cleanup: PluginEnvironmentCreationCleanup = {
+    providerLeaseId: name, companyId: params.companyId, environmentId: params.environmentId,
     ...("runId" in params ? { runId: params.runId } : {}),
-    attemptId,
-    labels,
-    accountFingerprint: sandboxAccountDiscriminator(config),
+    attemptId, labels, accountFingerprint: sandboxAccountDiscriminator(config),
   };
   options.onCreateAttempt?.(cleanup);
+  const allocation = idleActivity.resource(providerActivityKey(params, config, name), true);
   try {
-    return await client.create(createParams, {
+    const sandbox = await idleActivity.track(() => client.create(createParams, {
       timeout: toTimeoutSeconds(config.timeoutMs),
-    });
+    }));
+    idleActivity.observe(allocation, providerActivityKey(params, config, sandbox.id));
+    if (config.ttlMinutes != null) {
+      cleanup.observedProviderLeaseId = sandbox.id;
+      await confirmCreationTtl(sandbox, config);
+    }
+    return sandbox;
   } catch (createError) {
+    if (options.claimCleanup && !options.claimCleanup()) throw createError;
+    // Observe the create failure before compensating deletion can stall or fail.
+    const diagnostic = options.onCreateFailure?.();
+    let removedState: PluginEnvironmentAcquisitionProviderState | undefined;
     try {
       // A not-found lookup after an uncertain create is not a deletion receipt:
       // the provider may still materialize the request. Keep the name in the
       // error so cleanup can be reconciled rather than declaring success.
-      await destroyFailedCreation(config, cleanup);
+      removedState = await destroyFailedCreation(config, cleanup, params.driverKey);
     } catch (cleanupError) {
-      throw new PluginEnvironmentCreationCleanupError(
-        [createError, cleanupError],
-        `Daytona sandbox creation failed; cleanup could not be confirmed for ${name}`,
-        cleanup,
-      );
+      const status = creationHttpStatus(createError);
+      throw new PluginEnvironmentCreationCleanupError([createError, cleanupError],
+        `Daytona sandbox creation failed${status === undefined ? "" : ` (HTTP ${status})`}; cleanup could not be confirmed for ${name}`, cleanup, diagnostic);
+    }
+    if (removedState === "error" && diagnostic && creationHttpStatus(createError) === undefined) {
+      throw new PluginEnvironmentAcquisitionError("Daytona could not start the sandbox; it was removed.",
+        { ...diagnostic, providerState: "error" }, createError);
     }
     throw createError;
+  }
+}
+
+async function confirmCreationTtl(sandbox: Sandbox, config: DaytonaDriverConfig): Promise<void> {
+  if (config.ttlMinutes == null) return;
+  await withLivenessTimeout("sandbox.refreshData", config.livenessTimeoutMs, () => sandbox.refreshData());
+  const expiry = Date.parse(sandbox.autoDestroyAt ?? "");
+  const nowMs = Date.now();
+  if (!Number.isFinite(expiry) || expiry <= nowMs || expiry > nowMs + config.ttlMinutes * 60_000) {
+    throw new Error("Daytona did not confirm the configured creation TTL.");
   }
 }
 
@@ -1234,66 +1335,93 @@ async function createSandbox(
 // verified provider ID before host-driven deletion. Its later absence is then
 // conclusive, even if the deletion receipt or database update was lost.
 async function destroyFailedCreation(
-  config: DaytonaDriverConfig,
-  cleanup: PluginEnvironmentCreationCleanup,
+  config: DaytonaDriverConfig, cleanup: PluginEnvironmentCreationCleanup,
+  driverKey: string,
   requireDurableObservation = false,
-): Promise<void> {
-  if (
-    cleanup.providerLeaseId !== `taskcore-create-${cleanup.attemptId}` ||
-    cleanup.accountFingerprint !== sandboxAccountDiscriminator(config) ||
-    cleanup.labels["taskcore-provider"] !== "daytona" ||
-    cleanup.labels["taskcore-create-attempt"] !== cleanup.attemptId ||
-    cleanup.labels["taskcore-company-id"] !== cleanup.companyId ||
-    cleanup.labels["taskcore-environment-id"] !== cleanup.environmentId ||
-    (cleanup.runId !== undefined &&
-      cleanup.labels["taskcore-run-id"] !== cleanup.runId)
-  ) {
+): Promise<PluginEnvironmentAcquisitionProviderState | undefined> {
+  if (cleanup.providerLeaseId !== `taskcore-create-${cleanup.attemptId}` ||
+      cleanup.accountFingerprint !== sandboxAccountDiscriminator(config) ||
+      cleanup.labels["taskcore-provider"] !== "daytona" ||
+      cleanup.labels["taskcore-create-attempt"] !== cleanup.attemptId ||
+      cleanup.labels["taskcore-company-id"] !== cleanup.companyId ||
+      cleanup.labels["taskcore-environment-id"] !== cleanup.environmentId ||
+      (cleanup.runId !== undefined && cleanup.labels["taskcore-run-id"] !== cleanup.runId)) {
     throw new Error("Failed-create sandbox ownership does not match");
+  }
+  const identity = { driverKey, companyId: cleanup.companyId, environmentId: cleanup.environmentId };
+  const allocation = idleActivity.resource(providerActivityKey(identity, config, cleanup.providerLeaseId), true);
+  if (cleanup.observedProviderLeaseId) {
+    idleActivity.observe(allocation, providerActivityKey(identity, config, cleanup.observedProviderLeaseId));
   }
   const client = createDaytonaClient(config);
   let orphan: Sandbox;
+  const observationProof = idleActivity.proof(providerActivityKey(identity, config,
+    cleanup.observedProviderLeaseId ?? cleanup.providerLeaseId));
   try {
-    orphan = await withLivenessTimeout(
-      "sandbox.failedCreateLookup",
-      10_000,
-      () =>
-        client.get(cleanup.observedProviderLeaseId ?? cleanup.providerLeaseId),
-    );
+    orphan = await withLivenessTimeout("sandbox.failedCreateLookup", 10_000,
+      () => client.get(cleanup.observedProviderLeaseId ?? cleanup.providerLeaseId));
   } catch (error) {
     // A name that has never been observed may still materialize. An ID already
     // observed with exact ownership cannot materialize as a new allocation.
-    if (
-      cleanup.observedProviderLeaseId &&
-      error instanceof DaytonaNotFoundError
-    )
-      return;
+    if (cleanup.observedProviderLeaseId && error instanceof DaytonaNotFoundError) {
+      idleActivity.confirm(observationProof, true);
+      return undefined;
+    }
     throw error;
   }
-  if (
-    (cleanup.observedProviderLeaseId &&
-      orphan.id !== cleanup.observedProviderLeaseId) ||
-    orphan.name !== cleanup.providerLeaseId ||
-    Object.entries(cleanup.labels).some(
-      ([key, value]) => orphan.labels?.[key] !== value,
-    )
-  ) {
+  if ((cleanup.observedProviderLeaseId && orphan.id !== cleanup.observedProviderLeaseId) ||
+      orphan.name !== cleanup.providerLeaseId || Object.entries(cleanup.labels).some(([key, value]) => orphan.labels?.[key] !== value)) {
     throw new Error("Failed-create sandbox ownership does not match");
   }
   if (!cleanup.observedProviderLeaseId) {
     cleanup.observedProviderLeaseId = orphan.id;
     if (requireDurableObservation) {
       // No destructive call yet: the host journals the observation and retries.
-      throw new PluginEnvironmentCreationCleanupError(
-        [],
-        "Persist observed sandbox identity before cleanup",
-        cleanup,
-      );
+      throw new PluginEnvironmentCreationCleanupError([], "Persist observed sandbox identity before cleanup", cleanup);
     }
   }
-  await withLivenessTimeout("sandbox.failedCreateDelete", 15_000, () =>
-    orphan.delete(10, true),
-  );
+  idleActivity.observe(allocation, providerActivityKey(identity, config, orphan.id));
+  const deletionProof = idleActivity.proof(providerActivityKey(identity, config, orphan.id));
+  const observedState = typeof orphan.state === "string" && REPORTED_CREATE_STATES.has(orphan.state)
+    ? orphan.state as PluginEnvironmentAcquisitionProviderState : undefined;
+  await withLivenessTimeout("sandbox.failedCreateDelete", 15_000, () => orphan.delete(10, true));
+  idleActivity.confirm(deletionProof);
+  return observedState;
 }
+
+// Daytona states reported as-is after a create deadline; any other is `other`.
+const REPORTED_CREATE_STATES = new Set<string>([
+  "creating", "pending_build", "building_snapshot", "pulling_snapshot", "starting", "started", "error", "build_failed",
+] satisfies PluginEnvironmentAcquisitionProviderState[]);
+
+// One read-only lookup of the provisional creation name, so a create deadline
+// records where the provider left the allocation. It neither deletes nor
+// records an observed ID: the host-owned cleanup envelope is unchanged.
+async function lookupCreation(
+  config: DaytonaDriverConfig, cleanup: PluginEnvironmentCreationCleanup,
+): Promise<{ state: PluginEnvironmentAcquisitionProviderState; sandbox?: Sandbox }> {
+  try {
+    const sandbox = await withLivenessTimeout("sandbox.createStateLookup", 5_000,
+      () => createDaytonaClient(config).get(cleanup.providerLeaseId));
+    if (!sandbox || sandbox.name !== cleanup.providerLeaseId || typeof sandbox.state !== "string" ||
+        Object.entries(cleanup.labels).some(([key, value]) => sandbox.labels?.[key] !== value)) return { state: "unavailable" };
+    return { state: REPORTED_CREATE_STATES.has(sandbox.state) ? sandbox.state as PluginEnvironmentAcquisitionProviderState : "other", sandbox };
+  } catch (error) {
+    return { state: error instanceof DaytonaNotFoundError ? "absent" : "unavailable" };
+  }
+}
+
+async function observeCreateState(
+  config: DaytonaDriverConfig, cleanup: PluginEnvironmentCreationCleanup,
+): Promise<PluginEnvironmentAcquisitionProviderState> {
+  return (await lookupCreation(config, cleanup)).state;
+}
+
+const DAYTONA_CREATE_ATTEMPT_MS = 90_000;
+const DAYTONA_ACQUIRE_ATTEMPT_BUDGET_MS = 180_000;
+const SNAPSHOT_PREPARATION_STATES = new Set<PluginEnvironmentAcquisitionProviderState>([
+  "pending_build", "building_snapshot", "pulling_snapshot",
+]);
 
 // ─── Per-lease started-sandbox handle cache ──────────────────────────────────
 // Memoize the started Daytona `Sandbox` handle so repeated exec/sync/resume/
@@ -1328,22 +1456,32 @@ type SandboxScope = {
   config: DaytonaDriverConfig;
 };
 
+function providerActivityKey(
+  identity: { driverKey: string; companyId: string; environmentId: string },
+  config: DaytonaDriverConfig,
+  providerLeaseId: string,
+): string {
+  return sandboxHandleCacheKey({ ...identity, config, providerLeaseId });
+}
+
+function confirmedTermination(scope: SandboxScope, state: "stopped" | "destroyed", proof: DaytonaIdleProof): PluginEnvironmentTerminationReceipt {
+  idleActivity.confirm(proof);
+  return { providerLeaseId: scope.providerLeaseId, state };
+}
+
 // Non-secret provider/account fingerprint. Uses the *resolved* key (config or
 // DAYTONA_API_KEY env fallback) so an env-provided credential is still scoped,
 // but only its sha256 digest — never the key itself — enters the cache key (C1/C6).
 function sandboxAccountDiscriminator(config: DaytonaDriverConfig): string {
-  const resolvedApiKey =
-    config.apiKey ?? process.env.DAYTONA_API_KEY?.trim() ?? null;
+  const resolvedApiKey = config.apiKey ?? process.env.DAYTONA_API_KEY?.trim() ?? null;
   return createHash("sha256")
-    .update(
-      stableStringify({
-        apiUrl: config.apiUrl,
-        // Target is a creation placement hint, not account identity: the SDK
-        // resolves existing sandboxes by ID. Lease metadata fills an omitted
-        // target with the actual region, which must not split admission state.
-        apiKey: resolvedApiKey,
-      }),
-    )
+    .update(stableStringify({
+      apiUrl: config.apiUrl,
+      // Target is a creation placement hint, not account identity: the SDK
+      // resolves existing sandboxes by ID. Lease metadata fills an omitted
+      // target with the actual region, which must not split admission state.
+      apiKey: resolvedApiKey,
+    }))
     .digest("hex");
 }
 
@@ -1357,10 +1495,7 @@ function sandboxHandleCacheKey(scope: SandboxScope): string {
   });
 }
 
-function assertHandleMatchesLease(
-  sandbox: Sandbox,
-  providerLeaseId: string,
-): void {
+function assertHandleMatchesLease(sandbox: Sandbox, providerLeaseId: string): void {
   // C2: a handle must never stand in for a different sandbox than the lease
   // asked for. Belt-and-suspenders against a provider that returns a renamed or
   // substituted sandbox, and against any future key collision.
@@ -1383,17 +1518,12 @@ function assertHandleMatchesLease(
 // idle gap does.
 const STALE_HANDLE_REFRESH_SAFETY_FRACTION = 0.5;
 
-function staleHandleRefreshThresholdMs(
-  autoStopIntervalMinutes: number | null,
-): number | null {
+function staleHandleRefreshThresholdMs(autoStopIntervalMinutes: number | null): number | null {
   // Auto-stop disabled (0 / null): the provider never stops the sandbox out from
   // under a live handle, so the started snapshot stays valid until we evict it
   // and no refresh is warranted.
-  if (autoStopIntervalMinutes == null || autoStopIntervalMinutes <= 0)
-    return null;
-  return Math.floor(
-    autoStopIntervalMinutes * 60_000 * STALE_HANDLE_REFRESH_SAFETY_FRACTION,
-  );
+  if (autoStopIntervalMinutes == null || autoStopIntervalMinutes <= 0) return null;
+  return Math.floor(autoStopIntervalMinutes * 60_000 * STALE_HANDLE_REFRESH_SAFETY_FRACTION);
 }
 
 type SandboxHandleCacheEntry = {
@@ -1423,6 +1553,7 @@ const sandboxHandleTeardownGates = (() => {
   const gates = new Map<string, SandboxHandleTeardownGate>();
 
   function begin(scope: SandboxScope): SandboxHandleTeardownGate {
+    idleActivity.resource(sandboxHandleCacheKey(scope));
     const key = sandboxHandleCacheKey(scope);
     const existing = gates.get(key);
     if (existing) {
@@ -1471,9 +1602,7 @@ type SandboxHandleActivityGate = {
 const sandboxHandleActivityGates = (() => {
   const gates = new Map<string, SandboxHandleActivityGate>();
 
-  async function begin(
-    scope: SandboxScope,
-  ): Promise<SandboxHandleActivityGate> {
+  async function begin(scope: SandboxScope): Promise<SandboxHandleActivityGate> {
     const key = sandboxHandleCacheKey(scope);
     const existing = gates.get(key);
     if (existing) {
@@ -1521,6 +1650,7 @@ const sandboxHandleActivityGates = (() => {
 
 type SandboxLeaseAdmissionOptions = {
   allowClosed?: boolean;
+  traceLeaseWait?: boolean;
 };
 
 const sandboxHandleLeaseAdmissionStates = (() => {
@@ -1555,25 +1685,16 @@ async function withSandboxActivityGate<T>(
   options: SandboxLeaseAdmissionOptions = {},
 ): Promise<T> {
   while (true) {
-    if (
-      !options.allowClosed &&
-      sandboxHandleLeaseAdmissionStates.isClosed(scope)
-    ) {
-      throw new Error(
-        `Daytona sandbox lease ${scope.providerLeaseId} is no longer active.`,
-      );
+    if (!options.allowClosed && sandboxHandleLeaseAdmissionStates.isClosed(scope)) {
+      throw new Error(`Daytona sandbox lease ${scope.providerLeaseId} is no longer active.`);
     }
 
     const teardownGate = sandboxHandleTeardownGates.current(scope);
     if (teardownGate) {
-      await teardownGate.promise;
-      if (
-        !options.allowClosed &&
-        sandboxHandleLeaseAdmissionStates.isClosed(scope)
-      ) {
-        throw new Error(
-          `Daytona sandbox lease ${scope.providerLeaseId} is no longer active.`,
-        );
+      if (options.traceLeaseWait) await traceLeaseStep("lease.wait_for_teardown", () => teardownGate.promise);
+      else await teardownGate.promise;
+      if (!options.allowClosed && sandboxHandleLeaseAdmissionStates.isClosed(scope)) {
+        throw new Error(`Daytona sandbox lease ${scope.providerLeaseId} is no longer active.`);
       }
       continue;
     }
@@ -1586,14 +1707,10 @@ async function withSandboxActivityGate<T>(
       if (sandboxHandleTeardownGates.current(scope)) {
         continue;
       }
-      if (
-        !options.allowClosed &&
-        sandboxHandleLeaseAdmissionStates.isClosed(scope)
-      ) {
-        throw new Error(
-          `Daytona sandbox lease ${scope.providerLeaseId} is no longer active.`,
-        );
+      if (!options.allowClosed && sandboxHandleLeaseAdmissionStates.isClosed(scope)) {
+        throw new Error(`Daytona sandbox lease ${scope.providerLeaseId} is no longer active.`);
       }
+      idleActivity.resource(sandboxHandleCacheKey(scope));
       return await fn();
     } finally {
       sandboxHandleActivityGates.end(scope, activityGate);
@@ -1611,10 +1728,7 @@ const sandboxHandleCache = (() => {
     }
   }
 
-  async function get(
-    scope: SandboxScope,
-    options: SandboxLookupOptions = {},
-  ): Promise<Sandbox> {
+  async function get(scope: SandboxScope, options: SandboxLookupOptions = {}): Promise<Sandbox> {
     const key = sandboxHandleCacheKey(scope);
 
     const entry = entries.get(key);
@@ -1634,18 +1748,11 @@ const sandboxHandleCache = (() => {
       // since we last confirmed it, so the cached `state` snapshot can't hide a
       // provider-initiated stop from `ensureSandboxStarted`. A failed refresh
       // means the handle is no longer trustworthy — evict and fail closed.
-      const thresholdMs = staleHandleRefreshThresholdMs(
-        scope.config.autoStopInterval,
-      );
-      if (
-        thresholdMs != null &&
-        handleFreshnessNow() - entry.verifiedAtMs >= thresholdMs
-      ) {
+      const thresholdMs = staleHandleRefreshThresholdMs(scope.config.autoStopInterval);
+      if (thresholdMs != null && handleFreshnessNow() - entry.verifiedAtMs >= thresholdMs) {
         try {
-          await withLivenessTimeout(
-            "sandbox.refreshData",
-            scope.config.livenessTimeoutMs,
-            () => sandbox.refreshData(),
+          await withLivenessTimeout("sandbox.refreshData", scope.config.livenessTimeoutMs, () =>
+            sandbox.refreshData(),
           );
         } catch (error) {
           entries.delete(key);
@@ -1666,10 +1773,7 @@ const sandboxHandleCache = (() => {
       assertHandleMatchesLease(sandbox, scope.providerLeaseId);
       return sandbox;
     })();
-    const populated: SandboxHandleCacheEntry = {
-      sandbox: populate,
-      verifiedAtMs: handleFreshnessNow(),
-    };
+    const populated: SandboxHandleCacheEntry = { sandbox: populate, verifiedAtMs: handleFreshnessNow() };
     entries.set(key, populated);
     try {
       const sandbox = await populate;
@@ -1713,9 +1817,7 @@ const sandboxHandleCache = (() => {
   // matches. The lease was cached on acquire in the same worker, so the scan is
   // a hit for a live login lease. It returns null when no cached handle matches,
   // so the caller fails closed.
-  async function findByProviderLeaseId(
-    providerLeaseId: string,
-  ): Promise<Sandbox | null> {
+  async function findByProviderLeaseId(providerLeaseId: string): Promise<Sandbox | null> {
     if (!providerLeaseId) return null;
     for (const entry of entries.values()) {
       let sandbox: Sandbox;
@@ -1785,10 +1887,7 @@ const sandboxHandleWritableDirs = (() => {
   // real read-write destination, not the staging parent. When `writablePath` is
   // absent the mapping writes `targetPath` in place, so the parent directory of
   // `targetPath` is the destination.
-  function recordWritableTargets(
-    scope: SandboxScope,
-    operations: PluginSyncOperation[],
-  ): void {
+  function recordWritableTargets(scope: SandboxScope, operations: PluginSyncOperation[]): void {
     const key = sandboxHandleCacheKey(scope);
     for (const operation of operations) {
       for (const mapping of operation.files) {
@@ -1798,9 +1897,7 @@ const sandboxHandleWritableDirs = (() => {
           dirs = new Set<string>();
           dirsByKey.set(key, dirs);
         }
-        dirs.add(
-          mapping.writablePath ?? path.posix.dirname(mapping.targetPath),
-        );
+        dirs.add(mapping.writablePath ?? path.posix.dirname(mapping.targetPath));
       }
     }
   }
@@ -1850,10 +1947,7 @@ const sandboxHandleSessionStore = (() => {
   // the promise only while `create` runs, then removes it, so a later command
   // (for example, after a resume clears the id) can open a fresh session. A
   // failed `create` removes the promise too, so the next command retries.
-  function runSingle(
-    scope: SandboxScope,
-    create: () => Promise<string>,
-  ): Promise<string> {
+  function runSingle(scope: SandboxScope, create: () => Promise<string>): Promise<string> {
     const key = sandboxHandleCacheKey(scope);
     const inFlight = pendingByKey.get(key);
     if (inFlight) return inFlight;
@@ -1880,14 +1974,16 @@ const sandboxHandleSessionStore = (() => {
  * Not used in production.
  */
 export function __resetDaytonaSandboxHandleCacheForTest(): void {
-  providerUsed = false;
+  idleActivity.resetForTest();
   sandboxHandleCache.reset();
   sandboxHandleTeardownGates.reset();
   sandboxHandleActivityGates.reset();
   sandboxHandleLeaseAdmissionStates.reset();
   sandboxHandleWritableDirs.reset();
+  forcedSandboxStops.clear();
   sandboxHandleSessionStore.reset();
   runnerIngressGenerationStore.reset();
+  retiredDaytonaDuplexChannelByRoute.clear();
 }
 
 /**
@@ -1912,21 +2008,17 @@ export function __getDaytonaWritableDirsForTest(input: {
   return [...sandboxHandleWritableDirs.get(scope)];
 }
 
-async function getSandbox(
-  scope: SandboxScope,
-  options: SandboxLookupOptions = {},
-): Promise<Sandbox> {
+async function getSandbox(scope: SandboxScope, options: SandboxLookupOptions = {}): Promise<Sandbox> {
   return await sandboxHandleCache.get(scope, options);
 }
 
-async function getSandboxOrNull(
-  scope: SandboxScope,
-  options: SandboxLookupOptions = {},
-): Promise<Sandbox | null> {
+async function getSandboxOrNull(scope: SandboxScope, options: SandboxLookupOptions = {}): Promise<Sandbox | null> {
+  const proof = idleActivity.proof(sandboxHandleCacheKey(scope));
   try {
     return await getSandbox(scope, options);
   } catch (error) {
     if (error instanceof DaytonaNotFoundError) {
+      idleActivity.confirm(proof, true);
       return null;
     }
     throw error;
@@ -1951,10 +2043,7 @@ function evictSandboxHandle(scope: SandboxScope): void {
 // sandbox and, with it, every session; the `autoArchiveInterval` and
 // `autoDeleteInterval` intervals then reap the sandbox. A session is a shell
 // inside its sandbox and cannot outlive it.
-async function getOrCreateSession(
-  sandbox: Sandbox,
-  scope: SandboxScope,
-): Promise<string> {
+async function getOrCreateSession(sandbox: Sandbox, scope: SandboxScope): Promise<string> {
   const existing = sandboxHandleSessionStore.get(scope);
   if (existing) return existing;
   // Single-flight the first-command create. Two overlapping first commands for
@@ -1985,10 +2074,7 @@ async function getOrCreateSession(
 // `autoStopInterval` / `autoDeleteInterval` / `autoArchiveInterval` backstops
 // bound any residual state (the session API exposes no per-session TTL). The
 // store id is always cleared, so no orphan id survives.
-async function teardownSession(
-  sandbox: Sandbox,
-  scope: SandboxScope,
-): Promise<void> {
+async function teardownSession(sandbox: Sandbox, scope: SandboxScope): Promise<void> {
   const sessionId = sandboxHandleSessionStore.get(scope);
   if (!sessionId) return;
   // Retire the captured identity before awaiting the provider. A late response
@@ -2025,12 +2111,9 @@ async function executeOneShot(
 ): Promise<PluginEnvironmentExecuteResult> {
   const gitNet = isGitNetworkCommand(params.command, params.args ?? []);
   const timeoutMs = resolveTimeoutMs(params.timeoutMs, config);
-  const effectiveTimeoutMs = gitNet
-    ? Math.min(timeoutMs, GIT_NETWORK_TIMEOUT_MS)
-    : timeoutMs;
+  const effectiveTimeoutMs = gitNet ? Math.min(timeoutMs, GIT_NETWORK_TIMEOUT_MS) : timeoutMs;
   const timeoutSeconds = toTimeoutSeconds(effectiveTimeoutMs);
-  const stdinPath =
-    params.stdin != null ? `/tmp/taskcore-stdin-${randomUUID()}` : null;
+  const stdinPath = params.stdin != null ? `/tmp/taskcore-stdin-${randomUUID()}` : null;
 
   // Marks the start of the `executeCommand` REST round-trip. Hoisted out of the
   // try so the timeout path below can still attribute the exec wall-time it spent
@@ -2041,11 +2124,7 @@ async function executeOneShot(
 
   try {
     if (stdinPath) {
-      await sandbox.fs.uploadFile(
-        Buffer.from(params.stdin ?? "", "utf8"),
-        stdinPath,
-        timeoutSeconds,
-      );
+      await sandbox.fs.uploadFile(Buffer.from(params.stdin ?? "", "utf8"), stdinPath, timeoutSeconds);
     }
 
     // Run the plain login-shell script as the unprivileged sandbox user. The
@@ -2066,11 +2145,10 @@ async function executeOneShot(
     // attribute a step's exec time to the provider boundary through the
     // free-form `metadata.durationMs`.
     execStart = timingNow();
-    const result = await sandbox.process.executeCommand(
-      command,
-      undefined,
-      undefined,
-      timeoutSeconds,
+    const result = await withLivenessTimeout(
+      "process.executeCommand",
+      timeoutSeconds * 1_000 + LIVENESS_START_TIMEOUT_MARGIN_MS,
+      () => sandbox.process.executeCommand(command, undefined, undefined, timeoutSeconds),
     );
     const durationMs = timingNow() - execStart;
 
@@ -2082,6 +2160,19 @@ async function executeOneShot(
       metadata: { durationMs },
     };
   } catch (error) {
+    if (error instanceof SandboxLivenessTimeoutError && execStart != null) {
+      return {
+        exitCode: null,
+        timedOut: true,
+        stdout: "",
+        stderr: `${error.message}\n`,
+        metadata: {
+          durationMs: timingNow() - execStart,
+          timeoutScope: "provider_exec_request",
+          commandExitConfirmed: false,
+        },
+      };
+    }
     if (error instanceof DaytonaTimeoutError) {
       const timeoutMessage = gitNet
         ? `Git network operation timed out after ${Math.round(effectiveTimeoutMs / 1000)} s — the remote may be unreachable or noninteractive credentials are not configured.`
@@ -2090,8 +2181,7 @@ async function executeOneShot(
       // SDK aborted the `executeCommand` call itself, report how long it ran
       // before timing out so slow failed startup exec is attributed to the
       // provider, not silently dropped.
-      const durationMs =
-        execStart != null ? timingNow() - execStart : undefined;
+      const durationMs = execStart != null ? timingNow() - execStart : undefined;
       return {
         exitCode: null,
         timedOut: true,
@@ -2103,7 +2193,8 @@ async function executeOneShot(
     throw error;
   } finally {
     if (stdinPath) {
-      await sandbox.fs.deleteFile(stdinPath).catch(() => undefined);
+      await withLivenessTimeout("fs.deleteFile", LIVENESS_START_TIMEOUT_MARGIN_MS,
+        () => sandbox.fs.deleteFile(stdinPath)).catch(() => undefined);
     }
   }
 }
@@ -2111,6 +2202,7 @@ async function executeOneShot(
 // Fallback reads full log snapshots as well as status. Limit the heavier
 // polling path while keeping output available to interactive commands.
 const SESSION_LOG_POLL_INTERVAL_MS = 1000;
+const SESSION_INITIAL_STATUS_TIMEOUT_MS = 500;
 // A socket can stay open after it stops delivering output. Switch to saved
 // logs after this much silence; silence never proves that the command exited.
 const SESSION_LOG_STREAM_IDLE_MS = 15_000;
@@ -2158,11 +2250,7 @@ function createSessionStreamBuffer(
     previousReplacement: { offset: number; text: string } | null;
   };
   const createStream = (): Stream => ({
-    chunks: [],
-    length: 0,
-    connectionBytes: 0,
-    pendingReplacement: "",
-    previousReplacement: null,
+    chunks: [], length: 0, connectionBytes: 0, pendingReplacement: "", previousReplacement: null,
   });
   const streams = {
     stdout: createStream(),
@@ -2180,19 +2268,11 @@ function createSessionStreamBuffer(
     // Do not publish that suffix or count its replacement bytes until a replay
     // confirms it. A real final U+FFFD is flushed at confirmed command exit.
     const text = stream.pendingReplacement + chunk;
-    stream.pendingReplacement = final
-      ? ""
-      : (text.match(/\uFFFD+$/u)?.[0] ?? "");
-    const buf = Buffer.from(
-      text.slice(0, text.length - stream.pendingReplacement.length),
-      "utf8",
-    );
+    stream.pendingReplacement = final ? "" : (text.match(/\uFFFD+$/u)?.[0] ?? "");
+    const buf = Buffer.from(text.slice(0, text.length - stream.pendingReplacement.length), "utf8");
     const start = stream.connectionBytes;
     stream.connectionBytes = start + buf.length;
-    if (
-      stream.previousReplacement &&
-      stream.connectionBytes > stream.previousReplacement.offset
-    ) {
+    if (stream.previousReplacement && stream.connectionBytes > stream.previousReplacement.offset) {
       stream.previousReplacement = null;
     }
     // The whole chunk falls before the delivered byte count, so it is a replay.
@@ -2202,8 +2282,7 @@ function createSessionStreamBuffer(
     // Keep only the new tail. When the whole chunk is new, `start >=
     // stream.length` and the tail is the whole chunk. When the chunk straddles
     // the delivered byte count, the tail starts after the replayed prefix.
-    const tail =
-      start >= stream.length ? buf : buf.subarray(stream.length - start);
+    const tail = start >= stream.length ? buf : buf.subarray(stream.length - start);
     stream.chunks.push(tail);
     stream.length += tail.length;
     // Deliver only the genuinely new tail to the live sink, so a replayed
@@ -2220,18 +2299,11 @@ function createSessionStreamBuffer(
     // prefix drops against the already-delivered byte count.
     resetConnectionCursors(): void {
       for (const stream of Object.values(streams)) {
-        if (
-          stream.pendingReplacement &&
-          (!stream.previousReplacement ||
-            stream.connectionBytes > stream.previousReplacement.offset ||
-            (stream.connectionBytes === stream.previousReplacement.offset &&
-              stream.pendingReplacement.length >
-                stream.previousReplacement.text.length))
-        ) {
-          stream.previousReplacement = {
-            offset: stream.connectionBytes,
-            text: stream.pendingReplacement,
-          };
+        if (stream.pendingReplacement &&
+            (!stream.previousReplacement || stream.connectionBytes > stream.previousReplacement.offset ||
+             (stream.connectionBytes === stream.previousReplacement.offset &&
+              stream.pendingReplacement.length > stream.previousReplacement.text.length))) {
+          stream.previousReplacement = { offset: stream.connectionBytes, text: stream.pendingReplacement };
         }
         stream.pendingReplacement = "";
         stream.connectionBytes = 0;
@@ -2240,11 +2312,8 @@ function createSessionStreamBuffer(
     finish(publish = true): void {
       for (const name of ["stdout", "stderr"] as const) {
         const stream = streams[name];
-        if (
-          stream.previousReplacement?.offset === stream.connectionBytes &&
-          stream.previousReplacement.text.length >
-            stream.pendingReplacement.length
-        ) {
+        if (stream.previousReplacement?.offset === stream.connectionBytes &&
+            stream.previousReplacement.text.length > stream.pendingReplacement.length) {
           stream.pendingReplacement = stream.previousReplacement.text;
         }
         append(name, stream, "", true, publish);
@@ -2276,21 +2345,62 @@ type SessionLogStreamResult = {
 class SessionCommandDeadlineError extends Error {}
 class SessionObservationTimeoutError extends Error {}
 
-async function beforeSessionDeadline<T>(
-  deadlineMs: number,
-  action: () => Promise<T>,
-): Promise<T> {
+function createCommandDeadline(timeoutMs: number | undefined) {
+  if (timeoutMs === undefined || timeoutMs === 0) return undefined;
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 2_147_483_647) {
+    throw new Error("Invalid session command timeout");
+  }
+  let expired = false;
+  const dueAt = Date.now() + timeoutMs;
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    expired = true;
+    controller.abort();
+  }, timeoutMs);
+  return {
+    expired: () => expired,
+    remainingMs: () => Math.max(0, dueAt - Date.now()),
+    race: async <T>(action: () => Promise<T>): Promise<T> => {
+      if (expired) throw new SessionCommandDeadlineError();
+      let rejectDeadline!: (error: SessionCommandDeadlineError) => void;
+      const deadline = new Promise<never>((_resolve, reject) => { rejectDeadline = reject; });
+      const onAbort = () => rejectDeadline(new SessionCommandDeadlineError());
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        return await Promise.race([action(), deadline]);
+      } finally {
+        // Retain only active observations. A shared pending promise would keep
+        // every finished poll and its result until a long command ends.
+        controller.signal.removeEventListener("abort", onAbort);
+      }
+    },
+    clear: () => clearTimeout(timer),
+  };
+}
+type CommandDeadline = ReturnType<typeof createCommandDeadline>;
+function withinCommandDeadline<T>(deadline: CommandDeadline, action: () => Promise<T>): Promise<T> {
+  return deadline ? deadline.race(() => idleActivity.track(action)) : idleActivity.track(action);
+}
+
+async function sleepWithinCommandDeadline(deadline: CommandDeadline, delayMs: number): Promise<void> {
+  if (!deadline) return await sleep(delayMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await deadline.race(() => new Promise<void>((resolve) => { timer = setTimeout(resolve, delayMs); }));
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function beforeSessionDeadline<T>(deadlineMs: number, action: () => Promise<T>): Promise<T> {
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs <= 0) throw new SessionCommandDeadlineError();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      action(),
+      idleActivity.track(action),
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new SessionCommandDeadlineError()),
-          remainingMs,
-        );
+        timer = setTimeout(() => reject(new SessionCommandDeadlineError()), remainingMs);
       }),
     ]);
   } finally {
@@ -2298,19 +2408,19 @@ async function beforeSessionDeadline<T>(
   }
 }
 
-// A provider operation timeout bounds one observation, not a healthy stream's
-// lifetime. The caller's RPC/run guard and session teardown own that lifetime.
-async function observeSessionCommand<T>(
-  timeoutMs: number,
-  action: () => Promise<T>,
-): Promise<T> {
+// A provider operation timeout bounds one observation. An explicit command
+// deadline also bounds the stream; existing callers retain their run/Stop guard.
+async function observeSessionCommand<T>(timeoutMs: number, action: () => Promise<T>, commandDeadline?: CommandDeadline): Promise<T> {
   try {
+    // Use the earlier shared command timer instead of leaving a longer
+    // observation timer alive after the command has already settled.
+    if (commandDeadline && commandDeadline.remainingMs() <= timeoutMs) {
+      return await commandDeadline.race(() => idleActivity.track(action));
+    }
     return await beforeSessionDeadline(Date.now() + timeoutMs, action);
   } catch (error) {
-    if (
-      error instanceof SessionCommandDeadlineError ||
-      error instanceof DaytonaTimeoutError
-    ) {
+    if (commandDeadline?.expired()) throw new SessionCommandDeadlineError();
+    if (error instanceof SessionCommandDeadlineError || error instanceof DaytonaTimeoutError) {
       throw new SessionObservationTimeoutError();
     }
     throw error;
@@ -2327,40 +2437,47 @@ async function runSessionLogStream(
   commandId: string,
   timeoutMs: number,
   buffer: ReturnType<typeof createSessionStreamBuffer>,
+  commandDeadline?: CommandDeadline,
 ): Promise<SessionLogStreamResult> {
   let reconnects = 0;
   let pollUntilExit = false;
   while (true) {
     let streamClosed = false;
     let acceptingOutput = true;
+    let exitObservation: ReturnType<typeof observeSessionStreamExit> | undefined;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let signalIdle!: () => void;
-    const idle = new Promise<"idle">((resolve) => {
-      signalIdle = () => resolve("idle");
-    });
+    const idle = new Promise<"idle">((resolve) => { signalIdle = () => resolve("idle"); });
     const armIdleTimer = () => {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(signalIdle, SESSION_LOG_STREAM_IDLE_MS);
     };
     const receive = (stream: "stdout" | "stderr", chunk: string) => {
-      if (!acceptingOutput || !chunk) return;
+      if (!acceptingOutput || commandDeadline?.expired() || !chunk) return;
       armIdleTimer();
       if (stream === "stdout") buffer.onStdout(chunk);
       else buffer.onStderr(chunk);
     };
     try {
       armIdleTimer();
-      const outcome = await Promise.race([
-        sandbox.process
-          .getSessionCommandLogs(
+      const observed = await withinCommandDeadline(commandDeadline, () => {
+        exitObservation = observeSessionStreamExit(Promise.race([
+          idleActivity.track(() => sandbox.process.getSessionCommandLogs(
             sessionId,
             commandId,
             (chunk) => receive("stdout", chunk),
             (chunk) => receive("stderr", chunk),
-          )
-          .then(() => "closed" as const),
-        idle,
-      ]);
+          )).then(() => "closed" as const),
+          idle,
+        ]), async () => {
+          const status = await observeSessionCommand(Math.min(timeoutMs, SESSION_INITIAL_STATUS_TIMEOUT_MS),
+            () => sandbox.process.getSessionCommand(sessionId, commandId), commandDeadline);
+          return typeof status.exitCode === "number" ? status.exitCode : null;
+        });
+        return exitObservation.result;
+      });
+      if (observed.kind === "exit") return { exitCode: observed.exitCode, pollUntilExit: false, buffer };
+      const outcome = observed.value;
       if (outcome === "idle") {
         // Do not wait for the abandoned socket or open another one. The SDK
         // exposes no cancellation handle. Fence its callbacks before the
@@ -2369,21 +2486,18 @@ async function runSessionLogStream(
       }
       streamClosed = true;
       pollUntilExit = true;
-    } catch {
+    } catch (error) {
+      if (error instanceof SessionCommandDeadlineError) throw error;
       // The command can still be running after a log transport failure.
     } finally {
       // The SDK exposes no cancellation handle for this socket. Session
       // teardown owns closing it; late data cannot change a settled execution.
       acceptingOutput = false;
+      exitObservation?.stop();
       clearTimeout(idleTimer);
     }
     if (streamClosed) {
-      const exitCode = await readSessionExitCode(
-        sandbox,
-        sessionId,
-        commandId,
-        timeoutMs,
-      );
+      const exitCode = await readSessionExitCode(sandbox, sessionId, commandId, timeoutMs, commandDeadline);
       if (exitCode !== null) return { exitCode, pollUntilExit, buffer };
     }
     if (reconnects >= MAX_SESSION_STREAM_RECONNECTS) {
@@ -2403,18 +2517,15 @@ async function readSessionExitCode(
   sessionId: string,
   commandId: string,
   timeoutMs: number,
+  commandDeadline?: CommandDeadline,
 ): Promise<number | null> {
-  const first = await observeSessionCommand(timeoutMs, () =>
-    sandbox.process.getSessionCommand(sessionId, commandId),
-  );
+  const first = await observeSessionCommand(timeoutMs, () => sandbox.process.getSessionCommand(sessionId, commandId), commandDeadline);
   if (typeof first.exitCode === "number") {
     return first.exitCode;
   }
   for (const delayMs of SESSION_EXIT_CODE_RETRY_DELAYS_MS) {
-    await sleep(delayMs);
-    const status = await observeSessionCommand(timeoutMs, () =>
-      sandbox.process.getSessionCommand(sessionId, commandId),
-    );
+    await sleepWithinCommandDeadline(commandDeadline, delayMs);
+    const status = await observeSessionCommand(timeoutMs, () => sandbox.process.getSessionCommand(sessionId, commandId), commandDeadline);
     if (typeof status.exitCode === "number") {
       return status.exitCode;
     }
@@ -2448,29 +2559,21 @@ async function executeInSession(
 ): Promise<PluginEnvironmentExecuteResult> {
   const gitNet = isGitNetworkCommand(params.command, params.args ?? []);
   const timeoutMs = resolveTimeoutMs(params.timeoutMs, config);
-  const effectiveTimeoutMs = gitNet
-    ? Math.min(timeoutMs, GIT_NETWORK_TIMEOUT_MS)
-    : timeoutMs;
+  const effectiveTimeoutMs = gitNet ? Math.min(timeoutMs, GIT_NETWORK_TIMEOUT_MS) : timeoutMs;
   const timeoutSeconds = toTimeoutSeconds(effectiveTimeoutMs);
-  const stdinPath =
-    params.stdin != null ? `/tmp/taskcore-stdin-${randomUUID()}` : null;
+  const stdinPath = params.stdin != null ? `/tmp/taskcore-stdin-${randomUUID()}` : null;
 
   // Marks the start of the session dispatch and poll. The timeout paths report
   // the exec wall-time spent before the abort, so a slow command is still
   // attributed to the provider boundary.
   let execStart: number | null = null;
   let confirmedExitCode: number | null = null;
-  const streamBuffer = createSessionStreamBuffer((stream, text) =>
-    pluginContext?.execution.log(stream, text),
-  );
+  let commandDeadline: CommandDeadline;
+  const streamBuffer = createSessionStreamBuffer((stream, text) => pluginContext?.execution.log(stream, text));
 
   try {
     if (stdinPath) {
-      await sandbox.fs.uploadFile(
-        Buffer.from(params.stdin ?? "", "utf8"),
-        stdinPath,
-        timeoutSeconds,
-      );
+      await sandbox.fs.uploadFile(Buffer.from(params.stdin ?? "", "utf8"), stdinPath, timeoutSeconds);
     }
 
     const loginScript = buildLoginShellScript({
@@ -2485,12 +2588,24 @@ async function executeInSession(
     const command = `( ${loginScript} )`;
 
     execStart = timingNow();
-    const dispatched = await sandbox.process.executeSessionCommand(
+    commandDeadline = createCommandDeadline(params.commandTimeoutMs);
+    const dispatched = await withinCommandDeadline(commandDeadline, () => sandbox.process.executeSessionCommand(
       sessionId,
       { command, runAsync: true },
       timeoutSeconds,
-    );
+    ));
     const commandId = dispatched.cmdId;
+    let initialExitCode: number | null = null;
+    try {
+      const status = await observeSessionCommand(
+        Math.min(effectiveTimeoutMs, SESSION_INITIAL_STATUS_TIMEOUT_MS),
+        () => sandbox.process.getSessionCommand(sessionId, commandId),
+        commandDeadline,
+      );
+      if (typeof status.exitCode === "number") initialExitCode = status.exitCode;
+    } catch (error) {
+      if (error instanceof SessionCommandDeadlineError) throw error;
+    }
 
     // Log-stream path. A session command always tries the stream first: it
     // streams stdout and stderr from the callback log form, then reads the exit
@@ -2501,20 +2616,21 @@ async function executeInSession(
     // call. The host routes it to the runner log sink by the host-issued
     // invocation id. This is a no-op when no plugin context is set (a direct
     // test call) or when the host has no active execute route.
-    const streamResult = await runSessionLogStream(
+    const streamResult = initialExitCode !== null
+      ? { exitCode: initialExitCode, pollUntilExit: false, buffer: streamBuffer }
+      : await runSessionLogStream(
       sandbox,
       sessionId,
       commandId,
       effectiveTimeoutMs,
       streamBuffer,
+      commandDeadline,
     );
     if (streamResult.exitCode !== null) {
       confirmedExitCode = streamResult.exitCode;
       // A log socket can close before the process emits its final bytes. Even
       // a now-visible exit code does not prove the streamed prefix is complete.
-      const logs = await observeSessionCommand(effectiveTimeoutMs, () =>
-        sandbox.process.getSessionCommandLogs(sessionId, commandId),
-      );
+      const logs = await observeSessionCommand(effectiveTimeoutMs, () => sandbox.process.getSessionCommandLogs(sessionId, commandId), commandDeadline);
       streamBuffer.resetConnectionCursors();
       streamBuffer.onStdout(logs?.stdout ?? "");
       streamBuffer.onStderr(logs?.stderr ?? "");
@@ -2540,23 +2656,17 @@ async function executeInSession(
     const observe = async <T>(action: () => Promise<T>): Promise<T> => {
       try {
         return await (streamResult.pollUntilExit
-          ? observeSessionCommand(effectiveTimeoutMs, action)
-          : beforeSessionDeadline(deadlineMs, action));
+          ? observeSessionCommand(effectiveTimeoutMs, action, commandDeadline)
+          : commandDeadline ? commandDeadline.race(action) : beforeSessionDeadline(deadlineMs, action));
       } catch (error) {
-        if (error instanceof DaytonaTimeoutError)
-          throw new SessionObservationTimeoutError();
+        if (error instanceof DaytonaTimeoutError) throw new SessionObservationTimeoutError();
         throw error;
       }
     };
     while (true) {
-      const status = await observe(() =>
-        sandbox.process.getSessionCommand(sessionId, commandId),
-      );
-      if (typeof status.exitCode === "number")
-        confirmedExitCode = status.exitCode;
-      const logs = await observe(() =>
-        sandbox.process.getSessionCommandLogs(sessionId, commandId),
-      );
+      const status = await observe(() => sandbox.process.getSessionCommand(sessionId, commandId));
+      if (typeof status.exitCode === "number") confirmedExitCode = status.exitCode;
+      const logs = await observe(() => sandbox.process.getSessionCommandLogs(sessionId, commandId));
       streamResult.buffer.resetConnectionCursors();
       streamResult.buffer.onStdout(logs.stdout ?? "");
       streamResult.buffer.onStderr(logs.stderr ?? "");
@@ -2574,17 +2684,12 @@ async function executeInSession(
       // Full log snapshots are heavier than a status read. Limit fallback
       // traffic to one snapshot per second. Failed-stream fallback retains
       // its original deadline, including the time spent waiting between reads.
-      await sleep(
-        streamResult.pollUntilExit
-          ? SESSION_LOG_POLL_INTERVAL_MS
-          : Math.max(
-              0,
-              Math.min(SESSION_LOG_POLL_INTERVAL_MS, deadlineMs - Date.now()),
-            ),
-      );
+      await sleepWithinCommandDeadline(commandDeadline, streamResult.pollUntilExit ? SESSION_LOG_POLL_INTERVAL_MS
+        : Math.max(0, Math.min(SESSION_LOG_POLL_INTERVAL_MS, deadlineMs - Date.now())));
     }
   } catch (error) {
-    if (error instanceof SessionObservationTimeoutError) {
+    if (error instanceof SessionObservationTimeoutError ||
+      (error instanceof SessionCommandDeadlineError && confirmedExitCode !== null)) {
       // Preserve undecided decoder suffixes in the partial result, without
       // injecting a possibly incomplete character into the live protocol.
       streamBuffer.finish(false);
@@ -2592,29 +2697,23 @@ async function executeInSession(
         exitCode: null,
         timedOut: true,
         stdout: streamBuffer.stdout,
-        stderr: `${streamBuffer.stderr}Session log observation timed out after ${Math.round(effectiveTimeoutMs / 1000)} s; ${confirmedExitCode === null ? "command exit remains unconfirmed" : "final output may be incomplete"}.\n`,
+        stderr: `${streamBuffer.stderr}Session log observation timed out after ${Math.round((commandDeadline?.expired() ? params.commandTimeoutMs! : effectiveTimeoutMs) / 1000)} s; ${confirmedExitCode === null ? "command exit remains unconfirmed" : "final output may be incomplete"}.\n`,
         metadata: {
           ...(execStart != null ? { durationMs: timingNow() - execStart } : {}),
           timeoutScope: "session_log_observation",
           commandExitConfirmed: confirmedExitCode !== null,
-          ...(confirmedExitCode !== null
-            ? { observedExitCode: confirmedExitCode }
-            : {}),
+          ...(confirmedExitCode !== null ? { observedExitCode: confirmedExitCode } : {}),
         },
       };
     }
-    if (
-      error instanceof DaytonaTimeoutError ||
-      error instanceof SessionCommandDeadlineError
-    ) {
+    if (error instanceof DaytonaTimeoutError || error instanceof SessionCommandDeadlineError) {
       streamBuffer.finish(false);
       const timeoutMessage = gitNet
         ? `Git network operation timed out after ${Math.round(effectiveTimeoutMs / 1000)} s — the remote may be unreachable or noninteractive credentials are not configured.`
         : error instanceof SessionCommandDeadlineError
-          ? `Command timed out after ${Math.round(effectiveTimeoutMs / 1000)} s.`
+          ? `Command timed out after ${Math.round((commandDeadline?.expired() ? params.commandTimeoutMs! : effectiveTimeoutMs) / 1000)} s.`
           : error.message.trim();
-      const durationMs =
-        execStart != null ? timingNow() - execStart : undefined;
+      const durationMs = execStart != null ? timingNow() - execStart : undefined;
       return {
         exitCode: null,
         timedOut: true,
@@ -2625,6 +2724,7 @@ async function executeInSession(
     }
     throw error;
   } finally {
+    commandDeadline?.clear();
     if (stdinPath) {
       await sandbox.fs.deleteFile(stdinPath).catch(() => undefined);
     }
@@ -2661,18 +2761,24 @@ interface DaytonaDuplexChannelEntry {
   providerLeaseId: string;
   session: DuplexChannelSession;
 }
-const daytonaDuplexChannelByRoute = new Map<
-  string,
-  DaytonaDuplexChannelEntry
->();
-const daytonaDuplexChannelBySession = new Map<
-  string,
-  DaytonaDuplexChannelEntry
->();
+const daytonaDuplexChannelByRoute = new Map<string, DaytonaDuplexChannelEntry>();
+const daytonaDuplexChannelBySession = new Map<string, DaytonaDuplexChannelEntry>();
+const retiredDaytonaDuplexChannelByRoute = new Map<string, { workerSessionId: string; closed: Promise<void> }>();
+const MAX_RETIRED_DAYTONA_DUPLEX_CHANNELS = 4096;
 
 function forgetDaytonaDuplexChannel(entry: DaytonaDuplexChannelEntry): void {
   daytonaDuplexChannelByRoute.delete(entry.hostRouteId);
   daytonaDuplexChannelBySession.delete(entry.workerSessionId);
+}
+
+function closeDaytonaDuplexChannel(entry: DaytonaDuplexChannelEntry): Promise<void> {
+  forgetDaytonaDuplexChannel(entry);
+  const closed = Promise.resolve().then(() => entry.session.close());
+  if (retiredDaytonaDuplexChannelByRoute.size >= MAX_RETIRED_DAYTONA_DUPLEX_CHANNELS) {
+    retiredDaytonaDuplexChannelByRoute.delete(retiredDaytonaDuplexChannelByRoute.keys().next().value!);
+  }
+  retiredDaytonaDuplexChannelByRoute.set(entry.hostRouteId, { workerSessionId: entry.workerSessionId, closed });
+  return closed;
 }
 
 // Close every open duplex channel that belongs to one provider lease and drop its
@@ -2680,17 +2786,87 @@ function forgetDaytonaDuplexChannel(entry: DaytonaDuplexChannelEntry): void {
 // channel never outlives the sandbox that carries it. The close kills the child
 // and releases the pseudo-terminal socket, so no live channel survives the
 // teardown. The stored identifiers are always cleared, so no orphan id survives.
-async function closeDaytonaDuplexChannelsForLease(
-  providerLeaseId: string,
-): Promise<void> {
+async function closeDaytonaDuplexChannelsForLease(providerLeaseId: string): Promise<void> {
   const matches = [...daytonaDuplexChannelByRoute.values()].filter(
     (entry) => entry.providerLeaseId === providerLeaseId,
   );
-  for (const entry of matches) forgetDaytonaDuplexChannel(entry);
-  await Promise.allSettled(matches.map((entry) => entry.session.close()));
+  await Promise.allSettled(matches.map(closeDaytonaDuplexChannel));
 }
 
-const plugin = definePlugin({
+const STOP_RECOVERY_TIMEOUT_SECONDS = 20;
+const STOPPABLE_AFTER_RECOVERY_STATES: ReadonlySet<string> = new Set(["started", "stopped", "archived"]);
+
+function erroredAfterRecovery(sandbox: Sandbox): PluginEnvironmentStopError {
+  return new PluginEnvironmentStopError(sandbox.recoverable === false ? "resource_unrecoverable" : "recovery_failed");
+}
+
+async function refreshedSandbox(sandbox: Sandbox, timeoutMs: number): Promise<boolean> {
+  try {
+    await withLivenessTimeout("sandbox.refreshData", timeoutMs, () => sandbox.refreshData());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function recoverSandboxForStop(sandbox: Sandbox, timeoutSeconds: number, readTimeoutMs: number): Promise<void> {
+  if (sandbox.recoverable !== true) throw new PluginEnvironmentStopError("resource_unrecoverable");
+  try {
+    await withLivenessTimeout("sandbox.recover", timeoutSeconds * 1_000 + LIVENESS_START_TIMEOUT_MARGIN_MS,
+      () => sandbox.recover(timeoutSeconds));
+  } catch {
+    if (!await refreshedSandbox(sandbox, readTimeoutMs)) throw new PluginEnvironmentStopError("recovery_incomplete");
+  }
+  if (sandbox.state === "error") throw erroredAfterRecovery(sandbox);
+  if (!STOPPABLE_AFTER_RECOVERY_STATES.has(sandbox.state ?? "")) throw new PluginEnvironmentStopError("recovery_incomplete");
+}
+
+async function stopLease(params: PluginEnvironmentReleaseLeaseParams): Promise<PluginEnvironmentTerminationReceipt> {
+  if (!params.providerLeaseId) throw new Error("Daytona stop requires an exact sandbox identity");
+  const config = parseDriverConfig(params.config);
+  const scope: SandboxScope = { driverKey: params.driverKey, companyId: params.companyId,
+    environmentId: params.environmentId, providerLeaseId: params.providerLeaseId, config };
+  const teardownGate = sandboxHandleTeardownGates.begin(scope);
+  sandboxHandleLeaseAdmissionStates.close(scope);
+  const cleanupProof = idleActivity.proof(sandboxHandleCacheKey(scope));
+  try {
+    const sandbox = await getSandboxOrNull(scope, { bypassTeardownGate: true });
+    // Daytona reports the exact sandbox as not found: it is gone, so nothing
+    // runs there and nothing is retained. Destroy reports the same receipt.
+    if (!sandbox) return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
+    evictSandboxHandle(scope);
+    // Provider auto-delete can destroy a stopped sandbox without an explicit
+    // delete call. Confirm the provider disabled it before stopping saved work;
+    // the SDK setter also updates a local field, which is not sufficient proof.
+    const deadline = Math.min(config.livenessTimeoutMs, 30_000);
+    await withLivenessTimeout("sandbox.setAutoDeleteInterval", deadline, () => sandbox.setAutoDeleteInterval(-1));
+    await withLivenessTimeout("sandbox.refreshData", deadline, () => sandbox.refreshData());
+    if (sandbox.autoDeleteInterval !== -1) throw new Error("Daytona retention policy was not confirmed");
+    const stopSeconds = Math.min(toTimeoutSeconds(config.timeoutMs), 30);
+    const recovering = sandbox.state === "error";
+    if (recovering) await recoverSandboxForStop(sandbox, Math.min(stopSeconds, STOP_RECOVERY_TIMEOUT_SECONDS), deadline);
+    // An archive already has no live process and retains its filesystem.
+    // Daytona rejects Stop in this state; leave the confirmed archive cold.
+    if (sandbox.state !== "stopped" && sandbox.state !== "archived") {
+      try {
+        await terminateAtProvider(scope, "sandbox.stop", () => sandbox.stop(stopSeconds));
+      } catch (error) {
+        if (recovering && await refreshedSandbox(sandbox, deadline) && sandbox.state === "error") {
+          throw erroredAfterRecovery(sandbox);
+        }
+        throw error;
+      }
+    }
+    sandboxHandleSessionStore.clear(scope);
+    await closeDaytonaDuplexChannelsForLease(params.providerLeaseId);
+    return confirmedTermination(scope, "stopped", cleanupProof);
+  } finally {
+    sandboxHandleTeardownGates.end(scope, teardownGate);
+    evictSandboxHandle(scope);
+  }
+}
+
+const plugin = definePlugin(trackDaytonaHooks({
   async setup(ctx) {
     // Hoist the context to a module variable so the lifecycle hooks and the
     // file-sync helpers can read `ctx.tracer` — they have no closure over `ctx`.
@@ -2703,11 +2879,8 @@ const plugin = definePlugin({
   },
 
   async onIdleDrain() {
-    return providerUsed ||
-      daytonaLoginPtyByRoute.size > 0 ||
-      daytonaDuplexChannelByRoute.size > 0
-      ? "present"
-      : "none";
+    return idleActivity.present() || daytonaLoginPtyByRoute.size > 0 || daytonaDuplexChannelByRoute.size > 0
+      ? "present" : "none";
   },
 
   async onEnvironmentValidateConfig(
@@ -2716,22 +2889,14 @@ const plugin = definePlugin({
     const config = parseDriverConfig(params.config);
     const errors: string[] = [];
 
-    if (
-      typeof params.config.image === "string" &&
-      params.config.image.trim().length === 0
-    ) {
+    if (typeof params.config.image === "string" && params.config.image.trim().length === 0) {
       errors.push("Daytona image cannot be empty.");
     }
-    if (
-      typeof params.config.snapshot === "string" &&
-      params.config.snapshot.trim().length === 0
-    ) {
+    if (typeof params.config.snapshot === "string" && params.config.snapshot.trim().length === 0) {
       errors.push("Daytona snapshot cannot be empty.");
     }
     if (config.image && config.snapshot) {
-      errors.push(
-        "Daytona sandbox environments must set either image or snapshot, not both.",
-      );
+      errors.push("Daytona sandbox environments must set either image or snapshot, not both.");
     }
     if (config.apiUrl && !isValidUrl(config.apiUrl)) {
       errors.push("apiUrl must be a valid URL.");
@@ -2753,11 +2918,11 @@ const plugin = definePlugin({
     if (config.autoDeleteInterval != null && config.autoDeleteInterval < -1) {
       errors.push("autoDeleteInterval must be greater than or equal to -1.");
     }
-    if (!config.apiKey && !process.env.DAYTONA_API_KEY?.trim()) {
-      errors.push(
-        "Daytona sandbox environments require an API key in config or DAYTONA_API_KEY.",
-      );
+    if (!config.apiKey && !(process.env.DAYTONA_API_KEY?.trim())) {
+      errors.push("Daytona sandbox environments require an API key in config or DAYTONA_API_KEY.");
     }
+    const ttlError = validateCreationTtl(config);
+    if (ttlError) errors.push(ttlError);
     const resourceRequestError = validateResourceRequest(config);
     if (resourceRequestError) {
       errors.push(resourceRequestError);
@@ -2777,9 +2942,13 @@ const plugin = definePlugin({
       return { ok: false, errors };
     }
 
+    // The warm idle window and reconnect grace are host-owned; keep them out of
+    // the saved provider config.
+    const { warmIdleTimeoutMs: _warmIdleTimeoutMs, runnerReconnectGraceMs: _runnerReconnectGraceMs,
+      ...normalizedConfig } = config;
     return {
       ok: true,
-      normalizedConfig: { ...config },
+      normalizedConfig,
     };
   },
 
@@ -2791,10 +2960,7 @@ const plugin = definePlugin({
       const sandbox = await createSandbox(params, config);
       try {
         const remoteCwd = await resolveSandboxWorkingDirectory(sandbox);
-        const shellCommand = await detectSandboxShellCommand(
-          sandbox,
-          toTimeoutSeconds(config.timeoutMs),
-        );
+        const shellCommand = await detectSandboxShellCommand(sandbox, toTimeoutSeconds(config.timeoutMs));
         return {
           ok: true,
           summary: `Connected to Daytona sandbox ${sandbox.name}.`,
@@ -2812,9 +2978,11 @@ const plugin = definePlugin({
           },
         };
       } finally {
-        await sandbox
-          .delete(toTimeoutSeconds(config.timeoutMs))
-          .catch(() => undefined);
+        const proof = idleActivity.proof(providerActivityKey(params, config, sandbox.id));
+        await sandbox.delete(toTimeoutSeconds(config.timeoutMs), true).then(
+          () => idleActivity.confirm(proof),
+          () => undefined,
+        );
       }
     } catch (error) {
       return {
@@ -2836,68 +3004,116 @@ const plugin = definePlugin({
     params: PluginEnvironmentAcquireLeaseParams,
   ): Promise<PluginEnvironmentLease> {
     const config = parseDriverConfig(params.config);
+    let snapshotIdentity: SnapshotIdentity | undefined;
     // One budget covers creation, setup, and inline cleanup. The host leaves
     // 30 seconds beyond this deadline to receive/journal the cleanup record.
-    const budgetMs =
-      config.timeoutMs > 0
-        ? config.timeoutMs
-        : DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS;
-    const deadline = Date.now() + budgetMs;
+    const budgetMs = Math.min(config.timeoutMs > 0 ? config.timeoutMs : DEFAULT_DAYTONA_OPERATION_TIMEOUT_MS,
+      DAYTONA_ACQUIRE_ATTEMPT_BUDGET_MS);
+    const createCapMs = Math.min(DAYTONA_CREATE_ATTEMPT_MS, budgetMs);
+    let allocationClaim: "adopted" | "cleanup" | undefined;
+    const startedAt = Date.now();
+    const deadline = startedAt + budgetMs;
     let expired = false;
-    let phase = "create";
+    let phase: PluginEnvironmentAcquisitionDiagnostic["phase"] = "create";
+    let cleanupInProgress = false;
+    let firstFailure: PluginEnvironmentAcquisitionDiagnostic | undefined;
+    const observeFailure = (): PluginEnvironmentAcquisitionDiagnostic => {
+      // Cleanup may consume the rest of the budget. Keep the original failed
+      // step and time, rather than attributing that failure to its cleanup.
+      return firstFailure ??= {
+        phase,
+        elapsedMs: Math.max(0, Math.min(604_800_000, Date.now() - startedAt)),
+        budgetMs,
+      };
+    };
     let cleanup: PluginEnvironmentCreationCleanup | undefined;
     const timeoutFailure = () => {
+      const diagnostic = observeFailure();
       expired = true;
-      const cause = new Error(
-        `Daytona lease acquisition exceeded ${budgetMs} ms during ${phase}`,
-      );
+      const cause = new Error(`Daytona lease acquisition exceeded ${budgetMs} ms during ${cleanupInProgress ? "cleanup" : phase}`);
       return cleanup
-        ? new PluginEnvironmentCreationCleanupError(
-            [cause],
+        ? new PluginEnvironmentCreationCleanupError([cause],
             "Daytona lease acquisition timed out; allocation cleanup is pending",
-            { ...cleanup, labels: { ...cleanup.labels } },
-          )
+            { ...cleanup, labels: { ...cleanup.labels } }, diagnostic)
         : cause;
     };
     const assertActive = () => {
       if (expired || Date.now() >= deadline) throw timeoutFailure();
     };
+    const deadlineFailure = async () => {
+      // Only a create that has neither resolved nor rejected is still pending.
+      const createPending = phase === "create" && firstFailure === undefined ? cleanup : undefined;
+      const diagnostic = observeFailure();
+      // Stop late setup before the lookup, so a late create cannot be admitted.
+      expired = true;
+      if (createPending) diagnostic.providerState = await observeCreateState(config, createPending);
+      return timeoutFailure();
+    };
+    const createWithinCap = async (creating: Promise<Sandbox>): Promise<Sandbox> => {
+      let createdBeforeDecision = false;
+      creating.then(() => { createdBeforeDecision = true; }, () => undefined);
+      let capTimer: ReturnType<typeof setTimeout> | undefined;
+      const capReached = await Promise.race([
+        creating.then(() => false, () => false),
+        new Promise<boolean>(resolve => { capTimer = setTimeout(() => resolve(true), Math.max(0, startedAt + createCapMs - Date.now())); }),
+      ]).finally(() => clearTimeout(capTimer));
+      if (!capReached || !cleanup || expired || phase !== "create" || firstFailure) return creating;
+      const elapsedMs = Math.max(createCapMs, Date.now() - startedAt);
+      const observed = await lookupCreation(config, cleanup);
+      if (expired || createdBeforeDecision || allocationClaim === "cleanup" || firstFailure) return creating;
+      if (observed.state === "started" && observed.sandbox) {
+        allocationClaim = "adopted";
+        cleanup.observedProviderLeaseId = observed.sandbox.id;
+        idleActivity.observe(idleActivity.resource(providerActivityKey(params, config, cleanup.providerLeaseId), true),
+          providerActivityKey(params, config, observed.sandbox.id));
+        return observed.sandbox;
+      }
+      if (SNAPSHOT_PREPARATION_STATES.has(observed.state)) return creating;
+      firstFailure = { phase: "create", elapsedMs, budgetMs: createCapMs, providerState: observed.state };
+      expired = true;
+      throw timeoutFailure();
+    };
     const acquire = async (): Promise<PluginEnvironmentLease> => {
-      const sandbox = await createSandbox(params, config, {
-        onCreateAttempt: (attempt) => {
-          cleanup = attempt;
+      const creating = traceLeaseStep("lease.create", () => createSandbox(params, config, {
+        onCreateAttempt: (attempt) => { assertActive(); cleanup = attempt; },
+        onCreateFailure: observeFailure,
+        onSnapshotIdentity: identity => { snapshotIdentity = identity; },
+        claimCleanup: () => {
+          if (allocationClaim === "adopted") return false;
+          allocationClaim = "cleanup";
+          return true;
         },
-      });
+      }));
+      const sandbox = createCapMs < budgetMs ? await createWithinCap(creating) : await creating;
       try {
+        if (allocationClaim === "adopted") await confirmCreationTtl(sandbox, config);
         assertActive();
         if (cleanup) cleanup.observedProviderLeaseId = sandbox.id;
         phase = "workspace";
-        const remoteCwd = await resolveSandboxWorkingDirectory(sandbox);
+        const remoteCwd = await traceLeaseStep("lease.workspace", () => resolveSandboxWorkingDirectory(sandbox));
         assertActive();
         phase = "shell";
-        const shellCommand = await detectSandboxShellCommand(
-          sandbox,
-          toTimeoutSeconds(Math.max(1, deadline - Date.now())),
-        );
+        const shellCommand = await traceLeaseStep("lease.shell", () => detectSandboxShellCommand(sandbox, toTimeoutSeconds(Math.max(1, deadline - Date.now()))));
         assertActive();
         // Configure a provider-side destroy time at or before a caller deadline, so
         // an abandoned sandbox self-destroys even if Taskcore is down. The lease
         // carries the real provider expiry (or none) as evidence of the bound.
         phase = "expiry";
-        const expiresAt = await configureSandboxExpiry({
+        const expiresAt = await traceLeaseStep("lease.expiry", () => configureSandboxExpiry({
           sandbox,
           requestedExpiresAt: params.requestedExpiresAt,
           nowMs: Date.now(),
-        });
+          preserveCreationExpiry: config.ttlMinutes != null,
+        }));
         assertActive();
         phase = "sentinel";
-        const workspaceSentinel = await writeWorkspaceSentinel({
+        const workspaceSentinel = await traceLeaseStep("lease.sentinel", () => writeWorkspaceSentinel({
           sandbox,
           remoteCwd,
           params,
           config,
           timeoutSeconds: toTimeoutSeconds(Math.max(1, deadline - Date.now())),
-        });
+        }));
         assertActive();
         sandboxHandleLeaseAdmissionStates.open({
           driverKey: params.driverKey,
@@ -2929,24 +3145,24 @@ const plugin = definePlugin({
             remoteCwd,
             resumedLease: false,
             workspaceSentinel,
+            snapshotIdentity,
           }),
         };
       } catch (error) {
+        const diagnostic = observeFailure();
         // After timeout the host owns the durable cleanup record. A late SDK
         // completion must not admit this lease or start another setup phase.
         if (!expired) {
-          phase = "cleanup";
+          cleanupInProgress = true;
           try {
-            await sandbox.delete(
-              toTimeoutSeconds(Math.max(1, deadline - Date.now())),
-            );
+            const proof = idleActivity.proof(providerActivityKey(params, config, sandbox.id));
+            await traceLeaseStep("lease.cleanup", () => sandbox.delete(toTimeoutSeconds(Math.max(1, deadline - Date.now())), true));
+            idleActivity.confirm(proof);
           } catch (cleanupError) {
             if (cleanup) {
-              throw new PluginEnvironmentCreationCleanupError(
-                [error, cleanupError],
+              throw new PluginEnvironmentCreationCleanupError([error, cleanupError],
                 "Daytona lease setup failed; allocation cleanup is pending",
-                { ...cleanup, labels: { ...cleanup.labels } },
-              );
+                { ...cleanup, labels: { ...cleanup.labels } }, diagnostic);
             }
             throw error;
           }
@@ -2955,11 +3171,15 @@ const plugin = definePlugin({
       }
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     try {
       return await Promise.race([
-        acquire(),
+        // After the deadline only the timer settles the call: a late create
+        // rejection cannot replace the timeout's ownership and observation.
+        idleActivity.track(acquire).catch((error: unknown) => timedOut ? new Promise<never>(() => undefined)
+          : Promise.reject(withTransportFailureCode(error))),
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(timeoutFailure()), budgetMs);
+          timer = setTimeout(() => { timedOut = true; void deadlineFailure().then(reject); }, budgetMs);
         }),
       ]);
     } finally {
@@ -2971,31 +3191,21 @@ const plugin = definePlugin({
     params: PluginEnvironmentResumeLeaseParams,
   ): Promise<PluginEnvironmentLease> {
     const config = parseDriverConfig(params.config);
+    const requestedCwd = params.requestedCwd;
+    if (requestedCwd !== undefined && (typeof requestedCwd !== "string" || requestedCwd.includes("\0")
+      || !path.posix.isAbsolute(requestedCwd) || path.posix.normalize(requestedCwd) !== requestedCwd
+      || params.leaseMetadata?.remoteCwd !== requestedCwd)) {
+      throw new Error("The requested directory does not match the recorded Daytona workspace directory.");
+    }
     if (params.leaseMetadata?.reuseLease === false) {
-      const sentinel = isRecord(params.leaseMetadata.workspaceSentinel)
-        ? params.leaseMetadata.workspaceSentinel
-        : null;
-      const intent = isRecord(params.leaseMetadata.nativeWorkspaceExportResume)
-        ? params.leaseMetadata.nativeWorkspaceExportResume
-        : null;
+      const sentinel = isRecord(params.leaseMetadata.workspaceSentinel) ? params.leaseMetadata.workspaceSentinel : null;
+      const intent = isRecord(params.leaseMetadata.nativeWorkspaceExportResume) ? params.leaseMetadata.nativeWorkspaceExportResume : null;
       // Ephemeral recovery is bound at acquisition. Never mint proof during
       // resume, accept a copied sentinel for a replacement, or waive legacy proof.
-      if (
-        typeof sentinel?.token !== "string" ||
-        !sentinel.token ||
-        typeof sentinel.runId !== "string" ||
-        !sentinel.runId ||
-        sentinel.providerLeaseId !== params.providerLeaseId ||
-        params.leaseMetadata.sandboxId !== params.providerLeaseId ||
-        (intent && intent.runId !== sentinel.runId)
-      ) {
-        return {
-          providerLeaseId: null,
-          metadata: {
-            expired: true,
-            workspaceSentinel: { result: "mismatch" },
-          },
-        };
+      if (typeof sentinel?.token !== "string" || !sentinel.token || typeof sentinel.runId !== "string" || !sentinel.runId
+        || sentinel.providerLeaseId !== params.providerLeaseId || params.leaseMetadata.sandboxId !== params.providerLeaseId
+        || (intent && intent.runId !== sentinel.runId)) {
+        return { providerLeaseId: null, metadata: { expired: true, workspaceSentinel: { result: "mismatch" } } };
       }
     }
     const scope: SandboxScope = {
@@ -3007,47 +3217,34 @@ const plugin = definePlugin({
     };
     // A confirmed stop may precede completion of an old SDK request. Do not
     // restart its sandbox under that request; it could still write or execute.
-    if (
-      sandboxHandleLeaseAdmissionStates.isClosed(scope) &&
-      sandboxHandleActivityGates.isActive(scope)
-    ) {
-      throw new Error(
-        "The stopped Daytona sandbox is still settling cancelled work. Retry shortly.",
-      );
+    if (sandboxHandleLeaseAdmissionStates.isClosed(scope) && sandboxHandleActivityGates.isActive(scope)) {
+      throw new Error("The stopped Daytona sandbox is still settling cancelled work. Retry shortly.");
     }
-    return await withSandboxActivityGate(
-      scope,
-      async () => {
-        const sandbox = await getSandboxOrNull(scope, {
-          bypassTeardownGate: true,
-        });
-        if (!sandbox) {
-          return { providerLeaseId: null, metadata: { expired: true } };
-        }
+    return await withSandboxActivityGate(scope, async () => {
+      const sandbox = await traceLeaseStep("lease.lookup", () => getSandboxOrNull(scope, { bypassTeardownGate: true }));
+      if (!sandbox) {
+        return { providerLeaseId: null, metadata: { expired: true } };
+      }
 
-        // Daytona can retain the API record after losing its container. Confirm
-        // the exact provider report again before allowing the host's existing
-        // backup-guarded replacement path. Unknown errors preserve the lease.
-        if (hasMissingSandboxContainer(sandbox)) {
-          try {
-            await withLivenessTimeout(
-              "sandbox.refreshData",
-              config.livenessTimeoutMs,
-              () => sandbox.refreshData(),
-            );
-            assertHandleMatchesLease(sandbox, params.providerLeaseId);
-          } catch (error) {
-            evictSandboxHandle(scope);
-            if (error instanceof DaytonaNotFoundError) {
-              return { providerLeaseId: null, metadata: { expired: true } };
-            }
-            throw error;
-          }
-          if (hasMissingSandboxContainer(sandbox)) {
-            evictSandboxHandle(scope);
+      // Daytona can retain the API record after losing its container. Confirm
+      // the exact provider report again before allowing the host's existing
+      // backup-guarded replacement path. Unknown errors preserve the lease.
+      if (hasMissingSandboxContainer(sandbox)) {
+        try {
+          await traceLeaseStep("lease.refresh", () => withLivenessTimeout("sandbox.refreshData", config.livenessTimeoutMs, () => sandbox.refreshData()));
+          assertHandleMatchesLease(sandbox, params.providerLeaseId);
+        } catch (error) {
+          evictSandboxHandle(scope);
+          if (error instanceof DaytonaNotFoundError) {
             return { providerLeaseId: null, metadata: { expired: true } };
           }
+          throw error;
         }
+        if (hasMissingSandboxContainer(sandbox)) {
+          evictSandboxHandle(scope);
+          return { providerLeaseId: null, metadata: { expired: true } };
+        }
+      }
 
         // A stopped sandbox loses its session shell, so the stored session id is
         // stale after a real restart. Clear the id only when the sandbox is not
@@ -3062,51 +3259,63 @@ const plugin = definePlugin({
           // A stopped sandbox loses its pseudo-terminals, so a stored duplex channel
           // is dead after a real restart. Close and drop every channel on this lease
           // before the restart, so no stale channel id survives the resume.
-          await closeDaytonaDuplexChannelsForLease(params.providerLeaseId);
+          await traceLeaseStep("lease.channel_cleanup", () => closeDaytonaDuplexChannelsForLease(params.providerLeaseId));
         }
         const resumedFromState = sandbox.state ?? null;
-        await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs));
+        await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs), scope);
+        // A sandbox created before a host floor (or under a shorter warm window
+        // or reconnect grace) keeps its old auto-stop. Raise it on resume so the
+        // provider backstop cannot race the host's warm idle window or a later
+        // controller outage. Best effort: the host's bounded resume retry still
+        // covers a refused resume.
+        const autoStopInterval = effectiveAutoStopIntervalMinutes(config);
+        const currentAutoStop = sandbox.autoStopInterval;
+        if (autoStopInterval != null && autoStopInterval > 0 && hostAutoStopFloorsMs(config).length > 0
+          && typeof currentAutoStop === "number" && currentAutoStop > 0 && currentAutoStop < autoStopInterval) {
+          await withLivenessTimeout("sandbox.setAutostopInterval",
+            Math.max(1, Math.min(config.livenessTimeoutMs > 0 ? config.livenessTimeoutMs : AUTO_STOP_UPDATE_TIMEOUT_MS, AUTO_STOP_UPDATE_TIMEOUT_MS)),
+            () => Promise.resolve().then(() => sandbox.setAutostopInterval(autoStopInterval))).catch(() => undefined);
+        }
         try {
-          const remoteCwd = await resolveSandboxWorkingDirectory(
-            sandbox,
-            false,
-          );
-          // C3: a resumed lease must clear the workspace sentinel before it is
-          // trusted, even when the handle came from the cache. On any non-match we
-          // evict the cached handle and expire the lease so a stale/foreign sandbox
-          // is never reused on the subsequent (sentinel-skipping) exec path.
-          const workspaceSentinel = await verifyWorkspaceSentinel({
-            sandbox,
-            remoteCwd,
-            leaseMetadata: params.leaseMetadata,
-            timeoutSeconds: toTimeoutSeconds(config.timeoutMs),
-          });
-          if (workspaceSentinel.result !== "matched") {
-            evictSandboxHandle(scope);
-            return {
-              providerLeaseId: null,
-              metadata: { expired: true, workspaceSentinel },
-            };
-          }
-          const shellCommand = await detectSandboxShellCommand(
-            sandbox,
-            toTimeoutSeconds(config.timeoutMs),
-          );
-          sandboxHandleCache.markFresh(scope);
-          sandboxHandleLeaseAdmissionStates.open(scope);
-          return {
-            providerLeaseId: sandbox.id,
-            metadata: leaseMetadata({
-              config,
+          return await traceLeaseStep("lease.verify", async () => {
+            const remoteCwd = await traceLeaseStep("lease.workspace", () => resolveSandboxWorkingDirectory(sandbox, false));
+            // C3: a resumed lease must clear the workspace sentinel before it is
+            // trusted, even when the handle came from the cache. On any non-match we
+            // evict the cached handle and expire the lease so a stale/foreign sandbox
+            // is never reused on the subsequent (sentinel-skipping) exec path.
+            const workspaceSentinel = await traceLeaseStep("lease.sentinel", () => verifyWorkspaceSentinel({
               sandbox,
-              shellCommand,
               remoteCwd,
-              resumedLease: true,
-              resumedFromState,
-              sandboxState: "started",
-              workspaceSentinel,
-            }),
-          };
+              leaseMetadata: params.leaseMetadata,
+              timeoutSeconds: toTimeoutSeconds(config.timeoutMs),
+            }));
+            if (workspaceSentinel.result !== "matched") {
+              evictSandboxHandle(scope);
+              return {
+                providerLeaseId: null,
+                metadata: { expired: true, workspaceSentinel },
+              };
+            }
+            const shellCommand = await traceLeaseStep("lease.shell", () => detectSandboxShellCommand(
+              sandbox,
+              toTimeoutSeconds(config.timeoutMs),
+            ));
+            sandboxHandleCache.markFresh(scope);
+            sandboxHandleLeaseAdmissionStates.open(scope);
+            return {
+              providerLeaseId: sandbox.id,
+              metadata: leaseMetadata({
+                config,
+                sandbox,
+                shellCommand,
+                remoteCwd: requestedCwd ?? remoteCwd,
+                resumedLease: true,
+                resumedFromState,
+                sandboxState: "started",
+                workspaceSentinel,
+              }),
+            };
+          });
         } catch (error) {
           evictSandboxHandle(scope);
           // A timeout, rate limit, or provider 5xx does not prove this sandbox is
@@ -3116,63 +3325,17 @@ const plugin = definePlugin({
           throw error;
         }
       },
-      { allowClosed: true },
+      { allowClosed: true, traceLeaseWait: true },
     );
   },
 
-  async onEnvironmentStopLease(
-    params: PluginEnvironmentReleaseLeaseParams,
-  ): Promise<PluginEnvironmentTerminationReceipt> {
-    if (!params.providerLeaseId)
-      throw new Error("Daytona stop requires an exact sandbox identity");
-    const config = parseDriverConfig(params.config);
-    const scope: SandboxScope = {
-      driverKey: params.driverKey,
-      companyId: params.companyId,
-      environmentId: params.environmentId,
-      providerLeaseId: params.providerLeaseId,
-      config,
-    };
-    const teardownGate = sandboxHandleTeardownGates.begin(scope);
-    sandboxHandleLeaseAdmissionStates.close(scope);
-    try {
-      const sandbox = await getSandboxOrNull(scope, {
-        bypassTeardownGate: true,
-      });
-      if (!sandbox) throw new Error("Daytona retained sandbox is unavailable");
-      evictSandboxHandle(scope);
-      // Provider auto-delete can destroy a stopped sandbox without an explicit
-      // delete call. Confirm the provider disabled it before stopping saved work;
-      // the SDK setter also updates a local field, which is not sufficient proof.
-      const deadline = Math.min(config.livenessTimeoutMs, 30_000);
-      await withLivenessTimeout("sandbox.setAutoDeleteInterval", deadline, () =>
-        sandbox.setAutoDeleteInterval(-1),
-      );
-      await withLivenessTimeout("sandbox.refreshData", deadline, () =>
-        sandbox.refreshData(),
-      );
-      if (sandbox.autoDeleteInterval !== -1)
-        throw new Error("Daytona retention policy was not confirmed");
-      if (sandbox.state !== "stopped") {
-        await terminateAtProvider(scope, "sandbox.stop", () =>
-          sandbox.stop(Math.min(toTimeoutSeconds(config.timeoutMs), 30)),
-        );
-      }
-      sandboxHandleSessionStore.clear(scope);
-      await closeDaytonaDuplexChannelsForLease(params.providerLeaseId);
-      return { providerLeaseId: params.providerLeaseId, state: "stopped" };
-    } finally {
-      sandboxHandleTeardownGates.end(scope, teardownGate);
-      evictSandboxHandle(scope);
-    }
-  },
+  onEnvironmentStopLease: stopLease,
 
   async onEnvironmentReleaseLease(
     params: PluginEnvironmentReleaseLeaseParams,
   ): Promise<PluginEnvironmentTerminationReceipt | void> {
     if (!params.providerLeaseId) return;
-    if (params.resourceDisposition === "stop_and_retain")
-      return plugin.definition.onEnvironmentStopLease!(params);
+    if (params.resourceDisposition === "stop_and_retain") return stopLease(params);
     const config = parseDriverConfig(params.config);
     const scope: SandboxScope = {
       driverKey: params.driverKey,
@@ -3186,71 +3349,51 @@ const plugin = definePlugin({
     // exec/sync calls cannot reacquire the same sandbox mid-stop/delete.
     const teardownGate = sandboxHandleTeardownGates.begin(scope);
     sandboxHandleLeaseAdmissionStates.close(scope);
+    let cleanupProof = idleActivity.proof(sandboxHandleCacheKey(scope));
     try {
-      const sandbox = await getSandboxOrNull(scope, {
-        bypassTeardownGate: true,
-      });
-      if (!sandbox)
-        return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
+      const sandbox = await getSandboxOrNull(scope, { bypassTeardownGate: true });
+      if (!sandbox) return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
 
       evictSandboxHandle(scope);
       if (params.cancelActiveWork) {
         // Graceful release waits for activity below. Stop must not wait on the
         // command it is cancelling. Admission is already closed for this lease.
         const timeoutSeconds = Math.min(toTimeoutSeconds(config.timeoutMs), 30);
-        await withLivenessTimeout(
-          "sandbox.refreshData",
-          Math.min(config.livenessTimeoutMs, 30_000),
-          () => sandbox.refreshData(),
-        );
+        await withLivenessTimeout("sandbox.refreshData", Math.min(config.livenessTimeoutMs, 30_000), () => sandbox.refreshData());
         if (sandbox.state !== "stopped") await sandbox.stop(timeoutSeconds);
         sandboxHandleSessionStore.clear(scope);
         await closeDaytonaDuplexChannelsForLease(params.providerLeaseId);
-        return { providerLeaseId: params.providerLeaseId, state: "stopped" };
+        return confirmedTermination(scope, "stopped", cleanupProof);
       }
       await drainSandboxBeforeTermination(sandbox, scope);
+      cleanupProof = idleActivity.proof(sandboxHandleCacheKey(scope));
 
       // A cached stopped state is not a receipt: the resource could have been
       // resumed since the handle was cached. Read provider state at this boundary.
-      await withLivenessTimeout(
-        "sandbox.refreshData",
-        config.livenessTimeoutMs,
-        () => sandbox.refreshData(),
-      );
+      await withLivenessTimeout("sandbox.refreshData", config.livenessTimeoutMs, () => sandbox.refreshData());
       if (config.reuseLease) {
         if (sandbox.state !== "stopped") {
           try {
-            await terminateAtProvider(scope, "sandbox.stop", () =>
-              sandbox.stop(toTimeoutSeconds(config.timeoutMs)),
-            );
+            await terminateAtProvider(scope, "sandbox.stop", () => sandbox.stop(toTimeoutSeconds(config.timeoutMs)));
           } catch (error) {
             console.warn(
               `Failed to stop Daytona sandbox during lease release: ${formatErrorMessage(error)}. Attempting delete instead.`,
             );
-            await terminateAtProvider(scope, "sandbox.delete", () =>
-              sandbox.delete(toTimeoutSeconds(config.timeoutMs), true),
-            );
-            return {
-              providerLeaseId: params.providerLeaseId,
-              state: "destroyed",
-            };
+            await terminateAtProvider(scope, "sandbox.delete", () => sandbox.delete(toTimeoutSeconds(config.timeoutMs), true));
+            return confirmedTermination(scope, "destroyed", cleanupProof);
           }
         }
-        return { providerLeaseId: params.providerLeaseId, state: "stopped" };
+        return confirmedTermination(scope, "stopped", cleanupProof);
       }
 
       if (config.archiveOnRelease) {
         try {
           if (sandbox.state !== "stopped") {
-            await terminateAtProvider(scope, "sandbox.stop", () =>
-              sandbox.stop(toTimeoutSeconds(config.timeoutMs)),
-            );
+            await terminateAtProvider(scope, "sandbox.stop", () => sandbox.stop(toTimeoutSeconds(config.timeoutMs)));
           }
-          await sandbox.setAutoDeleteInterval(
-            ARCHIVE_ON_RELEASE_AUTO_DELETE_MINUTES,
-          );
+          await sandbox.setAutoDeleteInterval(ARCHIVE_ON_RELEASE_AUTO_DELETE_MINUTES);
           await sandbox.archive();
-          return { providerLeaseId: params.providerLeaseId, state: "stopped" };
+          return confirmedTermination(scope, "stopped", cleanupProof);
         } catch (error) {
           console.warn(
             `Failed to archive Daytona sandbox during lease release: ${formatErrorMessage(error)}. Falling back to delete.`,
@@ -3258,13 +3401,68 @@ const plugin = definePlugin({
         }
       }
 
-      await terminateAtProvider(scope, "sandbox.delete", () =>
-        sandbox.delete(toTimeoutSeconds(config.timeoutMs), true),
-      );
-      return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
+      await terminateAtProvider(scope, "sandbox.delete", () => sandbox.delete(toTimeoutSeconds(config.timeoutMs), true));
+      return confirmedTermination(scope, "destroyed", cleanupProof);
     } finally {
       sandboxHandleTeardownGates.end(scope, teardownGate);
       evictSandboxHandle(scope);
+    }
+  },
+
+  async onEnvironmentInspectLease(
+    params: PluginEnvironmentInspectLeaseParams,
+  ): Promise<PluginEnvironmentLeaseObservation> {
+    // An environment-variable fallback may have changed accounts since this
+    // historical allocation. Inspection requires explicitly scoped credentials.
+    if (typeof params.config.apiKey !== "string" || !params.config.apiKey.trim()) {
+      return { providerLeaseId: params.providerLeaseId, state: "unknown" };
+    }
+    const config = parseDriverConfig(params.config);
+    if (!config.apiUrl && (process.env.DAYTONA_API_URL?.trim() || process.env.DAYTONA_SERVER_URL?.trim())) {
+      return { providerLeaseId: params.providerLeaseId, state: "unknown" };
+    }
+    if (params.creationOperation !== undefined) {
+      const { id: attemptId, runId } = params.creationOperation;
+      if (![attemptId, runId].every(value => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value))) {
+        throw new Error("Invalid creation operation identity");
+      }
+      const name = `taskcore-create-${attemptId}`;
+      try {
+        const sandbox = await withLivenessTimeout("sandbox.creationLookup", 10_000, () => createDaytonaClient(config).get(name));
+        const labels = {
+          "taskcore-provider": "daytona", "taskcore-create-attempt": attemptId,
+          "taskcore-company-id": params.companyId, "taskcore-environment-id": params.environmentId,
+          "taskcore-run-id": runId,
+        };
+        if (sandbox.name !== name || Object.entries(labels).some(([key, value]) => sandbox.labels?.[key] !== value)) {
+          throw new Error("Creation operation ownership does not match");
+        }
+        return { providerLeaseId: name, state: "active", creationCleanup: {
+          providerLeaseId: name, observedProviderLeaseId: sandbox.id, companyId: params.companyId,
+          environmentId: params.environmentId, runId: labels["taskcore-run-id"], attemptId,
+          accountFingerprint: sandboxAccountDiscriminator(config), labels,
+        } };
+      } catch (error) {
+        if (error instanceof DaytonaNotFoundError) return { providerLeaseId: name, state: "unknown" };
+        throw error;
+      }
+    }
+    const proof = idleActivity.proof(providerActivityKey(params, config, params.providerLeaseId));
+    // Read directly from the provider. The setup-status path and cached lease
+    // reconnect path can start a stopped sandbox, so neither is an observation.
+    try {
+      const sandbox = await createDaytonaClient(config).get(params.providerLeaseId);
+      if (sandbox.id !== params.providerLeaseId) return { providerLeaseId: params.providerLeaseId, state: "unknown" };
+      if (sandbox.state === "stopped" || sandbox.state === "archived") {
+        idleActivity.confirm(proof, true);
+      }
+      return { providerLeaseId: sandbox.id, state: sandbox.state === "stopped" ? "stopped" : "active" };
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) {
+        idleActivity.confirm(proof, true);
+        return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
+      }
+      throw error;
     }
   },
 
@@ -3274,21 +3472,14 @@ const plugin = definePlugin({
     if (!params.providerLeaseId) return;
     const config = parseDriverConfig(params.config);
     if (params.leaseMetadata?.failedCreateCleanup !== undefined) {
-      const cleanup = readEnvironmentCreationCleanupError({
-        data: {
-          schema: "taskcore/environment-creation-cleanup/v1",
-          cleanup: params.leaseMetadata.failedCreateCleanup,
-        },
-      });
-      if (
-        !cleanup ||
-        cleanup.companyId !== params.companyId ||
-        cleanup.environmentId !== params.environmentId ||
-        cleanup.providerLeaseId !== params.providerLeaseId
-      ) {
+      const cleanup = readEnvironmentCreationCleanupError({ data: {
+        schema: "taskcore/environment-creation-cleanup/v1", cleanup: params.leaseMetadata.failedCreateCleanup,
+      } });
+      if (!cleanup || cleanup.companyId !== params.companyId || cleanup.environmentId !== params.environmentId ||
+          cleanup.providerLeaseId !== params.providerLeaseId) {
         throw new Error("Failed-create sandbox cleanup scope does not match");
       }
-      await destroyFailedCreation(config, cleanup, true);
+      await destroyFailedCreation(config, cleanup, params.driverKey, true);
       return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
     }
     const scope: SandboxScope = {
@@ -3303,18 +3494,14 @@ const plugin = definePlugin({
     const teardownGate = sandboxHandleTeardownGates.begin(scope);
     sandboxHandleLeaseAdmissionStates.close(scope);
     try {
-      const sandbox = await getSandboxOrNull(scope, {
-        bypassTeardownGate: true,
-      });
-      if (!sandbox)
-        return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
+      const sandbox = await getSandboxOrNull(scope, { bypassTeardownGate: true });
+      if (!sandbox) return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
 
       evictSandboxHandle(scope);
       await drainSandboxBeforeTermination(sandbox, scope);
-      await terminateAtProvider(scope, "sandbox.delete", () =>
-        sandbox.delete(toTimeoutSeconds(config.timeoutMs), true),
-      );
-      return { providerLeaseId: params.providerLeaseId, state: "destroyed" };
+      const cleanupProof = idleActivity.proof(sandboxHandleCacheKey(scope));
+      await terminateAtProvider(scope, "sandbox.delete", () => sandbox.delete(toTimeoutSeconds(config.timeoutMs), true));
+      return confirmedTermination(scope, "destroyed", cleanupProof);
     } finally {
       sandboxHandleTeardownGates.end(scope, teardownGate);
       evictSandboxHandle(scope);
@@ -3329,9 +3516,7 @@ const plugin = definePlugin({
       typeof params.lease.metadata?.remoteCwd === "string" &&
       params.lease.metadata.remoteCwd.trim().length > 0
         ? params.lease.metadata.remoteCwd.trim()
-        : (params.workspace.remotePath ??
-          params.workspace.localPath ??
-          "/taskcore-workspace");
+        : params.workspace.remotePath ?? params.workspace.localPath ?? "/taskcore-workspace";
 
     if (params.lease.providerLeaseId) {
       const scope: SandboxScope = {
@@ -3343,7 +3528,7 @@ const plugin = definePlugin({
       };
       await withSandboxActivityGate(scope, async () => {
         const sandbox = await getSandbox(scope, { bypassTeardownGate: true });
-        await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs));
+        await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs), scope);
         await sandbox.fs.createFolder(remoteCwd, "755");
       });
     }
@@ -3362,15 +3547,10 @@ const plugin = definePlugin({
   ): Promise<PluginEnvironmentInteractiveSetupSession> {
     const baseConfig = parseDriverConfig(params.config);
     const config = withSetupSourceTemplate(baseConfig, params);
-    const sandbox = await createSandbox(params, config, {
-      purpose: "interactive_setup",
-    });
+    const sandbox = await createSandbox(params, config, { purpose: "interactive_setup" });
     try {
       const remoteCwd = await resolveSandboxWorkingDirectory(sandbox);
-      const shellCommand = await detectSandboxShellCommand(
-        sandbox,
-        toTimeoutSeconds(config.timeoutMs),
-      );
+      const shellCommand = await detectSandboxShellCommand(sandbox, toTimeoutSeconds(config.timeoutMs));
       const connection = await createSshConnection(
         sandbox,
         resolveConnectionExpiresInMinutes(params.connectionExpiresInMinutes),
@@ -3385,8 +3565,7 @@ const plugin = definePlugin({
       return {
         providerLeaseId: sandbox.id,
         status: "waiting_for_user",
-        expiresAt:
-          params.expiresAt ?? connection.connectionPayload?.expiresAt ?? null,
+        expiresAt: params.expiresAt ?? connection.connectionPayload?.expiresAt ?? null,
         ...connection,
         metadata: interactiveSetupMetadata({
           config,
@@ -3397,9 +3576,11 @@ const plugin = definePlugin({
         }),
       };
     } catch (error) {
-      await sandbox
-        .delete(toTimeoutSeconds(config.timeoutMs))
-        .catch(() => undefined);
+      const proof = idleActivity.proof(providerActivityKey(params, config, sandbox.id));
+      await sandbox.delete(toTimeoutSeconds(config.timeoutMs), true).then(
+        () => idleActivity.confirm(proof),
+        () => undefined,
+      );
       throw error;
     }
   },
@@ -3428,9 +3609,7 @@ const plugin = definePlugin({
       config,
     };
     return await withSandboxActivityGate(scope, async () => {
-      const sandbox = await getSandboxOrNull(scope, {
-        bypassTeardownGate: true,
-      });
+      const sandbox = await getSandboxOrNull(scope, { bypassTeardownGate: true });
       if (!sandbox) {
         return {
           providerLeaseId: null,
@@ -3444,33 +3623,24 @@ const plugin = definePlugin({
         };
       }
 
-      await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs));
+      await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs), scope);
       const remoteCwd = await resolveSandboxWorkingDirectory(sandbox);
-      const shellCommand = await detectSandboxShellCommand(
-        sandbox,
-        toTimeoutSeconds(config.timeoutMs),
-      );
-      const connection =
-        params.includeConnectionPayload === true
-          ? await createSshConnection(
-              sandbox,
-              resolveConnectionExpiresInMinutes(
-                params.connectionExpiresInMinutes,
-              ),
-            )
-          : {
-              connectionSummary: {
-                type: "ssh" as const,
-                username: "token",
-                hostRedacted: true,
-                portRedacted: true,
-                commandRedacted: true,
-                metadata: {
-                  provider: "daytona",
-                },
-              },
-              connectionPayload: null,
-            };
+    const shellCommand = await detectSandboxShellCommand(sandbox, toTimeoutSeconds(config.timeoutMs));
+    const connection = params.includeConnectionPayload === true
+      ? await createSshConnection(sandbox, resolveConnectionExpiresInMinutes(params.connectionExpiresInMinutes))
+      : {
+          connectionSummary: {
+            type: "ssh" as const,
+            username: "token",
+            hostRedacted: true,
+            portRedacted: true,
+            commandRedacted: true,
+            metadata: {
+              provider: "daytona",
+            },
+          },
+          connectionPayload: null,
+        };
 
       return {
         providerLeaseId: sandbox.id,
@@ -3491,9 +3661,7 @@ const plugin = definePlugin({
   ): Promise<PluginEnvironmentCaptureTemplateResult> {
     const config = parseDriverConfig(params.config);
     if (!params.providerLeaseId) {
-      throw new Error(
-        "Cannot capture a Daytona template without a setup sandbox lease.",
-      );
+      throw new Error("Cannot capture a Daytona template without a setup sandbox lease.");
     }
     const scope = {
       driverKey: params.driverKey,
@@ -3504,29 +3672,21 @@ const plugin = definePlugin({
     };
     return await withSandboxActivityGate(scope, async () => {
       const sandbox = await getSandbox(scope, { bypassTeardownGate: true });
-      const createSnapshot = (sandbox as DaytonaInteractiveSandbox)
-        ._experimental_createSnapshot;
-      if (typeof createSnapshot !== "function") {
-        throw new Error(
-          "Daytona template capture requires @daytonaio/sdk Sandbox._experimental_createSnapshot support.",
-        );
-      }
-      const templateRef = sanitizeSnapshotName(
-        params.templateLabel,
-        `taskcore-${params.environmentId}-${randomUUID().slice(0, 8)}`,
+    const createSnapshot = (sandbox as DaytonaInteractiveSandbox)._experimental_createSnapshot;
+    if (typeof createSnapshot !== "function") {
+      throw new Error(
+        "Daytona template capture requires @daytonaio/sdk Sandbox._experimental_createSnapshot support.",
       );
-      const timeoutMs =
-        typeof params.timeoutMs === "number" &&
-        Number.isFinite(params.timeoutMs) &&
-        params.timeoutMs > 0
-          ? Math.trunc(params.timeoutMs)
-          : config.timeoutMs;
+    }
+    const templateRef = sanitizeSnapshotName(
+      params.templateLabel,
+      `taskcore-${params.environmentId}-${randomUUID().slice(0, 8)}`,
+    );
+    const timeoutMs = typeof params.timeoutMs === "number" && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0
+      ? Math.trunc(params.timeoutMs)
+      : config.timeoutMs;
 
-      await createSnapshot.call(
-        sandbox,
-        templateRef,
-        toTimeoutSeconds(timeoutMs),
-      );
+      await createSnapshot.call(sandbox, templateRef, toTimeoutSeconds(timeoutMs));
 
       return {
         templateKind: "snapshot",
@@ -3569,9 +3729,7 @@ const plugin = definePlugin({
     const teardownGate = sandboxHandleTeardownGates.begin(scope);
     sandboxHandleLeaseAdmissionStates.close(scope);
     try {
-      const sandbox = await getSandboxOrNull(scope, {
-        bypassTeardownGate: true,
-      });
+      const sandbox = await getSandboxOrNull(scope, { bypassTeardownGate: true });
       if (!sandbox) {
         return {
           status: "missing",
@@ -3585,7 +3743,9 @@ const plugin = definePlugin({
       evictSandboxHandle(scope);
       await sandboxHandleActivityGates.waitForIdle(scope);
       await teardownSession(sandbox, scope);
-      await sandbox.delete(toTimeoutSeconds(config.timeoutMs));
+      const proof = idleActivity.proof(sandboxHandleCacheKey(scope));
+      await sandbox.delete(toTimeoutSeconds(config.timeoutMs), true);
+      idleActivity.confirm(proof);
       return {
         status: params.reason === "timed_out" ? "timed_out" : "cancelled",
         metadata: {
@@ -3605,22 +3765,13 @@ const plugin = definePlugin({
   ): Promise<PluginEnvironmentDeleteTemplateResult> {
     const templateKind = params.templateKind ?? "snapshot";
     if (templateKind !== "snapshot") {
-      throw new Error(
-        `Daytona can delete snapshot templates only, not ${templateKind}.`,
-      );
+      throw new Error(`Daytona can delete snapshot templates only, not ${templateKind}.`);
     }
     const config = parseDriverConfig(params.config);
-    const client = createDaytonaClient(config) as Daytona & {
-      snapshot?: DaytonaSnapshotService;
-    };
+    const client = createDaytonaClient(config) as Daytona & { snapshot?: DaytonaSnapshotService };
     const snapshotService = client.snapshot;
-    if (
-      typeof snapshotService?.get !== "function" ||
-      typeof snapshotService.delete !== "function"
-    ) {
-      throw new Error(
-        "Daytona template deletion requires @daytonaio/sdk snapshot.get/delete support.",
-      );
+    if (typeof snapshotService?.get !== "function" || typeof snapshotService.delete !== "function") {
+      throw new Error("Daytona template deletion requires @daytonaio/sdk snapshot.get/delete support.");
     }
     const snapshot = await snapshotService.get(params.templateRef);
     await snapshotService.delete(snapshot);
@@ -3649,90 +3800,78 @@ const plugin = definePlugin({
 
     const config = parseDriverConfig(params.config);
     const providerLeaseId = params.lease.providerLeaseId;
-    return await withSandboxActivityGate(
-      {
+    return await withSandboxActivityGate({
+      driverKey: params.driverKey,
+      companyId: params.companyId,
+      environmentId: params.environmentId,
+      providerLeaseId,
+      config,
+    }, async () => {
+      // Time the sandbox handle lookup (Open Q1) separately from the
+      // `executeCommand` round-trip so telemetry can split the per-call get cost
+      // from the exec cost. With the per-lease handle cache this collapses to ~0
+      // on a hit (no `client.get` REST round-trip), but the field stays present so
+      // `providerGetMs` remains observable — and still captures the occasional
+      // freshness refresh the cache issues after an idle gap. `ensureSandboxStarted`
+      // is a no-op for an already-started sandbox, so it is excluded from the get
+      // measurement.
+      const getStart = timingNow();
+      // Decide the explicit `cache_hit` flag at the true cache decision: the
+      // handle lookup reports whether the warm cache served the handle or the
+      // lookup called `client.get`. This replaces the old `providerGetMs == 0`
+      // proxy. The default `false` covers the theoretical case where the lookup
+      // reports nothing.
+      let cacheHit = false;
+      const sandbox = await getSandbox({
         driverKey: params.driverKey,
         companyId: params.companyId,
         environmentId: params.environmentId,
         providerLeaseId,
         config,
-      },
-      async () => {
-        // Time the sandbox handle lookup (Open Q1) separately from the
-        // `executeCommand` round-trip so telemetry can split the per-call get cost
-        // from the exec cost. With the per-lease handle cache this collapses to ~0
-        // on a hit (no `client.get` REST round-trip), but the field stays present so
-        // `providerGetMs` remains observable — and still captures the occasional
-        // freshness refresh the cache issues after an idle gap. `ensureSandboxStarted`
-        // is a no-op for an already-started sandbox, so it is excluded from the get
-        // measurement.
-        const getStart = timingNow();
-        // Decide the explicit `cache_hit` flag at the true cache decision: the
-        // handle lookup reports whether the warm cache served the handle or the
-        // lookup called `client.get`. This replaces the old `providerGetMs == 0`
-        // proxy. The default `false` covers the theoretical case where the lookup
-        // reports nothing.
-        let cacheHit = false;
-        const sandbox = await getSandbox(
-          {
-            driverKey: params.driverKey,
-            companyId: params.companyId,
-            environmentId: params.environmentId,
-            providerLeaseId,
-            config,
-          },
-          {
-            bypassTeardownGate: true,
-            onCacheDecision: (hit) => {
-              cacheHit = hit;
-            },
-          },
-        );
-        const getDurationMs = timingNow() - getStart;
-        const scope: SandboxScope = {
-          driverKey: params.driverKey,
-          companyId: params.companyId,
-          environmentId: params.environmentId,
-          providerLeaseId,
-          config,
-        };
-        if (sandbox.state !== "started") {
-          // A provider restart destroys Daytona process sessions. Drop the stale
-          // session id before starting the sandbox so runnerd recovery opens a
-          // new session instead of retrying a dead one for its whole grace.
-          sandboxHandleSessionStore.clear(scope);
-        }
-        await ensureSandboxStarted(
-          sandbox,
-          toTimeoutSeconds(resolveTimeoutMs(params.timeoutMs, config)),
-        );
-        // Dispatch the command. A normal command runs in the persistent session:
-        // the provider opens the one session on a cache miss and runs every command
-        // in it. The provider never falls back to a one-shot command to open a
-        // session; a cache miss creates one.
-        //
-        // A `bypassSession` command runs one-shot and does NOT open the session.
-        // The host sets this flag on a pre-run command (the workspace provision
-        // command) that runs before the run opens its trace root. Opening the
-        // session there would emit a `session.open` span with no run parent, and
-        // the span backend would drop it. With the bypass the session opens on the
-        // first in-run command, whose open span parents to the run trace.
-        let result: PluginEnvironmentExecuteResult;
-        if (!params.bypassSession) {
-          const sessionId = await getOrCreateSession(sandbox, scope);
-          result = await executeInSession(sandbox, sessionId, params, config);
-        } else {
-          result = await executeOneShot(sandbox, params, config);
-        }
-        if (!result.timedOut) {
-          sandboxHandleCache.markFresh(scope);
-        }
-        return {
-          ...result,
-          metadata: { ...(result.metadata ?? {}), getDurationMs, cacheHit },
-        };
-      },
-    );
+      }, {
+        bypassTeardownGate: true,
+        onCacheDecision: (hit) => {
+          cacheHit = hit;
+        },
+      });
+      const getDurationMs = timingNow() - getStart;
+      const scope: SandboxScope = {
+        driverKey: params.driverKey,
+        companyId: params.companyId,
+        environmentId: params.environmentId,
+        providerLeaseId,
+        config,
+      };
+      // A provider restart destroys Daytona process sessions; the start helper
+      // drops the stale session id so runnerd recovery opens a new session
+      // instead of retrying a dead one for its whole grace.
+      await ensureSandboxStarted(sandbox, toTimeoutSeconds(resolveTimeoutMs(params.timeoutMs, config)), scope);
+      // Dispatch the command. A normal command runs in the persistent session:
+      // the provider opens the one session on a cache miss and runs every command
+      // in it. The provider never falls back to a one-shot command to open a
+      // session; a cache miss creates one.
+      //
+      // A `bypassSession` command runs one-shot and does NOT open the session.
+      // The host sets this flag on a pre-run command (the workspace provision
+      // command) that runs before the run opens its trace root. Opening the
+      // session there would emit a `session.open` span with no run parent, and
+      // the span backend would drop it. With the bypass the session opens on the
+      // first in-run command, whose open span parents to the run trace.
+      let result: PluginEnvironmentExecuteResult;
+      if (!params.bypassSession) {
+        const sessionId = await getOrCreateSession(sandbox, scope);
+        result = await executeInSession(sandbox, sessionId, params, config);
+      } else {
+        result = await executeOneShot(sandbox, params, config);
+      }
+      if (!result.timedOut) {
+        sandboxHandleCache.markFresh(scope);
+      }
+      return {
+        ...result,
+        metadata: { ...(result.metadata ?? {}), getDurationMs, cacheHit },
+      };
+    });
   },
 
   async onEnvironmentRunnerIngressEndpoint(
@@ -3749,36 +3888,26 @@ const plugin = definePlugin({
       throw new Error("Daytona runner ingress requires a provider lease id.");
     }
     const config = parseDriverConfig(params.config);
+    const scope: SandboxScope = {
+      driverKey: params.driverKey,
+      companyId: params.companyId,
+      environmentId: params.environmentId,
+      providerLeaseId,
+      config,
+    };
     return await withSandboxActivityGate(
-      {
-        driverKey: params.driverKey,
-        companyId: params.companyId,
-        environmentId: params.environmentId,
-        providerLeaseId,
-        config,
-      },
+      scope,
       async () => {
-        const sandbox = await getSandbox({
-          driverKey: params.driverKey,
-          companyId: params.companyId,
-          environmentId: params.environmentId,
-          providerLeaseId,
-          config,
-        });
-        await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs));
-        await withLivenessTimeout(
+        const sandbox = await acquireRunnerIngress("sandbox_lookup", () => getSandbox(scope));
+        await acquireRunnerIngress("sandbox_start", () => ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs), scope));
+        await acquireRunnerIngress("sandbox_refresh", () => withLivenessTimeout(
           "sandbox.refreshData",
           config.livenessTimeoutMs,
           () => sandbox.refreshData(),
-        );
-        const preview = await sandbox.getPreviewLink(params.port);
-        if (
-          typeof preview.url !== "string" ||
-          typeof preview.token !== "string"
-        ) {
-          throw new Error(
-            "Daytona returned an incomplete private preview endpoint.",
-          );
+        ));
+        const preview = await acquireRunnerIngress("private_preview", () => sandbox.getPreviewLink(params.port));
+        if (!isRecord(preview) || typeof preview.url !== "string" || typeof preview.token !== "string") {
+          throw new Error("Daytona returned an incomplete private preview endpoint.");
         }
         const url = new URL(preview.url);
         if (
@@ -3811,14 +3940,14 @@ const plugin = definePlugin({
   // base64-over-exec fallback. Providers that do not define these keep the
   // byte-identical fallback.
   async onEnvironmentSyncIn(
-    params: PluginEnvironmentSyncInParams,
+    params: PluginEnvironmentSyncInParams & { minimumTimeoutMs?: number },
   ): Promise<PluginEnvironmentSyncResult> {
     if (!params.lease.providerLeaseId) {
       throw new Error("Daytona syncIn requires a provider lease ID.");
     }
     const config = parseDriverConfig(params.config);
     const remoteDir = resolveSyncRemoteDir(params.lease);
-    const timeoutSeconds = toTimeoutSeconds(config.timeoutMs);
+    const timeoutSeconds = resolveSyncTimeoutSeconds(config, params.minimumTimeoutMs);
     const scope = {
       driverKey: params.driverKey,
       companyId: params.companyId,
@@ -3831,12 +3960,13 @@ const plugin = definePlugin({
     sandboxHandleWritableDirs.recordWritableTargets(scope, params.operations);
     return await withSandboxActivityGate(scope, async () => {
       const sandbox = await getSandbox(scope, { bypassTeardownGate: true });
-      await ensureSandboxStarted(sandbox, timeoutSeconds);
+      await ensureSandboxStarted(sandbox, toTimeoutSeconds(config.timeoutMs), scope);
       const result = await performSyncIn({
         sandbox,
         operations: params.operations,
         remoteDir,
         timeoutSeconds,
+        commandTimeoutSeconds: toTimeoutSeconds(config.timeoutMs),
       });
       sandboxHandleCache.markFresh(scope);
       return result;
@@ -3845,14 +3975,14 @@ const plugin = definePlugin({
 
   // Opt-in native outbound transfer. See onEnvironmentSyncIn.
   async onEnvironmentSyncOut(
-    params: PluginEnvironmentSyncOutParams,
+    params: PluginEnvironmentSyncOutParams & { minimumTimeoutMs?: number },
   ): Promise<PluginEnvironmentSyncResult> {
     if (!params.lease.providerLeaseId) {
       throw new Error("Daytona syncOut requires a provider lease ID.");
     }
     const config = parseDriverConfig(params.config);
     const remoteDir = resolveSyncRemoteDir(params.lease);
-    const timeoutSeconds = toTimeoutSeconds(config.timeoutMs);
+    const timeoutSeconds = resolveSyncTimeoutSeconds(config, params.minimumTimeoutMs);
     const scope = {
       driverKey: params.driverKey,
       companyId: params.companyId,
@@ -3862,17 +3992,17 @@ const plugin = definePlugin({
     };
     try {
       return await withSandboxActivityGate(scope, async () => {
-        const sandbox = await getSandbox(scope, { bypassTeardownGate: true });
-        await ensureSandboxStarted(sandbox, timeoutSeconds);
+        const sandbox = await withEnvironmentSyncTransferStep("sandbox_access", async () => {
+          const resolved = await getSandbox(scope, { bypassTeardownGate: true });
+          await ensureSandboxStarted(resolved, toTimeoutSeconds(config.timeoutMs), scope);
+          return resolved;
+        });
         const result = await performSyncOut({
           sandbox,
           operations: params.operations,
           remoteDir,
           timeoutSeconds,
-          onArchiveRecovery: () =>
-            pluginContext?.logger.info(
-              "Workspace export omitted unsafe links; retrying with confined entries.",
-            ),
+          onArchiveRecovery: () => pluginContext?.logger.info("Workspace export omitted unsafe links; retrying with confined entries."),
         });
         sandboxHandleCache.markFresh(scope);
         return result;
@@ -3882,7 +4012,7 @@ const plugin = definePlugin({
       // unexported workspace bytes no longer exist. Convert the SDK class to a
       // stable cross-worker message; every other error remains retryable.
       if (error instanceof DaytonaNotFoundError) {
-        throw new Error("daytona_sandbox_not_found");
+        throw preserveEnvironmentSyncErrorDiagnostic(new Error("daytona_sandbox_not_found"), error);
       }
       throw error;
     }
@@ -3895,24 +4025,17 @@ const plugin = definePlugin({
   // raw output and the exit through `ctx.loginPty`, bound to the returned worker
   // session id. Fail closed when no cached sandbox matches the lease.
   async onLoginPtyOpen(params) {
-    const sandbox = await sandboxHandleCache.findByProviderLeaseId(
-      params.providerLeaseId,
-    );
+    const sandbox = await sandboxHandleCache.findByProviderLeaseId(params.providerLeaseId);
     if (!sandbox) {
       throw new Error(
         "Daytona login pseudo-terminal: no cached sandbox resolves the provider lease.",
       );
     }
-    const homeFs = createDaytonaLoginHomeFs(
-      sandbox.process as unknown as DaytonaSandboxExec,
-    );
+    const homeFs = createDaytonaLoginHomeFs(sandbox.process as unknown as DaytonaSandboxExec);
     const session = await openLoginPtySession(
       sandbox.process as unknown as DaytonaPtyProcess,
       homeFs,
-      {
-        loginCommandKey: params.loginCommandKey,
-        sessionHome: params.sessionHome,
-      },
+      { loginCommandKey: params.loginCommandKey, sessionHome: params.sessionHome },
     );
     const workerSessionId = `pty-${randomUUID()}`;
     const entry: DaytonaLoginPtyEntry = {
@@ -3927,22 +4050,12 @@ const plugin = definePlugin({
     // session identifier, so the host can hold more than one concurrent login
     // pseudo-terminal on this worker and binds the output to its own route.
     session.onData((chunk) => {
-      pluginContext?.loginPty.output(
-        params.hostRouteId,
-        workerSessionId,
-        chunk,
-      );
+      pluginContext?.loginPty.output(params.hostRouteId, workerSessionId, chunk);
     });
     // Forward the child exit one time. The host resolves the login run on it.
     void session.wait().then(
-      (result) =>
-        pluginContext?.loginPty.exit(
-          params.hostRouteId,
-          workerSessionId,
-          result.exitCode,
-        ),
-      () =>
-        pluginContext?.loginPty.exit(params.hostRouteId, workerSessionId, null),
+      (result) => pluginContext?.loginPty.exit(params.hostRouteId, workerSessionId, result.exitCode),
+      () => pluginContext?.loginPty.exit(params.hostRouteId, workerSessionId, null),
     );
     return { workerSessionId };
   },
@@ -3981,9 +4094,10 @@ const plugin = definePlugin({
   // `ctx.duplexChannel`, bound to the returned worker session id. Fail closed when
   // no cached sandbox matches the lease.
   async onDuplexChannelOpen(params) {
-    const sandbox = await sandboxHandleCache.findByProviderLeaseId(
-      params.providerLeaseId,
-    );
+    if (daytonaDuplexChannelByRoute.has(params.hostRouteId) || retiredDaytonaDuplexChannelByRoute.has(params.hostRouteId)) {
+      throw new Error("Daytona duplex channel: host route has already been used.");
+    }
+    const sandbox = await sandboxHandleCache.findByProviderLeaseId(params.providerLeaseId);
     if (!sandbox) {
       throw new Error(
         "Daytona duplex channel: no cached sandbox resolves the provider lease.",
@@ -4006,11 +4120,7 @@ const plugin = definePlugin({
     // lost. The client echoes the host route id and the worker session id, so the
     // host routes the data to the exact live pair.
     session.onData((chunk) => {
-      pluginContext?.duplexChannel.data(
-        entry.hostRouteId,
-        workerSessionId,
-        chunk,
-      );
+      pluginContext?.duplexChannel.data(entry.hostRouteId, workerSessionId, chunk);
     });
     // Forward the child exit one time. The host resolves the open route on it. A
     // numeric exit code is a real process exit; a resolved transport close carries
@@ -4025,12 +4135,7 @@ const plugin = definePlugin({
           result.exitCode,
           result.transportClosed,
         ),
-      () =>
-        pluginContext?.duplexChannel.exit(
-          entry.hostRouteId,
-          workerSessionId,
-          null,
-        ),
+      () => pluginContext?.duplexChannel.exit(entry.hostRouteId, workerSessionId, null),
     );
     // Echo the host route id on the reply, so the host binds the exact pair.
     return { hostRouteId: params.hostRouteId, workerSessionId };
@@ -4070,12 +4175,13 @@ const plugin = definePlugin({
     const entry = daytonaDuplexChannelByRoute.get(params.hostRouteId);
     if (entry) {
       const boundWorkerSessionId = entry.workerSessionId;
-      forgetDaytonaDuplexChannel(entry);
-      await entry.session.close().catch(() => undefined);
-      return {
-        hostRouteId: params.hostRouteId,
-        workerSessionId: boundWorkerSessionId,
-      };
+      await closeDaytonaDuplexChannel(entry).catch(() => undefined);
+      return { hostRouteId: params.hostRouteId, workerSessionId: boundWorkerSessionId };
+    }
+    const retired = retiredDaytonaDuplexChannelByRoute.get(params.hostRouteId);
+    if (retired) {
+      await retired.closed;
+      return { hostRouteId: params.hostRouteId, workerSessionId: retired.workerSessionId };
     }
     return { hostRouteId: params.hostRouteId };
   },
@@ -4093,12 +4199,13 @@ const plugin = definePlugin({
     const openChannels = [...daytonaDuplexChannelByRoute.values()];
     daytonaDuplexChannelByRoute.clear();
     daytonaDuplexChannelBySession.clear();
+    retiredDaytonaDuplexChannelByRoute.clear();
     for (const entry of openChannels) {
       await entry.session.close().catch(() => undefined);
     }
     sandboxHandleCache.reset();
     runnerIngressGenerationStore.reset();
   },
-});
+}, idleActivity));
 
 export default plugin;
