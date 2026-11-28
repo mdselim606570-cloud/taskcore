@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxStringLength } from "./validators/text.js";
 
 export const RUNNER_GOAL_MAX_OBJECTIVE_CHARS = 4_000;
 
@@ -7,19 +8,10 @@ export const runnerGoalAvailabilitySchema = z.enum([
   "unsupported",
   "policy_disabled",
 ]);
-export type RunnerGoalAvailability = z.infer<
-  typeof runnerGoalAvailabilitySchema
->;
+export type RunnerGoalAvailability = z.infer<typeof runnerGoalAvailabilitySchema>;
 
-export const runnerGoalCapabilityActionSchema = z.enum([
-  "set",
-  "pause",
-  "resume",
-  "clear",
-]);
-export type RunnerGoalCapabilityAction = z.infer<
-  typeof runnerGoalCapabilityActionSchema
->;
+export const runnerGoalCapabilityActionSchema = z.enum(["set", "pause", "resume", "clear"]);
+export type RunnerGoalCapabilityAction = z.infer<typeof runnerGoalCapabilityActionSchema>;
 
 export const runnerGoalStatusSchema = z.enum([
   "active",
@@ -51,9 +43,7 @@ export const runnerGoalPendingActionSchema = z.enum([
   "clearing",
   "continuing",
 ]);
-export type RunnerGoalPendingAction = z.infer<
-  typeof runnerGoalPendingActionSchema
->;
+export type RunnerGoalPendingAction = z.infer<typeof runnerGoalPendingActionSchema>;
 
 export interface RunnerGoalCapability {
   availability: RunnerGoalAvailability;
@@ -96,11 +86,7 @@ export interface RunnerGoalProjection {
   observedAt: string | null;
 }
 
-const objectiveSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(RUNNER_GOAL_MAX_OBJECTIVE_CHARS);
+const objectiveSchema = maxStringLength(z.string().trim().min(1), RUNNER_GOAL_MAX_OBJECTIVE_CHARS);
 
 export const runnerGoalActionRequestSchema = z
   .object({
@@ -113,10 +99,7 @@ export const runnerGoalActionRequestSchema = z
     confirmReplace: z.boolean().optional(),
   })
   .superRefine((value, context) => {
-    const objectiveAction =
-      value.action === "create" ||
-      value.action === "edit" ||
-      value.action === "replace";
+    const objectiveAction = value.action === "create" || value.action === "edit" || value.action === "replace";
     if (objectiveAction && value.objective === undefined) {
       context.addIssue({
         code: "custom",
@@ -124,10 +107,7 @@ export const runnerGoalActionRequestSchema = z
         message: `${value.action} requires a nonblank objective`,
       });
     }
-    if (
-      !objectiveAction &&
-      (value.objective !== undefined || value.tokenBudget !== undefined)
-    ) {
+    if (!objectiveAction && (value.objective !== undefined || value.tokenBudget !== undefined)) {
       context.addIssue({
         code: "custom",
         path: [value.objective !== undefined ? "objective" : "tokenBudget"],
@@ -143,9 +123,7 @@ export const runnerGoalActionRequestSchema = z
     }
   });
 
-export type RunnerGoalActionRequest = z.infer<
-  typeof runnerGoalActionRequestSchema
->;
+export type RunnerGoalActionRequest = z.infer<typeof runnerGoalActionRequestSchema>;
 
 export interface RunnerGoalActionAccepted {
   requestId: string;
