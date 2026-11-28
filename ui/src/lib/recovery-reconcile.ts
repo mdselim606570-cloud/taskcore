@@ -22,8 +22,7 @@ export function canBoardManageRuntime(
   boardAccess: CurrentBoardAccess | undefined,
 ) {
   if (!companyId || !boardAccess) return false;
-  if (boardAccess.source === "local_implicit" || boardAccess.isInstanceAdmin)
-    return true;
+  if (boardAccess.source === "local_implicit" || boardAccess.isInstanceAdmin) return true;
   if (!boardAccess.memberships || boardAccess.memberships.length === 0) {
     return boardAccess.companyIds.includes(companyId);
   }
@@ -32,9 +31,29 @@ export function canBoardManageRuntime(
     (item) => item.companyId === companyId && item.status === "active",
   );
   if (!membership) return false;
-  return (
-    membership.membershipRole !== "viewer" && membership.membershipRole !== null
+  return membership.membershipRole !== "viewer" && membership.membershipRole !== null;
+}
+
+/** Client affordance for board task mutations; the server rechecks issue access. */
+export const canBoardResolveRecoveryAction = canBoardManageRuntime;
+
+/** Client mirror of `runtime:confirm_owner_stop`: company owners and administrators,
+ * the trusted local board, or an instance administrator. The server is authoritative. */
+export function canBoardConfirmOwnerStop(
+  companyId: string | null | undefined,
+  boardAccess: CurrentBoardAccess | undefined,
+) {
+  if (!companyId || !boardAccess) return false;
+  if (boardAccess.source === "local_implicit" || boardAccess.isInstanceAdmin) return true;
+  const membership = boardAccess.memberships?.find(
+    (item) => item.companyId === companyId && item.status === "active",
   );
+  return membership?.membershipRole === "owner" || membership?.membershipRole === "admin";
+}
+
+/** Classifies the native export hold, independently of source or actor readiness. */
+export function isRetainedWorkspaceExportCause(cause: unknown): boolean {
+  return cause === "native_workspace_sync_out_retry_exhausted" || cause === "native_workspace_sync_out_unrecoverable";
 }
 
 /**
@@ -58,10 +77,7 @@ export function readRecoveryReconcileWorkspaceId(
   const persisted = workspaceValidation.persistedExecutionWorkspaceId;
   if (typeof persisted === "string" && persisted.length > 0) return persisted;
   const executionWorkspaceId = workspaceValidation.executionWorkspaceId;
-  if (
-    typeof executionWorkspaceId === "string" &&
-    executionWorkspaceId.length > 0
-  ) {
+  if (typeof executionWorkspaceId === "string" && executionWorkspaceId.length > 0) {
     return executionWorkspaceId;
   }
   return null;
