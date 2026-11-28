@@ -3,11 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  BreadcrumbProvider,
-  buildDocumentTitle,
-  useBreadcrumbs,
-} from "./BreadcrumbContext";
+import { BreadcrumbProvider, buildDocumentTitle, useBreadcrumbs } from "./BreadcrumbContext";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,8 +27,7 @@ describe("BreadcrumbContext", () => {
 
   it("does not rerender consumers when breadcrumbs are set to the same values", () => {
     const renderCounts: number[] = [];
-    let updateBreadcrumbs:
-      ((crumbs: Array<{ label: string; href?: string }>) => void) | null = null;
+    let updateBreadcrumbs: ((crumbs: Array<{ label: string; href?: string }>) => void) | null = null;
 
     function TestConsumer() {
       const { breadcrumbs, setBreadcrumbs } = useBreadcrumbs();
@@ -52,19 +47,13 @@ describe("BreadcrumbContext", () => {
     expect(renderCounts).toHaveLength(1);
 
     act(() => {
-      updateBreadcrumbs?.([
-        { label: "Issues", href: "/issues" },
-        { label: "PAP-1488" },
-      ]);
+      updateBreadcrumbs?.([{ label: "Issues", href: "/issues" }, { label: "PAP-1488" }]);
     });
 
     expect(renderCounts).toHaveLength(2);
 
     act(() => {
-      updateBreadcrumbs?.([
-        { label: "Issues", href: "/issues" },
-        { label: "PAP-1488" },
-      ]);
+      updateBreadcrumbs?.([{ label: "Issues", href: "/issues" }, { label: "PAP-1488" }]);
     });
 
     expect(renderCounts).toHaveLength(2);
@@ -73,9 +62,7 @@ describe("BreadcrumbContext", () => {
   it("rerenders consumers when only the crumb identifier changes", () => {
     const renderCounts: number[] = [];
     let updateBreadcrumbs:
-      | ((
-          crumbs: Array<{ label: string; href?: string; identifier?: string }>,
-        ) => void)
+      | ((crumbs: Array<{ label: string; href?: string; identifier?: string }>) => void)
       | null = null;
 
     function TestConsumer() {
@@ -96,27 +83,21 @@ describe("BreadcrumbContext", () => {
     expect(renderCounts).toHaveLength(1);
 
     act(() => {
-      updateBreadcrumbs?.([
-        { label: "First task prompt", identifier: "PAP-1204" },
-      ]);
+      updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1204" }]);
     });
 
     expect(renderCounts).toHaveLength(2);
 
     // Same everything but a new identifier must produce a fresh render.
     act(() => {
-      updateBreadcrumbs?.([
-        { label: "First task prompt", identifier: "PAP-1205" },
-      ]);
+      updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1205" }]);
     });
 
     expect(renderCounts).toHaveLength(3);
 
     // Identical identifier is a no-op.
     act(() => {
-      updateBreadcrumbs?.([
-        { label: "First task prompt", identifier: "PAP-1205" },
-      ]);
+      updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1205" }]);
     });
 
     expect(renderCounts).toHaveLength(3);
@@ -135,9 +116,7 @@ describe("BreadcrumbContext", () => {
   });
 
   it("omits blank company names from page titles", () => {
-    expect(buildDocumentTitle([{ label: "Inbox" }], "  ")).toBe(
-      "Inbox • Taskcore",
-    );
+    expect(buildDocumentTitle([{ label: "Inbox" }], "  ")).toBe("Inbox • Taskcore");
     expect(buildDocumentTitle([], null)).toBe("Taskcore");
   });
 });
