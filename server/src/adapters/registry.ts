@@ -1,13 +1,16 @@
-import type {
-  AdapterRuntimeCommandSpec,
-  ServerAdapterModule,
-} from "./types.js";
+import { pluginRunnerAiConnectionRequiredTestResult } from "../services/plugin-runner-ai-connection.js";
+import { HttpError } from "../errors.js";
+import type { AdapterRuntimeCommandSpec, ServerAdapterModule } from "./types.js";
 import { parseAdapterModelsEnv } from "../services/adapter-models-env.js";
+import { isAiKeyVerificationFailureCode } from "../services/ai-api-key-failures.js";
+import { validateAiApiKey } from "../services/ai-api-key-test.js";
+import type { AdapterEnvironmentTestResult } from "@taskcore/shared";
 import { stampClaudeAgentIdHeader } from "./claude-agent-id-header.js";
 import {
   buildSandboxNpmInstallCommand,
   getAdapterSessionManagement,
   TASKCORE_RUNNER_PERMISSION_CAPABILITIES,
+  TASKCORE_RUNNER_ACPX_PROFILES,
 } from "@taskcore/adapter-utils";
 import type { AdapterLoginCapability } from "@taskcore/adapter-utils";
 import { runAdapterExecutionTargetShellCommand } from "@taskcore/adapter-utils/execution-target";
@@ -135,7 +138,9 @@ import {
 import { agentConfigurationDoc as piAgentConfigurationDoc } from "@taskcore/adapter-pi-local";
 import { BUILTIN_ADAPTER_TYPES } from "./builtin-adapter-types.js";
 import { buildExternalAdapters } from "./plugin-loader.js";
-import { getDisabledAdapterTypes } from "../services/adapter-plugin-store.js";
+import { isCloudManagedInstance } from "../services/cloud-instance.js";
+import { assertExternalAdapterCodeAllowed } from "../services/adapter-code-policy.js";
+import { NativeEnvironmentProbeCleanupError } from "../vendor/taskcore-runner/index.js";
 import { processAdapter } from "./process/index.js";
 import { httpAdapter } from "./http/index.js";
 import {
@@ -146,10 +151,34 @@ import {
   resolveTaskcoreRunnerProviderProfile,
 } from "../services/native-runtime/provider-profile.js";
 
-function readConfiguredCommand(
+async function verifyNativeAcpxApiKey(
   config: Record<string, unknown>,
-  fallback: string,
-): string {
+  result: AdapterEnvironmentTestResult,
+): Promise<AdapterEnvironmentTestResult> {
+  const env = config.env as Record<string, unknown> | undefined;
+  const account = config.acpxAgent === "claude" ? { provider: "anthropic" as const, name: "Anthropic", key: "ANTHROPIC_API_KEY",
+    routing: ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] }
+    : config.acpxAgent === "grok" ? { provider: "xai" as const, name: "xAI", key: "XAI_API_KEY", routing: ["XAI_BASE_URL", "GROK_BASE_URL"] } : null;
+  if (!account || !env || typeof env[account.key] !== "string" || !env[account.key]
+    || config.managedAiRouting || config.managedAiConnection || account.routing.some(key => env[key])) return result;
+  try {
+    await validateAiApiKey(account.provider, env[account.key] as string);
+    return { ...result, checks: [...result.checks, {
+      code: "ai_connection_api_key_reverified", level: "info",
+      message: `${account.name} verified this API key. Model access is checked when the agent runs.`,
+    }] };
+  } catch (error) {
+    const details = error && typeof error === "object" && "details" in error
+      ? error.details as { code?: string } | undefined : undefined;
+    const code = isAiKeyVerificationFailureCode(details?.code) ? details.code : "ai_connection_verification_failed";
+    const reason = code !== "ai_connection_verification_failed" && error instanceof Error ? error.message : "Check the connection and try again.";
+    return { ...result, status: "fail", checks: [...result.checks, {
+      code, level: "error", message: `Could not verify the ${account.name} API key. ${reason}`,
+    }] };
+  }
+}
+
+function readConfiguredCommand(config: Record<string, unknown>, fallback: string): string {
   const value = typeof config.command === "string" ? config.command.trim() : "";
   return value.length > 0 ? value : fallback;
 }
@@ -168,8 +197,7 @@ function buildNpmRuntimeCommandSpec(
   packageName: string,
 ): AdapterRuntimeCommandSpec {
   const command = readConfiguredCommand(config, fallbackCommand);
-  const canSelfInstall =
-    !hasPathSeparator(command) && command === fallbackCommand;
+  const canSelfInstall = !hasPathSeparator(command) && command === fallbackCommand;
   const installLine = buildSandboxNpmInstallCommand(packageName);
   return {
     command,
@@ -180,9 +208,7 @@ function buildNpmRuntimeCommandSpec(
   };
 }
 
-function buildCursorRuntimeCommandSpec(
-  config: Record<string, unknown>,
-): AdapterRuntimeCommandSpec {
+function buildCursorRuntimeCommandSpec(config: Record<string, unknown>): AdapterRuntimeCommandSpec {
   const command = readConfiguredCommand(config, "agent");
   return {
     command,
@@ -192,7 +218,7 @@ function buildCursorRuntimeCommandSpec(
 }
 
 const retiredAcpxMessage =
-  'The acpx_local adapter has been retired. Existing Claude and Codex ACPX agents should be migrated to claude_local or codex_local with adapterConfig.engine="acp".';
+  "The acpx_local adapter has been retired. Existing Claude and Codex ACPX agents should be migrated to claude_local or codex_local with adapterConfig.engine=\"acp\".";
 
 const retiredAcpxAgentConfigurationDoc = `# acpx_local retired
 
@@ -361,8 +387,7 @@ const codexLocalAdapter: ServerAdapterModule = {
   supportsInstructionsBundle: true,
   instructionsPathKey: "instructionsFilePath",
   requiresMaterializedRuntimeSkills: false,
-  getRuntimeCommandSpec: (config) =>
-    buildNpmRuntimeCommandSpec(config, "codex", "@openai/codex"),
+  getRuntimeCommandSpec: (config) => buildNpmRuntimeCommandSpec(config, "codex", "@openai/codex"),
   agentConfigurationDoc: codexAgentConfigurationDoc,
   getConfigSchema: getCodexConfigSchema,
   getQuotaWindows: codexGetQuotaWindows,
@@ -381,160 +406,166 @@ const taskcoreRunnerAdapter: ServerAdapterModule = {
       timedOut: false,
       errorMessage: message,
       errorCode: "taskcore_runner_coordinator_required",
-      provider:
-        ctx.config.provider === "opencode"
-          ? "opencode"
-          : ctx.config.provider === "claude_managed"
-            ? "anthropic"
-            : ctx.config.provider === "aws_agentcore"
-              ? "amazon-bedrock"
-              : ctx.config.provider === "acpx"
-                ? "acpx"
-                : "codex",
+      provider: ctx.config.provider === "opencode"
+        ? "opencode"
+        : ctx.config.provider === "claude_managed"
+          ? "anthropic"
+          : ctx.config.provider === "aws_agentcore"
+            ? "amazon-bedrock"
+        : ctx.config.provider === "acpx"
+            ? "acpx"
+            : ctx.config.provider === "cursor_cloud" ? "cursor"
+            : "codex",
       summary: message,
     };
   },
   async testEnvironment(context) {
     let profile: ReturnType<typeof resolveTaskcoreRunnerProviderProfile>;
     try {
-      profile = resolveTaskcoreRunnerProviderProfile(context.config);
+      profile = resolveTaskcoreRunnerProviderProfile(context.config, { companyId: context.companyId });
     } catch (error) {
-      const profileError =
-        error instanceof TaskcoreRunnerProviderProfileError
-          ? error
-          : new TaskcoreRunnerProviderProfileError(
-              "taskcore_runner_provider_unsupported",
-              "Taskcore Runner provider configuration is invalid.",
-            );
+      const profileError = error instanceof TaskcoreRunnerProviderProfileError
+        ? error
+        : new TaskcoreRunnerProviderProfileError(
+            "taskcore_runner_provider_unsupported",
+            "Taskcore Runner provider configuration is invalid.",
+          );
       return {
         adapterType: "taskcore_runner",
         status: "fail" as const,
         testedAt: new Date().toISOString(),
-        checks: [
-          {
-            code: profileError.code,
-            level: "error" as const,
-            message: profileError.message,
-          },
-        ],
+        checks: [{
+          code: profileError.code,
+          level: "error" as const,
+          message: profileError.message,
+        }],
       };
     }
-    if (profile.provider === "openai_dot") {
-      return {
-        adapterType: "taskcore_runner",
-        status: "warn" as const,
-        testedAt: new Date().toISOString(),
-        checks: [
-          {
-            code: "dot_event_test_required",
-            level: "warn" as const,
-            message:
-              "Dot manages its model and billing. Validate the dedicated agent binding and event round trip in Taskcore; this read-only check does not wake the Dot.",
-          },
-        ],
-      };
+    if (profile.provider !== "cursor_cloud" && context.executionTarget?.kind === "remote" && context.executionTarget.transport === "sandbox" && context.executionTarget.runnerTask) {
+      // Managed connections probe through testManagedEnvironment. This path has
+      // none, which a plugin Runner-task environment never runs.
+      return pluginRunnerAiConnectionRequiredTestResult("taskcore_runner");
     }
-    if (profile.provider === "acpx") {
-      if (["copilot", "pi"].includes(profile.acpxAgent)) {
-        // The profile resolver already validated the isolated host's exact
-        // qualification pair. Do not report a production readiness pass.
-        return {
-          adapterType: "taskcore_runner",
-          status: "warn" as const,
-          testedAt: new Date().toISOString(),
-          checks: [
-            {
-              code: "acpx_candidate_qualification_only",
-              level: "warn" as const,
-              message:
-                "This exact candidate and model are admitted for operator-controlled qualification only. Verified runtime installation, bound credentials, and model access are checked before execution; production support remains pending.",
-            },
-          ],
-        };
+    if (profile.provider === "cursor_cloud") {
+      const failure = (code: string, message: string) => ({ adapterType: "taskcore_runner", status: "fail" as const, testedAt: new Date().toISOString(), checks: [{ code, level: "error" as const, message }] });
+      if (context.executionTarget?.kind === "remote") return failure("cursor_cloud_local_controller_required", "Select a local Taskcore controller. Cursor hosts the execution environment.");
+      const configuredEnv = context.config.env;
+      const binding = configuredEnv && typeof configuredEnv === "object" && !Array.isArray(configuredEnv)
+        ? (configuredEnv as Record<string, unknown>).CURSOR_API_KEY : undefined;
+      const apiKey = typeof binding === "string" ? binding : binding && typeof binding === "object" && "type" in binding && binding.type === "plain" && "value" in binding && typeof binding.value === "string" ? binding.value : "";
+      if (!apiKey.trim()) return failure("cursor_cloud_api_key_missing", "Bind a Cursor Cloud API key to CURSOR_API_KEY before testing.");
+      try {
+        const { remoteMcpRelayUrl } = await import("../services/native-runtime/remote-mcp-relay.js");
+        const { resolveCursorCloudPublicOrigin } = await import("../services/native-runtime/cursor-cloud-runtime.js");
+        const url = remoteMcpRelayUrl(resolveCursorCloudPublicOrigin() ?? "", "00000000-0000-4000-8000-000000000000");
+        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", redirect: "error", signal: AbortSignal.timeout(5_000) });
+        await response.body?.cancel();
+        if (response.status !== 401) throw new Error("relay_unavailable");
+      } catch {
+        return failure("cursor_cloud_public_relay_unavailable", "Configure TASKCORE_PUBLIC_URL as a reachable HTTPS origin for /mcp/native-runs/. The callback must reject unauthenticated requests with HTTP 401. Expose only this callback path through the public proxy.");
       }
       try {
-        if (
-          profile.acpxAgent !== "claude" &&
-          profile.acpxAgent !== "grok" &&
-          profile.acpxAgent !== "cursor"
-        )
-          throw new Error("Select Codex to use the native Codex runner.");
+        const { CursorCloudClient } = await import("../vendor/taskcore-runner/index.js");
+        const { items } = await new CursorCloudClient({ apiKey }).listModels();
+        const listed = items.some(item => item.id === profile.model || item.aliases?.includes(profile.model));
+        return { adapterType: "taskcore_runner", status: "warn" as const, testedAt: new Date().toISOString(), checks: [
+          { code: "cursor_cloud_account_ready", level: "info" as const, message: "The bound Cursor Cloud API key can read its model catalog. No prompt was sent." },
+          { code: listed ? "cursor_cloud_model_listed" : "cursor_cloud_model_unlisted", level: listed ? "info" as const : "warn" as const,
+            message: listed ? "The selected model appears in this account's catalog." : "The selected model is absent from the recommended catalog. Cursor will decide whether this exact model is available when it runs." },
+          { code: "cursor_cloud_model_identity_unverified", level: "warn" as const, message: "This experimental integration forwards the selected model; Cursor does not acknowledge the effective model. Cloud commands use Cursor-managed permissions." },
+        ] };
+      } catch { return failure("cursor_cloud_account_unavailable", "Cursor Cloud could not validate the bound key. Check its Cloud Agents access and retry."); }
+    }
+    if (profile.provider === "muse") {
+      return { adapterType: "taskcore_runner", status: "warn" as const, testedAt: new Date().toISOString(),
+        checks: [{ code: "muse_background_test_required", level: "warn" as const, message: "Muse manages its model and billing. Verify the paired receiver and independent background reply in Taskcore; this read-only check does not wake Muse." }] };
+    }
+    if (profile.provider === "openai_dot") {
+      return { adapterType: "taskcore_runner", status: "warn" as const, testedAt: new Date().toISOString(),
+        checks: [{ code: "dot_event_test_required", level: "warn" as const, message: "Dot manages its model and billing. Validate the dedicated agent binding and event round trip in Taskcore; this read-only check does not wake the Dot." }] };
+    }
+    if (profile.provider === "acpx") {
+      try {
+        if (profile.acpxAgent === "antigravity") {
+          const { testAntigravityConnection } = await import("../services/antigravity-connection-probe.js");
+          return await testAntigravityConnection(context, profile.model);
+        }
+        if (profile.acpxAgent === "copilot") {
+          const configured = context.config.env;
+          const token = configured && typeof configured === "object" && !Array.isArray(configured)
+            ? (configured as Record<string, unknown>).COPILOT_GITHUB_TOKEN : undefined;
+          if (typeof token !== "string" || !token) {
+            return { adapterType: "taskcore_runner", status: "fail" as const, testedAt: new Date().toISOString(),
+              checks: [{ code: "COPILOT_AUTH_REQUIRED", level: "error" as const, message: "Select a saved Copilot token connection." }] };
+          }
+          const { probeCopilotExecutionTarget } = await import("../services/copilot-connection-probe.js");
+          await probeCopilotExecutionTarget(token, context.executionTarget, profile.model);
+          return { adapterType: "taskcore_runner", status: "pass" as const, testedAt: new Date().toISOString(),
+            checks: [{ code: "copilot_metadata_verified", level: "info" as const,
+              message: "The verified Copilot runtime authenticated this account and accepted the selected model. No model prompt was sent." }] };
+        }
+        if (profile.acpxAgent !== "claude" && profile.acpxAgent !== "grok" && profile.acpxAgent !== "cursor" && profile.acpxAgent !== "pi" && profile.acpxAgent !== "kimi") throw new Error("Select Codex to use the native Codex runner.");
+        if (profile.acpxAgent === "kimi") {
+          const environment = context.config.env as Record<string, unknown> | undefined;
+          if (typeof environment?.KIMI_API_KEY !== "string" || !environment.KIMI_API_KEY.trim()) {
+            return { adapterType: "taskcore_runner", status: "fail" as const, testedAt: new Date().toISOString(),
+              checks: [{ code: "KIMI_AUTH_REQUIRED", level: "error" as const, message: "Bind a company secret to KIMI_API_KEY in the agent environment." }] };
+          }
+        }
         const target = context.executionTarget;
+        if (profile.acpxAgent === "kimi") {
+          const { probeKimiExecutionTarget } = await import("../services/kimi-connection-probe.js");
+          await probeKimiExecutionTarget((context.config.env as Record<string, string>).KIMI_API_KEY, target, profile.model, { companyId: context.companyId });
+          return { adapterType: "taskcore_runner", status: "pass" as const, testedAt: new Date().toISOString(),
+            checks: [{ code: "kimi_metadata_verified", level: "info" as const,
+              message: "The selected environment verified the pinned Kimi Code runtime. Its Code model catalog accepted the credential and lists the exact selected model. No model prompt was sent." }] };
+        }
         if (target?.kind === "remote") {
           const probe = await runAdapterExecutionTargetShellCommand(
-            `acpx-platform-${crypto.randomUUID()}`,
-            target,
-            "uname -s && uname -m",
+            `acpx-platform-${crypto.randomUUID()}`, target, "uname -s && uname -m",
             { cwd: target.remoteCwd, env: {}, timeoutSec: 15 },
           );
-          if (probe.timedOut || probe.exitCode !== 0)
-            throw new Error(
-              "Could not verify the remote ACPX runner platform.",
-            );
+          if (probe.timedOut || probe.exitCode !== 0) throw new Error("Could not verify the remote ACPX runner platform.");
           const [os, arch] = probe.stdout.trim().split(/\s+/);
-          if (!(
-            (os === "Linux" && arch === "x86_64") ||
-            (os === "Darwin" &&
-              (arch === "arm64" ||
-                (profile.acpxAgent !== "grok" && arch === "x86_64")))
-          )) {
-            throw new Error(
-              `ACPX ${profile.acpxAgent} requires a qualified Linux x64 or macOS architecture.`,
-            );
+          if (!((os === "Linux" && (arch === "x86_64" || (profile.acpxAgent === "claude" && ["aarch64", "arm64"].includes(arch)))) || (os === "Darwin" && (arch === "arm64" || (!["grok"].includes(profile.acpxAgent) && arch === "x86_64"))))) {
+            throw new Error(`ACPX ${profile.acpxAgent} requires a qualified Linux ${profile.acpxAgent === "claude" ? "x64/ARM64" : "x64"} or macOS architecture.`);
           }
-          return {
-            adapterType: "taskcore_runner",
-            status: "warn" as const,
-            testedAt: new Date().toISOString(),
-            checks: [
-              {
-                code: "acpx_remote_runtime_unverified",
-                level: "warn" as const,
-                message:
-                  "The remote platform is supported. Runtime package integrity and readiness must still be verified by the remote runner before launch.",
-              },
-            ],
-          };
+          return verifyNativeAcpxApiKey(context.config, {
+            adapterType: "taskcore_runner", status: "warn" as const, testedAt: new Date().toISOString(),
+            checks: [{ code: "acpx_remote_runtime_unverified", level: "warn" as const,
+              message: "The remote platform is supported. Runtime package integrity and readiness must still be verified by the remote runner before launch." }],
+          });
         }
-        const {
-          probeAcpxClaudeInstallation,
-          probeAcpxGrokInstallation,
-          probeAcpxCursorInstallation,
-        } = await import("../vendor/taskcore-runner/live/index.js");
-        await (
-          profile.acpxAgent === "grok"
-            ? probeAcpxGrokInstallation
-            : profile.acpxAgent === "cursor"
-              ? probeAcpxCursorInstallation
-              : probeAcpxClaudeInstallation
-        )(profile.model);
-        return {
-          adapterType: "taskcore_runner",
-          status: "pass" as const,
-          testedAt: new Date().toISOString(),
-          checks: [
-            {
-              code: "acpx_runtime_ready",
-              level: "info" as const,
-              message: `ACPX ${profile.acpxAgent} runtime is installed and verified. Model access is checked when it runs.`,
-            },
-          ],
-        };
+        const { probeAcpxClaudeInstallation, probeAcpxGrokInstallation, probeAcpxCursorInstallation, probeAcpxPiInstallation } = await import("../vendor/taskcore-runner/live/index.js");
+        await (profile.acpxAgent === "pi" ? probeAcpxPiInstallation : profile.acpxAgent === "grok" ? probeAcpxGrokInstallation : profile.acpxAgent === "cursor" ? probeAcpxCursorInstallation : probeAcpxClaudeInstallation)(profile.model);
+        return verifyNativeAcpxApiKey(context.config, {
+          adapterType: "taskcore_runner", status: "pass" as const, testedAt: new Date().toISOString(),
+          checks: [{ code: "acpx_runtime_ready", level: "info" as const, message: `ACPX ${profile.acpxAgent} runtime is installed and verified. Model access is checked when it runs.` }],
+        });
       } catch (error) {
+        // The selected managed credential home must outlive an uncertain
+        // native retirement. Its caller retains writeback until proof arrives.
+        if (error instanceof NativeEnvironmentProbeCleanupError) throw error;
+        if (profile.acpxAgent === "antigravity") {
+          const { antigravityConnectionProbeFailure } = await import("../services/antigravity-connection-probe.js");
+          return antigravityConnectionProbeFailure(context.companyId, error);
+        }
+        if (profile.acpxAgent === "copilot") {
+          const details = error instanceof HttpError && error.details && typeof error.details === "object" && !Array.isArray(error.details)
+            ? error.details as Record<string, unknown> : {};
+          const codes = ["COPILOT_AUTH_REQUIRED", "COPILOT_ENTITLEMENT_DENIED", "COPILOT_MODEL_UNAVAILABLE", "COPILOT_INSTALLATION_INVALID", "COPILOT_REQUEST_FAILED"];
+          const code = typeof details.code === "string" && codes.includes(details.code) ? details.code : "COPILOT_REQUEST_FAILED";
+          return { adapterType: "taskcore_runner", status: "fail" as const, testedAt: new Date().toISOString(),
+            checks: [{ code, level: "error" as const, message: error instanceof HttpError ? error.message : "Copilot metadata verification failed." }] };
+        }
         return {
-          adapterType: "taskcore_runner",
-          status: "fail" as const,
-          testedAt: new Date().toISOString(),
-          checks: [
-            {
-              code: "acpx_runtime_unavailable",
-              level: "error" as const,
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "ACPX Claude runtime could not be verified.",
-            },
-          ],
+          adapterType: "taskcore_runner", status: "fail" as const, testedAt: new Date().toISOString(),
+          checks: [{
+            code: error instanceof Error && "code" in error && error.code === "ACPX_RUNTIME_PACKAGE_MISSING"
+              ? "acpx_runtime_package_missing" : "acpx_runtime_unavailable",
+            level: "error" as const,
+            message: error instanceof Error ? error.message : "The ACPX runtime could not be verified.",
+          }],
         };
       }
     }
@@ -543,19 +574,15 @@ const taskcoreRunnerAdapter: ServerAdapterModule = {
         adapterType: "taskcore_runner",
         status: "warn" as const,
         testedAt: new Date().toISOString(),
-        checks: [
-          {
-            code: "claude_managed_profile_selected",
-            level: "info" as const,
-            message: `Claude Managed profile ${profile.managedProfileId} is selected with retention acknowledged. Its stored qualification, API-key binding, and spend ceiling are verified before the first turn.`,
-          },
-          {
-            code: "claude_managed_retention_notice",
-            level: "warn" as const,
-            message:
-              "Claude Managed is a stateful beta service and is not eligible for ZDR or HIPAA modes.",
-          },
-        ],
+        checks: [{
+          code: "claude_managed_profile_selected",
+          level: "info" as const,
+          message: `Claude Managed profile ${profile.managedProfileId} is selected with retention acknowledged. Its stored qualification, API-key binding, and spend ceiling are verified before the first turn.`,
+        }, {
+          code: "claude_managed_retention_notice",
+          level: "warn" as const,
+          message: "Claude Managed is a stateful beta service and is not eligible for ZDR or HIPAA modes.",
+        }],
       };
     }
     if (profile.provider === "aws_agentcore") {
@@ -563,25 +590,22 @@ const taskcoreRunnerAdapter: ServerAdapterModule = {
         adapterType: "taskcore_runner",
         status: "warn" as const,
         testedAt: new Date().toISOString(),
-        checks: [
-          {
-            code: "aws_agentcore_profile_selected",
-            level: "info" as const,
-            message: `AWS AgentCore profile ${profile.agentCoreProfileId} is selected with retention acknowledged. Its stored qualification, invocation limits, and estimated spend ceiling are verified before the first turn.`,
-          },
-          {
-            code: "aws_agentcore_retention_notice",
-            level: "warn" as const,
-            message:
-              "AgentCore Memory retains short-term events for 90 days; the spend ceiling is an estimate, not an AWS currency hard stop.",
-          },
-        ],
+        checks: [{
+          code: "aws_agentcore_profile_selected",
+          level: "info" as const,
+          message: `AWS AgentCore profile ${profile.agentCoreProfileId} is selected with retention acknowledged. Its stored qualification, invocation limits, and estimated spend ceiling are verified before the first turn.`,
+        }, {
+          code: "aws_agentcore_retention_notice",
+          level: "warn" as const,
+          message: "AgentCore Memory retains short-term events for 90 days; the spend ceiling is an estimate, not an AWS currency hard stop.",
+        }],
       };
     }
-    const result =
-      profile.provider === "opencode"
-        ? await openCodeTestEnvironment(context)
-        : await codexTestEnvironment(context);
+    if (profile.provider === "codex") {
+      const { testNativeRunnerAuthentication } = await import("../services/native-runtime/setup-readiness.js");
+      return testNativeRunnerAuthentication(context, "codex", profile.model);
+    }
+    const result = await openCodeTestEnvironment(context);
     return { ...result, adapterType: "taskcore_runner" };
   },
   listSkills: listCodexSkills,
@@ -589,62 +613,40 @@ const taskcoreRunnerAdapter: ServerAdapterModule = {
   sessionCodec: codexSessionCodec,
   models: [
     ...codexModels,
-    {
-      id: DEFAULT_OPENCODE_RUNNER_MODEL,
-      label: "OpenRouter · DeepSeek V4 Flash 0731",
-    },
-    { id: DEFAULT_ACPX_RUNNER_MODELS.claude, label: "Claude Sonnet 5" },
-    {
-      id: "global.anthropic.claude-sonnet-4-6",
-      label: "Amazon Bedrock · Claude Sonnet 4.6 (global)",
-    },
+    { id: DEFAULT_OPENCODE_RUNNER_MODEL, label: "OpenRouter · DeepSeek V4 Flash 0731" },
+    { id: DEFAULT_ACPX_RUNNER_MODELS.claude, label: "Claude Opus 5.5" },
+    { id: "global.anthropic.claude-sonnet-4-6", label: "Amazon Bedrock · Claude Sonnet 4.6 (global)" },
   ],
   listModels: async () => [
-    ...(await listCodexModels()),
-    {
-      id: DEFAULT_OPENCODE_RUNNER_MODEL,
-      label: "OpenRouter · DeepSeek V4 Flash 0731",
-    },
-    { id: DEFAULT_ACPX_RUNNER_MODELS.claude, label: "Claude Sonnet 5" },
-    {
-      id: "global.anthropic.claude-sonnet-4-6",
-      label: "Amazon Bedrock · Claude Sonnet 4.6 (global)",
-    },
+    ...await listCodexModels(),
+    { id: DEFAULT_OPENCODE_RUNNER_MODEL, label: "OpenRouter · DeepSeek V4 Flash 0731" },
+    { id: DEFAULT_ACPX_RUNNER_MODELS.claude, label: "Claude Opus 5.5" },
+    { id: "global.anthropic.claude-sonnet-4-6", label: "Amazon Bedrock · Claude Sonnet 4.6 (global)" },
   ],
   refreshModels: async () => [
-    ...(await refreshCodexModels()),
-    {
-      id: DEFAULT_OPENCODE_RUNNER_MODEL,
-      label: "OpenRouter · DeepSeek V4 Flash 0731",
-    },
-    { id: DEFAULT_ACPX_RUNNER_MODELS.claude, label: "Claude Sonnet 5" },
-    {
-      id: "global.anthropic.claude-sonnet-4-6",
-      label: "Amazon Bedrock · Claude Sonnet 4.6 (global)",
-    },
+    ...await refreshCodexModels(),
+    { id: DEFAULT_OPENCODE_RUNNER_MODEL, label: "OpenRouter · DeepSeek V4 Flash 0731" },
+    { id: DEFAULT_ACPX_RUNNER_MODELS.claude, label: "Claude Opus 5.5" },
+    { id: "global.anthropic.claude-sonnet-4-6", label: "Amazon Bedrock · Claude Sonnet 4.6 (global)" },
   ],
   supportsLocalAgentJwt: false,
   supportsInstructionsBundle: true,
   instructionsPathKey: "instructionsFilePath",
   requiresMaterializedRuntimeSkills: false,
-  getRuntimeCommandSpec: (config) =>
-    config.provider === "claude_managed" ||
-    config.provider === "aws_agentcore" ||
-    config.provider === "acpx"
-      ? {
-          command: "taskcore-runnerd",
-          detectCommand: null,
-          installCommand: null,
-        }
-      : config.provider === "opencode"
-        ? buildNpmRuntimeCommandSpec(
-            config,
-            "opencode",
-            `opencode-ai@${QUALIFIED_OPENCODE_RUNNER_VERSION}`,
-          )
-        : buildNpmRuntimeCommandSpec(config, "codex", "@openai/codex@0.160.0"),
+  getRuntimeCommandSpec: (config) => config.provider === "claude_managed"
+    || config.provider === "aws_agentcore"
+    || config.provider === "acpx"
+    || config.provider === "cursor_cloud"
+    ? { command: "taskcore-runnerd", detectCommand: null, installCommand: null }
+    : config.provider === "opencode"
+      ? buildNpmRuntimeCommandSpec(
+          config,
+          "opencode",
+          `opencode-ai@${QUALIFIED_OPENCODE_RUNNER_VERSION}`,
+        )
+      : buildNpmRuntimeCommandSpec(config, "codex", "@openai/codex@0.170.0"),
   agentConfigurationDoc:
-    "# TaskCore Runner\n\nAdapter: taskcore_runner\n\nRuns Codex, OpenCode, Claude Managed, AWS AgentCore, or ACPX Claude/Grok Build/Cursor through the Rust Taskcore runner and authenticated PRP transport. GitHub Copilot and Pi are awaiting local and Daytona qualification and are not enabled for production runs. Managed providers use company-scoped qualified profiles, explicit retention acknowledgement, and spend limits.\n",
+    "# Taskcore Runner\n\nAdapter: taskcore_runner\n\nRuns Codex, OpenCode, Claude Managed, AWS AgentCore, or ACPX Claude/Grok Build/Cursor/Pi through the Rust Taskcore runner and authenticated PRP transport. Pi accepts an explicit provider/model ID and uses the company credentials bound to the agent environment. GitHub Copilot requires a saved GitHub token and an explicitly selected available model. Managed providers use company-scoped qualified profiles, explicit retention acknowledgement, and spend limits. A board operator creates each Claude Managed (Anthropic managed agent) profile through POST /api/companies/{companyId}/managed-agent-profiles; agent credentials cannot create, qualify or list one.\n",
   getConfigSchema: () => ({
     fields: [
       {
@@ -654,27 +656,30 @@ const taskcoreRunnerAdapter: ServerAdapterModule = {
         default: "codex",
         options: [
           { value: "codex", label: "Codex" },
-          {
-            value: "opencode",
-            label: `OpenCode ${QUALIFIED_OPENCODE_RUNNER_VERSION}`,
-          },
+          { value: "opencode", label: `OpenCode ${QUALIFIED_OPENCODE_RUNNER_VERSION}` },
           { value: "claude_managed", label: "Claude Managed" },
           { value: "aws_agentcore", label: "AWS AgentCore" },
           { value: "acpx", label: "ACP agents" },
+          { value: "cursor_cloud", label: "Cursor Cloud (experimental)" },
         ],
         hint: "Select a local provider, company-qualified managed provider, or an ACP agent.",
       },
       {
-        key: "acpxAgent",
-        label: "ACP agent",
-        type: "select" as const,
-        default: "claude",
-        options: [
-          { value: "claude", label: "Claude" },
-          { value: "grok", label: "Grok Build" },
-        ],
+        key: "acpxAgent", label: "ACP agent", type: "select" as const, default: "claude",
+        options: TASKCORE_RUNNER_ACPX_PROFILES.filter(profile => profile.qualified).map(profile => ({ value: profile.value, label: profile.label })),
         meta: { visibleWhen: { key: "provider", value: "acpx" } },
       },
+      ...[
+        { key: "repoUrl", label: "GitHub repository" },
+        { key: "repoRef", label: "Starting ref" },
+        { key: "prUrl", label: "Pull request URL" },
+        { key: "cloudEnvName", label: "Cursor cloud environment" },
+      ].map(field => ({ ...field, type: "text" as const, meta: { visibleWhen: { key: "provider", value: "cursor_cloud" } } })),
+      ...[
+        { key: "workOnCurrentBranch", label: "Work on current branch" },
+        { key: "autoCreatePR", label: "Auto-create pull request" },
+        { key: "skipReviewerRequest", label: "Skip reviewer request" },
+      ].map(field => ({ ...field, type: "toggle" as const, default: false, meta: { visibleWhen: { key: "provider", value: "cursor_cloud" } } })),
       {
         key: "codexPermissionMode",
         label: "Codex permission mode",
@@ -696,6 +701,19 @@ const taskcoreRunnerAdapter: ServerAdapterModule = {
         ),
         hint: TASKCORE_RUNNER_PERMISSION_CAPABILITIES.opencode.description,
         meta: { visibleWhen: { key: "provider", value: "opencode" } },
+      },
+      {
+        key: "acpxSessionMode",
+        label: "Cursor mode",
+        type: "select" as const,
+        default: "agent",
+        options: [
+          { value: "agent", label: "Agent" },
+          { value: "plan", label: "Plan" },
+          { value: "ask", label: "Ask" },
+        ],
+        hint: "Select Cursor's session mode. Permissions and company approval rules still apply.",
+        meta: { visibleWhen: { key: "acpxAgent", value: "cursor" } },
       },
       {
         key: "acpxPermissionMode",
@@ -968,8 +986,7 @@ const openCodeLocalAdapter: ServerAdapterModule = {
   supportsInstructionsBundle: true,
   instructionsPathKey: "instructionsFilePath",
   requiresMaterializedRuntimeSkills: true,
-  getRuntimeCommandSpec: (config) =>
-    buildNpmRuntimeCommandSpec(config, "opencode", "opencode-ai"),
+  getRuntimeCommandSpec: (config) => buildNpmRuntimeCommandSpec(config, "opencode", "opencode-ai"),
   agentConfigurationDoc: openCodeAgentConfigurationDoc,
 };
 
@@ -1043,11 +1060,6 @@ registerBuiltInAdapters();
 // applies the registry fallback for externals overriding a built-in type.
 // ---------------------------------------------------------------------------
 
-/** Cached sync wrapper — the store is a simple JSON file read, safe to call frequently. */
-function getDisabledAdapterTypesFromStore(): string[] {
-  return getDisabledAdapterTypes();
-}
-
 /**
  * Merge an external adapter module with host-provided session management.
  *
@@ -1067,9 +1079,9 @@ export function resolveExternalAdapterRegistration(
   return {
     ...externalAdapter,
     sessionManagement:
-      externalAdapter.sessionManagement ??
-      getAdapterSessionManagement(externalAdapter.type) ??
-      undefined,
+      externalAdapter.sessionManagement
+        ?? getAdapterSessionManagement(externalAdapter.type)
+        ?? undefined,
   };
 }
 
@@ -1080,6 +1092,7 @@ export function resolveExternalAdapterRegistration(
  * and avoid racing against the loading window.
  */
 const externalAdaptersReady: Promise<void> = (async () => {
+  if (isCloudManagedInstance()) return;
   try {
     const externalAdapters = await buildExternalAdapters();
     for (const externalAdapter of externalAdapters) {
@@ -1115,10 +1128,8 @@ export function waitForExternalAdapters(): Promise<void> {
 }
 
 export function registerServerAdapter(adapter: ServerAdapterModule): void {
-  if (
-    BUILTIN_ADAPTER_TYPES.has(adapter.type) &&
-    !builtinFallbacks.has(adapter.type)
-  ) {
+  assertExternalAdapterCodeAllowed();
+  if (BUILTIN_ADAPTER_TYPES.has(adapter.type) && !builtinFallbacks.has(adapter.type)) {
     const existing = adaptersByType.get(adapter.type);
     if (existing) {
       builtinFallbacks.set(adapter.type, existing);
@@ -1128,6 +1139,7 @@ export function registerServerAdapter(adapter: ServerAdapterModule): void {
 }
 
 export function unregisterServerAdapter(type: string): void {
+  assertExternalAdapterCodeAllowed();
   if (type === processAdapter.type || type === httpAdapter.type) return;
   if (builtinFallbacks.has(type)) {
     pausedOverrides.delete(type);
@@ -1186,21 +1198,14 @@ function getDeclaredAdapterModels(): ReturnType<typeof parseAdapterModelsEnv> {
   return value;
 }
 
-function declaredModelsForAdapter(
-  type: string,
-): { id: string; label: string }[] | null {
+function declaredModelsForAdapter(type: string): { id: string; label: string }[] | null {
   const declared = getDeclaredAdapterModels()?.[type];
   return declared?.length
-    ? declared.map((model) => ({
-        id: model.id,
-        label: model.label ?? model.id,
-      }))
+    ? declared.map((model) => ({ id: model.id, label: model.label ?? model.id }))
     : null;
 }
 
-export async function listAdapterModels(
-  type: string,
-): Promise<{ id: string; label: string }[]> {
+export async function listAdapterModels(type: string): Promise<{ id: string; label: string }[]> {
   const declaredModels = declaredModelsForAdapter(type);
   if (declaredModels) return declaredModels;
   const adapter = findActiveServerAdapter(type);
@@ -1216,13 +1221,10 @@ export async function listAdapterModels(
   return adapter.models ?? [];
 }
 
-export async function refreshAdapterModels(
-  type: string,
-): Promise<{ id: string; label: string }[]> {
+export async function refreshAdapterModels(type: string): Promise<{ id: string; label: string }[]> {
   const declaredModels = declaredModelsForAdapter(type);
   if (declaredModels) return declaredModels;
-  if (findActiveServerAdapter(type) === codexLocalAdapter)
-    return listAdapterModels(type);
+  if (findActiveServerAdapter(type) === codexLocalAdapter) return listAdapterModels(type);
   const adapter = findActiveServerAdapter(type);
   if (!adapter) return [];
   if (adapter.refreshModels) {
@@ -1245,22 +1247,16 @@ export function listServerAdapters(): ServerAdapterModule[] {
  * Used for menus and agent creation flows — disabled adapters remain
  * functional for existing agents but hidden from selection.
  */
-export function listEnabledServerAdapters(): ServerAdapterModule[] {
-  const disabled = getDisabledAdapterTypesFromStore();
+export function listEnabledServerAdapters(disabled: string[]): ServerAdapterModule[] {
   const disabledSet = disabled.length > 0 ? new Set(disabled) : null;
   return disabledSet
-    ? Array.from(adaptersByType.values()).filter(
-        (a) => !disabledSet.has(a.type),
-      )
+    ? Array.from(adaptersByType.values()).filter((a) => !disabledSet.has(a.type))
     : Array.from(adaptersByType.values());
 }
 
-export async function detectAdapterModel(type: string): Promise<{
-  model: string;
-  provider: string;
-  source: string;
-  candidates?: string[];
-} | null> {
+export async function detectAdapterModel(
+  type: string,
+): Promise<{ model: string; provider: string; source: string; candidates?: string[] } | null> {
   const adapter = findActiveServerAdapter(type);
   if (!adapter?.detectModel) return null;
   const detected = await adapter.detectModel();
@@ -1291,20 +1287,17 @@ export async function detectAdapterModel(type: string): Promise<{
  * an override or was already in the requested state.
  */
 export function setOverridePaused(type: string, paused: boolean): boolean {
+  assertExternalAdapterCodeAllowed();
   if (!builtinFallbacks.has(type)) return false;
   const wasPaused = pausedOverrides.has(type);
   if (paused && !wasPaused) {
     pausedOverrides.add(type);
-    console.log(
-      `[taskcore] Override paused for "${type}" — builtin adapter restored`,
-    );
+    console.log(`[taskcore] Override paused for "${type}" — builtin adapter restored`);
     return true;
   }
   if (!paused && wasPaused) {
     pausedOverrides.delete(type);
-    console.log(
-      `[taskcore] Override resumed for "${type}" — external adapter active`,
-    );
+    console.log(`[taskcore] Override resumed for "${type}" — external adapter active`);
     return true;
   }
   return false;
@@ -1313,6 +1306,12 @@ export function setOverridePaused(type: string, paused: boolean): boolean {
 /** Check whether the external override for a builtin type is currently paused. */
 export function isOverridePaused(type: string): boolean {
   return pausedOverrides.has(type);
+}
+
+export function hasActiveAdapterOverride(type: string): boolean {
+  const registered = adaptersByType.get(type);
+  return builtinFallbacks.has(type) && registered !== undefined
+    && registered !== builtinFallbacks.get(type) && !pausedOverrides.has(type);
 }
 
 /** Get the set of types whose overrides are currently paused. */
@@ -1324,9 +1323,7 @@ export function findServerAdapter(type: string): ServerAdapterModule | null {
   return adaptersByType.get(type) ?? null;
 }
 
-export function findActiveServerAdapter(
-  type: string,
-): ServerAdapterModule | null {
+export function findActiveServerAdapter(type: string): ServerAdapterModule | null {
   if (pausedOverrides.has(type)) {
     const fallback = builtinFallbacks.get(type);
     if (fallback) return fallback;
