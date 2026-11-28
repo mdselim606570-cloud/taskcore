@@ -19,6 +19,7 @@ export type CapabilitySemanticOperationId =
   | "search_api"
   | "call_api"
   | "set_task_title"
+  | "send_chat_message"
   | "set_task_monitor"
   | "get_task_context"
   | "get_task_history"
@@ -49,10 +50,36 @@ export type CapabilitySemanticOperationId =
   | "set_dependencies"
   | "create_skill"
   | "update_skill"
+  | "get_workspace"
+  | "list_workspaces"
+  | "select_workspace"
+  | "prepare_repository"
   | "create_project"
   | "list_project_repositories"
   | "list_projects"
+  | "list_responsibilities"
+  | "get_responsibility"
+  | "find_responsibilities_for"
+  | "create_area"
+  | "update_area"
+  | "delete_area"
+  | "create_responsibility"
+  | "update_responsibility"
+  | "delete_responsibility"
+  | "file_under_responsibility"
+  | "remove_from_responsibility"
+  | "list_routines"
+  | "update_routine"
+  | "update_skill_details"
   | "create_task"
+  | "handoff_case"
+  | "read_case"
+  | "update_case"
+  | "create_case"
+  | "list_workflows"
+  | "read_workflow"
+  | "create_workflow"
+  | "update_workflow"
   | "request_approval"
   | "decide_approval"
   | "comment_on_approval"
@@ -147,7 +174,8 @@ export interface CapabilitySemanticAuthorizationDecision {
   readonly effectiveClaims: readonly string[];
 }
 
-export interface CapabilitySemanticAuthorizationRecord extends CapabilitySemanticAuthorizationDecision {
+export interface CapabilitySemanticAuthorizationRecord
+  extends CapabilitySemanticAuthorizationDecision {
   readonly schema: "taskcore.semantic-authorization-record.v1";
   readonly id: string;
   readonly runId: string;
@@ -204,7 +232,8 @@ export interface CapabilitySemanticToolDenial {
 }
 
 export type CapabilitySemanticToolResult =
-  CapabilitySemanticToolSuccess | CapabilitySemanticToolDenial;
+  | CapabilitySemanticToolSuccess
+  | CapabilitySemanticToolDenial;
 
 export interface TaskcoreSemanticRunContext {
   readonly runId: string;
