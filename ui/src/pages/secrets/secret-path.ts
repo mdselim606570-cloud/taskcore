@@ -36,10 +36,7 @@ export function normalizeSecretPath(path: string): string {
   return splitSecretPath(path).join("/");
 }
 
-function startsWithSegments(
-  segments: readonly string[],
-  prefix: readonly string[],
-): boolean {
+function startsWithSegments(segments: readonly string[], prefix: readonly string[]): boolean {
   return prefix.every((segment, index) => segments[index] === segment);
 }
 
@@ -64,8 +61,7 @@ export function buildSecretPathListing<Row extends SecretPathRow>(
     if (!startsWithSegments(entry.segments, pathSegments)) continue;
     const relativeDepth = entry.segments.length - pathSegments.length;
     if (relativeDepth === 0 || relativeDepth === 1) secrets.push(entry.row);
-    if (relativeDepth >= 2)
-      folderNames.add(entry.segments[pathSegments.length]);
+    if (relativeDepth >= 2) folderNames.add(entry.segments[pathSegments.length]);
   }
 
   const folders = [...folderNames].map((name): SecretPathFolder => {
@@ -80,9 +76,7 @@ export function buildSecretPathListing<Row extends SecretPathRow>(
       secretCount += 1;
       for (let depth = 1; depth < relativeDepth; depth += 1) {
         descendantFolderPaths.add(
-          entry.segments
-            .slice(folderSegments.length, folderSegments.length + depth)
-            .join("/"),
+          entry.segments.slice(folderSegments.length, folderSegments.length + depth).join("/"),
         );
       }
     }
@@ -103,9 +97,7 @@ export function buildSecretPathListing<Row extends SecretPathRow>(
   return { folders, secrets };
 }
 
-export function buildSecretPathBreadcrumbs(
-  path: string,
-): SecretPathBreadcrumb[] {
+export function buildSecretPathBreadcrumbs(path: string): SecretPathBreadcrumb[] {
   const segments = splitSecretPath(path);
   return segments.map((name, index) => ({
     name,
