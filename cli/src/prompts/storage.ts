@@ -1,9 +1,6 @@
 import * as p from "@clack/prompts";
 import type { StorageConfig } from "../config/schema.js";
-import {
-  resolveDefaultStorageDir,
-  resolveTaskcoreInstanceId,
-} from "../config/home.js";
+import { resolveDefaultStorageDir, resolveTaskcoreInstanceId } from "../config/home.js";
 
 function defaultStorageBaseDir(): string {
   return resolveDefaultStorageDir(resolveTaskcoreInstanceId());
@@ -22,16 +19,10 @@ export function defaultStorageConfig(): StorageConfig {
       prefix: "",
       forcePathStyle: false,
     },
-    vercelBlob: {
-      access: "private",
-      prefix: "",
-    },
   };
 }
 
-export async function promptStorage(
-  current?: StorageConfig,
-): Promise<StorageConfig> {
+export async function promptStorage(current?: StorageConfig): Promise<StorageConfig> {
   const base = current ?? defaultStorageConfig();
 
   const provider = await p.select({
@@ -46,11 +37,6 @@ export async function promptStorage(
         value: "s3" as const,
         label: "S3 compatible",
         hint: "for cloud/object storage backends",
-      },
-      {
-        value: "vercel_blob" as const,
-        label: "Vercel Blob",
-        hint: "for deployments hosted on Vercel",
       },
     ],
     initialValue: base.provider,
@@ -70,8 +56,7 @@ export async function promptStorage(
       validate: (value) => {
         // Clack validates the raw input before applying defaultValue —
         // validate the value that will actually be submitted.
-        if ((value || baseDirDefault).trim().length === 0)
-          return "Storage base directory is required";
+        if ((value || baseDirDefault).trim().length === 0) return "Storage base directory is required";
       },
     });
 
@@ -86,52 +71,6 @@ export async function promptStorage(
         baseDir: baseDir.trim(),
       },
       s3: base.s3,
-      vercelBlob: base.vercelBlob,
-    };
-  }
-
-  if (provider === "vercel_blob") {
-    const access = await p.select({
-      message: "Vercel Blob access",
-      options: [
-        {
-          value: "private" as const,
-          label: "Private (recommended)",
-          hint: "served through Taskcore with authentication",
-        },
-        {
-          value: "public" as const,
-          label: "Public",
-          hint: "blobs are readable by anyone with the URL",
-        },
-      ],
-      initialValue: base.vercelBlob.access,
-    });
-
-    if (p.isCancel(access)) {
-      p.cancel("Setup cancelled.");
-      process.exit(0);
-    }
-
-    const prefix = await p.text({
-      message: "Blob pathname prefix (optional)",
-      defaultValue: base.vercelBlob.prefix,
-      placeholder: "taskcore/",
-    });
-
-    if (p.isCancel(prefix)) {
-      p.cancel("Setup cancelled.");
-      process.exit(0);
-    }
-
-    return {
-      provider: "vercel_blob",
-      localDisk: base.localDisk,
-      s3: base.s3,
-      vercelBlob: {
-        access,
-        prefix: prefix.trim(),
-      },
     };
   }
 
@@ -142,8 +81,7 @@ export async function promptStorage(
     defaultValue: bucketDefault,
     placeholder: "taskcore",
     validate: (value) => {
-      if ((value || bucketDefault).trim().length === 0)
-        return "Bucket is required";
+      if ((value || bucketDefault).trim().length === 0) return "Bucket is required";
     },
   });
 
@@ -157,8 +95,7 @@ export async function promptStorage(
     defaultValue: regionDefault,
     placeholder: "us-east-1",
     validate: (value) => {
-      if ((value || regionDefault).trim().length === 0)
-        return "Region is required";
+      if ((value || regionDefault).trim().length === 0) return "Region is required";
     },
   });
 
@@ -209,6 +146,6 @@ export async function promptStorage(
       prefix: prefix.trim(),
       forcePathStyle,
     },
-    vercelBlob: base.vercelBlob,
   };
 }
+
