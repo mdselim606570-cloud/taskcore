@@ -27,6 +27,16 @@ you bind to an agent as exposed to that agent. Limit blast radius with bindings
 provider supports them, and rotation when an agent transcript or downstream
 system might have captured a value.
 
+Taskcore masks the resolved value of each secret-bound environment variable in
+the run output that it stores: the run log, the run excerpts, and the run
+transcript events. This applies to local and native runs. The mask is
+`***REDACTED***`. Taskcore masks only exact text: the full value, the value
+without outer whitespace, its JSON-escaped form, and each line of a multi-line
+value. Taskcore does not mask a value or line that has fewer than 8
+characters. This mask prevents accidental leaks. It is not a security boundary:
+an agent can change a value (for example, encode it in base64) before it prints
+it.
+
 ## Using Secrets In Runs
 
 Creating a company secret does not automatically create an environment variable.
@@ -176,7 +186,7 @@ Secrets are encrypted with a local master key stored at:
 
 This key is auto-created during onboarding. The key never leaves your machine.
 Taskcore best-effort enforces `0600` permissions when it creates or loads the
-key file. `taskcore doctor` and the provider health API warn when the file is
+key file. `khulnasoft doctor` and the provider health API warn when the file is
 readable by group or other users.
 
 Back up the key file together with database backups. A database backup without
@@ -190,29 +200,29 @@ metadata is not enough to restore named secret versions.
 Onboarding writes default secrets config:
 
 ```sh
-pnpm taskcore onboard
+pnpm khulnasoft onboard
 ```
 
 Update secrets settings:
 
 ```sh
-pnpm taskcore configure --section secrets
+pnpm khulnasoft configure --section secrets
 ```
 
 Validate secrets config:
 
 ```sh
-pnpm taskcore doctor
-npx taskcore secrets doctor --company-id <company-id>
+pnpm khulnasoft doctor
+npx khulnasoft secrets doctor --company-id <company-id>
 ```
 
 ### Environment Overrides
 
-| Variable                           | Description                               |
-| ---------------------------------- | ----------------------------------------- |
-| `TASKCORE_SECRETS_MASTER_KEY`      | 32-byte key as base64, hex, or raw string |
-| `TASKCORE_SECRETS_MASTER_KEY_FILE` | Custom key file path                      |
-| `TASKCORE_SECRETS_STRICT_MODE`     | Set to `true` to enforce secret refs      |
+| Variable | Description |
+|----------|-------------|
+| `TASKCORE_SECRETS_MASTER_KEY` | 32-byte key as base64, hex, or raw string |
+| `TASKCORE_SECRETS_MASTER_KEY_FILE` | Custom key file path |
+| `TASKCORE_SECRETS_STRICT_MODE` | Set to `true` to enforce secret refs |
 
 ## Strict Mode
 
@@ -245,7 +255,7 @@ backup/rotation/incident runbooks — in `doc/SECRETS-AWS-PROVIDER.md`.
 
 ## Provider Vaults
 
-A _provider vault_ is a named, company-scoped configuration that points secret
+A *provider vault* is a named, company-scoped configuration that points secret
 material at one of the supported provider backends. Each company can configure
 multiple vaults, including more than one vault per provider family, and pick a
 default vault per family for new secret operations. Existing secrets created
@@ -289,12 +299,12 @@ development. Do not paste long-lived API keys into the vault config.
 
 Each vault carries a status that drives what the runtime can do with it:
 
-| Status        | Meaning                                                                                         |
-| ------------- | ----------------------------------------------------------------------------------------------- |
-| `ready`       | Selectable for create/rotate/resolve. Eligible to be the default.                               |
+| Status        | Meaning                                                                                       |
+|---------------|-----------------------------------------------------------------------------------------------|
+| `ready`       | Selectable for create/rotate/resolve. Eligible to be the default.                             |
 | `warning`     | Saved config exists but health needs attention (for example missing AWS env). Still selectable. |
-| `coming_soon` | Visible and editable as draft metadata, but locked out of all runtime operations.               |
-| `disabled`    | Soft-deleted. Hidden from the secret create/rotate flow.                                        |
+| `coming_soon` | Visible and editable as draft metadata, but locked out of all runtime operations.            |
+| `disabled`    | Soft-deleted. Hidden from the secret create/rotate flow.                                      |
 
 `gcp_secret_manager` and `vault` are pinned to `coming_soon` until their
 runtime modules ship. The settings UI lets you save draft configuration for
@@ -475,8 +485,8 @@ store.
 If you have existing agents with inline API keys in their config, migrate them to encrypted secret refs:
 
 ```sh
-npx taskcore secrets migrate-inline-env --company-id <company-id>
-npx taskcore secrets migrate-inline-env --company-id <company-id> --apply
+npx khulnasoft secrets migrate-inline-env --company-id <company-id>
+npx khulnasoft secrets migrate-inline-env --company-id <company-id> --apply
 
 # low-level script for direct database maintenance
 pnpm secrets:migrate-inline-env         # dry run
@@ -493,7 +503,7 @@ Company exports include only environment declarations. They do not include
 secret IDs, provider references, encrypted material, or plaintext values.
 
 ```sh
-npx taskcore secrets declarations --company-id <company-id> --kind secret
+npx khulnasoft secrets declarations --company-id <company-id> --kind secret
 ```
 
 Before importing a package into another instance, use those declarations to
