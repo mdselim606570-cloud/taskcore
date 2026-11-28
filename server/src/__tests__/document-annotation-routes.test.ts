@@ -21,6 +21,7 @@ const mockAnnotationService = vi.hoisted(() => ({
   createThread: vi.fn(),
   addComment: vi.fn(),
   updateThread: vi.fn(),
+  setCommentReaction: vi.fn(),
   remapOpenThreadsForDocument: vi.fn(),
 }));
 const mockIssueReferenceService = vi.hoisted(() => ({
@@ -37,12 +38,12 @@ const mockIssueReferenceService = vi.hoisted(() => ({
   syncIssue: vi.fn(async () => undefined),
 }));
 const mockHeartbeatService = vi.hoisted(() => ({
-  wakeup: vi.fn(async () => undefined),
+  wakeup: vi.fn(async (): Promise<{ id: string } | undefined> => undefined),
   reportRunActivity: vi.fn(async () => undefined),
 }));
 const mockIssueThreadInteractionService = vi.hoisted(() => ({
   expireRequestConfirmationsSupersededByComment: vi.fn(async () => []),
-  expireStaleRequestConfirmationsForIssueDocument: vi.fn(async () => []),
+  expireStaleRequestConfirmationsForIssueDocument: vi.fn(async (): Promise<Array<{ id: string; kind: string; status: string }>> => []),
 }));
 const mockLogActivity = vi.hoisted(() => vi.fn(async () => undefined));
 
@@ -86,12 +87,7 @@ const annotationThread = {
   markdownEnd: 19,
   anchorSelector: {
     quote: { exact: "selected text", prefix: "Alpha ", suffix: " omega" },
-    position: {
-      normalizedStart: 6,
-      normalizedEnd: 19,
-      markdownStart: 6,
-      markdownEnd: 19,
-    },
+    position: { normalizedStart: 6, normalizedEnd: 19, markdownStart: 6, markdownEnd: 19 },
   },
   createdByAgentId: null,
   createdByUserId: "board-user",
@@ -157,43 +153,33 @@ function registerModuleMocks() {
     issueThreadInteractionService: () => mockIssueThreadInteractionService,
     logActivity: mockLogActivity,
     projectService: () => ({}),
-    routineService: () => ({
-      syncRunStatusForIssue: vi.fn(async () => undefined),
-    }),
+    routineService: () => ({ syncRunStatusForIssue: vi.fn(async () => undefined) }),
     workProductService: () => ({}),
   }));
 }
 
-async function createApp(
-  actor: "board" | "agent" = "board",
-  actorCompanyId = companyId,
-) {
+async function createApp(actor: "board" | "agent" = "board", actorCompanyId = companyId) {
   const [{ issueRoutes }, { errorHandler }] = await Promise.all([
-    vi.importActual<typeof import("../routes/issues.js")>(
-      "../routes/issues.js",
-    ),
-    vi.importActual<typeof import("../middleware/index.js")>(
-      "../middleware/index.js",
-    ),
+    vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
+    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
   ]);
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    (req as any).actor =
-      actor === "agent"
-        ? {
-            type: "agent",
-            agentId: "77777777-7777-4777-8777-777777777777",
-            companyId: actorCompanyId,
-            runId: "88888888-8888-4888-8888-888888888888",
-          }
-        : {
-            type: "board",
-            userId: "board-user",
-            companyIds: [actorCompanyId],
-            source: "local_implicit",
-            isInstanceAdmin: false,
-          };
+    (req as any).actor = actor === "agent"
+      ? {
+        type: "agent",
+        agentId: "77777777-7777-4777-8777-777777777777",
+        companyId: actorCompanyId,
+        runId: "88888888-8888-4888-8888-888888888888",
+      }
+      : {
+        type: "board",
+        userId: "board-user",
+        companyIds: [actorCompanyId],
+        source: "local_implicit",
+        isInstanceAdmin: false,
+      };
     next();
   });
   app.use("/api", issueRoutes({} as any, {} as any));
@@ -217,9 +203,7 @@ describe("document annotation routes", () => {
     });
     mockIssueService.assertCheckoutOwner.mockResolvedValue({});
     mockIssueService.listReviewAttention.mockResolvedValue(new Map());
-    mockDocumentService.getIssueDocumentByKey.mockResolvedValue(
-      documentPayload,
-    );
+    mockDocumentService.getIssueDocumentByKey.mockResolvedValue(documentPayload);
     mockDocumentService.upsertIssueDocument.mockResolvedValue({
       created: false,
       document: {
@@ -229,30 +213,33 @@ describe("document annotation routes", () => {
         latestRevisionNumber: 2,
       },
     });
-    mockAnnotationService.listThreadsForIssueDocument.mockImplementation(
-      async (
-        _issueId: string,
-        _key: string,
-        options?: { includeComments?: boolean },
-      ) =>
-        options?.includeComments
-          ? [{ ...annotationThread, comments: [annotationComment] }]
-          : [annotationThread],
-    );
-    mockAnnotationService.getThreadForIssueDocument.mockResolvedValue({
-      ...annotationThread,
-      comments: [annotationComment],
-    });
-    mockAnnotationService.createThread.mockResolvedValue({
-      ...annotationThread,
-      comments: [annotationComment],
-    });
+    mockAnnotationService.listThreadsForIssueDocument.mockImplementation(async (
+      _issueId: string,
+      _key: string,
+      options?: { includeComments?: boolean },
+    ) => (
+      options?.includeComments
+        ? [{ ...annotationThread, comments: [annotationComment] }]
+        : [annotationThread]
+    ));
+    mockAnnotationService.getThreadForIssueDocument.mockResolvedValue({ ...annotationThread, comments: [annotationComment] });
+    mockAnnotationService.createThread.mockResolvedValue({ ...annotationThread, comments: [annotationComment] });
     mockAnnotationService.addComment.mockResolvedValue(annotationComment);
-    mockAnnotationService.updateThread.mockResolvedValue({
-      ...annotationThread,
-      status: "resolved",
-    });
+    mockAnnotationService.updateThread.mockResolvedValue({ ...annotationThread, status: "resolved" });
     mockAnnotationService.remapOpenThreadsForDocument.mockResolvedValue([]);
+    mockAnnotationService.setCommentReaction.mockImplementation(async (input: { reaction: string; present: boolean }) => ({
+      thread: annotationThread,
+      comment: {
+        ...annotationComment,
+        reactions: input.present
+          ? [{ reaction: input.reaction, count: 1, reactedByMe: true, actors: [{ actorType: "user", agentId: null, userId: "board-user" }] }]
+          : [],
+      },
+      changed: true,
+      firstAdd: input.present,
+      questionWakeRequestId: input.present && input.reaction === "question" ? "wake-req-1" : null,
+      questionWakeAgentId: input.present && input.reaction === "question" ? "99999999-9999-4999-8999-999999999999" : null,
+    }));
     // Cold route transforms belong to fixture setup, not the request timeout.
     await Promise.all([
       vi.importActual("../routes/issues.js"),
@@ -267,29 +254,23 @@ describe("document annotation routes", () => {
 
     expect(res.body.annotations).toHaveLength(1);
     expect(res.body.annotations[0].comments).toBeUndefined();
-    expect(
-      mockAnnotationService.listThreadsForIssueDocument,
-    ).toHaveBeenCalledWith(issueId, "plan", {
+    expect(mockAnnotationService.listThreadsForIssueDocument).toHaveBeenCalledWith(issueId, "plan", {
       status: "open",
       includeComments: false,
+      viewer: { actorType: "agent", actorId: "77777777-7777-4777-8777-777777777777" },
     });
   });
 
   it("includes annotation comment bodies on document reads only when explicitly requested", async () => {
     const res = await request(await createApp("agent"))
-      .get(
-        `/api/issues/${issueId}/documents/plan?includeAnnotationComments=true`,
-      )
+      .get(`/api/issues/${issueId}/documents/plan?includeAnnotationComments=true`)
       .expect(200);
 
-    expect(res.body.annotations[0].comments[0].body).toBe(
-      "Please review PAP-1",
-    );
-    expect(
-      mockAnnotationService.listThreadsForIssueDocument,
-    ).toHaveBeenCalledWith(issueId, "plan", {
+    expect(res.body.annotations[0].comments[0].body).toBe("Please review PAP-1");
+    expect(mockAnnotationService.listThreadsForIssueDocument).toHaveBeenCalledWith(issueId, "plan", {
       status: "open",
       includeComments: true,
+      viewer: { actorType: "agent", actorId: "77777777-7777-4777-8777-777777777777" },
     });
   });
 
@@ -314,15 +295,10 @@ describe("document annotation routes", () => {
       .expect(200);
 
     expect(res.body.latestRevisionNumber).toBe(2);
-    expect(mockIssueReferenceService.syncDocument).toHaveBeenCalledWith(
-      documentPayload.id,
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "issue.document_updated",
-      }),
-    );
+    expect(mockIssueReferenceService.syncDocument).toHaveBeenCalledWith(documentPayload.id);
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "issue.document_updated",
+    }));
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
   });
 
@@ -335,32 +311,15 @@ describe("document annotation routes", () => {
       status: "in_review",
       assigneeAgentId,
     });
-    mockIssueThreadInteractionService.expireStaleRequestConfirmationsForIssueDocument.mockResolvedValueOnce(
-      [
-        {
-          id: "interaction-b",
-          kind: "request_confirmation",
-          status: "expired",
-        },
-        {
-          id: "interaction-a",
-          kind: "request_confirmation",
-          status: "expired",
-        },
-      ],
-    );
-    mockIssueService.listReviewAttention.mockResolvedValueOnce(
-      new Map([
-        [
-          issueId,
-          {
-            state: "stalled",
-            paths: [],
-            reason: "Final document-bound review paths expired",
-          },
-        ],
-      ]),
-    );
+    mockIssueThreadInteractionService.expireStaleRequestConfirmationsForIssueDocument.mockResolvedValueOnce([
+      { id: "interaction-b", kind: "request_confirmation", status: "expired" },
+      { id: "interaction-a", kind: "request_confirmation", status: "expired" },
+    ]);
+    mockIssueService.listReviewAttention.mockResolvedValueOnce(new Map([[issueId, {
+      state: "stalled",
+      paths: [],
+      reason: "Final document-bound review paths expired",
+    }]]));
     mockHeartbeatService.wakeup.mockResolvedValueOnce({ id: "recovery-run" });
 
     await request(await createApp())
@@ -375,25 +334,20 @@ describe("document annotation routes", () => {
       .expect(200);
 
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
-    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-      assigneeAgentId,
-      expect.objectContaining({
-        reason: "issue_review_path_lost",
-        idempotencyKey: expect.stringMatching(
-          new RegExp(`^issue_review_path_lost:${issueId}:`),
-        ),
-        payload: expect.objectContaining({
-          issueId,
-          reviewPathConsumedRef: "interactions:interaction-a,interaction-b",
-          reviewPathRecoveryAttempt: 1,
-          maxReviewPathRecoveryAttempts: 1,
-        }),
-        contextSnapshot: expect.objectContaining({
-          source: "issue.document_updated",
-          wakeReason: "issue_review_path_lost",
-        }),
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(assigneeAgentId, expect.objectContaining({
+      reason: "issue_review_path_lost",
+      idempotencyKey: expect.stringMatching(new RegExp(`^issue_review_path_lost:${issueId}:`)),
+      payload: expect.objectContaining({
+        issueId,
+        reviewPathConsumedRef: "interactions:interaction-a,interaction-b",
+        reviewPathRecoveryAttempt: 1,
+        maxReviewPathRecoveryAttempts: 1,
       }),
-    );
+      contextSnapshot: expect.objectContaining({
+        source: "issue.document_updated",
+        wakeReason: "issue_review_path_lost",
+      }),
+    }));
   });
 
   it("creates annotation threads, syncs references, logs activity, and does not wake the assignee", async () => {
@@ -416,19 +370,14 @@ describe("document annotation routes", () => {
       .expect(201);
 
     expect(res.body.id).toBe(annotationThread.id);
-    expect(
-      mockIssueReferenceService.syncAnnotationComment,
-    ).toHaveBeenCalledWith(annotationComment.id);
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "issue.document_annotation_thread_created",
-        details: expect.objectContaining({
-          key: "plan",
-          documentKey: "plan",
-        }),
+    expect(mockIssueReferenceService.syncAnnotationComment).toHaveBeenCalledWith(annotationComment.id);
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "issue.document_annotation_thread_created",
+      details: expect.objectContaining({
+        key: "plan",
+        documentKey: "plan",
       }),
-    );
+    }));
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
   });
 
@@ -448,43 +397,187 @@ describe("document annotation routes", () => {
     });
 
     await request(await createApp())
-      .post(
-        `/api/issues/${issueId}/documents/plan/annotations/${annotationThread.id}/comments`,
-      )
+      .post(`/api/issues/${issueId}/documents/plan/annotations/${annotationThread.id}/comments`)
       .send({ body: "Reply with PAP-2" })
       .expect(201);
-    expect(
-      mockIssueReferenceService.syncAnnotationComment,
-    ).toHaveBeenCalledWith(annotationComment.id);
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "issue.document_annotation_comment_added",
-        details: expect.objectContaining({
-          key: "plan",
-          documentKey: "plan",
-        }),
+    expect(mockIssueReferenceService.syncAnnotationComment).toHaveBeenCalledWith(annotationComment.id);
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "issue.document_annotation_comment_added",
+      details: expect.objectContaining({
+        key: "plan",
+        documentKey: "plan",
       }),
-    );
+    }));
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
 
     const resolved = await request(await createApp())
-      .patch(
-        `/api/issues/${issueId}/documents/plan/annotations/${annotationThread.id}`,
-      )
+      .patch(`/api/issues/${issueId}/documents/plan/annotations/${annotationThread.id}`)
       .send({ status: "resolved" })
       .expect(200);
     expect(resolved.body.status).toBe("resolved");
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "issue.document_annotation_thread_resolved",
-        details: expect.objectContaining({
-          key: "plan",
-          documentKey: "plan",
-        }),
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "issue.document_annotation_thread_resolved",
+      details: expect.objectContaining({
+        key: "plan",
+        documentKey: "plan",
       }),
-    );
+    }));
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
+
+  describe("comment reactions", () => {
+    const assigneeAgentId = "99999999-9999-4999-8999-999999999999";
+    const reactionPath = (reaction: string) =>
+      `/api/issues/${issueId}/documents/plan/annotations/${annotationThread.id}/comments/${annotationComment.id}/reactions/${reaction}`;
+
+    beforeEach(() => {
+      mockIssueService.getById.mockResolvedValue({
+        id: issueId,
+        companyId,
+        title: "Annotation API",
+        status: "in_progress",
+        assigneeAgentId,
+      });
+    });
+
+    it("adds a reaction, returns counts and reacted-by-me, and logs activity", async () => {
+      const res = await request(await createApp()).put(reactionPath("thumbs_up")).expect(200);
+
+      expect(res.body.reactions).toEqual([
+        { reaction: "thumbs_up", count: 1, reactedByMe: true, actors: [{ actorType: "user", agentId: null, userId: "board-user" }] },
+      ]);
+      expect(mockAnnotationService.setCommentReaction).toHaveBeenCalledWith({
+        target: { kind: "issue", issueId, key: "plan" },
+        threadId: annotationThread.id,
+        commentId: annotationComment.id,
+        reaction: "thumbs_up",
+        present: true,
+        actor: expect.objectContaining({ actorType: "user", actorId: "board-user", userId: "board-user" }),
+      });
+      expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        action: "issue.document_annotation_comment_reaction_added",
+        details: expect.objectContaining({ commentId: annotationComment.id, reaction: "thumbs_up" }),
+      }));
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("removes a reaction and logs the removal", async () => {
+      const res = await request(await createApp()).delete(reactionPath("done")).expect(200);
+
+      expect(res.body.reactions).toEqual([]);
+      expect(mockAnnotationService.setCommentReaction).toHaveBeenCalledWith(expect.objectContaining({
+        reaction: "done",
+        present: false,
+      }));
+      expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        action: "issue.document_annotation_comment_reaction_removed",
+      }));
+    });
+
+    it("treats a repeated reaction as a quiet no-op", async () => {
+      mockAnnotationService.setCommentReaction.mockResolvedValueOnce({
+        thread: annotationThread,
+        comment: { ...annotationComment, reactions: [] },
+        changed: false,
+      });
+
+      await request(await createApp()).put(reactionPath("question")).expect(200);
+
+      expect(mockLogActivity).not.toHaveBeenCalled();
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("wakes the assignee once when a person adds a question", async () => {
+      await request(await createApp()).put(reactionPath("question")).expect(200);
+
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(assigneeAgentId, expect.objectContaining({
+        reason: "issue_commented",
+        allowRunCoalescing: false,
+        executionWaitRequestId: "wake-req-1",
+        requestedByActorType: "user",
+        requestedByActorId: "board-user",
+        contextSnapshot: expect.objectContaining({
+          issueId,
+          annotationCommentId: annotationComment.id,
+          annotationThreadId: annotationThread.id,
+          annotationReaction: "question",
+          annotationReactionUserId: "board-user",
+          source: "issue.document_annotation_reaction",
+        }),
+      }));
+    });
+
+    it("does not wake the assignee again when a person re-adds a removed question", async () => {
+      mockAnnotationService.setCommentReaction.mockResolvedValueOnce({
+        thread: annotationThread,
+        comment: { ...annotationComment, reactions: [] },
+        changed: true,
+        firstAdd: false,
+      });
+
+      await request(await createApp()).put(reactionPath("question")).expect(200);
+
+      expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        action: "issue.document_annotation_comment_reaction_added",
+      }));
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it.each(["done", "check", "thumbs_up"])("does not wake the assignee for %s", async (reaction) => {
+      await request(await createApp()).put(reactionPath(reaction)).expect(200);
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("does not wake the assignee for a question on a closed task", async () => {
+      mockIssueService.getById.mockResolvedValue({
+        id: issueId,
+        companyId,
+        title: "Annotation API",
+        status: "done",
+        assigneeAgentId,
+      });
+      await request(await createApp()).put(reactionPath("question")).expect(200);
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("does not wake another user's agent chat from a non-owner question", async () => {
+      mockIssueService.getById.mockResolvedValue({
+        id: issueId,
+        companyId,
+        title: "Annotation API",
+        status: "in_review",
+        assigneeAgentId,
+        conversationAgentId: assigneeAgentId,
+        conversationUserId: "chat-owner",
+      });
+      await request(await createApp()).put(reactionPath("question")).expect(200);
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("does not wake the assignee when the service suppresses a capped question wake", async () => {
+      mockAnnotationService.setCommentReaction.mockResolvedValueOnce({
+        thread: annotationThread,
+        comment: { ...annotationComment, reactions: [] },
+        changed: true,
+        firstAdd: true,
+        questionWakeRequestId: null,
+        questionWakeAgentId: null,
+        questionWakeSuppressed: true,
+      });
+      await request(await createApp()).put(reactionPath("question")).expect(200);
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unknown reaction name", async () => {
+      await request(await createApp()).put(reactionPath("party")).expect(400);
+      expect(mockAnnotationService.setCommentReaction).not.toHaveBeenCalled();
+    });
+
+    it("returns 404 for another company's task", async () => {
+      await request(await createApp("agent", otherCompanyId)).put(reactionPath("done")).expect(404);
+      await request(await createApp("agent", otherCompanyId)).delete(reactionPath("done")).expect(404);
+      expect(mockAnnotationService.setCommentReaction).not.toHaveBeenCalled();
+    });
   });
 });
