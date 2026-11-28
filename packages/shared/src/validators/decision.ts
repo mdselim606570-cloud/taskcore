@@ -2,11 +2,7 @@ import { z } from "zod";
 import { ISSUE_STATUSES } from "../constants.js";
 
 export const decisionEffectStalenessSchema = z.enum(["strict", "lenient"]);
-export const decisionOptionStyleSchema = z.enum([
-  "default",
-  "primary",
-  "destructive",
-]);
+export const decisionOptionStyleSchema = z.enum(["default", "primary", "destructive"]);
 
 const decisionEffectBaseShape = {
   targetIssueId: z.string().guid(),
@@ -62,41 +58,33 @@ export const resolveBlockerDecisionEffectSchema = z.object({
   removeBlockedByIssueIds: z.array(z.string().guid()).min(1).max(100),
 });
 
-export const decisionEffectSchema = z
-  .discriminatedUnion("type", [
-    commentOnIssueDecisionEffectSchema,
-    createIssueDecisionEffectSchema,
-    updateIssueStatusDecisionEffectSchema,
-    assignIssueDecisionEffectSchema,
-    cancelIssueTreeDecisionEffectSchema,
-    resolveBlockerDecisionEffectSchema,
-  ])
-  .superRefine((effect, ctx) => {
-    if (
-      effect.type === "create_issue" &&
-      effect.draft.assigneeAgentId &&
-      effect.draft.assigneeUserId
-    ) {
+export const decisionEffectSchema = z.discriminatedUnion("type", [
+  commentOnIssueDecisionEffectSchema,
+  createIssueDecisionEffectSchema,
+  updateIssueStatusDecisionEffectSchema,
+  assignIssueDecisionEffectSchema,
+  cancelIssueTreeDecisionEffectSchema,
+  resolveBlockerDecisionEffectSchema,
+]).superRefine((effect, ctx) => {
+  if (effect.type === "create_issue" && effect.draft.assigneeAgentId && effect.draft.assigneeUserId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Only one assignee may be set",
+      path: ["draft", "assigneeUserId"],
+    });
+  }
+
+  if (effect.type === "assign_issue") {
+    const assigneeCount = Number(Boolean(effect.assigneeAgentId)) + Number(Boolean(effect.assigneeUserId));
+    if (assigneeCount !== 1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Only one assignee may be set",
-        path: ["draft", "assigneeUserId"],
+        message: "Exactly one assignee must be set",
+        path: ["assigneeAgentId"],
       });
     }
-
-    if (effect.type === "assign_issue") {
-      const assigneeCount =
-        Number(Boolean(effect.assigneeAgentId)) +
-        Number(Boolean(effect.assigneeUserId));
-      if (assigneeCount !== 1) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Exactly one assignee must be set",
-          path: ["assigneeAgentId"],
-        });
-      }
-    }
-  });
+  }
+});
 
 export const decisionInputSchema = z.object({
   id: z.string().trim().min(1).max(120),
@@ -106,61 +94,49 @@ export const decisionInputSchema = z.object({
   maxLength: z.number().int().positive().max(20_000).optional(),
 });
 
-export const decisionOptionSchema = z
-  .object({
-    id: z.string().trim().min(1).max(120),
-    label: z.string().trim().min(1).max(240),
-    description: z.string().max(2_000).nullable().optional(),
-    style: decisionOptionStyleSchema.optional(),
-    effects: z.array(decisionEffectSchema).max(10),
-  })
-  .superRefine((option, ctx) => {
-    if (
-      option.effects.some((effect) => effect.type === "cancel_issue_tree") &&
-      option.style !== "destructive"
-    ) {
+export const decisionOptionSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  label: z.string().trim().min(1).max(240),
+  description: z.string().max(2_000).nullable().optional(),
+  style: decisionOptionStyleSchema.optional(),
+  effects: z.array(decisionEffectSchema).max(10),
+}).superRefine((option, ctx) => {
+  if (option.effects.some((effect) => effect.type === "cancel_issue_tree") && option.style !== "destructive") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Options that cancel an issue tree must use destructive style",
+      path: ["style"],
+    });
+  }
+});
+
+export const decisionOptionsSchema = z.array(decisionOptionSchema).min(1).max(8).superRefine((options, ctx) => {
+  const seenIds = new Set<string>();
+  for (const [index, option] of options.entries()) {
+    if (seenIds.has(option.id)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Options that cancel an issue tree must use destructive style",
-        path: ["style"],
+        message: "Decision option ids must be unique",
+        path: [index, "id"],
       });
     }
-  });
+    seenIds.add(option.id);
+  }
+});
 
-export const decisionOptionsSchema = z
-  .array(decisionOptionSchema)
-  .min(1)
-  .max(8)
-  .superRefine((options, ctx) => {
-    const seenIds = new Set<string>();
-    for (const [index, option] of options.entries()) {
-      if (seenIds.has(option.id)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Decision option ids must be unique",
-          path: [index, "id"],
-        });
-      }
-      seenIds.add(option.id);
+export const decisionInputsSchema = z.array(decisionInputSchema).max(4).superRefine((inputs, ctx) => {
+  const seenIds = new Set<string>();
+  for (const [index, input] of inputs.entries()) {
+    if (seenIds.has(input.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Decision input ids must be unique",
+        path: [index, "id"],
+      });
     }
-  });
-
-export const decisionInputsSchema = z
-  .array(decisionInputSchema)
-  .max(4)
-  .superRefine((inputs, ctx) => {
-    const seenIds = new Set<string>();
-    for (const [index, input] of inputs.entries()) {
-      if (seenIds.has(input.id)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Decision input ids must be unique",
-          path: [index, "id"],
-        });
-      }
-      seenIds.add(input.id);
-    }
-  });
+    seenIds.add(input.id);
+  }
+});
 
 export const decisionSpecSchema = z.object({
   options: decisionOptionsSchema,
