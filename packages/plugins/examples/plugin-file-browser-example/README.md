@@ -9,10 +9,10 @@ This is a repo-local example plugin for development. It should not be assumed to
 
 ## Slots
 
-| Slot            | Type                 | Description                                              |
-| --------------- | -------------------- | -------------------------------------------------------- |
-| Files (sidebar) | `projectSidebarItem` | Optional link under each project → project detail + tab. |
-| Files (tab)     | `detailTab`          | Responsive tree/editor layout with save support.         |
+| Slot                | Type                | Description                                      |
+|---------------------|---------------------|--------------------------------------------------|
+| Files (sidebar)     | `projectSidebarItem`| Optional link under each project → project detail + tab. |
+| Files (tab)         | `detailTab`         | Responsive tree/editor layout with save support.|
 
 ## Settings
 
@@ -39,13 +39,13 @@ From the repo root, build the plugin and install it by local path:
 
 ```bash
 pnpm --filter @taskcore/plugin-file-browser-example build
-npx taskcore plugin install ./packages/plugins/examples/plugin-file-browser-example
+npx khulnasoft plugin install ./packages/plugins/examples/plugin-file-browser-example
 ```
 
 To uninstall:
 
 ```bash
-npx taskcore plugin uninstall taskcore-file-browser-example --force
+npx khulnasoft plugin uninstall taskcore-file-browser-example --force
 ```
 
 **Local development notes:**
