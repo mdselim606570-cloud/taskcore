@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  AGENT_ROLE_LABELS,
-  acceptInviteSchema,
-  createAgentSchema,
-  updateAgentSchema,
-} from "./index.js";
+import { AGENT_ROLE_LABELS, acceptInviteSchema, createAgentSchema, updateAgentSchema } from "./index.js";
 
 describe("dynamic adapter type validation schemas", () => {
   it("accepts external adapter types in create/update agent schemas", () => {
