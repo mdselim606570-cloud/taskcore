@@ -40,10 +40,7 @@ describe("secret path normalization", () => {
   it("keeps no-slash names at the root", () => {
     const rows = [companyRow("one", "alpha"), userRow("two", "beta")];
 
-    expect(buildSecretPathListing(rows, "")).toEqual({
-      folders: [],
-      secrets: rows,
-    });
+    expect(buildSecretPathListing(rows, "")).toEqual({ folders: [], secrets: rows });
   });
 });
 
@@ -57,9 +54,7 @@ describe("buildSecretPathListing", () => {
       secrets: [exact],
     });
     expect(buildSecretPathListing([exact, nested], "dev")).toEqual({
-      folders: [
-        { name: "oauth", path: "dev/oauth", secretCount: 1, folderCount: 0 },
-      ],
+      folders: [{ name: "oauth", path: "dev/oauth", secretCount: 1, folderCount: 0 }],
       secrets: [exact],
     });
   });
@@ -74,15 +69,8 @@ describe("buildSecretPathListing", () => {
     ];
     const listing = buildSecretPathListing(rows, "");
 
-    expect(listing.folders.map((folder) => folder.name)).toEqual([
-      "dev",
-      "Dev",
-    ]);
-    expect(listing.secrets.map(getSecretPathRowName)).toEqual([
-      "Alpha",
-      "alpha",
-      "zebra",
-    ]);
+    expect(listing.folders.map((folder) => folder.name)).toEqual(["dev", "Dev"]);
+    expect(listing.secrets.map(getSecretPathRowName)).toEqual(["Alpha", "alpha", "zebra"]);
   });
 
   it("naturally sorts folders and secrets", () => {
@@ -94,14 +82,8 @@ describe("buildSecretPathListing", () => {
     ];
     const listing = buildSecretPathListing(rows, "");
 
-    expect(listing.folders.map((folder) => folder.name)).toEqual([
-      "env2",
-      "env10",
-    ]);
-    expect(listing.secrets.map(getSecretPathRowName)).toEqual([
-      "key2",
-      "key10",
-    ]);
+    expect(listing.folders.map((folder) => folder.name)).toEqual(["env2", "env10"]);
+    expect(listing.secrets.map(getSecretPathRowName)).toEqual(["key2", "key10"]);
   });
 
   it("preserves encoded and special characters in segments and breadcrumbs", () => {
@@ -115,9 +97,7 @@ describe("buildSecretPathListing", () => {
         folderCount: 0,
       },
     ]);
-    expect(
-      buildSecretPathBreadcrumbs("/team & ops//100%/api?key=a%2Fb/"),
-    ).toEqual([
+    expect(buildSecretPathBreadcrumbs("/team & ops//100%/api?key=a%2Fb/")).toEqual([
       { name: "team & ops", path: "team & ops" },
       { name: "100%", path: "team & ops/100%" },
       { name: "api?key=a%2Fb", path: "team & ops/100%/api?key=a%2Fb" },
