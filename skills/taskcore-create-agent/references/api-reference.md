@@ -1,4 +1,4 @@
-# TaskCore Create Agent API Reference
+# Taskcore Create Agent API Reference
 
 ## Core Endpoints
 
