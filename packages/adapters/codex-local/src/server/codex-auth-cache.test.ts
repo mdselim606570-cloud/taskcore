@@ -1,14 +1,4 @@
-import {
-  chmod,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -53,10 +43,7 @@ describe("codex auth cache store", () => {
     return dir;
   }
 
-  function envFor(
-    instanceHome: string,
-    extra: Record<string, string> = {},
-  ): NodeJS.ProcessEnv {
+  function envFor(instanceHome: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     return {
       TASKCORE_HOME: instanceHome,
       TASKCORE_INSTANCE_ID: "default",
@@ -64,11 +51,7 @@ describe("codex auth cache store", () => {
     };
   }
 
-  function subscriptionAuth(input: {
-    accountId: string;
-    lastRefresh?: string;
-    marker?: string;
-  }): string {
+  function subscriptionAuth(input: { accountId: string; lastRefresh?: string; marker?: string }): string {
     const suffix = input.marker ?? input.accountId;
     return JSON.stringify({
       tokens: {
@@ -99,14 +82,7 @@ describe("codex auth cache store", () => {
       const env = envFor(home);
       const cacheDir = resolveCodexAuthCacheDir(env, "company-a");
       expect(cacheDir).toBe(
-        path.resolve(
-          home,
-          "instances",
-          "default",
-          "companies",
-          "company-a",
-          "codex-auth-cache",
-        ),
+        path.resolve(home, "instances", "default", "companies", "company-a", "codex-auth-cache"),
       );
     });
 
@@ -115,70 +91,24 @@ describe("codex auth cache store", () => {
       const env = envFor(home);
       const cacheDir = resolveCodexAuthCacheDir(env, "company-a");
       expect(isCodexAuthCachePath(env, cacheDir)).toBe(true);
-      expect(isCodexAuthCachePath(env, path.join(cacheDir, "acct-1"))).toBe(
-        true,
-      );
-      expect(
-        isCodexAuthCachePath(env, resolveCodexAuthCacheDir(env, "company-b")),
-      ).toBe(true);
+      expect(isCodexAuthCachePath(env, path.join(cacheDir, "acct-1"))).toBe(true);
+      expect(isCodexAuthCachePath(env, resolveCodexAuthCacheDir(env, "company-b"))).toBe(true);
       // The company Codex home and a per-agent home are managed homes, not
       // store entries — the seeding pass owns them.
+      expect(isCodexAuthCachePath(env, path.join(home, "instances", "default", "companies", "company-a", "codex-home"))).toBe(false);
       expect(
-        isCodexAuthCachePath(
-          env,
-          path.join(
-            home,
-            "instances",
-            "default",
-            "companies",
-            "company-a",
-            "codex-home",
-          ),
-        ),
-      ).toBe(false);
-      expect(
-        isCodexAuthCachePath(
-          env,
-          path.join(
-            home,
-            "instances",
-            "default",
-            "companies",
-            "company-a",
-            "agents",
-            "agent-1",
-            "codex-home",
-          ),
-        ),
+        isCodexAuthCachePath(env, path.join(home, "instances", "default", "companies", "company-a", "agents", "agent-1", "codex-home")),
       ).toBe(false);
       // A sibling directory whose name merely STARTS with the store name
       // stays out, as does anything outside the instance tree.
-      expect(
-        isCodexAuthCachePath(
-          env,
-          path.join(
-            home,
-            "instances",
-            "default",
-            "companies",
-            "company-a",
-            "codex-auth-cache-extra",
-          ),
-        ),
-      ).toBe(false);
-      expect(isCodexAuthCachePath(env, "/tmp/codex-auth-cache/acct-1")).toBe(
-        false,
-      );
+      expect(isCodexAuthCachePath(env, path.join(home, "instances", "default", "companies", "company-a", "codex-auth-cache-extra"))).toBe(false);
+      expect(isCodexAuthCachePath(env, "/tmp/codex-auth-cache/acct-1")).toBe(false);
     });
 
     it("resolveCodexAuthCacheEntryPath keys the entry by a sanitized account_id and ends with auth.json", async () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
-      const entryPath = resolveCodexAuthCacheEntryPath(
-        env,
-        "acct-42",
-        "company-a",
-      );
+      const entryPath = resolveCodexAuthCacheEntryPath(env, "acct-42", "company-a");
       const cacheDir = resolveCodexAuthCacheDir(env, "company-a");
       expect(entryPath).toBe(path.join(cacheDir, "acct-42", "auth.json"));
     });
@@ -216,14 +146,7 @@ describe("codex auth cache store", () => {
       await expect(clearCodexAuthCache(env, "../../etc")).rejects.toThrow();
       const safeDir = resolveCodexAuthCacheDir(env, "company-a");
       expect(safeDir).toBe(
-        path.resolve(
-          home,
-          "instances",
-          "default",
-          "companies",
-          "company-a",
-          "codex-auth-cache",
-        ),
+        path.resolve(home, "instances", "default", "companies", "company-a", "codex-auth-cache"),
       );
     });
 
@@ -233,15 +156,9 @@ describe("codex auth cache store", () => {
       // A space, a plus sign, and a leading hyphen all fail the stricter
       // account-handle allowlist, even though the older denylist alone would
       // accept some of them.
-      expect(() =>
-        resolveCodexAuthCacheEntryPath(env, "acct 42", "company-a"),
-      ).toThrow();
-      expect(() =>
-        resolveCodexAuthCacheEntryPath(env, "acct+42", "company-a"),
-      ).toThrow();
-      expect(() =>
-        resolveCodexAuthCacheEntryPath(env, "-rf", "company-a"),
-      ).toThrow();
+      expect(() => resolveCodexAuthCacheEntryPath(env, "acct 42", "company-a")).toThrow();
+      expect(() => resolveCodexAuthCacheEntryPath(env, "acct+42", "company-a")).toThrow();
+      expect(() => resolveCodexAuthCacheEntryPath(env, "-rf", "company-a")).toThrow();
     });
 
     it("resolveCodexAuthCacheEntryPath verifies the resolved path stays under the cache root", async () => {
@@ -249,14 +166,8 @@ describe("codex auth cache store", () => {
       const env = envFor(home);
       // A traversal account_id is rejected by toCacheKey, so the resolved entry
       // path can never escape the cache root.
-      expect(() =>
-        resolveCodexAuthCacheEntryPath(env, "../../etc", "company-a"),
-      ).toThrow();
-      const entryPath = resolveCodexAuthCacheEntryPath(
-        env,
-        "acct-ok",
-        "company-a",
-      );
+      expect(() => resolveCodexAuthCacheEntryPath(env, "../../etc", "company-a")).toThrow();
+      const entryPath = resolveCodexAuthCacheEntryPath(env, "acct-ok", "company-a");
       const cacheDir = resolveCodexAuthCacheDir(env, "company-a");
       expect(entryPath.startsWith(cacheDir + path.sep)).toBe(true);
       expect(entryPath.endsWith(path.join("acct-ok", "auth.json"))).toBe(true);
@@ -265,11 +176,7 @@ describe("codex auth cache store", () => {
     it("ensureCodexAuthCacheEntryDir creates the cache root and the entry directory private (0700)", async () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
-      const entryPath = await ensureCodexAuthCacheEntryDir(
-        env,
-        "acct-priv",
-        "company-a",
-      );
+      const entryPath = await ensureCodexAuthCacheEntryDir(env, "acct-priv", "company-a");
       const entryDir = path.dirname(entryPath);
       const cacheDir = resolveCodexAuthCacheDir(env, "company-a");
       expect((await lstat(entryDir)).mode & 0o777).toBe(0o700);
@@ -286,9 +193,7 @@ describe("codex auth cache store", () => {
       const target = path.join(home, "elsewhere");
       await mkdir(target, { recursive: true });
       await symlink(target, cacheDir);
-      await expect(
-        ensureCodexAuthCacheEntryDir(env, "acct-x", "company-a"),
-      ).rejects.toThrow();
+      await expect(ensureCodexAuthCacheEntryDir(env, "acct-x", "company-a")).rejects.toThrow();
     });
 
     it("the entry directory fails closed (lstat) when it is a symlink or a non-directory", async () => {
@@ -297,12 +202,8 @@ describe("codex auth cache store", () => {
       const cacheDir = resolveCodexAuthCacheDir(env, "company-a");
       await mkdir(cacheDir, { recursive: true, mode: 0o700 });
       // Put a regular file where the entry directory must be.
-      await writeFile(path.join(cacheDir, "acct-file"), "not a dir", {
-        mode: 0o600,
-      });
-      await expect(
-        ensureCodexAuthCacheEntryDir(env, "acct-file", "company-a"),
-      ).rejects.toThrow();
+      await writeFile(path.join(cacheDir, "acct-file"), "not a dir", { mode: 0o600 });
+      await expect(ensureCodexAuthCacheEntryDir(env, "acct-file", "company-a")).rejects.toThrow();
     });
   });
 
@@ -319,43 +220,25 @@ describe("codex auth cache store", () => {
       if (input.hostAuth !== undefined) {
         await writeFile(sharedHomeAuthPath, input.hostAuth, { mode: 0o600 });
       }
-      for (const [accountId, auth] of Object.entries(
-        input.cacheAuthByAccount ?? {},
-      )) {
-        const entryPath = await ensureCodexAuthCacheEntryDir(
-          env,
-          accountId,
-          "company-a",
-        );
+      for (const [accountId, auth] of Object.entries(input.cacheAuthByAccount ?? {})) {
+        const entryPath = await ensureCodexAuthCacheEntryDir(env, accountId, "company-a");
         await writeFile(entryPath, auth, { mode: 0o600 });
       }
       return { env, sharedHomeAuthPath };
     }
 
-    const resolveEntry = (env: NodeJS.ProcessEnv) => (accountId: string) =>
-      resolveCodexAuthCacheEntryPath(env, accountId, "company-a");
+    const resolveEntry =
+      (env: NodeJS.ProcessEnv) => (accountId: string) =>
+        resolveCodexAuthCacheEntryPath(env, accountId, "company-a");
 
     it("vend refreshes the host identity when the cached copy is strictly newer for the same identity", async () => {
       const { env, sharedHomeAuthPath } = await stageHostAndCache({
-        hostAuth: subscriptionAuth({
-          accountId: "acct-x",
-          lastRefresh: OLDER,
-          marker: "host",
-        }),
+        hostAuth: subscriptionAuth({ accountId: "acct-x", lastRefresh: OLDER, marker: "host" }),
         cacheAuthByAccount: {
-          "acct-x": subscriptionAuth({
-            accountId: "acct-x",
-            lastRefresh: NEWER,
-            marker: "cache",
-          }),
+          "acct-x": subscriptionAuth({ accountId: "acct-x", lastRefresh: NEWER, marker: "cache" }),
         },
       });
-      const outcome = await selectVendCredential(
-        sharedHomeAuthPath,
-        resolveEntry(env),
-        () => undefined,
-        env,
-      );
+      const outcome = await selectVendCredential(sharedHomeAuthPath, resolveEntry(env), () => undefined, env);
       expect(outcome).toBe("vended");
       const finalHost = await readFile(sharedHomeAuthPath, "utf8");
       expect(finalHost).toContain("acct-x");
@@ -366,26 +249,13 @@ describe("codex auth cache store", () => {
       for (const cacheRefresh of [OLDER, NEWER]) {
         const hostRefresh = cacheRefresh === OLDER ? NEWER : NEWER; // host newer or tie
         const { env, sharedHomeAuthPath } = await stageHostAndCache({
-          hostAuth: subscriptionAuth({
-            accountId: "acct-x",
-            lastRefresh: hostRefresh,
-            marker: "host",
-          }),
+          hostAuth: subscriptionAuth({ accountId: "acct-x", lastRefresh: hostRefresh, marker: "host" }),
           cacheAuthByAccount: {
-            "acct-x": subscriptionAuth({
-              accountId: "acct-x",
-              lastRefresh: cacheRefresh,
-              marker: "cache",
-            }),
+            "acct-x": subscriptionAuth({ accountId: "acct-x", lastRefresh: cacheRefresh, marker: "cache" }),
           },
         });
         const before = await readFile(sharedHomeAuthPath, "utf8");
-        const outcome = await selectVendCredential(
-          sharedHomeAuthPath,
-          resolveEntry(env),
-          () => undefined,
-          env,
-        );
+        const outcome = await selectVendCredential(sharedHomeAuthPath, resolveEntry(env), () => undefined, env);
         expect(outcome).toBe("kept-host");
         expect(await readFile(sharedHomeAuthPath, "utf8")).toBe(before);
       }
@@ -393,26 +263,13 @@ describe("codex auth cache store", () => {
 
     it("vend never selects a cache slot with a different account_id than the host holds", async () => {
       const { env, sharedHomeAuthPath } = await stageHostAndCache({
-        hostAuth: subscriptionAuth({
-          accountId: "acct-x",
-          lastRefresh: OLDER,
-          marker: "host",
-        }),
+        hostAuth: subscriptionAuth({ accountId: "acct-x", lastRefresh: OLDER, marker: "host" }),
         cacheAuthByAccount: {
-          "acct-y": subscriptionAuth({
-            accountId: "acct-y",
-            lastRefresh: NEWER,
-            marker: "other",
-          }),
+          "acct-y": subscriptionAuth({ accountId: "acct-y", lastRefresh: NEWER, marker: "other" }),
         },
       });
       const before = await readFile(sharedHomeAuthPath, "utf8");
-      const outcome = await selectVendCredential(
-        sharedHomeAuthPath,
-        resolveEntry(env),
-        () => undefined,
-        env,
-      );
+      const outcome = await selectVendCredential(sharedHomeAuthPath, resolveEntry(env), () => undefined, env);
       expect(outcome).toBe("kept-host");
       expect(await readFile(sharedHomeAuthPath, "utf8")).toBe(before);
     });
@@ -420,19 +277,10 @@ describe("codex auth cache store", () => {
     it("vend does nothing when the host shared home has no auth.json (no random pick from the cache)", async () => {
       const { env, sharedHomeAuthPath } = await stageHostAndCache({
         cacheAuthByAccount: {
-          "acct-y": subscriptionAuth({
-            accountId: "acct-y",
-            lastRefresh: NEWER,
-            marker: "other",
-          }),
+          "acct-y": subscriptionAuth({ accountId: "acct-y", lastRefresh: NEWER, marker: "other" }),
         },
       });
-      const outcome = await selectVendCredential(
-        sharedHomeAuthPath,
-        resolveEntry(env),
-        () => undefined,
-        env,
-      );
+      const outcome = await selectVendCredential(sharedHomeAuthPath, resolveEntry(env), () => undefined, env);
       expect(outcome).toBe("no-host-identity");
       await expect(lstat(sharedHomeAuthPath)).rejects.toThrow();
     });
@@ -441,37 +289,20 @@ describe("codex auth cache store", () => {
       const { env, sharedHomeAuthPath } = await stageHostAndCache({
         hostAuth: JSON.stringify({ OPENAI_API_KEY: "sk-host" }),
         cacheAuthByAccount: {
-          "acct-y": subscriptionAuth({
-            accountId: "acct-y",
-            lastRefresh: NEWER,
-            marker: "other",
-          }),
+          "acct-y": subscriptionAuth({ accountId: "acct-y", lastRefresh: NEWER, marker: "other" }),
         },
       });
       const before = await readFile(sharedHomeAuthPath, "utf8");
-      const outcome = await selectVendCredential(
-        sharedHomeAuthPath,
-        resolveEntry(env),
-        () => undefined,
-        env,
-      );
+      const outcome = await selectVendCredential(sharedHomeAuthPath, resolveEntry(env), () => undefined, env);
       expect(outcome).toBe("no-host-identity");
       expect(await readFile(sharedHomeAuthPath, "utf8")).toBe(before);
     });
 
     it("the vend never emits token bytes or a raw account_id to the log", async () => {
       const { env, sharedHomeAuthPath } = await stageHostAndCache({
-        hostAuth: subscriptionAuth({
-          accountId: "SECRET-ACCT",
-          lastRefresh: OLDER,
-          marker: "HOST-SENTINEL",
-        }),
+        hostAuth: subscriptionAuth({ accountId: "SECRET-ACCT", lastRefresh: OLDER, marker: "HOST-SENTINEL" }),
         cacheAuthByAccount: {
-          "SECRET-ACCT": subscriptionAuth({
-            accountId: "SECRET-ACCT",
-            lastRefresh: NEWER,
-            marker: "CACHE-SENTINEL",
-          }),
+          "SECRET-ACCT": subscriptionAuth({ accountId: "SECRET-ACCT", lastRefresh: NEWER, marker: "CACHE-SENTINEL" }),
         },
       });
       const logs: string[] = [];
@@ -494,22 +325,10 @@ describe("codex auth cache store", () => {
     it("clearCodexAuthCacheEntry removes one identity slot and leaves other slots intact", async () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
-      const keepPath = await ensureCodexAuthCacheEntryDir(
-        env,
-        "acct-keep",
-        "company-a",
-      );
-      const dropPath = await ensureCodexAuthCacheEntryDir(
-        env,
-        "acct-drop",
-        "company-a",
-      );
-      await writeFile(keepPath, subscriptionAuth({ accountId: "acct-keep" }), {
-        mode: 0o600,
-      });
-      await writeFile(dropPath, subscriptionAuth({ accountId: "acct-drop" }), {
-        mode: 0o600,
-      });
+      const keepPath = await ensureCodexAuthCacheEntryDir(env, "acct-keep", "company-a");
+      const dropPath = await ensureCodexAuthCacheEntryDir(env, "acct-drop", "company-a");
+      await writeFile(keepPath, subscriptionAuth({ accountId: "acct-keep" }), { mode: 0o600 });
+      await writeFile(dropPath, subscriptionAuth({ accountId: "acct-drop" }), { mode: 0o600 });
 
       await clearCodexAuthCacheEntry(env, "acct-drop", "company-a");
       await expect(lstat(path.dirname(dropPath))).rejects.toThrow();
@@ -519,20 +338,14 @@ describe("codex auth cache store", () => {
     it("clearCodexAuthCacheEntry rejects an account_id that escapes the cache root", async () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
-      await expect(
-        clearCodexAuthCacheEntry(env, "../../etc", "company-a"),
-      ).rejects.toThrow();
-      await expect(
-        clearCodexAuthCacheEntry(env, "a/b", "company-a"),
-      ).rejects.toThrow();
+      await expect(clearCodexAuthCacheEntry(env, "../../etc", "company-a")).rejects.toThrow();
+      await expect(clearCodexAuthCacheEntry(env, "a/b", "company-a")).rejects.toThrow();
     });
 
     it("clearCodexAuthCacheEntry is a benign no-op for a missing slot", async () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
-      await expect(
-        clearCodexAuthCacheEntry(env, "acct-absent", "company-a"),
-      ).resolves.toBeUndefined();
+      await expect(clearCodexAuthCacheEntry(env, "acct-absent", "company-a")).resolves.toBeUndefined();
     });
 
     it("clearCodexAuthCache removes every slot", async () => {
@@ -548,24 +361,12 @@ describe("codex auth cache store", () => {
 
     it("isCodexAuthCacheEnabled defaults to on and turns off on an explicit falsy flag", () => {
       expect(isCodexAuthCacheEnabled({})).toBe(true);
-      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "1" })).toBe(
-        true,
-      );
-      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "on" })).toBe(
-        true,
-      );
-      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "0" })).toBe(
-        false,
-      );
-      expect(
-        isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "false" }),
-      ).toBe(false);
-      expect(
-        isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "off" }),
-      ).toBe(false);
-      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "no" })).toBe(
-        false,
-      );
+      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "1" })).toBe(true);
+      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "on" })).toBe(true);
+      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "0" })).toBe(false);
+      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "false" })).toBe(false);
+      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "off" })).toBe(false);
+      expect(isCodexAuthCacheEnabled({ TASKCORE_CODEX_AUTH_CACHE: "no" })).toBe(false);
     });
   });
 
@@ -588,28 +389,20 @@ describe("codex auth cache store", () => {
         releaseFirstCaller = resolve;
       });
 
-      const firstCall = withCodexAccountHomePromotionLock(
-        env,
-        "company-shared",
-        async () => {
-          events.push("first-enter");
-          await firstCallerGate;
-          events.push("first-exit");
-          return "first";
-        },
-      );
+      const firstCall = withCodexAccountHomePromotionLock(env, "company-shared", async () => {
+        events.push("first-enter");
+        await firstCallerGate;
+        events.push("first-exit");
+        return "first";
+      });
       // Give the first caller a chance to acquire the lock and enter its
       // callback before the second caller starts racing for the same lock.
       await new Promise((resolve) => setTimeout(resolve, 20));
-      const secondCall = withCodexAccountHomePromotionLock(
-        env,
-        "company-shared",
-        async () => {
-          events.push("second-enter");
-          events.push("second-exit");
-          return "second";
-        },
-      );
+      const secondCall = withCodexAccountHomePromotionLock(env, "company-shared", async () => {
+        events.push("second-enter");
+        events.push("second-exit");
+        return "second";
+      });
       // The second caller must stay blocked on the lock while the first
       // caller still holds it: it must never log `second-enter` before the
       // first caller's `first-exit`.
@@ -620,12 +413,7 @@ describe("codex auth cache store", () => {
       const [first, second] = await Promise.all([firstCall, secondCall]);
       expect(first).toBe("first");
       expect(second).toBe("second");
-      expect(events).toEqual([
-        "first-enter",
-        "first-exit",
-        "second-enter",
-        "second-exit",
-      ]);
+      expect(events).toEqual(["first-enter", "first-exit", "second-enter", "second-exit"]);
     });
 
     it("withCodexAccountHomePromotionLock keeps two different companies independent", async () => {
@@ -639,24 +427,16 @@ describe("codex auth cache store", () => {
         releaseCompanyA = resolve;
       });
 
-      const companyACall = withCodexAccountHomePromotionLock(
-        env,
-        "company-a",
-        async () => {
-          events.push("a-enter");
-          await companyAGate;
-          events.push("a-exit");
-        },
-      );
+      const companyACall = withCodexAccountHomePromotionLock(env, "company-a", async () => {
+        events.push("a-enter");
+        await companyAGate;
+        events.push("a-exit");
+      });
       await new Promise((resolve) => setTimeout(resolve, 20));
-      const companyBCall = withCodexAccountHomePromotionLock(
-        env,
-        "company-b",
-        async () => {
-          events.push("b-enter");
-          events.push("b-exit");
-        },
-      );
+      const companyBCall = withCodexAccountHomePromotionLock(env, "company-b", async () => {
+        events.push("b-enter");
+        events.push("b-exit");
+      });
       await companyBCall;
       // Company B's callback ran and finished while company A's callback was
       // still waiting on its own gate, so the two locks never contended.
@@ -684,27 +464,19 @@ describe("codex auth cache store", () => {
       });
 
       const entered = deferredSignal();
-      const firstCall = withAccountHomeSecretMutationLock(
-        env,
-        "company-shared",
-        async () => {
-          events.push("first-enter");
-          entered.resolve();
-          await firstCallerGate;
-          events.push("first-exit");
-          return "first";
-        },
-      );
+      const firstCall = withAccountHomeSecretMutationLock(env, "company-shared", async () => {
+        events.push("first-enter");
+        entered.resolve();
+        await firstCallerGate;
+        events.push("first-exit");
+        return "first";
+      });
       await entered.promise;
-      const secondCall = withAccountHomeSecretMutationLock(
-        env,
-        "company-shared",
-        async () => {
-          events.push("second-enter");
-          events.push("second-exit");
-          return "second";
-        },
-      );
+      const secondCall = withAccountHomeSecretMutationLock(env, "company-shared", async () => {
+        events.push("second-enter");
+        events.push("second-exit");
+        return "second";
+      });
       // The second caller must stay blocked on the lock while the first
       // caller still holds it: it must never log `second-enter` before the
       // first caller's `first-exit`.
@@ -715,12 +487,7 @@ describe("codex auth cache store", () => {
       const [first, second] = await Promise.all([firstCall, secondCall]);
       expect(first).toBe("first");
       expect(second).toBe("second");
-      expect(events).toEqual([
-        "first-enter",
-        "first-exit",
-        "second-enter",
-        "second-exit",
-      ]);
+      expect(events).toEqual(["first-enter", "first-exit", "second-enter", "second-exit"]);
     });
 
     it("withAccountHomeSecretMutationLock keeps two different companies independent", async () => {
@@ -733,25 +500,17 @@ describe("codex auth cache store", () => {
       });
 
       const entered = deferredSignal();
-      const companyACall = withAccountHomeSecretMutationLock(
-        env,
-        "company-a",
-        async () => {
-          events.push("a-enter");
-          entered.resolve();
-          await companyAGate;
-          events.push("a-exit");
-        },
-      );
+      const companyACall = withAccountHomeSecretMutationLock(env, "company-a", async () => {
+        events.push("a-enter");
+        entered.resolve();
+        await companyAGate;
+        events.push("a-exit");
+      });
       await entered.promise;
-      const companyBCall = withAccountHomeSecretMutationLock(
-        env,
-        "company-b",
-        async () => {
-          events.push("b-enter");
-          events.push("b-exit");
-        },
-      );
+      const companyBCall = withAccountHomeSecretMutationLock(env, "company-b", async () => {
+        events.push("b-enter");
+        events.push("b-exit");
+      });
       await companyBCall;
       expect(events).toEqual(["a-enter", "b-enter", "b-exit"]);
 
@@ -770,29 +529,16 @@ describe("codex auth cache store", () => {
       const env = envFor(home);
       const events: string[] = [];
 
-      await withCodexAccountHomePromotionLock(
-        env,
-        "company-shared",
-        async () => {
-          events.push("promotion-enter");
-          await withAccountHomeSecretMutationLock(
-            env,
-            "company-shared",
-            async () => {
-              events.push("mutation-enter");
-              events.push("mutation-exit");
-            },
-          );
-          events.push("promotion-exit");
-        },
-      );
+      await withCodexAccountHomePromotionLock(env, "company-shared", async () => {
+        events.push("promotion-enter");
+        await withAccountHomeSecretMutationLock(env, "company-shared", async () => {
+          events.push("mutation-enter");
+          events.push("mutation-exit");
+        });
+        events.push("promotion-exit");
+      });
 
-      expect(events).toEqual([
-        "promotion-enter",
-        "mutation-enter",
-        "mutation-exit",
-        "promotion-exit",
-      ]);
+      expect(events).toEqual(["promotion-enter", "mutation-enter", "mutation-exit", "promotion-exit"]);
     });
     it("allows awaited nested writes but expires inherited ownership after release", async () => {
       const env = envFor(await makeInstanceRoot());
@@ -800,40 +546,22 @@ describe("codex auth cache store", () => {
       let detached!: Promise<void>;
       let enteredDetached = false;
       await withAccountHomeSecretMutationLock(env, "nested", async () => {
-        await expect(
-          withAccountHomeSecretMutationLock(
-            env,
-            "nested",
-            async () => "nested write",
-          ),
-        ).resolves.toBe("nested write");
-        detached = detachedGate.promise.then(() =>
-          withAccountHomeSecretMutationLock(env, "nested", async () => {
-            enteredDetached = true;
-          }),
-        );
+        await expect(withAccountHomeSecretMutationLock(env, "nested", async () => "nested write")).resolves.toBe("nested write");
+        detached = detachedGate.promise.then(() => withAccountHomeSecretMutationLock(env, "nested", async () => { enteredDetached = true; }));
       });
       const holding = deferredSignal();
       const release = deferredSignal();
-      const other = withAccountHomeSecretMutationLock(
-        env,
-        "nested",
-        async () => {
-          holding.resolve();
-          await release.promise;
-        },
-      );
+      const other = withAccountHomeSecretMutationLock(env, "nested", async () => { holding.resolve(); await release.promise; });
       await holding.promise;
       detachedGate.resolve();
       try {
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await new Promise(resolve => setTimeout(resolve, 30));
         expect(enteredDetached).toBe(false);
-      } finally {
-        release.resolve();
-      }
+      } finally { release.resolve(); }
       await Promise.all([other, detached]);
       expect(enteredDetached).toBe(true);
     });
+
   });
 
   describe("Phase 8: account-home directory validity before a secret write commits", () => {
@@ -841,11 +569,7 @@ describe("codex auth cache store", () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
       const companyId = "company-still-exists";
-      const entryPath = await ensureCodexAuthCacheEntryDir(
-        env,
-        "acct-still-exists",
-        companyId,
-      );
+      const entryPath = await ensureCodexAuthCacheEntryDir(env, "acct-still-exists", companyId);
       const accountHomeDir = path.dirname(entryPath);
 
       await expect(
@@ -861,17 +585,13 @@ describe("codex auth cache store", () => {
       const home = await makeInstanceRoot();
       const env = envFor(home);
       const companyId = "company-removed";
-      const entryPath = await ensureCodexAuthCacheEntryDir(
-        env,
-        "acct-removed",
-        companyId,
-      );
+      const entryPath = await ensureCodexAuthCacheEntryDir(env, "acct-removed", companyId);
       const accountHomeDir = path.dirname(entryPath);
       await rm(accountHomeDir, { recursive: true, force: true });
 
-      await expect(
-        assertAccountHomeCacheDirStillValid(env, companyId, accountHomeDir),
-      ).rejects.toThrow(/no longer exists/);
+      await expect(assertAccountHomeCacheDirStillValid(env, companyId, accountHomeDir)).rejects.toThrow(
+        /no longer exists/,
+      );
     });
 
     it("leaves a value alone when it does not sit under this company's cache root", async () => {
@@ -882,11 +602,7 @@ describe("codex auth cache store", () => {
       const env = envFor(home);
 
       await expect(
-        assertAccountHomeCacheDirStillValid(
-          env,
-          "company-unrelated",
-          "/some/unrelated/missing/path",
-        ),
+        assertAccountHomeCacheDirStillValid(env, "company-unrelated", "/some/unrelated/missing/path"),
       ).resolves.toBeUndefined();
     });
   });
@@ -894,8 +610,6 @@ describe("codex auth cache store", () => {
 
 function deferredSignal() {
   let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
+  const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
