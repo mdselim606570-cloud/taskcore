@@ -26,6 +26,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
 import { issueThreadInteractionService } from "../services/issue-thread-interactions.js";
 import {
   buildQuestionResponseDeliveryEnvelope,
@@ -33,7 +34,8 @@ import {
   questionResponseDeliveryService,
 } from "../services/question-response-delivery.js";
 
-const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
+const externalDatabaseUrl = resolveExternalTestDatabaseUrl("TASKCORE_QUESTION_DELIVERY_TEST_DATABASE_URL");
+const embeddedPostgresSupport = externalDatabaseUrl ? { supported: true } : await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported
   ? describe
   : describe.skip;
@@ -64,10 +66,10 @@ describeEmbeddedPostgres("question response delivery", () => {
   > | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-question-delivery-",
-    );
-    db = createDb(tempDb.connectionString);
+    if (!externalDatabaseUrl) {
+      tempDb = await startEmbeddedPostgresTestDatabase("taskcore-question-delivery-");
+    }
+    db = createDb(externalDatabaseUrl ?? tempDb!.connectionString);
   }, 20_000);
 
   afterEach(async () => {
@@ -84,6 +86,7 @@ describeEmbeddedPostgres("question response delivery", () => {
   });
 
   afterAll(async () => {
+    await db?.$client.end();
     await tempDb?.cleanup();
   });
 
@@ -277,6 +280,7 @@ describeEmbeddedPostgres("question response delivery", () => {
       },
       { userId: "board-user" },
     );
+    if (answered.kind !== "ask_user_questions") throw new Error("Expected an ask_user_questions interaction");
     return {
       companyId,
       agentId,
@@ -292,43 +296,22 @@ describeEmbeddedPostgres("question response delivery", () => {
     const seeded = await seed({ successorStatus: "running" });
     const steer = vi.fn().mockResolvedValue({ turnId: "unexpected" });
     const wakeup = vi.fn().mockImplementation(async () => {
-      await db.insert(agentWakeupRequests).values({
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        source: "automation",
-        reason: "issue_commented",
-        status: "deferred_issue_execution",
+      await db.insert(agentWakeupRequests).values({ companyId: seeded.companyId, agentId: seeded.agentId,
+        source: "automation", reason: "issue_commented", status: "deferred_issue_execution",
         idempotencyKey: `question-response:${seeded.interaction.id}`,
-        payload: {
-          issueId: seeded.issueId,
-          mutation: "interaction",
-          interactionId: seeded.interaction.id,
-          interactionStatus: "answered",
-        },
-      });
+        payload: { issueId: seeded.issueId, mutation: "interaction", interactionId: seeded.interaction.id,
+          interactionStatus: "answered" } });
       return null;
     });
-    const service = questionResponseDeliveryService(db, {
-      heartbeat: { wakeup } as never,
-      steer,
-    });
+    const service = questionResponseDeliveryService(db, { heartbeat: { wakeup } as never, steer });
     const first = await service.deliver(seeded.interaction.id);
     const second = await service.deliver(seeded.interaction.id);
     expect(steer).not.toHaveBeenCalled();
     expect(wakeup).toHaveBeenCalledTimes(1);
-    expect(wakeup).toHaveBeenCalledWith(
-      seeded.agentId,
-      expect.objectContaining({
-        payload: expect.objectContaining({
-          interactionId: seeded.interaction.id,
-          interactionStatus: "answered",
-        }),
-      }),
-    );
-    expect(first).toMatchObject({
-      status: "fallback_queued",
-      mode: "wake_fallback",
-    });
+    expect(wakeup).toHaveBeenCalledWith(seeded.agentId, expect.objectContaining({
+      payload: expect.objectContaining({ interactionId: seeded.interaction.id, interactionStatus: "answered" }),
+    }));
+    expect(first).toMatchObject({ status: "fallback_queued", mode: "wake_fallback" });
     expect(second).toMatchObject({ mode: "wake_fallback", duplicate: true });
   });
 
