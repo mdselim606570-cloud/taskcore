@@ -1,7 +1,8 @@
-import type {
-  AiConnectionRouterRequest,
-  AiConnectionRouterResult,
-} from "@taskcore/shared";
+import type { PluginWorkspaceParams, PluginWorkspacePrepareParams, PluginWorkspacePrepareResult, PluginWorkspaceResult } from "./workspace-provider.js";
+import type { PluginEnvironmentTaskParams, PluginEnvironmentTaskResult } from "./environment-tasks.js";
+import type { PluginAgentRuntimeState, PluginAgentRuntimeIdentity } from "./types.js";
+import type { AgentLifecycleRequest, AgentLifecycleResult } from "@taskcore/shared";
+import type { AiConnectionRouterRequest, AiConnectionRouterResult } from "@taskcore/shared";
 /**
  * JSON-RPC 2.0 message types and protocol helpers for the host ↔ worker IPC
  * channel.
@@ -25,6 +26,7 @@ import type {
   PluginLauncherRenderContextSnapshot,
   PluginLauncherRenderEnvironment,
   PluginStateScopeKind,
+  PluginEntityQuery,
   Company,
   Project,
   Issue,
@@ -58,6 +60,7 @@ export type { PluginLauncherRenderContextSnapshot } from "@taskcore/shared";
 import type {
   PluginEvent,
   ResourceLifecycleEvent,
+  ResourceLifecycleResult,
   PluginIssueCheckoutOwnership,
   PluginIssueOrchestrationSummary,
   PluginIssueRelationSummary,
@@ -68,6 +71,7 @@ import type {
   PluginJobContext,
   PluginExecutionWorkspaceMetadata,
   PluginWorkspace,
+  PluginProjectSnapshot,
   ToolRunContext,
   ToolResult,
   PluginLocalFolderListing,
@@ -181,7 +185,8 @@ export interface JsonRpcErrorResponse<TData = unknown> {
  * A JSON-RPC 2.0 response — either success or error.
  */
 export type JsonRpcResponse<TResult = unknown, TData = unknown> =
-  JsonRpcSuccessResponse<TResult> | JsonRpcErrorResponse<TData>;
+  | JsonRpcSuccessResponse<TResult>
+  | JsonRpcErrorResponse<TData>;
 
 /**
  * A JSON-RPC 2.0 notification (a request with no `id`).
@@ -211,7 +216,9 @@ export interface JsonRpcNotification<
  * Any well-formed JSON-RPC 2.0 message (request, response, or notification).
  */
 export type JsonRpcMessage =
-  JsonRpcRequest | JsonRpcResponse | JsonRpcNotification;
+  | JsonRpcRequest
+  | JsonRpcResponse
+  | JsonRpcNotification;
 
 // ---------------------------------------------------------------------------
 // Error Codes
@@ -284,6 +291,8 @@ export type PluginRpcErrorCode =
  */
 export interface PluginInvocationScope {
   companyId: string;
+  agentOrigin?: { agentId: string; runId?: string | null };
+  projectGit?: { projectId: string; workspaceId?: string; runId?: string; agentId?: string; operation?: "prepare" | "inspect" | "remove" };
 }
 
 /**
@@ -303,11 +312,22 @@ export interface PluginInvocationContext {
   traceparent?: string;
 }
 
+export function validateProjectSnapshotRequest(projectIds: unknown, entityType: unknown): void {
+  if (!Array.isArray(projectIds) || !projectIds.length || projectIds.length > 64 ||
+      new Set(projectIds).size !== projectIds.length ||
+      projectIds.some(id => typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) ||
+      typeof entityType !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(entityType)) {
+    throw new Error("Invalid project snapshot scope");
+  }
+}
+
 /**
  * Context provided to host-side worker→host handlers after the worker echoes a
  * host-issued invocation id.
  */
 export interface WorkerHostCallContext {
+  /** Host-owned aggregate timing budget; never received from the worker. */
+  providerSpanBudget?: { remaining: number };
   invocationScope?: PluginInvocationScope | null;
   invalidInvocationScope?: boolean;
   /**
@@ -465,6 +485,23 @@ export interface ExecuteToolParams {
   parameters: unknown;
   /** Agent run context. */
   runContext: ToolRunContext;
+  /** For a plugin connector tool: the app slug as declared in the manifest. */
+  appSlug?: string;
+}
+
+/**
+ * Input for the `listConnectorTools` RPC method: the tools a dynamic plugin
+ * connector offers for one connection.
+ */
+export interface ListConnectorToolsParams {
+  /** The company of the connection; host calls made while listing are scoped to it. */
+  companyId: string;
+  appSlug: string;
+  connection: import("./types.js").ConnectorToolListConnection;
+}
+
+export interface ListConnectorToolsResult {
+  tools: import("./types.js").ConnectorToolDescriptor[];
 }
 
 export interface PluginExternalObjectUrlCandidate {
@@ -556,10 +593,7 @@ export type PluginExternalObjectResolveResult =
   | { ok: true; snapshot: PluginExternalObjectResolvedSnapshot }
   | {
       ok: false;
-      liveness: Extract<
-        ExternalObjectLivenessState,
-        "auth_required" | "unreachable"
-      >;
+      liveness: Extract<ExternalObjectLivenessState, "auth_required" | "unreachable">;
       errorCode: string;
       errorMessage?: string | null;
       retryAfterSeconds?: number;
@@ -613,6 +647,12 @@ export interface PluginEnvironmentProbeResult {
   metadata?: Record<string, unknown>;
 }
 
+export interface PluginEnvironmentWorkspaceAllocationFiles {
+  providerLeaseId: string;
+  remoteCwd: string;
+  files: Array<{ relativePath: string; sha256: string }>;
+}
+
 export interface PluginEnvironmentLease {
   providerLeaseId: string | null;
   metadata?: Record<string, unknown>;
@@ -627,14 +667,26 @@ export interface PluginEnvironmentRunnerIngressEndpoint {
   generation: string;
 }
 
-export interface PluginEnvironmentRunnerIngressEndpointParams extends PluginEnvironmentDriverBaseParams {
+export interface PluginEnvironmentRunnerIngressEndpointParams
+  extends PluginEnvironmentDriverBaseParams {
   lease: PluginEnvironmentLease;
   port: number;
   path: string;
 }
 
 export interface PluginEnvironmentAcquireLeaseParams extends PluginEnvironmentDriverBaseParams {
+  /** Omitted means ordinary execution. A login allocation targets a saved agent,
+   * requires requestedExpiresAt, and releases only that login, never its computer. */
+  purpose?: "run" | "login";
+  /** Host-resolved fixed command identity for a login allocation. */
+  loginCommandKey?: PluginLoginCommandKey;
   runId: string;
+  creationOperationId?: string;
+  /** Explicit platform probes may request a provider-owned immutable snapshot
+   * identity. Supporting providers create by that ID and return snapshotIdentity
+   * in lease metadata. Older providers may omit it; the host then cannot qualify
+   * a mutable snapshot name. Ordinary discovery must not allocate a sandbox. */
+  resolveSnapshotIdentity?: boolean;
   workspaceMode?: string;
   requestedCwd?: string;
   agentId?: string;
@@ -658,11 +710,15 @@ export interface PluginEnvironmentAcquireLeaseParams extends PluginEnvironmentDr
    * lifetime.
    */
   requestedExpiresAt?: string | null;
+  runnerLifecyclePolicy?: { mode: "warm"; idleTimeoutMs: number };
 }
 
 export interface PluginEnvironmentResumeLeaseParams extends PluginEnvironmentDriverBaseParams {
+  /** New run authority for a retained task; omitted by legacy environment consumers. */
+  runId?: string;
   providerLeaseId: string;
   leaseMetadata?: Record<string, unknown>;
+  requestedCwd?: string;
 }
 
 export interface PluginEnvironmentReleaseLeaseParams extends PluginEnvironmentDriverBaseParams {
@@ -684,6 +740,21 @@ export interface PluginEnvironmentTerminationReceipt {
 }
 
 export interface PluginEnvironmentDestroyLeaseParams extends PluginEnvironmentReleaseLeaseParams {}
+
+/** Observe this exact allocation without starting, stopping or deleting it.
+ * Missing resources must be distinguished from permission/transport failures. */
+export interface PluginEnvironmentInspectLeaseParams extends PluginEnvironmentDriverBaseParams {
+  creationOperation?: { id: string; runId: string };
+  providerLeaseId: string;
+  leaseMetadata?: Record<string, unknown>;
+}
+
+export interface PluginEnvironmentLeaseObservation {
+  creationLease?: PluginEnvironmentLease;
+  creationCleanup?: import("./environment-creation-cleanup.js").PluginEnvironmentCreationCleanup;
+  providerLeaseId: string;
+  state: "active" | "stopped" | "destroyed" | "unknown";
+}
 
 export interface PluginEnvironmentRealizeWorkspaceParams extends PluginEnvironmentDriverBaseParams {
   lease: PluginEnvironmentLease;
@@ -714,6 +785,10 @@ export interface PluginEnvironmentExecuteParams extends PluginEnvironmentDriverB
   env?: Record<string, string>;
   stdin?: string;
   timeoutMs?: number;
+  /** Optional total command execution budget, in milliseconds. A session
+   * provider must keep this distinct from individual observation timeouts.
+   * Zero disables this deadline. Absence keeps the existing session lifetime. */
+  commandTimeoutMs?: number;
   /**
    * Run this command outside the lease's persistent session.
    *
@@ -770,13 +845,21 @@ export interface PluginSyncFileMapping {
    * shows the bytes only to code that already runs in that sandbox.
    */
   mode?: number;
-  /** Glob patterns to exclude when `kind` is `"directory"`. */
+  /** Directory glob patterns; literal root-relative paths when preserving source entries. */
   exclude?: string[];
   /**
    * Symlink handling for `kind: "directory"` transfers. Falsy preserves symlinks
    * as links; `true` dereferences them to their target bytes. Mirrors tar's `-h`.
    */
   followSymlinks?: boolean;
+  /**
+   * Outbound directory transfers preserve source entry names, including `._*`
+   * and provider scratch-like names. In this mode `exclude` contains literal
+   * root-relative paths; providers omit only those paths and scratch paths
+   * created by this exact transfer. Archive member and symlink validation stay
+   * unchanged. Ignored for syncIn/files.
+   */
+  preserveSourceEntries?: boolean;
   /**
    * Advisory read-write intent for the sandbox target. `"rw"` means the author
    * expects the agent to change the bytes at the target and keep the change.
@@ -858,11 +941,13 @@ export interface PluginSyncOperation {
 export interface PluginEnvironmentSyncInParams extends PluginEnvironmentDriverBaseParams {
   lease: PluginEnvironmentLease;
   operations: PluginSyncOperation[];
+  minimumTimeoutMs?: number;
 }
 
 export interface PluginEnvironmentSyncOutParams extends PluginEnvironmentDriverBaseParams {
   lease: PluginEnvironmentLease;
   operations: PluginSyncOperation[];
+  minimumTimeoutMs?: number;
 }
 
 /** Per-operation transfer accounting returned by a sync hook, for observability. */
@@ -885,10 +970,15 @@ export type PluginEnvironmentInteractiveSetupStatus =
   | "missing";
 
 export type PluginEnvironmentInteractiveSetupConnectionType =
-  "ssh" | (string & {});
+  | "ssh"
+  | (string & {});
 
 export type PluginEnvironmentTemplateRefKind =
-  "snapshot" | "image" | "provider_template" | "unknown" | (string & {});
+  | "snapshot"
+  | "image"
+  | "provider_template"
+  | "unknown"
+  | (string & {});
 
 export interface PluginEnvironmentInteractiveSetupConnectionSummary {
   type: PluginEnvironmentInteractiveSetupConnectionType;
@@ -954,10 +1044,7 @@ export interface PluginEnvironmentCancelInteractiveSetupParams extends PluginEnv
 }
 
 export interface PluginEnvironmentCancelInteractiveSetupResult {
-  status: Extract<
-    PluginEnvironmentInteractiveSetupStatus,
-    "cancelled" | "timed_out" | "failed" | "missing"
-  >;
+  status: Extract<PluginEnvironmentInteractiveSetupStatus, "cancelled" | "timed_out" | "failed" | "missing">;
   metadata?: Record<string, unknown>;
 }
 
@@ -1034,6 +1121,8 @@ export type PluginLoginCommandKey = "claude" | "codex" | "grok";
 
 /** The open request for one live login pseudo-terminal. The worker registers the terminal by `hostRouteId`. */
 export interface PluginLoginPtyOpenParams {
+  /** Independent absolute deadline, required by providers hosting login on an existing computer. */
+  expiresAt?: string;
   /** The host-owned opaque route identifier. The worker registers the terminal by it. */
   hostRouteId: string;
   /** The environment driver key, for the worker sandbox scope. It routes the worker; it confers no command authority. */
@@ -1065,20 +1154,42 @@ export interface PluginLoginPtyOpenResult {
 
 /** The input request. It carries the worker session identifier and the raw input bytes. */
 export interface PluginLoginPtyInputParams {
+  /** Host-bound company context for provider callbacks during this lifecycle call. */
+  companyId?: string;
+  /** Stable identity of this input write. Retries retain the identity and bytes. */
+  inputId?: string;
   /** The worker session identifier that the open reply returned. */
   workerSessionId: string;
   /** The raw input bytes to write to the terminal. */
   data: string;
 }
 
+/** Read the fixed Codex result of a bound login allocation; never an arbitrary path. */
+export interface PluginLoginPtyReadCredentialParams {
+  driverKey: string;
+  companyId: string;
+  environmentId: string;
+  providerLeaseId: string;
+  loginCommandKey: "codex";
+}
+
+export interface PluginLoginPtyReadCredentialResult {
+  kind: "codex-auth-json";
+  authJson: string;
+}
+
 /** The stop request. It carries the worker session identifier. */
 export interface PluginLoginPtyStopParams {
+  /** Host-bound company context for provider callbacks during this lifecycle call. */
+  companyId?: string;
   /** The worker session identifier that the open reply returned. */
   workerSessionId: string;
 }
 
 /** The close request. The host route identifier is the authoritative key. */
 export interface PluginLoginPtyCloseParams {
+  /** Host-bound company context for provider callbacks during this lifecycle call. */
+  companyId?: string;
   /**
    * The host-owned opaque route identifier. This is the authoritative close key,
    * so the host closes the terminal even when no worker session identifier
@@ -1175,9 +1286,7 @@ export type ChannelBytesWireValue = string;
 
 /** Encodes raw channel bytes into the wire-safe JSON-RPC representation. */
 export function encodeChannelBytes(bytes: Uint8Array): ChannelBytesWireValue {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
-    "base64",
-  );
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
 /**
@@ -1332,20 +1441,10 @@ export interface HostToWorkerMethods {
   health: [params: Record<string, never>, result: PluginHealthDiagnostics];
   /** @see PLUGIN_SPEC.md §12.5 */
   shutdown: [params: Record<string, never>, result: void];
-  prepareIdleSleep: [
-    params: { ownerId: string; expiresAt: number },
-    result: {
-      ownerId: string;
-      expiresAt: number;
-      backgroundWork: "none" | "present" | "unknown";
-    },
-  ];
+  prepareIdleSleep: [params: { ownerId: string; expiresAt: number }, result: { ownerId: string; expiresAt: number; backgroundWork: "none" | "present" | "unknown" }];
   releaseIdleSleep: [params: { ownerId: string }, result: void];
   /** @see PLUGIN_SPEC.md §13.3 */
-  validateConfig: [
-    params: ValidateConfigParams,
-    result: PluginConfigValidationResult,
-  ];
+  validateConfig: [params: ValidateConfigParams, result: PluginConfigValidationResult];
   /** @see PLUGIN_SPEC.md §13.4 */
   configChanged: [params: ConfigChangedParams, result: void];
   /** @see PLUGIN_SPEC.md §13.5 */
@@ -1357,19 +1456,19 @@ export interface HostToWorkerMethods {
   /** Scoped plugin API route dispatch. */
   handleApiRequest: [params: PluginApiRequestInput, result: PluginApiResponse];
   /** @see PLUGIN_SPEC.md §13.8 */
+  agentLifecycle: [params: AgentLifecycleRequest, result: AgentLifecycleResult];
+  resourceLifecycle: [params: ResourceLifecycleEvent, result: ResourceLifecycleResult];
   getData: [params: GetDataParams, result: unknown];
   /** @see PLUGIN_SPEC.md §13.9 */
   performAction: [params: PerformActionParams, result: unknown];
   /** @see PLUGIN_SPEC.md §13.10 */
   executeTool: [params: ExecuteToolParams, result: ToolResult];
+  listConnectorTools: [params: ListConnectorToolsParams, result: ListConnectorToolsResult];
   detectExternalObjects: [
     params: DetectExternalObjectsParams,
     result: DetectExternalObjectsResult,
   ];
-  routeAiConnection: [
-    params: AiConnectionRouterRequest,
-    result: AiConnectionRouterResult,
-  ];
+  routeAiConnection: [params: AiConnectionRouterRequest, result: AiConnectionRouterResult];
   resolveExternalObject: [
     params: ResolveExternalObjectParams,
     result: PluginExternalObjectResolveResult,
@@ -1382,6 +1481,9 @@ export interface HostToWorkerMethods {
     params: PluginEnvironmentValidateConfigParams,
     result: PluginEnvironmentValidationResult,
   ];
+  workspacePrepare: [params: PluginWorkspacePrepareParams, result: PluginWorkspacePrepareResult];
+  workspaceOperation: [params: PluginWorkspaceParams, result: PluginWorkspaceResult];
+  environmentTask: [params: PluginEnvironmentTaskParams, result: PluginEnvironmentTaskResult];
   environmentProbe: [
     params: PluginEnvironmentProbeParams,
     result: PluginEnvironmentProbeResult,
@@ -1405,6 +1507,10 @@ export interface HostToWorkerMethods {
   environmentDestroyLease: [
     params: PluginEnvironmentDestroyLeaseParams,
     result: PluginEnvironmentTerminationReceipt | void,
+  ];
+  environmentInspectLease: [
+    params: PluginEnvironmentInspectLeaseParams,
+    result: PluginEnvironmentLeaseObservation,
   ];
   environmentRealizeWorkspace: [
     params: PluginEnvironmentRealizeWorkspaceParams,
@@ -1453,6 +1559,8 @@ export interface HostToWorkerMethods {
   ];
   /** Write delayed input to a live login pseudo-terminal, keyed by the worker session identifier. */
   loginPtyInput: [params: PluginLoginPtyInputParams, result: void];
+  /** Read the fixed credential artifact after the bound login process succeeds. */
+  loginPtyReadCredential: [params: PluginLoginPtyReadCredentialParams, result: PluginLoginPtyReadCredentialResult];
   /** Stop a live login pseudo-terminal child, keyed by the worker session identifier. */
   loginPtyStop: [params: PluginLoginPtyStopParams, result: void];
   /** Close a live login pseudo-terminal by the host route identifier and return a bound acknowledgement. */
@@ -1480,53 +1588,63 @@ export interface HostToWorkerMethods {
 export type HostToWorkerMethodName = keyof HostToWorkerMethods;
 
 /** Required methods the worker MUST implement. */
-export const HOST_TO_WORKER_REQUIRED_METHODS: readonly HostToWorkerMethodName[] =
-  ["initialize", "health", "shutdown"] as const;
+export const HOST_TO_WORKER_REQUIRED_METHODS: readonly HostToWorkerMethodName[] = [
+  "initialize",
+  "health",
+  "shutdown",
+] as const;
 
 /** Optional methods the worker MAY implement. */
-export const HOST_TO_WORKER_OPTIONAL_METHODS: readonly HostToWorkerMethodName[] =
-  [
-    "prepareIdleSleep",
-    "releaseIdleSleep",
-    "validateConfig",
-    "configChanged",
-    "onEvent",
-    "runJob",
-    "handleWebhook",
-    "handleApiRequest",
-    "getData",
-    "performAction",
-    "executeTool",
-    "detectExternalObjects",
-    "routeAiConnection",
-    "resolveExternalObject",
-    "refreshExternalObjects",
-    "environmentValidateConfig",
-    "environmentProbe",
-    "environmentAcquireLease",
-    "environmentResumeLease",
-    "environmentReleaseLease",
-    "environmentStopLease",
-    "environmentDestroyLease",
-    "environmentRealizeWorkspace",
-    "environmentExecute",
-    "environmentRunnerIngressEndpoint",
-    "environmentSyncIn",
-    "environmentSyncOut",
-    "environmentStartInteractiveSetup",
-    "environmentGetInteractiveSetup",
-    "environmentCaptureTemplate",
-    "environmentCancelInteractiveSetup",
-    "environmentDeleteTemplate",
-    "loginPtyOpen",
-    "loginPtyInput",
-    "loginPtyStop",
-    "loginPtyClose",
-    "duplexChannelOpen",
-    "duplexChannelWrite",
-    "duplexChannelStop",
-    "duplexChannelClose",
-  ] as const;
+export const HOST_TO_WORKER_OPTIONAL_METHODS: readonly HostToWorkerMethodName[] = [
+  "prepareIdleSleep",
+  "releaseIdleSleep",
+  "validateConfig",
+  "configChanged",
+  "onEvent",
+  "runJob",
+  "handleWebhook",
+  "handleApiRequest",
+  "agentLifecycle",
+  "resourceLifecycle",
+  "workspacePrepare",
+  "workspaceOperation",
+  "getData",
+  "performAction",
+  "executeTool",
+  "listConnectorTools",
+  "detectExternalObjects",
+  "routeAiConnection",
+  "resolveExternalObject",
+  "refreshExternalObjects",
+  "environmentValidateConfig",
+  "environmentTask",
+  "environmentProbe",
+  "environmentAcquireLease",
+  "environmentResumeLease",
+  "environmentReleaseLease",
+  "environmentStopLease",
+  "environmentDestroyLease",
+  "environmentInspectLease",
+  "environmentRealizeWorkspace",
+  "environmentExecute",
+  "environmentRunnerIngressEndpoint",
+  "environmentSyncIn",
+  "environmentSyncOut",
+  "environmentStartInteractiveSetup",
+  "environmentGetInteractiveSetup",
+  "environmentCaptureTemplate",
+  "environmentCancelInteractiveSetup",
+  "environmentDeleteTemplate",
+  "loginPtyOpen",
+  "loginPtyInput",
+  "loginPtyReadCredential",
+  "loginPtyStop",
+  "loginPtyClose",
+  "duplexChannelOpen",
+  "duplexChannelWrite",
+  "duplexChannelStop",
+  "duplexChannelClose",
+] as const;
 
 // ---------------------------------------------------------------------------
 // Worker → Host Method Signatures (SDK client calls)
@@ -1538,12 +1656,21 @@ export const HOST_TO_WORKER_OPTIONAL_METHODS: readonly HostToWorkerMethodName[] 
  * These represent the SDK client calls that the worker makes back to the
  * host to access platform services (state, entities, config, etc.).
  */
+export interface PluginSpanRecord {
+  name: string;
+  /** A completed remote lifecycle is linked to its observer, never made its child. */
+  relationship?: "linked";
+  attributes?: Record<string, string | number | boolean>;
+  status?: { code: number; message?: string };
+  startTimeMs?: number;
+  endTimeMs?: number;
+  /** Nested timing receipts, bounded and validated again by the host. */
+  children?: PluginSpanRecord[];
+}
+
 export interface WorkerToHostMethods {
   // Config
-  "config.get": [
-    params: { companyId?: string },
-    result: Record<string, unknown>,
-  ];
+  "config.get": [params: { companyId?: string }, result: Record<string, unknown>];
 
   // Trusted local folders
   "localFolders.declarations": [
@@ -1566,13 +1693,7 @@ export interface WorkerToHostMethods {
     result: PluginLocalFolderStatus,
   ];
   "localFolders.list": [
-    params: {
-      companyId: string;
-      folderKey: string;
-      relativePath?: string | null;
-      recursive?: boolean;
-      maxEntries?: number;
-    },
+    params: { companyId: string; folderKey: string; relativePath?: string | null; recursive?: boolean; maxEntries?: number },
     result: PluginLocalFolderListing,
   ];
   "localFolders.readText": [
@@ -1595,37 +1716,27 @@ export interface WorkerToHostMethods {
 
   // State
   "state.get": [
-    params: {
-      scopeKind: string;
-      scopeId?: string;
-      namespace?: string;
-      stateKey: string;
-    },
+    params: { scopeKind: string; scopeId?: string; namespace?: string; stateKey: string },
     result: unknown,
   ];
   "state.set": [
-    params: {
-      scopeKind: string;
-      scopeId?: string;
-      namespace?: string;
-      stateKey: string;
-      value: unknown;
-    },
+    params: { scopeKind: string; scopeId?: string; namespace?: string; stateKey: string; value: unknown },
     result: void,
   ];
   "state.delete": [
-    params: {
-      scopeKind: string;
-      scopeId?: string;
-      namespace?: string;
-      stateKey: string;
-    },
+    params: { scopeKind: string; scopeId?: string; namespace?: string; stateKey: string },
     result: void,
   ];
 
   // Restricted plugin database namespace
-  "db.namespace": [params: Record<string, never>, result: string];
-  "db.query": [params: { sql: string; params?: unknown[] }, result: unknown[]];
+  "db.namespace": [
+    params: Record<string, never>,
+    result: string,
+  ];
+  "db.query": [
+    params: { sql: string; params?: unknown[] },
+    result: unknown[],
+  ];
   "db.execute": [
     params: { sql: string; params?: unknown[] },
     result: { rowCount: number },
@@ -1656,14 +1767,7 @@ export interface WorkerToHostMethods {
     },
   ];
   "entities.list": [
-    params: {
-      entityType?: string;
-      scopeKind?: PluginStateScopeKind;
-      scopeId?: string;
-      externalId?: string;
-      limit?: number;
-      offset?: number;
-    },
+    params: PluginEntityQuery,
     result: Array<{
       id: string;
       entityType: string;
@@ -1679,14 +1783,8 @@ export interface WorkerToHostMethods {
   ];
 
   // Events
-  "events.listLifecycle": [
-    params: { companyId: string; limit?: number; afterId?: string },
-    result: ResourceLifecycleEvent[],
-  ];
-  "events.acknowledgeLifecycle": [
-    params: { companyId: string; eventId: string },
-    result: void,
-  ];
+  "events.listLifecycle": [params: { companyId: string; limit?: number; afterId?: string }, result: ResourceLifecycleEvent[]];
+  "events.acknowledgeLifecycle": [params: { companyId: string; eventId: string }, result: void];
   "events.emit": [
     params: { name: string; companyId: string; payload: unknown },
     result: void,
@@ -1699,21 +1797,12 @@ export interface WorkerToHostMethods {
   // HTTP
   "http.fetch": [
     params: { url: string; init?: Record<string, unknown> },
-    result: {
-      status: number;
-      statusText: string;
-      headers: Record<string, string>;
-      body: string;
-    },
+    result: { status: number; statusText: string; headers: Record<string, string>; body: string },
   ];
 
   // Secrets
   "secrets.resolve": [
-    params: {
-      secretRef: string | EnvSecretRefBinding;
-      companyId?: string;
-      configPath?: string;
-    },
+    params: { secretRef: string | EnvSecretRefBinding; companyId?: string; configPath?: string },
     result: string,
   ];
 
@@ -1743,15 +1832,12 @@ export interface WorkerToHostMethods {
 
   // Telemetry
   "telemetry.track": [
-    params: {
-      eventName: string;
-      dimensions?: Record<string, string | number | boolean>;
-    },
+    params: { eventName: string; dimensions?: Record<string, string | number | boolean> },
     result: void,
   ];
 
   // Logger
-  log: [
+  "log": [
     params: {
       level: "info" | "warn" | "error" | "debug";
       message: string;
@@ -1768,25 +1854,7 @@ export interface WorkerToHostMethods {
   // real tracer. The worker never sends the parent `traceparent`; the host
   // recovers it from the echoed invocation id. The RPC is capability-gated.
   "span.record": [
-    params: {
-      /** The bounded span name (for example `pack` or `transfer`). The host
-       * clamps it to a closed set, so a name never carries free-form data. */
-      name: string;
-      /** The span attributes. The host drops every key that is not on the closed
-       * plugin-span allowlist and re-clamps each remaining value. */
-      attributes?: Record<string, string | number | boolean>;
-      /** The optional span status. */
-      status?: { code: number; message?: string };
-      /** The optional span start time as epoch milliseconds (`Date.now()`).
-       * The worker captures it when it opens the span. The host validates the
-       * pair and records the span with its true native width. An omitted value
-       * makes the host fall back to a synchronous open-and-end. */
-      startTimeMs?: number;
-      /** The optional span end time as epoch milliseconds (`Date.now()`). The
-       * worker captures it when it ends the span. The host uses it as the span
-       * end time when the pair passes the clock-safety check. */
-      endTimeMs?: number;
-    },
+    params: PluginSpanRecord,
     result: void,
   ];
 
@@ -1795,12 +1863,27 @@ export interface WorkerToHostMethods {
     params: { limit?: number; offset?: number },
     result: Company[],
   ];
-  "companies.get": [params: { companyId: string }, result: Company | null];
+  "companies.get": [
+    params: { companyId: string },
+    result: Company | null,
+  ];
 
   // Projects (read)
   "projects.list": [
     params: { companyId: string; limit?: number; offset?: number },
     result: Project[],
+  ];
+  "projects.resolveGitCredential": [
+    params: { projectId: string; workspaceId: string; companyId: string },
+    result: string | null,
+  ];
+  "projects.getInstanceSecrets": [
+    params: { projectId: string; companyId: string },
+    result: Record<string, string>,
+  ];
+  "projects.readSnapshots": [
+    params: { projectIds: string[]; companyId: string; entityType: string },
+    result: PluginProjectSnapshot[],
   ];
   "projects.get": [
     params: { projectId: string; companyId: string },
@@ -2090,11 +2173,7 @@ export interface WorkerToHostMethods {
     result: IssueAttachment[],
   ];
   "issues.getAttachmentContent": [
-    params: {
-      attachmentId: string;
-      companyId: string;
-      maxBytes?: number | null;
-    },
+    params: { attachmentId: string; companyId: string; maxBytes?: number | null },
     result: PluginIssueAttachmentContent | null,
   ];
 
@@ -2151,13 +2230,16 @@ export interface WorkerToHostMethods {
 
   // Agents (read)
   "agents.list": [
-    params: {
-      companyId: string;
-      status?: string;
-      limit?: number;
-      offset?: number;
-    },
+    params: { companyId: string; status?: string; limit?: number; offset?: number },
     result: Agent[],
+  ];
+  "agents.getRuntimeIdentity": [
+    params: { agentId: string; companyId: string },
+    result: PluginAgentRuntimeIdentity | null,
+  ];
+  "agents.getRuntime": [
+    params: { agentId: string; companyId: string; environmentId?: string; installEnvironmentSkills?: boolean },
+    result: PluginAgentRuntimeState | null,
   ];
   "agents.get": [
     params: { agentId: string; companyId: string },
@@ -2174,12 +2256,7 @@ export interface WorkerToHostMethods {
     result: Agent,
   ];
   "agents.invoke": [
-    params: {
-      agentId: string;
-      companyId: string;
-      prompt: string;
-      reason?: string;
-    },
+    params: { agentId: string; companyId: string; prompt: string; reason?: string },
     result: { runId: string },
   ];
   "agents.managed.get": [
@@ -2197,37 +2274,15 @@ export interface WorkerToHostMethods {
 
   // Agent Sessions
   "agents.sessions.create": [
-    params: {
-      agentId: string;
-      companyId: string;
-      taskKey?: string;
-      reason?: string;
-    },
-    result: {
-      sessionId: string;
-      agentId: string;
-      companyId: string;
-      status: "active" | "closed";
-      createdAt: string;
-    },
+    params: { agentId: string; companyId: string; taskKey?: string; reason?: string },
+    result: { sessionId: string; agentId: string; companyId: string; status: "active" | "closed"; createdAt: string },
   ];
   "agents.sessions.list": [
     params: { agentId: string; companyId: string },
-    result: Array<{
-      sessionId: string;
-      agentId: string;
-      companyId: string;
-      status: "active" | "closed";
-      createdAt: string;
-    }>,
+    result: Array<{ sessionId: string; agentId: string; companyId: string; status: "active" | "closed"; createdAt: string }>,
   ];
   "agents.sessions.sendMessage": [
-    params: {
-      sessionId: string;
-      companyId: string;
-      prompt: string;
-      reason?: string;
-    },
+    params: { sessionId: string; companyId: string; prompt: string; reason?: string },
     result: { runId: string },
   ];
   "agents.sessions.close": [
@@ -2237,13 +2292,7 @@ export interface WorkerToHostMethods {
 
   // Goals
   "goals.list": [
-    params: {
-      companyId: string;
-      level?: string;
-      status?: string;
-      limit?: number;
-      offset?: number;
-    },
+    params: { companyId: string; level?: string; status?: string; limit?: number; offset?: number },
     result: Goal[],
   ];
   "goals.get": [
@@ -2325,10 +2374,7 @@ export interface WorkerToHostMethods {
       companyId: string;
       principalType: string;
       principalId: string;
-      grants: Array<{
-        permissionKey: string;
-        scope?: Record<string, unknown> | null;
-      }>;
+      grants: Array<{ permissionKey: string; scope?: Record<string, unknown> | null }>;
       grantedByUserId?: string | null;
     },
     result: PrincipalPermissionGrant[],
@@ -2338,11 +2384,7 @@ export interface WorkerToHostMethods {
     result: PluginAuthorizationPolicySummary,
   ];
   "authorization.policies.get": [
-    params: {
-      companyId: string;
-      resourceType: "company" | "agent" | "project" | "issue";
-      resourceId: string;
-    },
+    params: { companyId: string; resourceType: "company" | "agent" | "project" | "issue"; resourceId: string },
     result: PluginAuthorizationPolicyRecord | null,
   ];
   "authorization.policies.update": [
@@ -2556,10 +2598,9 @@ export function createErrorResponse<TData = unknown>(
   const response: JsonRpcErrorResponse<TData> = {
     jsonrpc: JSONRPC_VERSION,
     id,
-    error:
-      data !== undefined
-        ? { code, message, data }
-        : ({ code, message } as JsonRpcError<TData>),
+    error: data !== undefined
+      ? { code, message, data }
+      : { code, message } as JsonRpcError<TData>,
   };
   return response;
 }
@@ -2638,10 +2679,7 @@ export function isJsonRpcResponse(value: unknown): value is JsonRpcResponse {
 export function isJsonRpcSuccessResponse(
   response: JsonRpcResponse,
 ): response is JsonRpcSuccessResponse {
-  return (
-    "result" in response &&
-    !("error" in response && response.error !== undefined)
-  );
+  return "result" in response && !("error" in response && response.error !== undefined);
 }
 
 /**
