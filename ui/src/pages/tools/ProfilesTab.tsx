@@ -1,19 +1,7 @@
+import { companyProjectsQuery } from "@/lib/company-projects-query";
 import { useMemo, useState } from "react";
-import {
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
-import {
-  AlertTriangle,
-  Layers,
-  Plus,
-  Pencil,
-  Trash2,
-  Link2,
-  ShieldCheck,
-} from "lucide-react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Layers, Plus, Pencil, Trash2, Link2, ShieldCheck } from "lucide-react";
 import type {
   ToolCatalogEntry,
   ToolProfileBinding,
@@ -27,7 +15,6 @@ import type {
   ToolRiskLevel,
 } from "@taskcore/shared";
 import { agentsApi } from "@/api/agents";
-import { projectsApi } from "@/api/projects";
 import { routinesApi } from "@/api/routines";
 import {
   toolsApi,
@@ -36,7 +23,6 @@ import {
   type ToolProfileEntryInput,
   type UpdateToolProfileInput,
 } from "@/api/tools";
-import { ApiError } from "@/api/client";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -63,19 +49,17 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/context/ToastContext";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import {
   CapabilityBadges,
-  ErrorState,
   LoadingState,
   RelativeTime,
   RiskBadge,
   ToolsPageHeader,
 } from "./shared";
+import { describeError } from "@/api/errors";
 
-const SELECTOR_TYPES: Array<{
-  value: ToolProfileEntrySelectorType;
-  label: string;
-}> = [
+const SELECTOR_TYPES: Array<{ value: ToolProfileEntrySelectorType; label: string }> = [
   { value: "tool_name", label: "Tool name" },
   { value: "risk_level", label: "Risk level" },
   { value: "application", label: "Application" },
@@ -83,10 +67,7 @@ const SELECTOR_TYPES: Array<{
   { value: "catalog_entry", label: "Catalog entry ID" },
 ];
 
-const TARGET_TYPES: Array<{
-  value: ToolProfileBindingTargetType;
-  label: string;
-}> = [
+const TARGET_TYPES: Array<{ value: ToolProfileBindingTargetType; label: string }> = [
   { value: "company", label: "Company" },
   { value: "agent", label: "Agent" },
   { value: "project", label: "Project" },
@@ -94,15 +75,7 @@ const TARGET_TYPES: Array<{
   { value: "issue", label: "Issue ID" },
 ];
 
-const RISK_LEVELS: ToolRiskLevel[] = [
-  "read",
-  "write",
-  "destructive",
-  "low",
-  "medium",
-  "high",
-  "critical",
-];
+const RISK_LEVELS: ToolRiskLevel[] = ["read", "write", "destructive", "low", "medium", "high", "critical"];
 
 function slugifyProfileKey(name: string) {
   return name
@@ -113,9 +86,7 @@ function slugifyProfileKey(name: string) {
     .slice(0, 160);
 }
 
-function statusVariant(
-  status: ToolProfileStatus,
-): "default" | "secondary" | "outline" | "destructive" {
+function statusVariant(status: ToolProfileStatus): "default" | "secondary" | "outline" | "destructive" {
   if (status === "active") return "default";
   if (status === "archived") return "outline";
   return "secondary";
@@ -147,14 +118,10 @@ function buildEntryInput(input: {
 }): ToolProfileEntryInput | null {
   const base = { selectorType: input.selectorType, effect: input.effect };
   if (input.selectorType === "application") {
-    return input.applicationId
-      ? { ...base, applicationId: input.applicationId }
-      : null;
+    return input.applicationId ? { ...base, applicationId: input.applicationId } : null;
   }
   if (input.selectorType === "connection") {
-    return input.connectionId
-      ? { ...base, connectionId: input.connectionId }
-      : null;
+    return input.connectionId ? { ...base, connectionId: input.connectionId } : null;
   }
   if (input.selectorType === "catalog_entry") {
     const catalogEntryId = input.catalogEntryId.trim();
@@ -172,22 +139,10 @@ function entryLabel(
   applicationsById: Map<string, string>,
   connectionsById: Map<string, string>,
 ) {
-  if (entry.selectorType === "application")
-    return (
-      applicationsById.get(entry.applicationId ?? "") ??
-      entry.applicationId ??
-      "application"
-    );
-  if (entry.selectorType === "connection")
-    return (
-      connectionsById.get(entry.connectionId ?? "") ??
-      entry.connectionId ??
-      "connection"
-    );
-  if (entry.selectorType === "catalog_entry")
-    return entry.catalogEntryId ?? "catalog entry";
-  if (entry.selectorType === "risk_level")
-    return entry.riskLevel ?? "risk level";
+  if (entry.selectorType === "application") return applicationsById.get(entry.applicationId ?? "") ?? entry.applicationId ?? "application";
+  if (entry.selectorType === "connection") return connectionsById.get(entry.connectionId ?? "") ?? entry.connectionId ?? "connection";
+  if (entry.selectorType === "catalog_entry") return entry.catalogEntryId ?? "catalog entry";
+  if (entry.selectorType === "risk_level") return entry.riskLevel ?? "risk level";
   return entry.toolName ?? "tool";
 }
 
@@ -201,14 +156,10 @@ function bindingLabel(
     routinesById: Map<string, string>;
   },
 ) {
-  if (targetType === "company")
-    return targetId === labels.companyId ? "Company" : targetId;
-  if (targetType === "agent")
-    return labels.agentsById.get(targetId) ?? targetId;
-  if (targetType === "project")
-    return labels.projectsById.get(targetId) ?? targetId;
-  if (targetType === "routine")
-    return labels.routinesById.get(targetId) ?? targetId;
+  if (targetType === "company") return targetId === labels.companyId ? "Company" : targetId;
+  if (targetType === "agent") return labels.agentsById.get(targetId) ?? targetId;
+  if (targetType === "project") return labels.projectsById.get(targetId) ?? targetId;
+  if (targetType === "routine") return labels.routinesById.get(targetId) ?? targetId;
   return targetId;
 }
 
@@ -216,8 +167,7 @@ function bindingLabel(
 function bindingsSubtitle(bindings: ToolProfileBinding[]): string {
   if (bindings.length === 0) return "unbound";
   const agents = bindings.filter((b) => b.targetType === "agent").length;
-  if (agents === bindings.length)
-    return `bound to ${agents} agent${agents === 1 ? "" : "s"}`;
+  if (agents === bindings.length) return `bound to ${agents} agent${agents === 1 ? "" : "s"}`;
   return `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
 }
 
@@ -246,16 +196,11 @@ export interface AllowListRow {
 }
 
 function wildcardToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\\\*/g, ".*");
+  const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, ".*");
   return new RegExp(`^${escaped}$`);
 }
 
-function entryMatchesTool(
-  entry: ToolProfileEntry,
-  tool: ToolCatalogEntry,
-): boolean {
+function entryMatchesTool(entry: ToolProfileEntry, tool: ToolCatalogEntry): boolean {
   switch (entry.selectorType) {
     case "tool_name":
       if (!entry.toolName) return false;
@@ -265,14 +210,9 @@ function entryMatchesTool(
     case "catalog_entry":
       return entry.catalogEntryId != null && entry.catalogEntryId === tool.id;
     case "application":
-      return (
-        entry.applicationId != null &&
-        entry.applicationId === tool.applicationId
-      );
+      return entry.applicationId != null && entry.applicationId === tool.applicationId;
     case "connection":
-      return (
-        entry.connectionId != null && entry.connectionId === tool.connectionId
-      );
+      return entry.connectionId != null && entry.connectionId === tool.connectionId;
     case "risk_level":
       return entry.riskLevel != null && entry.riskLevel === tool.riskLevel;
     default:
@@ -283,13 +223,8 @@ function entryMatchesTool(
 /** Higher = more specific. Explicit grants win over patterns when both match a tool. */
 function entrySpecificity(entry: ToolProfileEntry): number {
   if (entry.selectorType === "catalog_entry") return 5;
-  if (entry.selectorType === "tool_name")
-    return entry.toolName?.includes("*") ? 3 : 4;
-  if (
-    entry.selectorType === "application" ||
-    entry.selectorType === "connection"
-  )
-    return 2;
+  if (entry.selectorType === "tool_name") return entry.toolName?.includes("*") ? 3 : 4;
+  if (entry.selectorType === "application" || entry.selectorType === "connection") return 2;
   return 1; // risk_level
 }
 
@@ -305,16 +240,10 @@ function sourceFromEntry(
       : { kind: "explicit" };
   }
   if (entry.selectorType === "application") {
-    return {
-      kind: "pattern",
-      label: `app:${applicationsById.get(entry.applicationId ?? "") ?? entry.applicationId ?? "?"}`,
-    };
+    return { kind: "pattern", label: `app:${applicationsById.get(entry.applicationId ?? "") ?? entry.applicationId ?? "?"}` };
   }
   if (entry.selectorType === "connection") {
-    return {
-      kind: "pattern",
-      label: `conn:${connectionsById.get(entry.connectionId ?? "") ?? entry.connectionId ?? "?"}`,
-    };
+    return { kind: "pattern", label: `conn:${connectionsById.get(entry.connectionId ?? "") ?? entry.connectionId ?? "?"}` };
   }
   return { kind: "pattern", label: `risk:${entry.riskLevel ?? "?"}` };
 }
@@ -359,19 +288,9 @@ export function resolveAllowList(
   // (stale/empty catalog) so they aren't silently dropped from the allow list.
   const resolvedNames = new Set(rows.map((r) => r.toolName));
   for (const entry of includes) {
-    if (
-      entry.selectorType !== "tool_name" ||
-      !entry.toolName ||
-      entry.toolName.includes("*")
-    )
-      continue;
+    if (entry.selectorType !== "tool_name" || !entry.toolName || entry.toolName.includes("*")) continue;
     if (resolvedNames.has(entry.toolName)) continue;
-    if (
-      excludes.some(
-        (e) => e.selectorType === "tool_name" && e.toolName === entry.toolName,
-      )
-    )
-      continue;
+    if (excludes.some((e) => e.selectorType === "tool_name" && e.toolName === entry.toolName)) continue;
     rows.push({
       key: `entry-${entry.id}`,
       toolName: entry.toolName,
@@ -394,8 +313,7 @@ function useLookupData(companyId: string) {
     queryFn: () => agentsApi.list(companyId),
   });
   const projects = useQuery({
-    queryKey: queryKeys.projects.list(companyId, { includeArchived: true }),
-    queryFn: () => projectsApi.list(companyId, { includeArchived: true }),
+    ...companyProjectsQuery(companyId, { includeArchived: true }),
   });
   const routines = useQuery({
     queryKey: queryKeys.routines.list(companyId),
@@ -410,38 +328,13 @@ function useLookupData(companyId: string) {
     queryFn: () => toolsApi.listConnections(companyId),
   });
 
-  const maps = useMemo(
-    () => ({
-      agentsById: new Map(
-        (agents.data ?? []).map((agent) => [agent.id, agent.name]),
-      ),
-      projectsById: new Map(
-        (projects.data ?? []).map((project) => [project.id, project.name]),
-      ),
-      routinesById: new Map(
-        (routines.data ?? []).map((routine) => [routine.id, routine.title]),
-      ),
-      applicationsById: new Map(
-        (applications.data?.applications ?? []).map((app) => [
-          app.id,
-          app.name,
-        ]),
-      ),
-      connectionsById: new Map(
-        (connections.data?.connections ?? []).map((conn) => [
-          conn.id,
-          conn.name,
-        ]),
-      ),
-    }),
-    [
-      agents.data,
-      applications.data,
-      connections.data,
-      projects.data,
-      routines.data,
-    ],
-  );
+  const maps = useMemo(() => ({
+    agentsById: new Map((agents.data ?? []).map((agent) => [agent.id, agent.name])),
+    projectsById: new Map((projects.data ?? []).map((project) => [project.id, project.name])),
+    routinesById: new Map((routines.data ?? []).map((routine) => [routine.id, routine.title])),
+    applicationsById: new Map((applications.data?.applications ?? []).map((app) => [app.id, app.name])),
+    connectionsById: new Map((connections.data?.connections ?? []).map((conn) => [conn.id, conn.name])),
+  }), [agents.data, applications.data, connections.data, projects.data, routines.data]);
 
   return { agents, projects, routines, applications, connections, maps };
 }
@@ -485,12 +378,7 @@ function EntryFields({
     <div className="grid gap-3 sm:grid-cols-(--gtc-60)">
       <div className="space-y-1.5">
         <Label>Selector</Label>
-        <Select
-          value={selectorType}
-          onValueChange={(value) =>
-            setSelectorType(value as ToolProfileEntrySelectorType)
-          }
-        >
+        <Select value={selectorType} onValueChange={(value) => setSelectorType(value as ToolProfileEntrySelectorType)}>
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
@@ -505,10 +393,7 @@ function EntryFields({
       </div>
       <div className="space-y-1.5">
         <Label>Effect</Label>
-        <Select
-          value={effect}
-          onValueChange={(value) => setEffect(value as ToolProfileEntryEffect)}
-        >
+        <Select value={effect} onValueChange={(value) => setEffect(value as ToolProfileEntryEffect)}>
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
@@ -555,31 +440,19 @@ function EntryFields({
       {selectorType === "catalog_entry" ? (
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor="catalog-entry-id">Catalog entry ID</Label>
-          <Input
-            id="catalog-entry-id"
-            value={catalogEntryId}
-            onChange={(event) => setCatalogEntryId(event.target.value)}
-          />
+          <Input id="catalog-entry-id" value={catalogEntryId} onChange={(event) => setCatalogEntryId(event.target.value)} />
         </div>
       ) : null}
       {selectorType === "tool_name" ? (
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor="tool-name">Tool name</Label>
-          <Input
-            id="tool-name"
-            value={toolName}
-            onChange={(event) => setToolName(event.target.value)}
-            placeholder="e.g. send_email or slack.list_*"
-          />
+          <Input id="tool-name" value={toolName} onChange={(event) => setToolName(event.target.value)} placeholder="e.g. send_email or slack.list_*" />
         </div>
       ) : null}
       {selectorType === "risk_level" ? (
         <div className="space-y-1.5 sm:col-span-2">
           <Label>Risk level</Label>
-          <Select
-            value={riskLevel}
-            onValueChange={(value) => setRiskLevel(value as ToolRiskLevel)}
-          >
+          <Select value={riskLevel} onValueChange={(value) => setRiskLevel(value as ToolRiskLevel)}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
@@ -597,13 +470,7 @@ function EntryFields({
   );
 }
 
-export function EffectiveAgentPanel({
-  companyId,
-  agentOptions,
-}: {
-  companyId: string;
-  agentOptions: Array<{ id: string; name: string }>;
-}) {
+export function EffectiveAgentPanel({ companyId, agentOptions }: { companyId: string; agentOptions: Array<{ id: string; name: string }> }) {
   const [agentId, setAgentId] = useState("");
   const effective = useQuery({
     queryKey: agentId
@@ -612,27 +479,26 @@ export function EffectiveAgentPanel({
     queryFn: () => toolsApi.getEffectiveProfilesForAgent(companyId, agentId),
     enabled: Boolean(agentId),
   });
+  const effectiveView = useQueryView(effective);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="space-y-1.5">
         <Label>Agent</Label>
-        <AgentSelect
-          agents={agentOptions}
-          value={agentId}
-          onChange={setAgentId}
-        />
+        <AgentSelect agents={agentOptions} value={agentId} onChange={setAgentId} />
       </div>
       {!agentId ? (
         <div className="rounded-lg border border-dashed border-border px-4 py-8 text-sm text-muted-foreground">
           Pick an agent to see what it can use right now.
         </div>
-      ) : effective.isLoading ? (
+      ) : effective.isLoading || effectiveView.kind === "reconnecting" ? (
         <LoadingState label="Checking access..." />
-      ) : effective.error ? (
-        <ErrorState
+      ) : effectiveView.kind === "error" ? (
+        <QueryErrorState
           error={effective.error}
-          onRetry={() => effective.refetch()}
+          action="check this agent's access"
+          onRetry={effectiveView.retry}
+          retrying={effectiveView.isFetching}
         />
       ) : (
         <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
@@ -649,20 +515,14 @@ export function EffectiveAgentPanel({
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {(effective.data?.allowedToolNames ?? [])
-                  .slice(0, 80)
-                  .map((tool) => (
-                    <Badge key={tool} variant="outline">
-                      {tool}
-                    </Badge>
-                  ))}
+                {(effective.data?.allowedToolNames ?? []).slice(0, 80).map((tool) => (
+                  <Badge key={tool} variant="outline">{tool}</Badge>
+                ))}
               </div>
             )}
           </div>
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold text-foreground">
-              Access profiles
-            </h3>
+            <h3 className="text-sm font-semibold text-foreground">Access profiles</h3>
             {(effective.data?.profiles ?? []).length === 0 ? (
               <div className="rounded-lg border border-dashed border-border px-4 py-5 text-sm text-muted-foreground">
                 No active profile applies to this agent.
@@ -670,13 +530,8 @@ export function EffectiveAgentPanel({
             ) : (
               <div className="divide-y divide-border rounded-lg border border-border">
                 {(effective.data?.profiles ?? []).map((profile) => (
-                  <div
-                    key={profile.id}
-                    className="flex items-center justify-between gap-3 px-3 py-2.5"
-                  >
-                    <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                      {profile.name}
-                    </span>
+                  <div key={profile.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <span className="min-w-0 truncate text-sm font-medium text-foreground">{profile.name}</span>
                     {profile.summary.isCompanyDefault ? (
                       <Badge variant="secondary">Organization default</Badge>
                     ) : null}
@@ -700,25 +555,14 @@ function SourceBadge({ source }: { source: AllowSource }) {
     return <Badge variant="outline">default allow</Badge>;
   }
   return (
-    <Badge
-      variant="outline"
-      className="gap-1 border-amber-500/50 text-amber-700 dark:text-amber-400"
-    >
+    <Badge variant="outline" className="gap-1 border-amber-500/50 text-amber-700 dark:text-amber-400">
       <AlertTriangle className="h-3 w-3" />
-      <span className="font-mono text-(length:--text-micro)">
-        pattern {source.label}
-      </span>
+      <span className="font-mono text-(length:--text-micro)">pattern {source.label}</span>
     </Badge>
   );
 }
 
-function AllowList({
-  rows,
-  catalogLoading,
-}: {
-  rows: AllowListRow[];
-  catalogLoading: boolean;
-}) {
+function AllowList({ rows, catalogLoading }: { rows: AllowListRow[]; catalogLoading: boolean }) {
   const patternCount = rows.filter((r) => r.source.kind === "pattern").length;
   const explicitCount = rows.filter((r) => r.source.kind === "explicit").length;
   const defaultCount = rows.filter((r) => r.source.kind === "default").length;
@@ -741,9 +585,10 @@ function AllowList({
             : "No tools resolved for this profile. Add an include selector or refresh the tool catalog."}
         </div>
       ) : (
-        <Card>
-          <CardContent className="px-0 py-0">
-            <table className="w-full text-sm">
+        <Card className="min-w-0 max-w-full">
+          <CardContent className="min-w-0 px-0 py-0">
+            <div className="max-w-full overflow-x-auto">
+              <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
                   <th className="px-3 py-2.5 font-medium">Tool</th>
@@ -757,14 +602,10 @@ function AllowList({
                 {rows.map((row) => (
                   <tr key={row.key} className="align-top">
                     <td className="px-3 py-2.5">
-                      <span className="font-mono text-xs text-foreground">
-                        {row.toolName}
-                      </span>
+                      <span className="font-mono text-xs text-foreground">{row.toolName}</span>
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground">
-                      {row.applicationName ?? (
-                        <span className="text-muted-foreground/60">—</span>
-                      )}
+                      {row.applicationName ?? <span className="text-muted-foreground/60">—</span>}
                     </td>
                     <td className="px-3 py-2.5">
                       {row.isReadOnly || row.isWrite || row.isDestructive ? (
@@ -778,11 +619,7 @@ function AllowList({
                       )}
                     </td>
                     <td className="px-3 py-2.5">
-                      {row.risk ? (
-                        <RiskBadge risk={row.risk} />
-                      ) : (
-                        <span className="text-muted-foreground/60">—</span>
-                      )}
+                      {row.risk ? <RiskBadge risk={row.risk} /> : <span className="text-muted-foreground/60">—</span>}
                     </td>
                     <td className="px-3 py-2.5">
                       <SourceBadge source={row.source} />
@@ -791,15 +628,15 @@ function AllowList({
                 ))}
               </tbody>
             </table>
+            </div>
           </CardContent>
         </Card>
       )}
       {patternCount > 0 ? (
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-500" />
-          Tools marked <span className="font-medium">pattern</span> were pulled
-          in by a wildcard, application, connection, or risk selector rather
-          than named explicitly — review them when the catalog changes.
+          Tools marked <span className="font-medium">pattern</span> were pulled in by a wildcard, application,
+          connection, or risk selector rather than named explicitly — review them when the catalog changes.
         </p>
       ) : null}
     </div>
@@ -810,24 +647,18 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
   const qc = useQueryClient();
   const { pushToast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
-  const [editProfile, setEditProfile] = useState<ToolProfileWithDetails | null>(
-    null,
-  );
-  const [entryProfile, setEntryProfile] =
-    useState<ToolProfileWithDetails | null>(null);
-  const [bindProfileFor, setBindProfileFor] =
-    useState<ToolProfileWithDetails | null>(null);
+  const [editProfile, setEditProfile] = useState<ToolProfileWithDetails | null>(null);
+  const [entryProfile, setEntryProfile] = useState<ToolProfileWithDetails | null>(null);
+  const [bindProfileFor, setBindProfileFor] = useState<ToolProfileWithDetails | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [profileKey, setProfileKey] = useState("");
   const [description, setDescription] = useState("");
-  const [defaultAction, setDefaultAction] =
-    useState<ToolProfileDefaultAction>("deny");
+  const [defaultAction, setDefaultAction] = useState<ToolProfileDefaultAction>("deny");
   const [status, setStatus] = useState<ToolProfileStatus>("active");
 
-  const [selectorType, setSelectorType] =
-    useState<ToolProfileEntrySelectorType>("tool_name");
+  const [selectorType, setSelectorType] = useState<ToolProfileEntrySelectorType>("tool_name");
   const [effect, setEffect] = useState<ToolProfileEntryEffect>("include");
   const [applicationId, setApplicationId] = useState("");
   const [connectionId, setConnectionId] = useState("");
@@ -835,8 +666,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
   const [toolName, setToolName] = useState("");
   const [riskLevel, setRiskLevel] = useState<ToolRiskLevel>("read");
 
-  const [targetType, setTargetType] =
-    useState<ToolProfileBindingTargetType>("agent");
+  const [targetType, setTargetType] = useState<ToolProfileBindingTargetType>("agent");
   const [targetAgentId, setTargetAgentId] = useState("");
   const [targetProjectId, setTargetProjectId] = useState("");
   const [targetRoutineId, setTargetRoutineId] = useState("");
@@ -848,6 +678,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
     queryKey: queryKeys.tools.profiles(companyId),
     queryFn: () => toolsApi.listProfiles(companyId),
   });
+  const profilesView = useQueryView(profiles);
 
   const connectionList = lookups.connections.data?.connections ?? [];
   // Company-wide catalog, assembled per connection (there is no aggregate
@@ -869,16 +700,12 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
   const applicationOptions = lookups.applications.data?.applications ?? [];
   const connectionOptions = lookups.connections.data?.connections ?? [];
   const agentOptions = lookups.agents.data ?? [];
-  const projectOptions = (lookups.projects.data ?? []).filter(
-    (project) => !project.archivedAt,
-  );
+  const projectOptions = (lookups.projects.data ?? []).filter((project) => !project.archivedAt);
   const routineOptions = lookups.routines.data ?? [];
 
   const invalidateProfiles = () => {
     qc.invalidateQueries({ queryKey: queryKeys.tools.profiles(companyId) });
-    qc.invalidateQueries({
-      queryKey: ["tools", companyId, "profiles", "effective"],
-    });
+    qc.invalidateQueries({ queryKey: ["tools", companyId, "profiles", "effective"] });
     qc.invalidateQueries({ queryKey: queryKeys.tools.testAgentAccesses() });
   };
 
@@ -901,8 +728,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
   };
 
   const createProfile = useMutation({
-    mutationFn: (input: CreateToolProfileInput) =>
-      toolsApi.createProfile(companyId, input),
+    mutationFn: (input: CreateToolProfileInput) => toolsApi.createProfile(companyId, input),
     onSuccess: (created) => {
       invalidateProfiles();
       setCreateOpen(false);
@@ -911,56 +737,43 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
       resetEntryForm();
       pushToast({ title: "Profile created", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Could not create profile",
-        body: error instanceof ApiError ? error.message : String(error),
-        tone: "error",
-      }),
+    onError: (error) => pushToast({
+      title: "Could not create profile",
+      body: describeError(error).body,
+      tone: "error",
+    }),
   });
 
   const updateProfile = useMutation({
-    mutationFn: ({
-      profileId,
-      input,
-    }: {
-      profileId: string;
-      input: UpdateToolProfileInput;
-    }) => toolsApi.updateProfile(profileId, input),
+    mutationFn: ({ profileId, input }: { profileId: string; input: UpdateToolProfileInput }) =>
+      toolsApi.updateProfile(profileId, input),
     onSuccess: () => {
       invalidateProfiles();
       setEditProfile(null);
       resetProfileForm();
       pushToast({ title: "Profile updated", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Could not update profile",
-        body: error instanceof ApiError ? error.message : String(error),
-        tone: "error",
-      }),
+    onError: (error) => pushToast({
+      title: "Could not update profile",
+      body: describeError(error).body,
+      tone: "error",
+    }),
   });
 
   const addEntry = useMutation({
-    mutationFn: ({
-      profileId,
-      input,
-    }: {
-      profileId: string;
-      input: ToolProfileEntryInput;
-    }) => toolsApi.addProfileEntry(profileId, input),
+    mutationFn: ({ profileId, input }: { profileId: string; input: ToolProfileEntryInput }) =>
+      toolsApi.addProfileEntry(profileId, input),
     onSuccess: () => {
       invalidateProfiles();
       setEntryProfile(null);
       resetEntryForm();
       pushToast({ title: "Entry added", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Could not add entry",
-        body: error instanceof ApiError ? error.message : String(error),
-        tone: "error",
-      }),
+    onError: (error) => pushToast({
+      title: "Could not add entry",
+      body: describeError(error).body,
+      tone: "error",
+    }),
   });
 
   const deleteEntry = useMutation({
@@ -969,22 +782,16 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
       invalidateProfiles();
       pushToast({ title: "Entry removed", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Could not remove entry",
-        body: error instanceof ApiError ? error.message : String(error),
-        tone: "error",
-      }),
+    onError: (error) => pushToast({
+      title: "Could not remove entry",
+      body: describeError(error).body,
+      tone: "error",
+    }),
   });
 
   const bind = useMutation({
-    mutationFn: ({
-      profileId,
-      input,
-    }: {
-      profileId: string;
-      input: ToolProfileBindingInput;
-    }) => toolsApi.bindProfile(companyId, profileId, input),
+    mutationFn: ({ profileId, input }: { profileId: string; input: ToolProfileBindingInput }) =>
+      toolsApi.bindProfile(companyId, profileId, input),
     onSuccess: () => {
       invalidateProfiles();
       setBindProfileFor(null);
@@ -992,42 +799,41 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
       setPriority("100");
       pushToast({ title: "Profile bound", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Could not bind profile",
-        body: error instanceof ApiError ? error.message : String(error),
-        tone: "error",
-      }),
+    onError: (error) => pushToast({
+      title: "Could not bind profile",
+      body: describeError(error).body,
+      tone: "error",
+    }),
   });
 
   const unbind = useMutation({
-    mutationFn: ({
-      profileId,
-      targetType,
-      targetId,
-    }: {
+    mutationFn: ({ profileId, targetType, targetId }: {
       profileId: string;
       targetType: ToolProfileBindingTargetType;
       targetId: string;
-    }) =>
-      toolsApi.unbindProfile(companyId, profileId, { targetType, targetId }),
+    }) => toolsApi.unbindProfile(companyId, profileId, { targetType, targetId }),
     onSuccess: () => {
       invalidateProfiles();
       pushToast({ title: "Binding removed", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Could not remove binding",
-        body: error instanceof ApiError ? error.message : String(error),
-        tone: "error",
-      }),
+    onError: (error) => pushToast({
+      title: "Could not remove binding",
+      body: describeError(error).body,
+      tone: "error",
+    }),
   });
 
-  if (profiles.isLoading) return <LoadingState />;
-  if (profiles.error)
+  if (profiles.isLoading || profilesView.kind === "reconnecting") return <LoadingState />;
+  if (profilesView.kind === "error") {
     return (
-      <ErrorState error={profiles.error} onRetry={() => profiles.refetch()} />
+      <QueryErrorState
+        error={profiles.error}
+        action="load profiles"
+        onRetry={profilesView.retry}
+        retrying={profilesView.isFetching}
+      />
     );
+  }
 
   const list = profiles.data?.profiles ?? [];
   const selected = list.find((p) => p.id === selectedId) ?? list[0] ?? null;
@@ -1166,21 +972,15 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
                         )}
                       >
                         <span className="flex items-center gap-2">
-                          <span className="truncate font-medium text-foreground">
-                            {profile.name}
-                          </span>
+                          <span className="truncate font-medium text-foreground">{profile.name}</span>
                           {profile.status !== "active" ? (
-                            <Badge
-                              variant={statusVariant(profile.status)}
-                              className="text-(length:--text-nano)"
-                            >
+                            <Badge variant={statusVariant(profile.status)} className="text-(length:--text-nano)">
                               {profile.status}
                             </Badge>
                           ) : null}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {toolCount} tool{toolCount === 1 ? "" : "s"} ·{" "}
-                          {bindingsSubtitle(profile.bindings)}
+                          {toolCount} tool{toolCount === 1 ? "" : "s"} · {bindingsSubtitle(profile.bindings)}
                         </span>
                       </button>
                     </li>
@@ -1217,22 +1017,17 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
         </div>
       )}
 
-      <Dialog
-        open={createOpen || Boolean(editProfile)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setCreateOpen(false);
-            setEditProfile(null);
-            resetProfileForm();
-            resetEntryForm();
-          }
-        }}
-      >
+      <Dialog open={createOpen || Boolean(editProfile)} onOpenChange={(open) => {
+        if (!open) {
+          setCreateOpen(false);
+          setEditProfile(null);
+          resetProfileForm();
+          resetEntryForm();
+        }
+      }}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>
-              {editProfile ? "Edit profile" : "New profile"}
-            </DialogTitle>
+            <DialogTitle>{editProfile ? "Edit profile" : "New profile"}</DialogTitle>
             <DialogDescription>
               Profile rules are enforced by the tool gateway policy service.
             </DialogDescription>
@@ -1246,19 +1041,14 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
                   value={name}
                   onChange={(event) => {
                     setName(event.target.value);
-                    if (!editProfile && !profileKey.trim())
-                      setProfileKey(slugifyProfileKey(event.target.value));
+                    if (!editProfile && !profileKey.trim()) setProfileKey(slugifyProfileKey(event.target.value));
                   }}
                   placeholder="Engineering write tools"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="profile-key">Key</Label>
-                <Input
-                  id="profile-key"
-                  value={profileKey}
-                  onChange={(event) => setProfileKey(event.target.value)}
-                />
+                <Input id="profile-key" value={profileKey} onChange={(event) => setProfileKey(event.target.value)} />
               </div>
             </div>
             <div className="space-y-1.5">
@@ -1273,12 +1063,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Default action</Label>
-                <Select
-                  value={defaultAction}
-                  onValueChange={(value) =>
-                    setDefaultAction(value as ToolProfileDefaultAction)
-                  }
-                >
+                <Select value={defaultAction} onValueChange={(value) => setDefaultAction(value as ToolProfileDefaultAction)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -1290,12 +1075,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
               </div>
               <div className="space-y-1.5">
                 <Label>Status</Label>
-                <Select
-                  value={status}
-                  onValueChange={(value) =>
-                    setStatus(value as ToolProfileStatus)
-                  }
-                >
+                <Select value={status} onValueChange={(value) => setStatus(value as ToolProfileStatus)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -1329,44 +1109,27 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
             ) : null}
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setCreateOpen(false);
-                setEditProfile(null);
-                resetProfileForm();
-                resetEntryForm();
-              }}
-            >
+            <Button variant="outline" onClick={() => {
+              setCreateOpen(false);
+              setEditProfile(null);
+              resetProfileForm();
+              resetEntryForm();
+            }}>
               Cancel
             </Button>
-            <Button
-              disabled={
-                !name.trim() ||
-                createProfile.isPending ||
-                updateProfile.isPending
-              }
-              onClick={saveProfile}
-            >
-              {editProfile
-                ? "Save"
-                : createProfile.isPending
-                  ? "Creating..."
-                  : "Create"}
+            <Button disabled={!name.trim() || createProfile.isPending || updateProfile.isPending} onClick={saveProfile}>
+              {editProfile ? "Save" : createProfile.isPending ? "Creating..." : "Create"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={Boolean(entryProfile)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEntryProfile(null);
-            resetEntryForm();
-          }
-        }}
-      >
+      <Dialog open={Boolean(entryProfile)} onOpenChange={(open) => {
+        if (!open) {
+          setEntryProfile(null);
+          resetEntryForm();
+        }
+      }}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Add entry</DialogTitle>
@@ -1391,9 +1154,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
             connections={connectionOptions}
           />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEntryProfile(null)}>
-              Cancel
-            </Button>
+            <Button variant="outline" onClick={() => setEntryProfile(null)}>Cancel</Button>
             <Button disabled={addEntry.isPending} onClick={saveEntry}>
               Add entry
             </Button>
@@ -1401,12 +1162,9 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={Boolean(bindProfileFor)}
-        onOpenChange={(open) => {
-          if (!open) setBindProfileFor(null);
-        }}
-      >
+      <Dialog open={Boolean(bindProfileFor)} onOpenChange={(open) => {
+        if (!open) setBindProfileFor(null);
+      }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Bind profile</DialogTitle>
@@ -1415,12 +1173,7 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label>Target type</Label>
-              <Select
-                value={targetType}
-                onValueChange={(value) =>
-                  setTargetType(value as ToolProfileBindingTargetType)
-                }
-              >
+              <Select value={targetType} onValueChange={(value) => setTargetType(value as ToolProfileBindingTargetType)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -1436,29 +1189,16 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
             {targetType === "agent" ? (
               <div className="space-y-1.5">
                 <Label>Agent</Label>
-                <AgentSelect
-                  agents={agentOptions}
-                  value={targetAgentId}
-                  onChange={setTargetAgentId}
-                />
+                <AgentSelect agents={agentOptions} value={targetAgentId} onChange={setTargetAgentId} />
               </div>
             ) : null}
             {targetType === "project" ? (
               <div className="space-y-1.5">
                 <Label>Project</Label>
-                <Select
-                  value={targetProjectId}
-                  onValueChange={setTargetProjectId}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a project" />
-                  </SelectTrigger>
+                <Select value={targetProjectId} onValueChange={setTargetProjectId}>
+                  <SelectTrigger><SelectValue placeholder="Select a project" /></SelectTrigger>
                   <SelectContent>
-                    {projectOptions.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
+                    {projectOptions.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -1466,19 +1206,10 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
             {targetType === "routine" ? (
               <div className="space-y-1.5">
                 <Label>Routine</Label>
-                <Select
-                  value={targetRoutineId}
-                  onValueChange={setTargetRoutineId}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a routine" />
-                  </SelectTrigger>
+                <Select value={targetRoutineId} onValueChange={setTargetRoutineId}>
+                  <SelectTrigger><SelectValue placeholder="Select a routine" /></SelectTrigger>
                   <SelectContent>
-                    {routineOptions.map((routine) => (
-                      <SelectItem key={routine.id} value={routine.id}>
-                        {routine.title}
-                      </SelectItem>
-                    ))}
+                    {routineOptions.map((routine) => <SelectItem key={routine.id} value={routine.id}>{routine.title}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -1486,29 +1217,16 @@ export function ProfilesTab({ companyId }: { companyId: string }) {
             {targetType === "issue" ? (
               <div className="space-y-1.5">
                 <Label htmlFor="target-issue-id">Issue ID</Label>
-                <Input
-                  id="target-issue-id"
-                  value={targetIssueId}
-                  onChange={(event) => setTargetIssueId(event.target.value)}
-                />
+                <Input id="target-issue-id" value={targetIssueId} onChange={(event) => setTargetIssueId(event.target.value)} />
               </div>
             ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="profile-priority">Priority</Label>
-              <Input
-                id="profile-priority"
-                type="number"
-                min={0}
-                max={10000}
-                value={priority}
-                onChange={(event) => setPriority(event.target.value)}
-              />
+              <Input id="profile-priority" type="number" min={0} max={10000} value={priority} onChange={(event) => setPriority(event.target.value)} />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBindProfileFor(null)}>
-              Cancel
-            </Button>
+            <Button variant="outline" onClick={() => setBindProfileFor(null)}>Cancel</Button>
             <Button disabled={bind.isPending} onClick={saveBinding}>
               Bind
             </Button>
@@ -1550,21 +1268,11 @@ function ProfileDetail({
   onUnbind: (binding: ToolProfileBinding) => void;
 }) {
   const rows = useMemo(
-    () =>
-      resolveAllowList(
-        profile,
-        catalog,
-        maps.applicationsById,
-        maps.connectionsById,
-      ),
+    () => resolveAllowList(profile, catalog, maps.applicationsById, maps.connectionsById),
     [profile, catalog, maps.applicationsById, maps.connectionsById],
   );
-  const includeCount = profile.entries.filter(
-    (e) => e.effect === "include",
-  ).length;
-  const excludeCount = profile.entries.filter(
-    (e) => e.effect === "exclude",
-  ).length;
+  const includeCount = profile.entries.filter((e) => e.effect === "include").length;
+  const excludeCount = profile.entries.filter((e) => e.effect === "exclude").length;
 
   return (
     <Card>
@@ -1574,25 +1282,15 @@ function ProfileDetail({
           <Layers className="mt-0.5 h-5 w-5 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-foreground">
-                {profile.name}
-              </span>
+              <span className="font-medium text-foreground">{profile.name}</span>
               <Badge variant="outline">{profile.profileKey}</Badge>
-              <Badge variant={statusVariant(profile.status)}>
-                {profile.status}
-              </Badge>
-              <Badge
-                variant={
-                  profile.defaultAction === "allow" ? "secondary" : "outline"
-                }
-              >
+              <Badge variant={statusVariant(profile.status)}>{profile.status}</Badge>
+              <Badge variant={profile.defaultAction === "allow" ? "secondary" : "outline"}>
                 default {profile.defaultAction}
               </Badge>
             </div>
             {profile.description ? (
-              <p className="mt-1 text-sm text-muted-foreground">
-                {profile.description}
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">{profile.description}</p>
             ) : null}
             <p className="mt-1 text-xs text-muted-foreground">
               updated <RelativeTime value={profile.updatedAt} />
@@ -1619,64 +1317,38 @@ function ProfileDetail({
           <h4 className="text-sm font-semibold text-foreground">Targets</h4>
           <div className="flex flex-wrap gap-2">
             {profile.bindings.length === 0 ? (
-              <span className="text-sm text-muted-foreground">
-                No targets bound.
-              </span>
-            ) : (
-              profile.bindings.map((binding) => (
-                <span
-                  key={binding.id}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs"
+              <span className="text-sm text-muted-foreground">No targets bound.</span>
+            ) : profile.bindings.map((binding) => (
+              <span key={binding.id} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs">
+                <Badge variant="outline">{binding.targetType}</Badge>
+                <span>{bindingLabel(binding.targetType, binding.targetId, { companyId, ...maps })}</span>
+                <span className="text-muted-foreground">p{binding.priority}</span>
+                <button
+                  type="button"
+                  className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                  onClick={() => onUnbind(binding)}
+                  aria-label={`Remove ${binding.targetType} binding`}
                 >
-                  <Badge variant="outline">{binding.targetType}</Badge>
-                  <span>
-                    {bindingLabel(binding.targetType, binding.targetId, {
-                      companyId,
-                      ...maps,
-                    })}
-                  </span>
-                  <span className="text-muted-foreground">
-                    p{binding.priority}
-                  </span>
-                  <button
-                    type="button"
-                    className="rounded p-0.5 text-muted-foreground hover:text-destructive"
-                    onClick={() => onUnbind(binding)}
-                    aria-label={`Remove ${binding.targetType} binding`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              ))
-            )}
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </span>
+            ))}
           </div>
         </div>
 
         {/* Effective scope summary */}
         <div className="space-y-2">
-          <h4 className="text-sm font-semibold text-foreground">
-            Effective scope
-          </h4>
+          <h4 className="text-sm font-semibold text-foreground">Effective scope</h4>
           <div className="flex flex-wrap gap-2 text-xs">
             <span className="rounded-md border border-border px-2 py-1 text-muted-foreground">
-              Default{" "}
-              <span className="font-medium text-foreground">
-                {profile.defaultAction}
-              </span>
+              Default <span className="font-medium text-foreground">{profile.defaultAction}</span>
             </span>
             <span className="rounded-md border border-border px-2 py-1 text-muted-foreground">
-              <span className="font-medium text-foreground">{rows.length}</span>{" "}
-              tools allowed
+              <span className="font-medium text-foreground">{rows.length}</span> tools allowed
             </span>
             <span className="rounded-md border border-border px-2 py-1 text-muted-foreground">
-              <span className="font-medium text-foreground">
-                {includeCount}
-              </span>{" "}
-              include /{" "}
-              <span className="font-medium text-foreground">
-                {excludeCount}
-              </span>{" "}
-              exclude
+              <span className="font-medium text-foreground">{includeCount}</span> include /{" "}
+              <span className="font-medium text-foreground">{excludeCount}</span> exclude
             </span>
           </div>
         </div>
@@ -1686,45 +1358,24 @@ function ProfileDetail({
           <h4 className="text-sm font-semibold text-foreground">Selectors</h4>
           <div className="flex flex-wrap gap-2">
             {profile.entries.length === 0 ? (
-              <span className="text-sm text-muted-foreground">
-                No selectors.
-              </span>
-            ) : (
-              profile.entries.map((entry) => (
-                <span
-                  key={entry.id}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs"
+              <span className="text-sm text-muted-foreground">No selectors.</span>
+            ) : profile.entries.map((entry) => (
+              <span key={entry.id} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs">
+                <Badge variant={entry.effect === "include" ? "secondary" : "destructive"}>{entry.effect}</Badge>
+                <span className="font-mono">{entry.selectorType}</span>
+                {entry.selectorType === "risk_level" ? <RiskBadge risk={entry.riskLevel} /> : (
+                  <span className="max-w-64 truncate">{entryLabel(entry, maps.applicationsById, maps.connectionsById)}</span>
+                )}
+                <button
+                  type="button"
+                  className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                  onClick={() => onDeleteEntry(entry.id)}
+                  aria-label={`Delete ${entry.selectorType} entry`}
                 >
-                  <Badge
-                    variant={
-                      entry.effect === "include" ? "secondary" : "destructive"
-                    }
-                  >
-                    {entry.effect}
-                  </Badge>
-                  <span className="font-mono">{entry.selectorType}</span>
-                  {entry.selectorType === "risk_level" ? (
-                    <RiskBadge risk={entry.riskLevel} />
-                  ) : (
-                    <span className="max-w-64 truncate">
-                      {entryLabel(
-                        entry,
-                        maps.applicationsById,
-                        maps.connectionsById,
-                      )}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="rounded p-0.5 text-muted-foreground hover:text-destructive"
-                    onClick={() => onDeleteEntry(entry.id)}
-                    aria-label={`Delete ${entry.selectorType} entry`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              ))
-            )}
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </span>
+            ))}
           </div>
         </div>
 
