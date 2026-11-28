@@ -19,8 +19,7 @@ function safeJsonParse(text: string): unknown {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return null;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
 }
 
@@ -55,52 +54,32 @@ function extractReasoningText(data: Record<string, unknown> | null): string {
   return nestedDirect ? stripAnsi(nestedDirect) : "";
 }
 
-export function parseHermesGatewayStdoutLine(
-  line: string,
-  ts: string,
-): TranscriptEntry[] {
+export function parseHermesGatewayStdoutLine(line: string, ts: string): TranscriptEntry[] {
   const cleaned = stripAnsi(line);
   const trimmed = cleaned.trim();
   if (!trimmed) return [];
 
-  const eventMatch = trimmed.match(
-    /^\[hermes-gateway:event\]\s+run=([^\s]+)\s+event=([^\s]+)\s+data=(.*)$/s,
-  );
+  const eventMatch = trimmed.match(/^\[hermes-gateway:event\]\s+run=([^\s]+)\s+event=([^\s]+)\s+data=(.*)$/s);
   if (eventMatch) {
     const eventName = eventMatch[2];
     const data = asRecord(safeJsonParse(eventMatch[3]));
     if (eventName === "message.delta") {
       const delta = asString(data?.delta) || asString(data?.text_delta);
-      return delta
-        ? [{ kind: "assistant", ts, text: stripAnsi(delta), delta: true }]
-        : [];
+      return delta ? [{ kind: "assistant", ts, text: stripAnsi(delta), delta: true }] : [];
     }
     if (eventName === "run.failed" || eventName === "run.error") {
-      const message =
-        asString(data?.error) || asString(data?.message) || "Hermes run failed";
+      const message = asString(data?.error) || asString(data?.message) || "Hermes run failed";
       return [{ kind: "stderr", ts, text: message }];
     }
     if (eventName === "reasoning.available") {
       const reasoning = extractReasoningText(data);
-      return [
-        {
-          kind: "thinking",
-          ts,
-          text: reasoning || "Hermes reasoning available",
-        },
-      ];
+      return [{ kind: "thinking", ts, text: reasoning || "Hermes reasoning available" }];
     }
     return [{ kind: "system", ts, text: `Hermes event: ${eventName}` }];
   }
 
   if (trimmed.startsWith("[hermes-gateway]")) {
-    return [
-      {
-        kind: "system",
-        ts,
-        text: trimmed.replace(/^\[hermes-gateway\]\s*/, ""),
-      },
-    ];
+    return [{ kind: "system", ts, text: trimmed.replace(/^\[hermes-gateway\]\s*/, "") }];
   }
 
   return [{ kind: "stdout", ts, text: cleaned }];
