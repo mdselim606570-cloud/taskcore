@@ -56,8 +56,8 @@ Add a single storage subsystem for Taskcore that supports:
 
 ### Acceptance Criteria
 
-- `taskcore onboard` writes a valid `storage` config block by default.
-- `taskcore configure --section storage` can switch between local and s3 modes.
+- `khulnasoft onboard` writes a valid `storage` config block by default.
+- `khulnasoft configure --section storage` can switch between local and s3 modes.
 - Server startup reads storage config without env-only hacks.
 
 ## Phase 2: Server Storage Subsystem + Providers
@@ -161,7 +161,7 @@ Add a single storage subsystem for Taskcore that supports:
 
 ### Acceptance Criteria
 
-- `taskcore doctor` reports actionable storage status.
+- `khulnasoft doctor` reports actionable storage status.
 - Local single-user install works without extra cloud credentials.
 - Cloud config supports S3-compatible endpoint without code changes.
 
@@ -203,3 +203,4 @@ If any command is skipped, document exactly what was skipped and why.
 3. Phase 4 (API)
 4. Phase 5 (UI consumer)
 5. Phase 6 (doctor/docs hardening)
+
