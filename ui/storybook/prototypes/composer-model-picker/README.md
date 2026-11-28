@@ -8,16 +8,16 @@ The stories use fixture state and do not alter task execution. The current adapt
 
 ## Harness coverage
 
-| Harness                                         | Model selection                                  | Effort                                                     | Fast mode                   |
-| ----------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------- | --------------------------- |
-| Codex                                           | Curated/search/manual                            | Model-specific Codex levels                                | Known supported models only |
-| Claude Code                                     | Curated/search/manual                            | Low, medium, high on known models                          | No                          |
-| OpenCode with OpenRouter                        | Search and `openrouter/provider/model` manual ID | Uses model default until variant metadata is available     | No                          |
-| Pi                                              | Search/manual                                    | Off through extra high on known models                     | No                          |
-| Kimi Code, CLI engine                           | Search/manual                                    | Low, high, max on advertised capable models                | No                          |
-| Gemini, Cursor, Grok, Hermes CLI                | Search/manual                                    | Not offered                                                | No                          |
-| Cursor Cloud                                    | Manual ID, account default                       | Not offered                                                | No                          |
-| Taskcore Runner with Codex profile              | Codex catalog only                               | Not offered until the Runner advertises model capabilities | No                          |
-| Process, HTTP, OpenClaw Gateway, Hermes Gateway | No per-message model setting                     | Not offered                                                | No                          |
+| Harness | Model selection | Effort | Fast mode |
+| --- | --- | --- | --- |
+| Codex | Curated/search/manual | Model-specific Codex levels | Known supported models only |
+| Claude Code | Curated/search/manual | Low, medium, high on known models | No |
+| OpenCode with OpenRouter | Search and `openrouter/provider/model` manual ID | Uses model default until variant metadata is available | No |
+| Pi | Search/manual | Off through extra high on known models | No |
+| Kimi Code, CLI engine | Search/manual | Low, high, max on advertised capable models | No |
+| Gemini, Cursor, Grok, Hermes CLI | Search/manual | Not offered | No |
+| Cursor Cloud | Manual ID, account default | Not offered | No |
+| Taskcore Runner with Codex profile | Codex catalog only | Not offered until the Runner advertises model capabilities | No |
+| Process, HTTP, OpenClaw Gateway, Hermes Gateway | No per-message model setting | Not offered | No |
 
 The fixture models reflect repository adapter contracts as of 2026-09-26; provider availability can still depend on the installed CLI, account, environment, or connection. Switching agents clears the draft run settings. The two remote gateway harnesses deliberately leave model choice with their upstream service.
