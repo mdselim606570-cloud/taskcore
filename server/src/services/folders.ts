@@ -19,12 +19,7 @@ const RESERVED_CHILD_ROOT_SYSTEM_KEYS = new Set(["my", "projects"]);
 type FolderRow = typeof folders.$inferSelect;
 
 function isPostgresError(error: unknown, code: string) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === code
-  );
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 function normalizeName(name: string) {
@@ -56,12 +51,10 @@ function buildFolderViews(rows: FolderRow[]) {
   function resolve(row: FolderRow): Folder {
     const existing = views.get(row.id);
     if (existing) return existing;
-    if (visiting.has(row.id))
-      throw unprocessable("Folder hierarchy contains a cycle");
+    if (visiting.has(row.id)) throw unprocessable("Folder hierarchy contains a cycle");
     visiting.add(row.id);
     const parent = row.parentId ? byId.get(row.parentId) : null;
-    if (row.parentId && !parent)
-      throw unprocessable("Folder hierarchy contains an invalid parent");
+    if (row.parentId && !parent) throw unprocessable("Folder hierarchy contains an invalid parent");
     const parentView = parent ? resolve(parent) : null;
     const view: Folder = {
       ...row,
@@ -81,15 +74,10 @@ function buildFolderViews(rows: FolderRow[]) {
 }
 
 export function folderService(db: Db, mutationLockHeld = false) {
-  async function withCompanyFolderLock<T>(
-    companyId: string,
-    operation: (lockedDb: Db) => Promise<T>,
-  ) {
+  async function withCompanyFolderLock<T>(companyId: string, operation: (lockedDb: Db) => Promise<T>) {
     if (mutationLockHeld) return operation(db);
     return db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`taskcore:folders:${companyId}`}, 0))`,
-      );
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`taskcore:folders:${companyId}`}, 0))`);
       return operation(tx as unknown as Db);
     });
   }
@@ -127,49 +115,34 @@ export function folderService(db: Db, mutationLockHeld = false) {
     const existing = await db
       .select({ id: folders.id })
       .from(folders)
-      .where(
-        and(
-          eq(folders.companyId, companyId),
-          eq(folders.kind, kind),
-          parentId === null
-            ? sql`${folders.parentId} is null`
-            : eq(folders.parentId, parentId),
-          eq(folders.slug, slug),
-        ),
-      )
+      .where(and(
+        eq(folders.companyId, companyId),
+        eq(folders.kind, kind),
+        parentId === null ? sql`${folders.parentId} is null` : eq(folders.parentId, parentId),
+        eq(folders.slug, slug),
+      ))
       .then((rows) => rows[0] ?? null);
     if (existing && existing.id !== excludeFolderId) {
       throw conflict("Folder slug already exists under this parent");
     }
   }
 
-  async function nextPosition(
-    companyId: string,
-    kind: FolderKind,
-    parentId: string | null,
-  ) {
+  async function nextPosition(companyId: string, kind: FolderKind, parentId: string | null) {
     const row = await db
       .select({ value: max(folders.position) })
       .from(folders)
-      .where(
-        and(
-          eq(folders.companyId, companyId),
-          eq(folders.kind, kind),
-          parentId === null
-            ? sql`${folders.parentId} is null`
-            : eq(folders.parentId, parentId),
-        ),
-      )
+      .where(and(
+        eq(folders.companyId, companyId),
+        eq(folders.kind, kind),
+        parentId === null ? sql`${folders.parentId} is null` : eq(folders.parentId, parentId),
+      ))
       .then((rows) => rows[0] ?? null);
     return Number(row?.value ?? -1) + 1;
   }
 
   async function routineCounts(companyId: string) {
     return db
-      .select({
-        folderId: routines.folderId,
-        count: sql<number>`count(*)::int`,
-      })
+      .select({ folderId: routines.folderId, count: sql<number>`count(*)::int` })
       .from(routines)
       .where(eq(routines.companyId, companyId))
       .groupBy(routines.folderId);
@@ -177,49 +150,33 @@ export function folderService(db: Db, mutationLockHeld = false) {
 
   async function skillCounts(companyId: string) {
     return db
-      .select({
-        folderId: companySkills.folderId,
-        count: sql<number>`count(*)::int`,
-      })
+      .select({ folderId: companySkills.folderId, count: sql<number>`count(*)::int` })
       .from(companySkills)
       .where(eq(companySkills.companyId, companyId))
       .groupBy(companySkills.folderId);
   }
 
-  async function list(
-    companyId: string,
-    kind: FolderKind,
-  ): Promise<FolderListResult> {
+  async function list(companyId: string, kind: FolderKind): Promise<FolderListResult> {
     const [folderRows, countRows] = await Promise.all([
       getRows(companyId, kind),
       kind === "routine" ? routineCounts(companyId) : skillCounts(companyId),
     ]);
     const views = buildFolderViews(folderRows);
     const countsByFolderId = new Map<string | null, number>();
-    for (const row of countRows)
-      countsByFolderId.set(row.folderId ?? null, Number(row.count ?? 0));
+    for (const row of countRows) countsByFolderId.set(row.folderId ?? null, Number(row.count ?? 0));
     return {
       kind,
       folders: folderRows.map((row) => ({
         ...views.get(row.id)!,
         itemCount: countsByFolderId.get(row.id) ?? 0,
       })),
-      allCount: Array.from(countsByFolderId.values()).reduce(
-        (sum, count) => sum + count,
-        0,
-      ),
+      allCount: Array.from(countsByFolderId.values()).reduce((sum, count) => sum + count, 0),
       unfiledCount: countsByFolderId.get(null) ?? 0,
     };
   }
 
-  function isReservedRootSlug(
-    kind: FolderKind,
-    parentId: string | null,
-    slug: string,
-  ) {
-    return (
-      kind === "skill" && parentId === null && RESERVED_ROOT_SLUGS.has(slug)
-    );
+  function isReservedRootSlug(kind: FolderKind, parentId: string | null, slug: string) {
+    return kind === "skill" && parentId === null && RESERVED_ROOT_SLUGS.has(slug);
   }
 
   async function isBundledFolder(companyId: string, folderId: string) {
@@ -235,41 +192,29 @@ export function folderService(db: Db, mutationLockHeld = false) {
   }
 
   async function assertMutableFolder(companyId: string, folder: Folder) {
-    if (folder.systemKey || (await isBundledFolder(companyId, folder.id))) {
+    if (folder.systemKey || await isBundledFolder(companyId, folder.id)) {
       throw forbidden("System-managed folders cannot be changed");
     }
   }
 
-  async function validateParent(
-    companyId: string,
-    kind: FolderKind,
-    parentId: string | null,
-  ) {
+  async function validateParent(companyId: string, kind: FolderKind, parentId: string | null) {
     if (!parentId) return null;
     const parent = await getFolder(companyId, parentId);
-    if (!parent || parent.kind !== kind)
-      throw notFound("Parent folder not found");
-    if (await isBundledFolder(companyId, parent.id))
-      throw forbidden("Bundled folders are read-only");
+    if (!parent || parent.kind !== kind) throw notFound("Parent folder not found");
+    if (await isBundledFolder(companyId, parent.id)) throw forbidden("Bundled folders are read-only");
     if (
-      parent.kind === "skill" &&
-      parent.parentId === null &&
-      (RESERVED_CHILD_ROOT_SYSTEM_KEYS.has(parent.systemKey ?? "") ||
-        RESERVED_CHILD_ROOT_SYSTEM_KEYS.has(parent.slug))
+      parent.kind === "skill"
+      && parent.parentId === null
+      && (RESERVED_CHILD_ROOT_SYSTEM_KEYS.has(parent.systemKey ?? "") || RESERVED_CHILD_ROOT_SYSTEM_KEYS.has(parent.slug))
     ) {
       throw forbidden("Reserved skill folders are system-managed");
     }
     return parent;
   }
 
-  async function create(
-    companyId: string,
-    input: CreateFolder,
-  ): Promise<Folder> {
+  async function create(companyId: string, input: CreateFolder): Promise<Folder> {
     if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).create(companyId, input),
-      );
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).create(companyId, input));
     }
     const parentId = input.parentId ?? null;
     const parent = await validateParent(companyId, input.kind, parentId);
@@ -282,99 +227,65 @@ export function folderService(db: Db, mutationLockHeld = false) {
       throw forbidden("Reserved skill folders are system-managed");
     }
     await assertNoSlugConflict(companyId, input.kind, parentId, slug);
-    const position =
-      input.position ?? (await nextPosition(companyId, input.kind, parentId));
+    const position = input.position ?? await nextPosition(companyId, input.kind, parentId);
     let row: FolderRow;
     try {
       row = await db
         .insert(folders)
-        .values({
-          companyId,
-          kind: input.kind,
-          parentId,
-          name,
-          slug,
-          color: normalizeColor(input.color) ?? null,
-          position,
-        })
+        .values({ companyId, kind: input.kind, parentId, name, slug, color: normalizeColor(input.color) ?? null, position })
         .returning()
         .then((rows) => rows[0]!);
     } catch (error) {
-      if (isPostgresError(error, "23505"))
-        throw conflict("Folder slug already exists under this parent");
+      if (isPostgresError(error, "23505")) throw conflict("Folder slug already exists under this parent");
       throw error;
     }
     return (await getFolder(companyId, row.id))!;
   }
 
-  async function update(
-    companyId: string,
-    folderId: string,
-    patch: UpdateFolder,
-  ): Promise<Folder | null> {
+  async function update(companyId: string, folderId: string, patch: UpdateFolder): Promise<Folder | null> {
     if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).update(companyId, folderId, patch),
-      );
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).update(companyId, folderId, patch));
     }
     const existing = await getFolder(companyId, folderId);
     if (!existing) return null;
     await assertMutableFolder(companyId, existing);
-    const name =
-      patch.name === undefined ? existing.name : normalizeName(patch.name);
-    const slug =
-      patch.slug ??
-      (patch.name === undefined ? existing.slug : normalizeFolderSlug(name));
+    const name = patch.name === undefined ? existing.name : normalizeName(patch.name);
+    const slug = patch.slug ?? (patch.name === undefined ? existing.slug : normalizeFolderSlug(name));
     if (isReservedRootSlug(existing.kind, existing.parentId, slug)) {
       throw forbidden("Reserved skill folders are system-managed");
     }
-    await assertNoSlugConflict(
-      companyId,
-      existing.kind,
-      existing.parentId,
-      slug,
-      existing.id,
-    );
+    await assertNoSlugConflict(companyId, existing.kind, existing.parentId, slug, existing.id);
     try {
       await db
         .update(folders)
         .set({
           name,
           slug,
-          color:
-            patch.color === undefined
-              ? existing.color
-              : normalizeColor(patch.color),
+          color: patch.color === undefined ? existing.color : normalizeColor(patch.color),
           position: patch.position ?? existing.position,
           updatedAt: new Date(),
         })
         .where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
     } catch (error) {
-      if (isPostgresError(error, "23505"))
-        throw conflict("Folder slug already exists under this parent");
+      if (isPostgresError(error, "23505")) throw conflict("Folder slug already exists under this parent");
       throw error;
     }
     return getFolder(companyId, folderId);
   }
 
   function descendantIdsFromRows(rows: FolderRow[], folderId: string) {
-    if (!rows.some((row) => row.id === folderId))
-      throw notFound("Folder not found");
+    if (!rows.some((row) => row.id === folderId)) throw notFound("Folder not found");
     const children = new Map<string, string[]>();
     for (const row of rows) {
       if (!row.parentId) continue;
-      children.set(row.parentId, [
-        ...(children.get(row.parentId) ?? []),
-        row.id,
-      ]);
+      children.set(row.parentId, [...(children.get(row.parentId) ?? []), row.id]);
     }
     const result = new Set([folderId]);
     const queue = [folderId];
     while (queue.length > 0) {
       const current = queue.shift()!;
       for (const childId of children.get(current) ?? []) {
-        if (result.has(childId))
-          throw unprocessable("Folder hierarchy contains a cycle");
+        if (result.has(childId)) throw unprocessable("Folder hierarchy contains a cycle");
         result.add(childId);
         queue.push(childId);
       }
@@ -382,78 +293,48 @@ export function folderService(db: Db, mutationLockHeld = false) {
     return result;
   }
 
-  async function descendantIds(
-    companyId: string,
-    kind: FolderKind,
-    folderId: string,
-  ) {
+  async function descendantIds(companyId: string, kind: FolderKind, folderId: string) {
     return descendantIdsFromRows(await getRows(companyId, kind), folderId);
   }
 
-  async function moveFolder(
-    companyId: string,
-    folderId: string,
-    input: MoveFolder,
-  ): Promise<Folder | null> {
+  async function moveFolder(companyId: string, folderId: string, input: MoveFolder): Promise<Folder | null> {
     if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).moveFolder(companyId, folderId, input),
-      );
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).moveFolder(companyId, folderId, input));
     }
     const existing = await getFolder(companyId, folderId);
     if (!existing) return null;
     await assertMutableFolder(companyId, existing);
-    const parentId =
-      input.parentId === undefined ? existing.parentId : input.parentId;
-    if (parentId === existing.id)
-      throw unprocessable("A folder cannot be its own parent");
+    const parentId = input.parentId === undefined ? existing.parentId : input.parentId;
+    if (parentId === existing.id) throw unprocessable("A folder cannot be its own parent");
     const rows = await getRows(companyId, existing.kind);
     const descendants = descendantIdsFromRows(rows, existing.id);
-    if (parentId && descendants.has(parentId))
-      throw unprocessable("A folder cannot be moved into its own subtree");
+    if (parentId && descendants.has(parentId)) throw unprocessable("A folder cannot be moved into its own subtree");
     const parent = await validateParent(companyId, existing.kind, parentId);
     const views = buildFolderViews(rows);
-    const relativeDepth = Math.max(
-      ...Array.from(descendants).map(
-        (id) => views.get(id)!.depth - existing.depth + 1,
-      ),
-    );
+    const relativeDepth = Math.max(...Array.from(descendants).map((id) => views.get(id)!.depth - existing.depth + 1));
     if ((parent?.depth ?? 0) + relativeDepth > MAX_FOLDER_DEPTH) {
       throw unprocessable(`Folder depth cannot exceed ${MAX_FOLDER_DEPTH}`);
     }
     if (isReservedRootSlug(existing.kind, parentId, existing.slug)) {
       throw forbidden("Reserved skill folders are system-managed");
     }
-    await assertNoSlugConflict(
-      companyId,
-      existing.kind,
-      parentId,
-      existing.slug,
-      existing.id,
-    );
+    await assertNoSlugConflict(companyId, existing.kind, parentId, existing.slug, existing.id);
     try {
       await db
         .update(folders)
         .set({ parentId, position: input.position, updatedAt: new Date() })
         .where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
     } catch (error) {
-      if (isPostgresError(error, "23505"))
-        throw conflict("Folder slug already exists under this parent");
-      if (isPostgresError(error, "23503"))
-        throw conflict("Parent folder changed during move");
+      if (isPostgresError(error, "23505")) throw conflict("Folder slug already exists under this parent");
+      if (isPostgresError(error, "23503")) throw conflict("Parent folder changed during move");
       throw error;
     }
     return getFolder(companyId, folderId);
   }
 
-  async function deleteFolder(
-    companyId: string,
-    folderId: string,
-  ): Promise<Folder | null> {
+  async function deleteFolder(companyId: string, folderId: string): Promise<Folder | null> {
     if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).deleteFolder(companyId, folderId),
-      );
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).deleteFolder(companyId, folderId));
     }
     const existing = await getFolder(companyId, folderId);
     if (!existing) return null;
@@ -461,35 +342,22 @@ export function folderService(db: Db, mutationLockHeld = false) {
     const child = await db
       .select({ id: folders.id })
       .from(folders)
-      .where(
-        and(eq(folders.companyId, companyId), eq(folders.parentId, folderId)),
-      )
+      .where(and(eq(folders.companyId, companyId), eq(folders.parentId, folderId)))
       .then((rows) => rows[0] ?? null);
     if (child) throw conflict("Move or delete nested folders first");
     try {
-      await db
-        .delete(folders)
-        .where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
+      await db.delete(folders).where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
     } catch (error) {
-      if (isPostgresError(error, "23503"))
-        throw conflict("Move or delete nested folders first");
+      if (isPostgresError(error, "23503")) throw conflict("Move or delete nested folders first");
       throw error;
     }
     return existing;
   }
 
-  async function validateSkillFolder(
-    companyId: string,
-    folderId: string,
-    options?: { allowBundled?: boolean },
-  ) {
+  async function validateSkillFolder(companyId: string, folderId: string, options?: { allowBundled?: boolean }) {
     const folder = await getFolder(companyId, folderId);
-    if (!folder || folder.kind !== "skill")
-      throw notFound("Skill folder not found");
-    if (
-      !options?.allowBundled &&
-      (await isBundledFolder(companyId, folder.id))
-    ) {
+    if (!folder || folder.kind !== "skill") throw notFound("Skill folder not found");
+    if (!options?.allowBundled && await isBundledFolder(companyId, folder.id)) {
       throw forbidden("Bundled folders are read-only");
     }
     return folder;
@@ -499,79 +367,47 @@ export function folderService(db: Db, mutationLockHeld = false) {
     if (input.folderId) {
       const target = await getFolder(companyId, input.folderId);
       if (!target) throw notFound("Folder not found");
-      if (target.kind !== input.kind)
-        throw unprocessable("Folder kind must match item kind");
-      if (await isBundledFolder(companyId, target.id))
-        throw forbidden("Bundled folders are read-only");
+      if (target.kind !== input.kind) throw unprocessable("Folder kind must match item kind");
+      if (await isBundledFolder(companyId, target.id)) throw forbidden("Bundled folders are read-only");
     }
     if (input.kind === "routine") {
       const row = await db
         .update(routines)
         .set({ folderId: input.folderId ?? null, updatedAt: new Date() })
-        .where(
-          and(eq(routines.companyId, companyId), eq(routines.id, input.itemId)),
-        )
+        .where(and(eq(routines.companyId, companyId), eq(routines.id, input.itemId)))
         .returning({ id: routines.id, folderId: routines.folderId })
         .then((rows) => rows[0] ?? null);
       if (!row) throw notFound("Routine not found");
-      return {
-        kind: input.kind,
-        itemId: row.id,
-        folderId: row.folderId ?? null,
-      };
+      return { kind: input.kind, itemId: row.id, folderId: row.folderId ?? null };
     }
     const existing = await db
       .select({ id: companySkills.id, folderId: companySkills.folderId })
       .from(companySkills)
-      .where(
-        and(
-          eq(companySkills.companyId, companyId),
-          eq(companySkills.id, input.itemId),
-        ),
-      )
+      .where(and(eq(companySkills.companyId, companyId), eq(companySkills.id, input.itemId)))
       .then((rows) => rows[0] ?? null);
     if (!existing) throw notFound("Skill not found");
-    if (
-      existing.folderId &&
-      (await isBundledFolder(companyId, existing.folderId))
-    ) {
+    if (existing.folderId && await isBundledFolder(companyId, existing.folderId)) {
       throw forbidden("Bundled skills cannot be moved");
     }
     const row = await db
       .update(companySkills)
       .set({ folderId: input.folderId ?? null, updatedAt: new Date() })
-      .where(
-        and(
-          eq(companySkills.companyId, companyId),
-          eq(companySkills.id, input.itemId),
-        ),
-      )
+      .where(and(eq(companySkills.companyId, companyId), eq(companySkills.id, input.itemId)))
       .returning({ id: companySkills.id, folderId: companySkills.folderId })
       .then((rows) => rows[0]!);
     return { kind: input.kind, itemId: row.id, folderId: row.folderId ?? null };
   }
 
-  async function uniqueSiblingSlug(
-    companyId: string,
-    parentId: string | null,
-    baseSlug: string,
-    stableSuffix: string,
-  ) {
-    const siblingSlugs = new Set(
-      await db
-        .select({ slug: folders.slug })
-        .from(folders)
-        .where(
-          and(
-            eq(folders.companyId, companyId),
-            eq(folders.kind, "skill"),
-            parentId === null
-              ? sql`${folders.parentId} is null`
-              : eq(folders.parentId, parentId),
-          ),
-        )
-        .then((rows) => rows.map((row) => row.slug)),
-    );
+  async function uniqueSiblingSlug(companyId: string, parentId: string | null, baseSlug: string, stableSuffix: string) {
+    const siblingSlugs = new Set(await db
+      .select({ slug: folders.slug })
+      .from(folders)
+      .where(and(
+        eq(folders.companyId, companyId),
+        eq(folders.kind, "skill"),
+        parentId === null ? sql`${folders.parentId} is null` : eq(folders.parentId, parentId),
+      ))
+      .then((rows) => rows.map((row) => row.slug)));
     if (!siblingSlugs.has(baseSlug)) return baseSlug;
     const suffix = normalizeFolderSlug(stableSuffix).slice(0, 24);
     let candidate = `${baseSlug}-${suffix}`;
@@ -587,13 +423,11 @@ export function folderService(db: Db, mutationLockHeld = false) {
     return db
       .select()
       .from(folders)
-      .where(
-        and(
-          eq(folders.companyId, companyId),
-          eq(folders.kind, "skill"),
-          eq(folders.systemKey, systemKey),
-        ),
-      )
+      .where(and(
+        eq(folders.companyId, companyId),
+        eq(folders.kind, "skill"),
+        eq(folders.systemKey, systemKey),
+      ))
       .then((rows) => rows[0] ?? null);
   }
 
@@ -623,50 +457,27 @@ export function folderService(db: Db, mutationLockHeld = false) {
     return existing ? (await getFolder(input.companyId, existing.id))! : null;
   }
 
-  async function ensureContainer(
-    companyId: string,
-    slug: "bundled" | "my" | "projects",
-    name: string,
-  ) {
+  async function ensureContainer(companyId: string, slug: "bundled" | "my" | "projects", name: string) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const existingSystem = await findSystemFolder(companyId, slug);
-      if (existingSystem)
-        return (await getFolder(companyId, existingSystem.id))!;
+      if (existingSystem) return (await getFolder(companyId, existingSystem.id))!;
       const squatted = await db
         .select({ id: folders.id })
         .from(folders)
-        .where(
-          and(
-            eq(folders.companyId, companyId),
-            eq(folders.kind, "skill"),
-            sql`${folders.parentId} is null`,
-            eq(folders.slug, slug),
-          ),
-        )
+        .where(and(
+          eq(folders.companyId, companyId),
+          eq(folders.kind, "skill"),
+          sql`${folders.parentId} is null`,
+          eq(folders.slug, slug),
+        ))
         .then((rows) => rows[0] ?? null);
       if (squatted) {
         await db
           .update(folders)
-          .set({
-            slug: await uniqueSiblingSlug(
-              companyId,
-              null,
-              slug,
-              squatted.id.slice(0, 8),
-            ),
-            updatedAt: new Date(),
-          })
-          .where(
-            and(eq(folders.companyId, companyId), eq(folders.id, squatted.id)),
-          );
+          .set({ slug: await uniqueSiblingSlug(companyId, null, slug, squatted.id.slice(0, 8)), updatedAt: new Date() })
+          .where(and(eq(folders.companyId, companyId), eq(folders.id, squatted.id)));
       }
-      const created = await insertSystemFolder({
-        companyId,
-        parentId: null,
-        name,
-        slug,
-        systemKey: slug,
-      });
+      const created = await insertSystemFolder({ companyId, parentId: null, name, slug, systemKey: slug });
       if (created) return created;
     }
     throw conflict(`Could not create ${name} folder`);
@@ -682,51 +493,23 @@ export function folderService(db: Db, mutationLockHeld = false) {
     const existingSystem = await db
       .select({ id: folders.id })
       .from(folders)
-      .where(
-        and(
-          eq(folders.companyId, companyId),
-          eq(folders.kind, "skill"),
-          eq(folders.systemKey, systemKey),
-        ),
-      )
+      .where(and(eq(folders.companyId, companyId), eq(folders.kind, "skill"), eq(folders.systemKey, systemKey)))
       .then((rows) => rows[0] ?? null);
     if (existingSystem) return { id: existingSystem.id, slug: null };
     return {
       id: null,
-      slug: await uniqueSiblingSlug(
-        companyId,
-        parentId,
-        baseSlug,
-        stableSuffix,
-      ),
+      slug: await uniqueSiblingSlug(companyId, parentId, baseSlug, stableSuffix),
     };
   }
 
-  async function ensureMyFolder(
-    companyId: string,
-    userId: string,
-    userName: string | null,
-    requestedSlug?: string | null,
-  ): Promise<Folder> {
+  async function ensureMyFolder(companyId: string, userId: string, userName: string | null, requestedSlug?: string | null): Promise<Folder> {
     if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).ensureMyFolder(
-          companyId,
-          userId,
-          userName,
-          requestedSlug,
-        ),
-      );
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).ensureMyFolder(companyId, userId, userName, requestedSlug));
     }
     const parent = await ensureContainer(companyId, "my", "My Skills");
     const systemKey = `my:${userId}`;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const resolved = await uniqueSystemSlug(
-        companyId,
-        parent.id,
-        requestedSlug ?? normalizeFolderSlug(userName ?? userId),
-        systemKey,
-      );
+      const resolved = await uniqueSystemSlug(companyId, parent.id, requestedSlug ?? normalizeFolderSlug(userName ?? userId), systemKey);
       if (resolved.id) return (await getFolder(companyId, resolved.id))!;
       const created = await insertSystemFolder({
         companyId,
@@ -740,29 +523,14 @@ export function folderService(db: Db, mutationLockHeld = false) {
     throw conflict("Could not create personal skill folder");
   }
 
-  async function ensureProjectFolder(
-    companyId: string,
-    projectId: string,
-    projectName: string,
-  ): Promise<Folder> {
+  async function ensureProjectFolder(companyId: string, projectId: string, projectName: string): Promise<Folder> {
     if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).ensureProjectFolder(
-          companyId,
-          projectId,
-          projectName,
-        ),
-      );
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).ensureProjectFolder(companyId, projectId, projectName));
     }
     const parent = await ensureContainer(companyId, "projects", "Projects");
     const systemKey = `project:${projectId}`;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const resolved = await uniqueSystemSlug(
-        companyId,
-        parent.id,
-        normalizeFolderSlug(projectName),
-        systemKey,
-      );
+      const resolved = await uniqueSystemSlug(companyId, parent.id, normalizeFolderSlug(projectName), systemKey);
       if (resolved.id) return (await getFolder(companyId, resolved.id))!;
       const created = await insertSystemFolder({
         companyId,
@@ -776,30 +544,25 @@ export function folderService(db: Db, mutationLockHeld = false) {
     throw conflict("Could not create project skill folder");
   }
 
-  async function ensureBundledCategory(
-    companyId: string,
-    category: string,
-  ): Promise<Folder> {
-    if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).ensureBundledCategory(
-          companyId,
-          category,
-        ),
-      );
-    }
-    const root = await ensureContainer(companyId, "bundled", "Bundled");
+  async function findCurrentBundledCategory(companyId: string, systemKey: string, name: string) {
+    const rows = await getRows(companyId, "skill");
+    const existing = rows.find((row) => row.systemKey === systemKey);
+    if (!existing || existing.name !== name || !rows.some((row) => row.systemKey === "bundled")) return null;
+    return buildFolderViews(rows).get(existing.id) ?? null;
+  }
+
+  async function ensureBundledCategory(companyId: string, category: string): Promise<Folder> {
     const name = normalizeName(category);
     const slug = normalizeFolderSlug(category);
     const systemKey = `bundled:${slug}`;
+    if (!mutationLockHeld) {
+      const current = await findCurrentBundledCategory(companyId, systemKey, name);
+      if (current) return current;
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).ensureBundledCategory(companyId, category));
+    }
+    const root = await ensureContainer(companyId, "bundled", "Bundled");
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const resolved = await uniqueSystemSlug(
-        companyId,
-        root.id,
-        slug,
-        systemKey,
-        "bundled",
-      );
+      const resolved = await uniqueSystemSlug(companyId, root.id, slug, systemKey, "bundled");
       if (resolved.id) {
         const existing = await getFolder(companyId, resolved.id);
         if (!existing) continue;
@@ -807,9 +570,7 @@ export function folderService(db: Db, mutationLockHeld = false) {
         await db
           .update(folders)
           .set({ name, updatedAt: new Date() })
-          .where(
-            and(eq(folders.companyId, companyId), eq(folders.id, existing.id)),
-          );
+          .where(and(eq(folders.companyId, companyId), eq(folders.id, existing.id)));
         return (await getFolder(companyId, existing.id))!;
       }
       const created = await insertSystemFolder({
@@ -824,50 +585,33 @@ export function folderService(db: Db, mutationLockHeld = false) {
     throw conflict("Could not create bundled skill folder");
   }
 
-  async function pruneEmptyBundledCategories(
-    companyId: string,
-    retainedCategories: string[],
-  ): Promise<void> {
-    if (!mutationLockHeld) {
-      return withCompanyFolderLock(companyId, (lockedDb) =>
-        folderService(lockedDb, true).pruneEmptyBundledCategories(
-          companyId,
-          retainedCategories,
-        ),
-      );
-    }
-    const root = await findSystemFolder(companyId, "bundled");
-    if (!root) return;
-    const rows = await getRows(companyId, "skill");
+  async function emptyBundledCategoryIds(companyId: string, retainedCategories: string[], rows: FolderRow[]) {
+    const root = rows.find((row) => row.kind === "skill" && row.systemKey === "bundled");
+    if (!root) return [];
     const retainedSystemKeys = new Set(
-      retainedCategories.map(
-        (category) => `bundled:${normalizeFolderSlug(category)}`,
-      ),
+      retainedCategories.map((category) => `bundled:${normalizeFolderSlug(category)}`),
     );
+    const candidates = rows.filter((row) => row.parentId === root.id && row.systemKey?.startsWith("bundled:")
+      && !retainedSystemKeys.has(row.systemKey));
+    if (candidates.length === 0) return [];
     const usedFolderIds = new Set(
       await db
         .select({ folderId: companySkills.folderId })
         .from(companySkills)
         .where(eq(companySkills.companyId, companyId))
-        .then((skills) =>
-          skills.flatMap((skill) => (skill.folderId ? [skill.folderId] : [])),
-        ),
+        .then((skills) => skills.flatMap((skill) => skill.folderId ? [skill.folderId] : [])),
     );
-    const parentIds = new Set(
-      rows.flatMap((row) => (row.parentId ? [row.parentId] : [])),
-    );
-    for (const row of rows) {
-      if (row.parentId !== root.id || !row.systemKey?.startsWith("bundled:"))
-        continue;
-      if (
-        retainedSystemKeys.has(row.systemKey) ||
-        usedFolderIds.has(row.id) ||
-        parentIds.has(row.id)
-      )
-        continue;
-      await db
-        .delete(folders)
-        .where(and(eq(folders.companyId, companyId), eq(folders.id, row.id)));
+    const parentIds = new Set(rows.flatMap((row) => row.parentId ? [row.parentId] : []));
+    return candidates.filter((row) => !usedFolderIds.has(row.id) && !parentIds.has(row.id)).map((row) => row.id);
+  }
+
+  async function pruneEmptyBundledCategories(companyId: string, retainedCategories: string[]): Promise<void> {
+    if (!mutationLockHeld) {
+      if ((await emptyBundledCategoryIds(companyId, retainedCategories, await getRows(companyId, "skill"))).length === 0) return;
+      return withCompanyFolderLock(companyId, (lockedDb) => folderService(lockedDb, true).pruneEmptyBundledCategories(companyId, retainedCategories));
+    }
+    for (const id of await emptyBundledCategoryIds(companyId, retainedCategories, await getRows(companyId, "skill"))) {
+      await db.delete(folders).where(and(eq(folders.companyId, companyId), eq(folders.id, id)));
     }
   }
 
