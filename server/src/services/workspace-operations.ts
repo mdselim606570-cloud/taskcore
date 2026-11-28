@@ -1,19 +1,23 @@
+import { notifyAttentionRetentionWork, notifyIssueAttentionRetentionWork } from "./retention-work-notifications.js";
+import { notifyNativeResultCommit } from "./native-result-commit-notifications.js";
+import { notifyNativeWorkspaceFinalization } from "./native-workspace-finalization-notifications.js";
+import { notifyNativeStatusReassessment } from "./native-status-reassessment-notifications.js";
+import { notifyTerminalWorkspaceWork } from "./terminal-workspace-work.js";
 import { randomUUID } from "node:crypto";
 import type { Db } from "@taskcore/db";
 import { workspaceOperations } from "@taskcore/db";
-import type {
-  WorkspaceOperation,
-  WorkspaceOperationPhase,
-  WorkspaceOperationStatus,
-} from "@taskcore/shared";
+import type { WorkspaceOperation, WorkspaceOperationPhase, WorkspaceOperationStatus } from "@taskcore/shared";
 import { asc, desc, eq, gte, inArray, isNull, lt, or, and } from "drizzle-orm";
 import { conflict, notFound } from "../errors.js";
-import {
-  redactCurrentUserText,
-  redactCurrentUserValue,
-} from "../log-redaction.js";
+import { redactCurrentUserText, redactCurrentUserValue } from "../log-redaction.js";
 import { instanceSettingsService } from "./instance-settings.js";
+import { currentControllerProcessStamp } from "./controller-process-identity.js";
+import { proveOwnerGone, type LocalOwnerStamp, type OwnerProof } from "./owner-proof.js";
 import { getWorkspaceOperationLogStore } from "./workspace-operation-log-store.js";
+import { persistActivity, publishActivity, type ActivityPublication } from "./activity-log.js";
+import { crashPoint } from "@taskcore/shared/crash-points";
+import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
+import { retryTransientLockContention } from "./transient-lock-contention.js";
 
 type WorkspaceOperationRow = typeof workspaceOperations.$inferSelect;
 
@@ -21,13 +25,7 @@ type WorkspaceOperationRow = typeof workspaceOperations.$inferSelect;
  * Managed runtime control actions. Every one of these mutates the runtime rows and
  * local listeners of a single execution workspace, so only one may be live at a time.
  */
-const RUNTIME_CONTROL_ACTIONS = new Set([
-  "start",
-  "stop",
-  "restart",
-  "repair",
-  "run",
-]);
+const RUNTIME_CONTROL_ACTIONS = new Set(["start", "stop", "restart", "repair", "run"]);
 
 /**
  * Identity of this server process. A `running` runtime-control operation stamped with a
@@ -62,16 +60,11 @@ export const WORKSPACE_JOB_MAX_DURATION_MS = 4 * 60 * 60_000;
 
 function defaultRuntimeControlTimeoutMs(action: string | null) {
   if (!action) return null;
-  return action === "run"
-    ? WORKSPACE_JOB_MAX_DURATION_MS
-    : RUNTIME_CONTROL_MAX_DURATION_MS;
+  return action === "run" ? WORKSPACE_JOB_MAX_DURATION_MS : RUNTIME_CONTROL_MAX_DURATION_MS;
 }
 
 export class WorkspaceOperationTimeoutError extends Error {
-  constructor(
-    public readonly timeoutMs: number,
-    action: string | null,
-  ) {
+  constructor(public readonly timeoutMs: number, action: string | null) {
     super(
       `Managed workspace ${action ?? "runtime"} operation exceeded its ${Math.round(timeoutMs / 1000)}s time budget and was failed so it can be retried or stopped.`,
     );
@@ -84,19 +77,31 @@ type RuntimeControlOwnerStamp = {
   pid: number;
   action: string;
   heartbeatAt: string;
+  /** PID space of `pid`. Absent on stamps written before it was recorded. */
+  hostHash?: string;
+  /** Server boot id and process start time. Absent on stamps written before
+   * they were recorded; such an owner with a live PID stays unprovable. */
+  bootId?: string;
+  processStartedAt?: string | null;
 };
+
+function currentRuntimeControlOwner(action: string, heartbeatAt: Date): RuntimeControlOwnerStamp {
+  const controller = currentControllerProcessStamp();
+  return {
+    ownerId: RUNTIME_CONTROL_OWNER_ID, pid: controller.pid, hostHash: controller.hostHash,
+    bootId: controller.bootId, processStartedAt: controller.processStartedAt,
+    action, heartbeatAt: heartbeatAt.toISOString(),
+  };
+}
 
 function readRuntimeControlAction(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== "object") return null;
   const action = (metadata as Record<string, unknown>).action;
-  if (typeof action !== "string" || !RUNTIME_CONTROL_ACTIONS.has(action))
-    return null;
+  if (typeof action !== "string" || !RUNTIME_CONTROL_ACTIONS.has(action)) return null;
   return action;
 }
 
-function readRuntimeControlOwner(
-  metadata: unknown,
-): RuntimeControlOwnerStamp | null {
+function readRuntimeControlOwner(metadata: unknown): RuntimeControlOwnerStamp | null {
   if (!metadata || typeof metadata !== "object") return null;
   const owner = (metadata as Record<string, unknown>).runtimeControlOwner;
   if (!owner || typeof owner !== "object") return null;
@@ -106,10 +111,25 @@ function readRuntimeControlOwner(
     ownerId: record.ownerId,
     pid: typeof record.pid === "number" ? record.pid : 0,
     action: typeof record.action === "string" ? record.action : "start",
-    heartbeatAt:
-      typeof record.heartbeatAt === "string"
-        ? record.heartbeatAt
-        : new Date(0).toISOString(),
+    heartbeatAt: typeof record.heartbeatAt === "string" ? record.heartbeatAt : new Date(0).toISOString(),
+    ...(typeof record.hostHash === "string" ? { hostHash: record.hostHash } : {}),
+    ...(typeof record.bootId === "string" ? { bootId: record.bootId } : {}),
+    ...(typeof record.processStartedAt === "string" ? { processStartedAt: record.processStartedAt } : {}),
+  };
+}
+
+/**
+ * The shared ownership stamp of a runtime-control operation's owner, or null
+ * when the row names no owner process. Used by the sweep below and by the
+ * ownership registry, so both judge the owner with the same prover.
+ */
+export function runtimeControlOperationOwnerStamp(metadata: unknown): LocalOwnerStamp | null {
+  const owner = readRuntimeControlOwner(metadata);
+  if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0) return null;
+  return {
+    kind: "local", scope: "workspace_runtime_control_operation", generation: null, host: null,
+    processSpace: owner.hostHash ?? null, bootId: owner.bootId ?? null, pid: owner.pid,
+    processStartedAt: owner.processStartedAt ?? null, processGroupId: null,
   };
 }
 
@@ -120,6 +140,16 @@ function readRuntimeControlOwner(
  */
 const liveRuntimeControlOperationIds = new Set<string>();
 
+const liveOwnerStampedOperationIds = new Set<string>();
+
+export function isOwnerStampedWorkspaceOperationLive(operationId: string): boolean {
+  return liveOwnerStampedOperationIds.has(operationId);
+}
+
+export const LOCAL_WORKSPACE_COMMAND_PHASES: readonly WorkspaceOperationPhase[] = ["worktree_prepare",
+  "workspace_config_freshness", "workspace_provision", "workspace_seed", "workspace_runtime_provision",
+  "workspace_repair", "workspace_teardown", "worktree_cleanup"];
+
 type NativeFinalizationActivityScope = {
   operationId: string;
   companyId: string;
@@ -128,38 +158,12 @@ type NativeFinalizationActivityScope = {
 };
 // Presentation-only positive proof. Persisted running rows can outlive a crash;
 // this registry only exists while this process awaits the actual export callback.
-const liveNativeFinalizationOperations = new Map<
-  string,
-  NativeFinalizationActivityScope
->();
+const liveNativeFinalizationOperations = new Map<string, NativeFinalizationActivityScope>();
 
-export function isNativeWorkspaceFinalizationOperationActive(
-  scope: NativeFinalizationActivityScope,
-): boolean {
+export function isNativeWorkspaceFinalizationOperationActive(scope: NativeFinalizationActivityScope): boolean {
   const active = liveNativeFinalizationOperations.get(scope.operationId);
-  return Boolean(
-    active &&
-    active.companyId === scope.companyId &&
-    active.runId === scope.runId &&
-    active.issueId === scope.issueId,
-  );
-}
-
-/**
- * Whether the process that stamped an operation is still alive on this host. A dead owner can
- * never heartbeat again, so its operation is recoverable immediately instead of after the
- * staleness window — which is what makes recovery after a crash or restart prompt. Signal 0
- * only probes; it never touches the process.
- */
-function ownerProcessIsAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the pid exists but belongs to another user: treat it as alive.
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
+  return Boolean(active && active.companyId === scope.companyId
+    && active.runId === scope.runId && active.issueId === scope.issueId);
 }
 
 /**
@@ -181,6 +185,7 @@ function updatedAtUnchanged(updatedAt: Date) {
 
 export function resetWorkspaceRuntimeControlStateForTests() {
   liveRuntimeControlOperationIds.clear();
+  liveOwnerStampedOperationIds.clear();
 }
 
 export function workspaceRuntimeControlOwnerIdForTests() {
@@ -195,10 +200,7 @@ export function workspaceRuntimeControlOwnerIdForTests() {
  * machinery above: the claim is taken before the operation row exists, so a recovery sweep
  * can never see a live control it is not yet tracking.
  */
-const activeRuntimeControls = new Map<
-  string,
-  { action: string; startedAt: Date }
->();
+const activeRuntimeControls = new Map<string, { action: string; startedAt: Date }>();
 
 export async function runExclusiveWorkspaceRuntimeControl<T>(input: {
   executionWorkspaceId: string;
@@ -207,18 +209,14 @@ export async function runExclusiveWorkspaceRuntimeControl<T>(input: {
 }): Promise<T> {
   const active = activeRuntimeControls.get(input.executionWorkspaceId);
   if (active) {
-    throw conflict(
-      "A managed runtime control operation is already in progress for this execution workspace.",
-      {
-        code: "workspace_runtime_control_in_progress",
-        executionWorkspaceId: input.executionWorkspaceId,
-        activeAction: active.action,
-        requestedAction: input.action,
-        startedAt: active.startedAt.toISOString(),
-        remediation:
-          "Wait for the active operation to reach a terminal state before retrying.",
-      },
-    );
+    throw conflict("A managed runtime control operation is already in progress for this execution workspace.", {
+      code: "workspace_runtime_control_in_progress",
+      executionWorkspaceId: input.executionWorkspaceId,
+      activeAction: active.action,
+      requestedAction: input.action,
+      startedAt: active.startedAt.toISOString(),
+      remediation: "Wait for the active operation to reach a terminal state before retrying.",
+    });
   }
 
   const claim = { action: input.action, startedAt: new Date() };
@@ -279,9 +277,7 @@ function combineMetadata(
 }
 
 export interface WorkspaceOperationRecorder {
-  attachExecutionWorkspaceId(
-    executionWorkspaceId: string | null,
-  ): Promise<void>;
+  attachExecutionWorkspaceId(executionWorkspaceId: string | null): Promise<void>;
   recordOperation(input: {
     phase: WorkspaceOperationPhase;
     command?: string | null;
@@ -292,12 +288,12 @@ export interface WorkspaceOperationRecorder {
      * timeout error is rethrown, so a hung provider can never leave an active operation.
      */
     timeoutMs?: number | null;
-    run: (
-      reportProgress: (input: {
-        metadata?: Record<string, unknown> | null;
-        system?: string | null;
-      }) => Promise<void>,
-    ) => Promise<{
+    /** Publish the running row under a caller-owned admission fence before run starts. */
+    admit?: (publish: () => Promise<void>) => Promise<void>;
+    run: (reportProgress: (input: {
+      metadata?: Record<string, unknown> | null;
+      system?: string | null;
+    }) => Promise<void>) => Promise<{
       status?: WorkspaceOperationStatus;
       exitCode?: number | null;
       stdout?: string | null;
@@ -306,6 +302,114 @@ export interface WorkspaceOperationRecorder {
       metadata?: Record<string, unknown> | null;
     }>;
   }): Promise<WorkspaceOperation>;
+}
+
+/**
+ * Compare-and-swap a `running` runtime-control operation to `failed`. A live owner that
+ * heartbeats between the caller's read and this write moves `updated_at` and keeps it.
+ */
+async function claimRuntimeControlTermination(db: Db, candidate: WorkspaceOperationRow, input: {
+  reason: string; message: string; finishedAt: Date; provenance?: Record<string, unknown>;
+}): Promise<boolean> {
+  const claimed = await db
+    .update(workspaceOperations)
+    .set({
+      status: "failed",
+      stderrExcerpt: appendExcerpt(candidate.stderrExcerpt ?? "", input.message),
+      metadata: combineMetadata(candidate.metadata as Record<string, unknown> | null, {
+        reconciled: true,
+        reconciliationReason: input.reason,
+        reconciledAt: input.finishedAt.toISOString(),
+        ...(input.provenance ?? {}),
+      }),
+      finishedAt: input.finishedAt,
+      updatedAt: input.finishedAt,
+    })
+    .where(
+      and(
+        eq(workspaceOperations.id, candidate.id),
+        eq(workspaceOperations.status, "running"),
+        candidate.updatedAt
+          ? updatedAtUnchanged(candidate.updatedAt)
+          : isNull(workspaceOperations.updatedAt),
+      ),
+    )
+    .returning({ id: workspaceOperations.id })
+    .then((rows) => rows[0] ?? null);
+  if (claimed) liveRuntimeControlOperationIds.delete(candidate.id);
+  return claimed !== null;
+}
+
+async function appendRuntimeControlReconciliationLog(db: Db, candidate: WorkspaceOperationRow, message: string,
+  finishedAt: Date) {
+  if (!candidate.logStore || !candidate.logRef) return;
+  const logStore = getWorkspaceOperationLogStore();
+  const handle = { store: candidate.logStore as "local_file", logRef: candidate.logRef };
+  try {
+    await logStore.append(handle, { stream: "stderr", chunk: message, ts: finishedAt.toISOString() });
+    const finalized = await logStore.finalize(handle);
+    await db
+      .update(workspaceOperations)
+      .set({
+        logBytes: finalized.bytes,
+        logSha256: finalized.sha256,
+        logCompressed: finalized.compressed,
+        updatedAt: new Date(),
+      })
+      .where(eq(workspaceOperations.id, candidate.id));
+  } catch {
+    // The terminal row and stderr excerpt stay inspectable even when the external log
+    // file from the previous process is gone.
+  }
+}
+
+/**
+ * Settle of the `workspace_runtime_control_operation` ownership kind (plan Phase 2).
+ *
+ * The shared reconciler calls this only after the stamped owner process was proven gone
+ * (dead or reused PID in its own PID space). It fails exactly that operation, the same
+ * way the pre-control sweep does, so a workspace stranded by a crashed server frees
+ * itself without waiting for the next control request. It never touches an operation
+ * this process is driving, and an owner that re-stamped since the proof keeps its row.
+ */
+export async function settleRuntimeControlOperation(db: Db, record: { recordId: string; owner: { kind: string; stamp?: unknown } },
+  context: { now: Date; proof: OwnerProof }): Promise<{ settled: boolean; reason: string }> {
+  if (liveRuntimeControlOperationIds.has(record.recordId)) return { settled: false, reason: "operation_live_in_this_process" };
+  if (record.owner.kind !== "process") return { settled: false, reason: "owner_not_provable" };
+  const proven = record.owner.stamp as LocalOwnerStamp;
+  const candidate = await db.select().from(workspaceOperations)
+    .where(and(eq(workspaceOperations.id, record.recordId), eq(workspaceOperations.status, "running")))
+    .then((rows) => rows[0] ?? null);
+  if (!candidate) return { settled: false, reason: "operation_no_longer_running" };
+  const action = readRuntimeControlAction(candidate.metadata);
+  const current = runtimeControlOperationOwnerStamp(candidate.metadata);
+  if (!action || !current || current.pid !== proven.pid || current.bootId !== proven.bootId
+    || current.processSpace !== proven.processSpace || current.processStartedAt !== proven.processStartedAt) {
+    return { settled: false, reason: "owner_changed_since_proof" };
+  }
+  const finishedAt = context.now;
+  const message = `Reconciled stale managed runtime ${action} operation: the owning server process (pid ${current.pid}) `
+    + `is gone (${context.proof.reason}), so the operation was failed to release the execution workspace for retry or stop.\n`;
+  let publication: ActivityPublication | undefined;
+  const claimed = await db.transaction(async (transaction) => {
+    const tx = transaction as unknown as Db;
+    if (!await claimRuntimeControlTermination(tx, candidate, {
+      reason: "orphaned_runtime_control", message, finishedAt,
+      provenance: { reconciledBy: "ownership-reconciler", ownerProof: context.proof.reason },
+    })) return false;
+    publication = (await persistActivity(tx, {
+      companyId: candidate.companyId, actorType: "system", actorId: "ownership-reconciler",
+      action: "workspace_operation.reconciled", entityType: "workspace_operation", entityId: candidate.id,
+      runId: candidate.heartbeatRunId, issueId: candidate.issueId,
+      details: { reason: "orphaned_runtime_control", action, proof: context.proof.reason,
+        executionWorkspaceId: candidate.executionWorkspaceId },
+    })).publication;
+    return true;
+  });
+  if (!claimed) return { settled: false, reason: "operation_no_longer_running" };
+  if (publication) publishActivity(publication);
+  await appendRuntimeControlReconciliationLog(db, candidate, message, finishedAt);
+  return { settled: true, reason: context.proof.reason };
 }
 
 export function workspaceOperationService(db: Db) {
@@ -336,18 +440,14 @@ export function workspaceOperationService(db: Db) {
     options?: { now?: Date; staleAfterMs?: number },
   ) {
     const now = options?.now ?? new Date();
-    const staleAfterMs =
-      options?.staleAfterMs ?? RUNTIME_CONTROL_STALE_AFTER_MS;
+    const staleAfterMs = options?.staleAfterMs ?? RUNTIME_CONTROL_STALE_AFTER_MS;
     const candidates = await db
       .select()
       .from(workspaceOperations)
       .where(
         executionWorkspaceId
           ? and(
-              eq(
-                workspaceOperations.executionWorkspaceId,
-                executionWorkspaceId,
-              ),
+              eq(workspaceOperations.executionWorkspaceId, executionWorkspaceId),
               eq(workspaceOperations.status, "running"),
             )
           : eq(workspaceOperations.status, "running"),
@@ -357,6 +457,12 @@ export function workspaceOperationService(db: Db) {
     const live: WorkspaceOperation[] = [];
 
     for (const candidate of candidates) {
+      // Migration owns the workspace until its explicit publication/repair. It
+      // has no runtime-control action stamp and must never be swept as abandoned.
+      if (candidate.phase === "remote_workspace_migration") {
+        live.push(toWorkspaceOperation(candidate));
+        continue;
+      }
       const action = readRuntimeControlAction(candidate.metadata);
       if (!action) continue;
 
@@ -367,116 +473,49 @@ export function workspaceOperationService(db: Db) {
       const silentForMs = now.getTime() - lastSignalAt.getTime();
 
       const ownedByThisProcess = owner?.ownerId === RUNTIME_CONTROL_OWNER_ID;
-      const abandonedByThisProcess =
-        ownedByThisProcess && !liveRuntimeControlOperationIds.has(candidate.id);
-      const ownedHereAndLive =
-        ownedByThisProcess && liveRuntimeControlOperationIds.has(candidate.id);
-      // A previous server process that no longer exists cannot heartbeat again, so its
-      // operations are recoverable at once instead of after the staleness window.
-      const ownerProcessGone =
-        owner !== null &&
-        !ownedByThisProcess &&
-        !ownerProcessIsAlive(owner.pid);
+      const abandonedByThisProcess = ownedByThisProcess && !liveRuntimeControlOperationIds.has(candidate.id);
+      const ownedHereAndLive = ownedByThisProcess && liveRuntimeControlOperationIds.has(candidate.id);
+      // A previous server process proven gone (shared prover: dead or reused PID in
+      // this PID space) cannot heartbeat again, so its operation is recoverable at
+      // once. An unprovable owner (another host, no recorded PID space, a live PID
+      // with no start time) keeps the heartbeat lease below as its takeover fence.
+      const ownerStamp = owner && !ownedByThisProcess ? runtimeControlOperationOwnerStamp(candidate.metadata) : null;
+      const ownerProcessGone = ownerStamp !== null && (await proveOwnerGone(ownerStamp)).verdict === "gone";
 
       if (ownedHereAndLive) {
         // This process is driving it right now; its own time budget is what terminalizes it.
         live.push(toWorkspaceOperation(candidate));
         continue;
       }
-      if (
-        !abandonedByThisProcess &&
-        !ownerProcessGone &&
-        silentForMs < staleAfterMs
-      ) {
+      if (!abandonedByThisProcess && !ownerProcessGone && silentForMs < staleAfterMs) {
         live.push(toWorkspaceOperation(candidate));
         continue;
       }
 
       const finishedAt = new Date();
-      const reconciliationMessage = `Reconciled stale managed runtime ${action} operation: ${
-        ownerProcessGone
-          ? `the owning server process (pid ${owner?.pid}) is gone`
-          : abandonedByThisProcess
-            ? "the owning request no longer exists"
-            : `no live owner has reported progress for ${Math.round(silentForMs / 1000)}s`
-      }, so the operation was failed to release the execution workspace for retry or stop.\n`;
-      // Compare-and-swap on `updated_at`: a live owner that heartbeats between the read and
-      // this write moves the column and keeps its operation.
-      const claimed = await db
-        .update(workspaceOperations)
-        .set({
-          status: "failed",
-          stderrExcerpt: appendExcerpt(
-            candidate.stderrExcerpt ?? "",
-            reconciliationMessage,
-          ),
-          metadata: combineMetadata(
-            candidate.metadata as Record<string, unknown> | null,
-            {
-              reconciled: true,
-              reconciliationReason: abandonedByThisProcess
-                ? "abandoned_runtime_control"
-                : "orphaned_runtime_control",
-              reconciledAt: finishedAt.toISOString(),
-            },
-          ),
-          finishedAt,
-          updatedAt: finishedAt,
-        })
-        .where(
-          and(
-            eq(workspaceOperations.id, candidate.id),
-            eq(workspaceOperations.status, "running"),
-            candidate.updatedAt
-              ? updatedAtUnchanged(candidate.updatedAt)
-              : isNull(workspaceOperations.updatedAt),
-          ),
-        )
-        .returning({ id: workspaceOperations.id })
-        .then((rows) => rows[0] ?? null);
+      const reconciliationMessage =
+        `Reconciled stale managed runtime ${action} operation: ${
+          ownerProcessGone
+            ? `the owning server process (pid ${owner?.pid}) is gone`
+            : abandonedByThisProcess
+              ? "the owning request no longer exists"
+              : `no live owner has reported progress for ${Math.round(silentForMs / 1000)}s`
+        }, so the operation was failed to release the execution workspace for retry or stop.\n`;
+      const claimed = await claimRuntimeControlTermination(db, candidate, {
+        reason: abandonedByThisProcess ? "abandoned_runtime_control" : "orphaned_runtime_control",
+        message: reconciliationMessage, finishedAt,
+      });
       if (!claimed) {
         // Someone else moved the row; re-read so callers see the current truth.
         const refreshed = await getById(candidate.id);
         if (refreshed?.status === "running") live.push(refreshed);
         continue;
       }
-
-      liveRuntimeControlOperationIds.delete(candidate.id);
       reconciledIds.push(candidate.id);
-
-      if (candidate.logStore && candidate.logRef) {
-        const handle = {
-          store: candidate.logStore as "local_file",
-          logRef: candidate.logRef,
-        };
-        try {
-          await logStore.append(handle, {
-            stream: "stderr",
-            chunk: reconciliationMessage,
-            ts: finishedAt.toISOString(),
-          });
-          const finalized = await logStore.finalize(handle);
-          await db
-            .update(workspaceOperations)
-            .set({
-              logBytes: finalized.bytes,
-              logSha256: finalized.sha256,
-              logCompressed: finalized.compressed,
-              updatedAt: new Date(),
-            })
-            .where(eq(workspaceOperations.id, candidate.id));
-        } catch {
-          // The terminal row and stderr excerpt stay inspectable even when the external log
-          // file from the previous process is gone.
-        }
-      }
+      await appendRuntimeControlReconciliationLog(db, candidate, reconciliationMessage, finishedAt);
     }
 
-    return {
-      reconciled: reconciledIds.length,
-      operationIds: reconciledIds,
-      live,
-    };
+    return { reconciled: reconciledIds.length, operationIds: reconciledIds, live };
   }
 
   return {
@@ -489,14 +528,8 @@ export function workspaceOperationService(db: Db) {
       executionWorkspaceId?: string | null,
       options?: { now?: Date; staleAfterMs?: number },
     ) {
-      const result = await sweepRuntimeControlOperations(
-        executionWorkspaceId,
-        options,
-      );
-      return {
-        reconciled: result.reconciled,
-        operationIds: result.operationIds,
-      };
+      const result = await sweepRuntimeControlOperations(executionWorkspaceId, options);
+      return { reconciled: result.reconciled, operationIds: result.operationIds };
     },
 
     /**
@@ -509,32 +542,20 @@ export function workspaceOperationService(db: Db) {
       action: string;
       options?: { now?: Date; staleAfterMs?: number };
     }) {
-      const { live } = await sweepRuntimeControlOperations(
-        input.executionWorkspaceId,
-        input.options,
-      );
+      const { live } = await sweepRuntimeControlOperations(input.executionWorkspaceId, input.options);
       const blocking = live[0];
       if (!blocking) return;
       const owner = readRuntimeControlOwner(blocking.metadata);
-      throw conflict(
-        "A managed runtime control operation is already in progress for this execution workspace.",
-        {
-          code: "workspace_runtime_control_in_progress",
-          executionWorkspaceId: input.executionWorkspaceId,
-          activeAction:
-            readRuntimeControlAction(blocking.metadata) ??
-            owner?.action ??
-            null,
-          requestedAction: input.action,
-          activeOperationId: blocking.id,
-          startedAt:
-            blocking.startedAt instanceof Date
-              ? blocking.startedAt.toISOString()
-              : blocking.startedAt,
-          remediation:
-            "Wait for the active operation to reach a terminal state before retrying; abandoned operations are recovered automatically.",
-        },
-      );
+      throw conflict("A managed runtime control operation is already in progress for this execution workspace.", {
+        code: "workspace_runtime_control_in_progress",
+        executionWorkspaceId: input.executionWorkspaceId,
+        activeAction: readRuntimeControlAction(blocking.metadata) ?? owner?.action ?? null,
+        requestedAction: input.action,
+        activeOperationId: blocking.id,
+        startedAt: blocking.startedAt instanceof Date ? blocking.startedAt.toISOString() : blocking.startedAt,
+        remediation:
+          "Wait for the active operation to reach a terminal state before retrying; abandoned operations are recovered automatically.",
+      });
     },
 
     createRecorder(input: {
@@ -545,21 +566,42 @@ export function workspaceOperationService(db: Db) {
     }): WorkspaceOperationRecorder {
       let executionWorkspaceId = input.executionWorkspaceId ?? null;
       const createdIds: string[] = [];
+      let hasFinalization = false;
 
       return {
         async attachExecutionWorkspaceId(nextExecutionWorkspaceId) {
           executionWorkspaceId = nextExecutionWorkspaceId ?? null;
           if (!executionWorkspaceId || createdIds.length === 0) return;
-          await db
-            .update(workspaceOperations)
-            .set({
-              executionWorkspaceId,
-              updatedAt: new Date(),
-            })
-            .where(inArray(workspaceOperations.id, createdIds));
+          await db.transaction(async tx => {
+            if (hasFinalization) await notifyTerminalWorkspaceWork(tx, `workspace:${executionWorkspaceId}`);
+            await tx
+              .update(workspaceOperations)
+              .set({ executionWorkspaceId, updatedAt: new Date() })
+              .where(and(eq(workspaceOperations.companyId, input.companyId), inArray(workspaceOperations.id, createdIds)));
+          });
         },
 
         async recordOperation(recordInput) {
+          async function writeState<T>(write: (database: Db) => Promise<T>): Promise<T> {
+            if (recordInput.phase !== "workspace_finalize" || (!input.heartbeatRunId && !executionWorkspaceId && !input.issueId)) return write(db);
+            return retryTransientLockContention(() => db.transaction(async tx => {
+              if (executionWorkspaceId) await notifyTerminalWorkspaceWork(tx, `workspace:${executionWorkspaceId}`);
+              else if (input.issueId) await notifyTerminalWorkspaceWork(tx, `issue:${input.issueId}`);
+              if (!input.heartbeatRunId) {
+                // An export clears barriers for every issue sharing this workspace.
+                if (executionWorkspaceId) await notifyAttentionRetentionWork(tx, { companyId: input.companyId, sourceKind: "blocker_attention" });
+                else await notifyIssueAttentionRetentionWork(tx, { companyId: input.companyId, issueId: input.issueId ?? undefined });
+                return write(tx as unknown as Db);
+              }
+              await notifyNativeResultCommit(tx, { companyId: input.companyId,
+                runId: input.heartbeatRunId!, issueId: input.issueId ?? undefined });
+              await notifyNativeWorkspaceFinalization(tx, { companyId: input.companyId,
+                runId: input.heartbeatRunId!, issueId: input.issueId ?? undefined });
+              await notifyNativeStatusReassessment(tx, { companyId: input.companyId,
+                runId: input.heartbeatRunId!, issueId: input.issueId ?? undefined });
+              return write(tx as unknown as Db);
+            }));
+          }
           const currentUserRedactionOptions = {
             enabled: (await instanceSettings.getGeneral()).censorUsernameInLogs,
           };
@@ -572,19 +614,11 @@ export function workspaceOperationService(db: Db) {
 
           let stdoutExcerpt = "";
           let stderrExcerpt = "";
-          const append = async (
-            stream: "stdout" | "stderr" | "system",
-            chunk: string | null | undefined,
-          ) => {
+          const append = async (stream: "stdout" | "stderr" | "system", chunk: string | null | undefined) => {
             if (!chunk) return;
-            const sanitizedChunk = redactCurrentUserText(
-              chunk,
-              currentUserRedactionOptions,
-            );
-            if (stream === "stdout")
-              stdoutExcerpt = appendExcerpt(stdoutExcerpt, sanitizedChunk);
-            if (stream === "stderr")
-              stderrExcerpt = appendExcerpt(stderrExcerpt, sanitizedChunk);
+            const sanitizedChunk = redactCurrentUserText(chunk, currentUserRedactionOptions);
+            if (stream === "stdout") stdoutExcerpt = appendExcerpt(stdoutExcerpt, sanitizedChunk);
+            if (stream === "stderr") stderrExcerpt = appendExcerpt(stderrExcerpt, sanitizedChunk);
             await logStore.append(handle, {
               stream,
               chunk: sanitizedChunk,
@@ -594,20 +628,24 @@ export function workspaceOperationService(db: Db) {
 
           // Managed runtime controls get an ownership stamp so bounded recovery can tell a
           // slow-but-live operation from one abandoned by a dead request or server process.
-          const runtimeControlAction = readRuntimeControlAction(
-            recordInput.metadata,
-          );
+          const runtimeControlAction = readRuntimeControlAction(recordInput.metadata);
           let currentMetadata = runtimeControlAction
             ? {
                 ...(recordInput.metadata ?? {}),
-                runtimeControlOwner: {
-                  ownerId: RUNTIME_CONTROL_OWNER_ID,
-                  pid: process.pid,
-                  action: runtimeControlAction,
-                  heartbeatAt: startedAt.toISOString(),
-                } satisfies RuntimeControlOwnerStamp,
+                runtimeControlOwner: currentRuntimeControlOwner(runtimeControlAction, startedAt),
               }
-            : (recordInput.metadata ?? null);
+            : recordInput.metadata ?? null;
+          // Finalize attempts record the process that runs them (no I/O), so
+          // the shared ownership path can settle one whose owner died mid-copyback.
+          const finalizeAttempt = recordInput.phase === "workspace_finalize";
+          const localCommand = !runtimeControlAction && LOCAL_WORKSPACE_COMMAND_PHASES.includes(recordInput.phase);
+          if (finalizeAttempt) {
+            currentMetadata = { ...(currentMetadata ?? {}), finalizeOwner: currentControllerProcessStamp() };
+            liveOwnerStampedOperationIds.add(id);
+          } else if (localCommand) {
+            currentMetadata = { ...(currentMetadata ?? {}), commandOwner: currentControllerProcessStamp() };
+            liveOwnerStampedOperationIds.add(id);
+          }
 
           // Claim in-process before the row exists, so there is no ordering in which a recovery
           // sweep can observe an operation stamped by this process but not yet tracked by it —
@@ -615,7 +653,8 @@ export function workspaceOperationService(db: Db) {
           if (runtimeControlAction) liveRuntimeControlOperationIds.add(id);
 
           try {
-            await db.insert(workspaceOperations).values({
+            let published = false;
+            const insertRunning = (database: Db) => database.insert(workspaceOperations).values({
               id,
               companyId: input.companyId,
               executionWorkspaceId,
@@ -634,11 +673,33 @@ export function workspaceOperationService(db: Db) {
               startedAt,
               updatedAt: startedAt,
             });
+            const publish = async () => {
+              if (runtimeControlAction || localCommand) {
+                // Wake the ownership worker (on any server) before the row it
+                // announces, so a quiet worker starts watching this owner.
+                await db.transaction(async tx => {
+                  await notifyDeliveryWork(tx, DELIVERY_QUEUES.ownershipInvariantReport,
+                    JSON.stringify({ companyId: input.companyId, operationId: id }));
+                  await insertRunning(tx as unknown as Db);
+                });
+              } else {
+                await writeState(insertRunning);
+              }
+              published = true;
+            };
+            if (recordInput.admit) await recordInput.admit(publish);
+            else await publish();
+            if (!published) throw new Error("Workspace operation admission did not publish its running row");
           } catch (insertError) {
             liveRuntimeControlOperationIds.delete(id);
+            liveOwnerStampedOperationIds.delete(id);
             throw insertError;
           }
           createdIds.push(id);
+          if (recordInput.phase === "workspace_finalize") {
+            hasFinalization = true;
+            crashPoint("workspace.finalize.after_start_before_copyback");
+          }
 
           let heartbeatTimer: NodeJS.Timeout | null = null;
           let timeoutTimer: NodeJS.Timeout | null = null;
@@ -646,12 +707,7 @@ export function workspaceOperationService(db: Db) {
             heartbeatTimer = setInterval(() => {
               const heartbeatAt = new Date();
               currentMetadata = combineMetadata(currentMetadata, {
-                runtimeControlOwner: {
-                  ownerId: RUNTIME_CONTROL_OWNER_ID,
-                  pid: process.pid,
-                  action: runtimeControlAction,
-                  heartbeatAt: heartbeatAt.toISOString(),
-                } satisfies RuntimeControlOwnerStamp,
+                runtimeControlOwner: currentRuntimeControlOwner(runtimeControlAction, heartbeatAt),
               });
               void db
                 .update(workspaceOperations)
@@ -662,12 +718,7 @@ export function workspaceOperationService(db: Db) {
                   ) as Record<string, unknown> | null,
                   updatedAt: heartbeatAt,
                 })
-                .where(
-                  and(
-                    eq(workspaceOperations.id, id),
-                    eq(workspaceOperations.status, "running"),
-                  ),
-                )
+                .where(and(eq(workspaceOperations.id, id), eq(workspaceOperations.status, "running")))
                 .catch(() => undefined);
             }, RUNTIME_CONTROL_HEARTBEAT_MS);
             heartbeatTimer.unref?.();
@@ -678,10 +729,7 @@ export function workspaceOperationService(db: Db) {
             system?: string | null;
           }) => {
             await append("system", progress.system ?? null);
-            currentMetadata = combineMetadata(
-              currentMetadata,
-              progress.metadata,
-            );
+            currentMetadata = combineMetadata(currentMetadata, progress.metadata);
             await db
               .update(workspaceOperations)
               .set({
@@ -693,31 +741,18 @@ export function workspaceOperationService(db: Db) {
                 stderrExcerpt: stderrExcerpt || null,
                 updatedAt: new Date(),
               })
-              .where(
-                and(
-                  eq(workspaceOperations.id, id),
-                  eq(workspaceOperations.status, "running"),
-                ),
-              );
+              .where(and(eq(workspaceOperations.id, id), eq(workspaceOperations.status, "running")));
           };
 
-          const timeoutMs =
-            recordInput.timeoutMs ??
-            defaultRuntimeControlTimeoutMs(runtimeControlAction);
+          const timeoutMs = recordInput.timeoutMs ?? defaultRuntimeControlTimeoutMs(runtimeControlAction);
           const runWithActivity = async () => {
-            const nativeFinalization =
-              recordInput.phase === "workspace_finalize" &&
-              recordInput.metadata?.owningService ===
-                "native_workspace_finalizer" &&
-              input.heartbeatRunId &&
-              input.issueId;
-            if (nativeFinalization)
-              liveNativeFinalizationOperations.set(id, {
-                operationId: id,
-                companyId: input.companyId,
-                runId: input.heartbeatRunId!,
-                issueId: input.issueId!,
-              });
+            const nativeFinalization = recordInput.phase === "workspace_finalize"
+              && recordInput.metadata?.owningService === "native_workspace_finalizer"
+              && input.heartbeatRunId && input.issueId;
+            if (nativeFinalization) liveNativeFinalizationOperations.set(id, {
+              operationId: id, companyId: input.companyId,
+              runId: input.heartbeatRunId!, issueId: input.issueId!,
+            });
             try {
               return await recordInput.run(reportProgress);
             } finally {
@@ -730,13 +765,7 @@ export function workspaceOperationService(db: Db) {
             if (!timeoutMs || timeoutMs <= 0) return await runWithActivity();
             const timeout = new Promise<never>((_resolve, reject) => {
               timeoutTimer = setTimeout(
-                () =>
-                  reject(
-                    new WorkspaceOperationTimeoutError(
-                      timeoutMs,
-                      runtimeControlAction,
-                    ),
-                  ),
+                () => reject(new WorkspaceOperationTimeoutError(timeoutMs, runtimeControlAction)),
                 timeoutMs,
               );
               timeoutTimer.unref?.();
@@ -746,12 +775,13 @@ export function workspaceOperationService(db: Db) {
 
           try {
             const result = await settle();
+            if (recordInput.phase === "workspace_finalize") crashPoint("workspace.finalize.after_copyback_before_done");
             await append("system", result.system ?? null);
             await append("stdout", result.stdout ?? null);
             await append("stderr", result.stderr ?? null);
             const finalized = await logStore.finalize(handle);
             const finishedAt = new Date();
-            const row = await db
+            const row = await writeState(database => database
               .update(workspaceOperations)
               .set({
                 executionWorkspaceId,
@@ -771,17 +801,17 @@ export function workspaceOperationService(db: Db) {
               })
               .where(eq(workspaceOperations.id, id))
               .returning()
-              .then((rows) => rows[0] ?? null);
+              .then((rows) => rows[0] ?? null));
             if (!row) throw notFound("Workspace operation not found");
             return toWorkspaceOperation(row);
           } catch (error) {
-            await append(
-              "stderr",
-              error instanceof Error ? error.message : String(error),
-            );
+            // The log file is best-effort once the operation has failed: a log write error (for
+            // example ENOSPC on a full disk) must neither strand this row in `running` nor replace
+            // the operation's own error. The excerpt still records the message.
+            await append("stderr", error instanceof Error ? error.message : String(error)).catch(() => undefined);
             const finalized = await logStore.finalize(handle).catch(() => null);
             const finishedAt = new Date();
-            await db
+            await writeState(database => database
               .update(workspaceOperations)
               .set({
                 executionWorkspaceId,
@@ -797,10 +827,9 @@ export function workspaceOperationService(db: Db) {
                   ? {
                       metadata: redactCurrentUserValue(
                         combineMetadata(currentMetadata, {
-                          failureReason:
-                            error instanceof WorkspaceOperationTimeoutError
-                              ? "runtime_control_timeout"
-                              : "runtime_control_error",
+                          failureReason: error instanceof WorkspaceOperationTimeoutError
+                            ? "runtime_control_timeout"
+                            : "runtime_control_error",
                         }),
                         currentUserRedactionOptions,
                       ) as Record<string, unknown> | null,
@@ -809,7 +838,7 @@ export function workspaceOperationService(db: Db) {
                 finishedAt,
                 updatedAt: finishedAt,
               })
-              .where(eq(workspaceOperations.id, id));
+              .where(eq(workspaceOperations.id, id)));
             throw error;
           } finally {
             // Releasing the in-process claim before the request unwinds is what lets the very
@@ -817,6 +846,7 @@ export function workspaceOperationService(db: Db) {
             if (heartbeatTimer) clearInterval(heartbeatTimer);
             if (timeoutTimer) clearTimeout(timeoutTimer);
             liveRuntimeControlOperationIds.delete(id);
+            liveOwnerStampedOperationIds.delete(id);
           }
         },
       };
@@ -836,11 +866,7 @@ export function workspaceOperationService(db: Db) {
         .select()
         .from(workspaceOperations)
         .where(conditions.length === 1 ? conditions[0]! : or(...conditions)!)
-        .orderBy(
-          asc(workspaceOperations.startedAt),
-          asc(workspaceOperations.createdAt),
-          asc(workspaceOperations.id),
-        );
+        .orderBy(asc(workspaceOperations.startedAt), asc(workspaceOperations.createdAt), asc(workspaceOperations.id));
 
       return rows.map(toWorkspaceOperation);
     },
@@ -849,24 +875,15 @@ export function workspaceOperationService(db: Db) {
       const rows = await db
         .select()
         .from(workspaceOperations)
-        .where(
-          eq(workspaceOperations.executionWorkspaceId, executionWorkspaceId),
-        )
-        .orderBy(
-          desc(workspaceOperations.startedAt),
-          desc(workspaceOperations.createdAt),
-        );
+        .where(eq(workspaceOperations.executionWorkspaceId, executionWorkspaceId))
+        .orderBy(desc(workspaceOperations.startedAt), desc(workspaceOperations.createdAt));
       return rows.map(toWorkspaceOperation);
     },
 
-    readLog: async (
-      operationId: string,
-      opts?: { offset?: number; limitBytes?: number },
-    ) => {
+    readLog: async (operationId: string, opts?: { offset?: number; limitBytes?: number }) => {
       const operation = await getById(operationId);
       if (!operation) throw notFound("Workspace operation not found");
-      if (!operation.logStore || !operation.logRef)
-        throw notFound("Workspace operation log not found");
+      if (!operation.logStore || !operation.logRef) throw notFound("Workspace operation log not found");
 
       const result = await logStore.read(
         {
