@@ -16,6 +16,7 @@ import { api } from "./client";
 
 /** Render-ready entity snippets attached to each row at read time (no N+1). */
 export interface AuditEntitySnippet {
+  case?: { id: string; identifier: string; title: string } | null;
   issue: { id: string; identifier: string | null; title: string | null } | null;
   comment: { id: string; excerpt: string } | null;
   document: { id: string; key: string } | null;
@@ -53,6 +54,7 @@ export interface AuditActionFilters {
   responsibleUserId?: string | null;
   runId?: string | null;
   entityType?: string | null;
+  /** Exact entity ID; case filters also accept identifiers such as CAS-C1. */
   entityId?: string | null;
   /** Action-domain prefix, e.g. `issue.` or `issue.comment_added`. */
   action?: string | null;
@@ -68,8 +70,7 @@ function buildAuditQuery(filters: AuditActionFilters): URLSearchParams {
   const search = new URLSearchParams();
   if (filters.actorScope) search.set("actorScope", filters.actorScope);
   if (filters.agentId) search.set("agentId", filters.agentId);
-  if (filters.responsibleUserId)
-    search.set("responsibleUserId", filters.responsibleUserId);
+  if (filters.responsibleUserId) search.set("responsibleUserId", filters.responsibleUserId);
   if (filters.runId) search.set("runId", filters.runId);
   if (filters.entityType) search.set("entityType", filters.entityType);
   if (filters.entityId) search.set("entityId", filters.entityId);
@@ -114,9 +115,7 @@ export const auditApi = {
       const body = await res.json().catch(() => null);
       const recovery = tenantSessionRecovery.recoverIfNeeded(res.status, body);
       if (recovery) return recovery;
-      const message =
-        (body as { error?: string } | null)?.error ??
-        `Export failed: ${res.status}`;
+      const message = (body as { error?: string } | null)?.error ?? `Export failed: ${res.status}`;
       throw new Error(message);
     }
     return res.blob();
