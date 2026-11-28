@@ -191,6 +191,18 @@ export interface SandboxProviderCapabilities {
 }
 
 export interface PluginEnvironmentDriverDeclaration {
+  /** Plugin-managed skill keys automatically included when this environment is selected. */
+  skillKeys?: string[];
+  /** Leases require a saved agent and its lifecycle preparation, including during setup. */
+  requiresAgent?: boolean;
+  /** Provides Runner execution, resource preparation, and PRP connections via environmentTask. */
+  supportsTasks?: boolean;
+  freshWorkspaceVersion?: 1;
+  creationOperationVersion?: 1;
+  /** Codex task retention and authorized run attachment, version 1. */
+  warmTaskVersion?: 1;
+  sessionHandoffVersion?: 1;
+  protectedEnvironmentKeys?: string[];
   /** Stable driver key, unique within the plugin. Namespaced by plugin ID at runtime. */
   driverKey: string;
   /**
@@ -232,8 +244,7 @@ export interface PluginEnvironmentDriverDeclaration {
   /** Provider can capture a reusable template from a live setup sandbox. */
   supportsTemplateCapture?: boolean;
   /** Kind of template reference returned by the provider's capture hook. */
-  templateRefKind?:
-    "snapshot" | "image" | "provider_template" | "unknown" | (string & {});
+  templateRefKind?: "snapshot" | "image" | "provider_template" | "unknown" | (string & {});
   /**
    * How Taskcore should apply a captured template ref back into this provider's
    * runtime config. Omit to use the standard key for `templateRefKind`.
@@ -378,8 +389,7 @@ export interface PluginManagedSkillDeclaration {
   files?: PluginManagedSkillFileDeclaration[];
 }
 
-export type PluginManagedResourceKind =
-  "agent" | "project" | "routine" | "skill";
+export type PluginManagedResourceKind = "agent" | "project" | "routine" | "skill";
 
 export interface PluginManagedResourceRef {
   pluginKey?: string;
@@ -415,18 +425,7 @@ export interface PluginManagedRoutineDeclaration {
   /** Suggested routine variables. */
   variables?: RoutineVariable[];
   /** Suggested triggers created when the routine is first reconciled. */
-  triggers?: Array<
-    Pick<
-      RoutineTrigger,
-      | "kind"
-      | "label"
-      | "enabled"
-      | "cronExpression"
-      | "timezone"
-      | "signingMode"
-      | "replayWindowSec"
-    >
-  >;
+  triggers?: Array<Pick<RoutineTrigger, "kind" | "label" | "enabled" | "cronExpression" | "timezone" | "signingMode" | "replayWindowSec">>;
   /** Defaults for issues created by this routine. */
   issueTemplate?: {
     surfaceVisibility?: IssueSurfaceVisibility;
@@ -467,8 +466,7 @@ export interface PluginManagedRoutineResolution {
   companyId: string;
   routineId: string | null;
   routine: Routine | null;
-  status:
-    "missing" | "missing_refs" | "resolved" | "created" | "relinked" | "reset";
+  status: "missing" | "missing_refs" | "resolved" | "created" | "relinked" | "reset";
   missingRefs?: PluginManagedResourceRef[];
 }
 
@@ -504,6 +502,21 @@ export interface PluginUiSlotDeclaration {
    * Required for `detailTab`, `taskDetailView`, and `contextMenuItem`.
    */
   entityTypes?: PluginUiSlotEntityType[];
+  /** Only show this agent detail tab when the agent uses this plugin environment driver key. */
+  agentEnvironmentDriver?: string;
+  /** Also offer this agent detail tab for manual selection beside a task.
+   * It uses the running agent, or the assigned agent while idle.
+   * Matching run activity and readiness also open the panel automatically.
+   * GET this plugin-relative path with :entityId replaced by the agent ID,
+   * and runId/issueId query parameters for the active task.
+   * The board-only, agent-scoped route returns { available: boolean }.
+   */
+  taskSidePanel?: {
+    availabilityPath: string;
+    /** Runtime activity that requests automatic opening; manual selection needs no mapping. */
+    activation?: { namespace: string; activityKey: string };
+  };
+
   /**
    * Optional company-scoped route segment for page, routeSidebar, and
    * companySettingsPage slots.
@@ -622,13 +635,16 @@ export interface PluginDatabaseDeclaration {
 export type PluginApiRouteCompanyResolution =
   | { from: "body"; key: string }
   | { from: "query"; key: string }
-  | { from: "issue"; param: string };
+  | { from: "issue"; param: string }
+  | { from: "agent"; param: string };
 
 export interface PluginApiRouteDeclaration {
   /** Stable plugin-defined route key passed to the worker. */
   routeKey: string;
   /** HTTP method accepted by this route. */
   method: PluginApiRouteMethod;
+  /** Browser WebSocket upgrade, authorized through the ordinary HTTP middleware. */
+  transport?: "websocket";
   /** Plugin-local path under `/api/plugins/:pluginId/api`, e.g. `/issues/:issueId/smoke`. */
   path: string;
   /** Actor class allowed to call the route. */
@@ -701,6 +717,27 @@ export interface TaskcorePluginManifestV1 {
   minimumTaskcoreVersion?: PluginMinimumHostVersion;
   /** Capabilities this plugin requires from the host. Enforced at runtime. */
   capabilities: PluginCapability[];
+  /** Required participant in agent preparation, stop, resume, and cleanup. */
+  agentLifecycle?: true;
+  /** Own project storage and durable workspace operations as one contract. */
+  workspaceProvider?: {
+    /** Supports bounded run completion separately from removal-safety inspection. */
+    finalizationVersion?: 1;
+    workspaceVerificationVersion?: 1;
+    supportsMergeAncestry?: boolean;
+    recoveryPullRequestVersion?: 1;
+    freshWorkspaceVersion?: 1;
+    /** Accepts the run's selected environment (one of this plugin's drivers) in workspace params. */
+    workspaceEnvironmentVersion?: 1;
+    modes: Array<"shared_workspace" | "isolated_workspace" | "operator_branch">;
+    strategies: Array<"project_primary" | "git_worktree">;
+    defaultForProjects?: {
+      mode: "shared_workspace" | "isolated_workspace" | "operator_branch";
+      strategy: "project_primary" | "git_worktree";
+    };
+  };
+  /** Durable, acknowledged resource events delivered to onResourceLifecycle. Requires events.subscribe. */
+  resourceLifecycle?: Array<"agent" | "project" | "agent_runtime">;
   /** Opt into the native pooled-connection catalog, setup, and management UI. */
   aiConnectionRouter?: { name: string; description: string };
   /** Entrypoint paths relative to the package root. */
@@ -718,6 +755,14 @@ export interface TaskcorePluginManifestV1 {
   webhooks?: PluginWebhookDeclaration[];
   /** Agent tools this plugin contributes. Requires `agent.tools.register` capability. */
   tools?: PluginToolDeclaration[];
+  /**
+   * Connector types this plugin adds to the Connectors catalog. Each entry
+   * uses the built-in app-definition schema; the host namespaces its slug by
+   * plugin key. Declaring an app grants no tools: agents get tools only from
+   * a connection installed for them or for the whole company. Requires the
+   * `connectors.provide` capability.
+   */
+  apps?: import("./app-definition.js").AppDefinition[];
   /** Restricted plugin-owned database namespace declaration. */
   database?: PluginDatabaseDeclaration;
   /** Scoped JSON API routes mounted under `/api/plugins/:pluginId/api/*`. */
@@ -891,6 +936,8 @@ export interface PluginCompanySettings {
  * Query filter for `ctx.entities.list`.
  */
 export interface PluginEntityQuery {
+  scopeKind?: PluginStateScopeKind;
+  scopeId?: string;
   /** Optional filter by entity type (e.g. 'project', 'issue'). */
   entityType?: string;
   /** Optional filter by external system identifier. */
@@ -978,8 +1025,7 @@ export interface PluginJobRunRecord {
   /** What triggered this run. */
   trigger: "schedule" | "manual" | "retry";
   /** Current run status. */
-  status:
-    "pending" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  status: "pending" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
   /** Run duration in milliseconds. */
   durationMs: number | null;
   /** Error message if the run failed. */
