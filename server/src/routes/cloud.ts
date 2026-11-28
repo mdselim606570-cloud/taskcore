@@ -1,10 +1,7 @@
 import { Router } from "express";
 import { forbidden, HttpError, notFound } from "../errors.js";
 import { logger } from "../middleware/logger.js";
-import {
-  CloudPortfolioError,
-  type CloudPortfolioPhase,
-} from "../services/cloud-portfolio-error.js";
+import { CloudPortfolioError, type CloudPortfolioPhase } from "../services/cloud-portfolio-error.js";
 import {
   getCloudStackContext,
   type CloudInstanceEnv,
@@ -12,20 +9,31 @@ import {
 
 const DEFAULT_PORTFOLIO_CACHE_TTL_MS = 30_000;
 const CLOUD_PORTFOLIO_PATH = "/v1/tenant/portfolio";
+const RETRYABLE_FETCH_RESET_CODES = new Set(["ECONNRESET", "UND_ERR_SOCKET"]);
+
+const MAX_RETRY_AFTER_SECONDS = 300;
 
 type PortfolioCacheEntry = {
   expiresAt: number;
   payload: unknown;
 };
 
-export function cloudRoutes(
-  opts: {
-    runtimeEnv?: CloudInstanceEnv;
-    fetchImpl?: typeof fetch;
-    now?: () => number;
-    cacheTtlMs?: number;
-  } = {},
-) {
+function retryAfterSeconds(value: string | null, currentTime: number): number | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const seconds = /^\d+$/.test(trimmed)
+    ? Number(trimmed)
+    : Math.ceil((Date.parse(trimmed) - currentTime) / 1000);
+  if (!Number.isFinite(seconds)) return null;
+  return Math.min(Math.max(seconds, 1), MAX_RETRY_AFTER_SECONDS);
+}
+
+export function cloudRoutes(opts: {
+  runtimeEnv?: CloudInstanceEnv;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  cacheTtlMs?: number;
+} = {}) {
   const router = Router();
   const runtimeEnv = opts.runtimeEnv ?? process.env;
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -77,20 +85,13 @@ export function cloudRoutes(
     let phase: CloudPortfolioPhase = "fetch";
     let upstreamStatus: number | null = null;
     let upstreamSignal: AbortSignal | undefined;
-    const portfolioError = (
-      kind: "upstream" | "invalid_response",
-      error?: unknown,
-    ) => {
-      const reportableError = new CloudPortfolioError(
-        kind,
-        {
-          phase,
-          elapsedMs: performance.now() - startedAt,
-          upstreamStatus,
-          deadlineExceeded: upstreamSignal?.aborted === true,
-        },
-        error,
-      );
+    const portfolioError = (kind: "upstream" | "invalid_response", error?: unknown) => {
+      const reportableError = new CloudPortfolioError(kind, {
+        phase,
+        elapsedMs: performance.now() - startedAt,
+        upstreamStatus,
+        deadlineExceeded: upstreamSignal?.aborted === true,
+      }, error);
       // Preserve the route callsite instead of grouping by this helper frame.
       Error.captureStackTrace?.(reportableError, portfolioError);
       return reportableError;
@@ -98,18 +99,42 @@ export function cloudRoutes(
 
     try {
       upstreamSignal = AbortSignal.timeout(10_000);
-      const upstream = await fetchImpl(portfolioUrl, {
-        method: "GET",
-        headers: {
-          accept: "application/json",
-          authorization: `Bearer ${tenantToken}`,
-          "x-taskcore-cloud-user-id": actorUserId,
-          "x-taskcore-cloud-stack-id": context.stackId,
-        },
-        signal: upstreamSignal,
-      });
+      let upstream: Response;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          upstream = await fetchImpl(portfolioUrl, {
+            method: "GET",
+            headers: {
+              accept: "application/json",
+              authorization: `Bearer ${tenantToken}`,
+              "x-taskcore-cloud-user-id": actorUserId,
+              "x-taskcore-cloud-stack-id": context.stackId,
+            },
+            signal: upstreamSignal,
+          });
+          break;
+        } catch (error) {
+          const { diagnostics } = portfolioError("upstream", error);
+          if (attempt > 1 || !RETRYABLE_FETCH_RESET_CODES.has(String(diagnostics.networkCode))) throw error;
+          logger.warn(
+            { cloudPortfolio: diagnostics },
+            "Taskcore Cloud portfolio connection reset; retrying once",
+          );
+        }
+      }
       phase = "http_response";
       upstreamStatus = upstream.status;
+      if (upstream.status === 429) {
+        logger.warn(
+          { cloudPortfolio: portfolioError("upstream").diagnostics },
+          "Taskcore Cloud portfolio request rate limited",
+        );
+        const retryAfter = retryAfterSeconds(upstream.headers.get("retry-after"), now());
+        if (retryAfter !== null) res.setHeader("Retry-After", String(retryAfter));
+        throw new HttpError(429, "Taskcore Cloud portfolio is rate limited", {
+          code: "cloud_portfolio_rate_limited",
+        });
+      }
       if (!upstream.ok) {
         const error = portfolioError("upstream");
         logger.warn(
