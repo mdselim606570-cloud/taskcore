@@ -20,8 +20,7 @@ export function isBrowserUseConnection(c: {
   config?: Record<string, unknown>;
 }) {
   return (
-    c.transport === "rest_api" &&
-    c.config?.sourceTemplateKey === "browser-use-cloud"
+    c.transport === "rest_api" && c.config?.sourceTemplateKey === "browser-use-cloud"
   );
 }
 export function browserUseViewerUrl(value: unknown): string {
@@ -118,6 +117,7 @@ export function browserUseClient(
     path: string,
     method = "GET",
     body?: unknown,
+    beforeDispatch?: () => Promise<void>,
   ): Promise<unknown> {
     const until = backoff.get(scope) ?? 0;
     if (until > Date.now())
@@ -127,6 +127,9 @@ export function browserUseClient(
         until - Date.now(),
         true,
       );
+    // The owning service commits its final admission fence immediately before
+    // this one paid POST. Gate failures never become uncertain provider work.
+    if (beforeDispatch) await beforeDispatch();
     let response: Response;
     try {
       const init: RequestInit = {
@@ -169,9 +172,7 @@ export function browserUseClient(
             ? "This browser conversation is busy. Wait for its run to finish."
             : `Browser Use request failed (${response.status}).`,
         response.status === 429 ? delay : 0,
-        response.status >= 400 &&
-          response.status < 500 &&
-          response.status !== 408,
+        response.status >= 400 && response.status < 500 && response.status !== 408,
       );
     }
     const reader = response.body?.getReader();
@@ -210,8 +211,8 @@ export function browserUseClient(
         allowResizing?: true;
       };
       maxCostUsd?: number;
-    }) {
-      return created.parse(await call("/runs", "POST", body));
+    }, beforeDispatch?: () => Promise<void>) {
+      return created.parse(await call("/runs", "POST", body, beforeDispatch));
     },
     async status(runId: string) {
       return z
@@ -222,20 +223,13 @@ export function browserUseClient(
       const query = new URLSearchParams({ limit: "100" });
       if (sessionId) query.set("sessionId", id(sessionId));
       if (cursor) query.set("cursor", cursor);
-      return z
-        .object({
-          runs: z.array(
-            z.object({
-              id: z.string().uuid(),
-              sessionId: z.string().uuid(),
-              task: z.string(),
-              status,
-            }),
-          ),
-          nextCursor: z.string().nullable().optional(),
-          hasMore: z.boolean().default(false),
-        })
-        .parse(await call(`/runs?${query}`));
+      return z.object({
+        runs: z.array(z.object({
+          id: z.string().uuid(), sessionId: z.string().uuid(), task: z.string(), status,
+        })),
+        nextCursor: z.string().nullable().optional(),
+        hasMore: z.boolean().default(false),
+      }).parse(await call(`/runs?${query}`));
     },
     async summary(runId: string) {
       return z
