@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UserPlus2 } from "lucide-react";
 import { accessApi } from "@/api/access";
-import { ApiError } from "@/api/client";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -16,12 +16,8 @@ export function JoinRequestQueue() {
   const { setBreadcrumbs } = useBreadcrumbs();
   const { pushToast } = useToast();
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<
-    "pending_approval" | "approved" | "rejected"
-  >("pending_approval");
-  const [requestType, setRequestType] = useState<"all" | "human" | "agent">(
-    "all",
-  );
+  const [status, setStatus] = useState<"pending_approval" | "approved" | "rejected">("pending_approval");
+  const [requestType, setRequestType] = useState<"all" | "human" | "agent">("all");
 
   useEffect(() => {
     setBreadcrumbs([
@@ -32,10 +28,7 @@ export function JoinRequestQueue() {
   }, [selectedCompany?.name, setBreadcrumbs]);
 
   const requestsQuery = useQuery({
-    queryKey: queryKeys.access.joinRequests(
-      selectedCompanyId ?? "",
-      `${status}:${requestType}`,
-    ),
+    queryKey: queryKeys.access.joinRequests(selectedCompanyId ?? "", `${status}:${requestType}`),
     queryFn: () =>
       accessApi.listJoinRequests(
         selectedCompanyId!,
@@ -44,66 +37,51 @@ export function JoinRequestQueue() {
       ),
     enabled: !!selectedCompanyId,
   });
+  const requestsView = useQueryView(requestsQuery);
 
   const approveMutation = useMutation({
-    mutationFn: (requestId: string) =>
-      accessApi.approveJoinRequest(selectedCompanyId!, requestId),
+    mutationFn: (requestId: string) => accessApi.approveJoinRequest(selectedCompanyId!, requestId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.access.joinRequests(
-          selectedCompanyId!,
-          `${status}:${requestType}`,
-        ),
-      });
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.access.companyMembers(selectedCompanyId!),
-      });
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.access.companyUserDirectory(selectedCompanyId!),
-      });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.access.joinRequests(selectedCompanyId!, `${status}:${requestType}`) });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.access.companyMembers(selectedCompanyId!) });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.access.companyUserDirectory(selectedCompanyId!) });
       pushToast({ title: "Join request approved", tone: "success" });
     },
   });
 
   const rejectMutation = useMutation({
-    mutationFn: (requestId: string) =>
-      accessApi.rejectJoinRequest(selectedCompanyId!, requestId),
+    mutationFn: (requestId: string) => accessApi.rejectJoinRequest(selectedCompanyId!, requestId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.access.joinRequests(
-          selectedCompanyId!,
-          `${status}:${requestType}`,
-        ),
-      });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.access.joinRequests(selectedCompanyId!, `${status}:${requestType}`) });
       pushToast({ title: "Join request rejected", tone: "success" });
     },
   });
 
   if (!selectedCompanyId) {
-    return (
-      <div className="text-sm text-muted-foreground">
-        Select an organization to review join requests.
-      </div>
-    );
+    return <div className="text-sm text-muted-foreground">Select an organization to review join requests.</div>;
   }
 
-  if (requestsQuery.isLoading) {
-    return (
-      <div className="text-sm text-muted-foreground">
-        Loading join requests…
-      </div>
-    );
+  if (requestsQuery.isLoading || requestsView.kind === "reconnecting") {
+    return <div className="text-sm text-muted-foreground">Loading join requests…</div>;
   }
 
-  if (requestsQuery.error) {
-    const message =
-      requestsQuery.error instanceof ApiError &&
-      requestsQuery.error.status === 403
-        ? "You do not have permission to review join requests for this organization."
-        : requestsQuery.error instanceof Error
-          ? requestsQuery.error.message
-          : "Failed to load join requests.";
-    return <div className="text-sm text-destructive">{message}</div>;
+  if (requestsView.kind === "error") {
+    if (requestsView.errorKind === "forbidden") {
+      return (
+        <div className="text-sm text-destructive">
+          You do not have permission to review join requests for this organization.
+        </div>
+      );
+    }
+    return (
+      <QueryErrorState
+        size="page"
+        error={requestsQuery.error}
+        action="load join requests"
+        onRetry={requestsView.retry}
+        retrying={requestsView.isFetching}
+      />
+    );
   }
 
   return (
@@ -114,8 +92,7 @@ export function JoinRequestQueue() {
           <h1 className="text-lg font-semibold">Join Request Queue</h1>
         </div>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Review human and agent join requests outside the mixed inbox feed.
-          This queue uses the same approval mutations as the inline inbox cards.
+          Review human and agent join requests outside the mixed inbox feed. This queue uses the same approval mutations as the inline inbox cards.
         </p>
       </div>
 
@@ -126,10 +103,7 @@ export function JoinRequestQueue() {
             className="rounded-md border border-border bg-background px-3 py-2"
             value={status}
             onChange={(event) =>
-              setStatus(
-                event.target.value as
-                  "pending_approval" | "approved" | "rejected",
-              )
+              setStatus(event.target.value as "pending_approval" | "approved" | "rejected")
             }
           >
             <option value="pending_approval">Pending approval</option>
@@ -164,36 +138,21 @@ export function JoinRequestQueue() {
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        request.status === "pending_approval"
-                          ? "secondary"
-                          : request.status === "approved"
-                            ? "outline"
-                            : "destructive"
-                      }
-                    >
+                    <Badge variant={request.status === "pending_approval" ? "secondary" : request.status === "approved" ? "outline" : "destructive"}>
                       {request.status.replace("_", " ")}
                     </Badge>
                     <Badge variant="outline">{request.requestType}</Badge>
-                    {request.adapterType ? (
-                      <Badge variant="outline">{request.adapterType}</Badge>
-                    ) : null}
+                    {request.adapterType ? <Badge variant="outline">{request.adapterType}</Badge> : null}
                   </div>
                   <div>
                     <div className="text-base font-medium">
                       {request.requestType === "human"
-                        ? request.requesterUser?.name ||
-                          request.requestEmailSnapshot ||
-                          request.requestingUserId ||
-                          "Unknown human requester"
+                        ? request.requesterUser?.name || request.requestEmailSnapshot || request.requestingUserId || "Unknown human requester"
                         : request.agentName || "Unknown agent requester"}
                     </div>
                     <div className="text-sm text-muted-foreground">
                       {request.requestType === "human"
-                        ? request.requesterUser?.email ||
-                          request.requestEmailSnapshot ||
-                          request.requestingUserId
+                        ? request.requesterUser?.email || request.requestEmailSnapshot || request.requestingUserId
                         : request.capabilities || request.requestIp}
                     </div>
                   </div>
@@ -220,31 +179,21 @@ export function JoinRequestQueue() {
 
               <div className="mt-4 grid gap-3 text-sm text-muted-foreground md:grid-cols-2">
                 <div className="rounded-lg border border-border bg-background px-3 py-2">
-                  <div className="text-xs font-medium uppercase tracking-wide">
-                    Invite context
-                  </div>
+                  <div className="text-xs font-medium uppercase tracking-wide">Invite context</div>
                   <div className="mt-2">
                     {request.invite
                       ? `${request.invite.allowedJoinTypes} join invite${request.invite.humanRole ? ` • default role ${request.invite.humanRole}` : ""}`
                       : "Invite metadata unavailable"}
                   </div>
                   {request.invite?.inviteMessage ? (
-                    <div className="mt-2 text-foreground">
-                      {request.invite.inviteMessage}
-                    </div>
+                    <div className="mt-2 text-foreground">{request.invite.inviteMessage}</div>
                   ) : null}
                 </div>
                 <div className="rounded-lg border border-border bg-background px-3 py-2">
-                  <div className="text-xs font-medium uppercase tracking-wide">
-                    Request details
-                  </div>
-                  <div className="mt-2">
-                    Submitted {new Date(request.createdAt).toLocaleString()}
-                  </div>
+                  <div className="text-xs font-medium uppercase tracking-wide">Request details</div>
+                  <div className="mt-2">Submitted {new Date(request.createdAt).toLocaleString()}</div>
                   <div>Source IP {request.requestIp}</div>
-                  {request.requestType === "agent" && request.capabilities ? (
-                    <div>{request.capabilities}</div>
-                  ) : null}
+                  {request.requestType === "agent" && request.capabilities ? <div>{request.capabilities}</div> : null}
                 </div>
               </div>
             </Card>
