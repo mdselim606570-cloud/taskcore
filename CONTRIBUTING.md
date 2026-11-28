@@ -31,8 +31,8 @@ These almost always get merged quickly when they're clean.
 
 ### Path 2: Bigger or Impactful Changes
 
-- **First** talk about it in Discord → #dev channel
-  → Describe what you're trying to solve
+- **First** talk about it in Discord → #dev channel  
+  → Describe what you're trying to solve  
   → Share rough ideas / approach
 - Once there's rough agreement, build it
 - In your PR include:
@@ -45,6 +45,9 @@ These almost always get merged quickly when they're clean.
 PRs that follow this path are **much** more likely to be accepted, even when they're large.
 
 ## PR Requirements (all PRs)
+
+- Do not submit a PR that moves a code file from less than 1,000 lines of code to more than 1,000 lines of code.
+- Do not submit a PR that includes code comments.
 
 ### Use the PR Template
 
@@ -64,7 +67,7 @@ Either way, a reviewer should be able to understand the underlying issue without
 
 ### No Internal Issue References
 
-Many contributors run their own Taskcore instance to manage their work. Issue ids and links from _your_ instance are private — reviewers and other contributors cannot open them, so they show up as clutter or broken links.
+Many contributors run their own Taskcore instance to manage their work. Issue ids and links from *your* instance are private — reviewers and other contributors cannot open them, so they show up as clutter or broken links.
 
 In your PR title, description, commits, and comments, **only reference public GitHub issues and PRs** — `#123`, `Fixes #123` / `Closes #123` / `Refs #123`, or full `https://github.com/khulnasoft/taskcore/...` URLs.
 
@@ -94,21 +97,34 @@ git push -u origin <descriptive-name>
 git push origin --delete <old-name>
 ```
 
+### Keep Screenshots Out of the Repo
+
+Screenshots, screen recordings, and other review evidence belong in the PR description or a PR comment, not in the repository. Do **not** commit them (for example under `docs/pr-screenshots/`). Committed review images land on `master` permanently and make every clone bigger, even though nobody needs them after the PR merges.
+
+To show a visual change, drag the image into the PR description or a comment on GitHub, which hosts the file for you. If your tooling cannot upload to GitHub, leave the images out and describe what you checked under **Verification**.
+
+Images that are part of the product documentation itself, such as a screenshot embedded in a guide under `doc/`, are fine to commit.
+
 ### Model Used (Required)
 
 Every PR must include a **Model Used** section specifying which AI model produced or assisted with the change. Include the provider, exact model ID/version, context window size, and any relevant capability details (e.g., reasoning mode, tool use). If no AI was used, write "None — human-authored". This applies to all contributors — human and AI alike.
 
 ### Tests Must Pass
 
-All tests must pass before a PR can be merged. Run them locally first and verify CI is green after pushing.
+All required checks must pass before a PR can be merged. Run relevant local checks
+with `pnpm verify`, then require applicable typecheck, build, and test CI checks on
+the final tested revision. Fresh CI can supply broad coverage. Run a full local
+suite when it resolves a remaining local/platform-specific gap or is explicitly
+required for qualification. See `AGENTS.md` and `doc/DEVELOPING.md` for result reuse
+and coverage requirements.
 
 ### Telemetry Changes
 
-This repo has three separate data paths: Telemetry, Observability, and the run log. See rule 7 in `AGENTS.md` for the full definitions and the review level each path needs.
+This repo has three separate data paths: Telemetry, Observability, and the run log. See [`rules/data-paths.mdc`](rules/data-paths.mdc) for the full definitions and the review level each path needs.
 
-If your change adds, removes, or modifies emitted telemetry events, update the [Telemetry Data Contract](packages/shared/src/telemetry/README.md) in the same PR. Keep clients emitting raw dimension values and avoid documenting or relying on private delivery details. If your change adds, removes, or modifies an OpenTelemetry span or span attribute, keep the change inside the closed span-attribute allowlist in `packages/adapter-utils/src/acpx-engine/startup-timing.ts`. If your change adds or modifies a run-log event, update `doc/run-log-events.md` in the same PR.
+If your change adds, removes, or modifies emitted telemetry events, update the [Telemetry Data Contract](packages/shared/src/telemetry/README.md) in the same PR. Keep clients emitting raw dimension values and avoid documenting or relying on private delivery details. If your change adds, removes, or modifies an OpenTelemetry span or span attribute, keep the change inside the closed span-attribute allowlist in `packages/adapter-utils/src/acpx-engine/startup-timing.ts`. Define a new or changed run-log event where it is written; do not list it in a doc.
 
-### TaskCore Gates Must Pass
+### Taskcore Gates Must Pass
 
 All Taskcore CI gates (lint, typecheck, tests, build, and any other required checks) must be satisfied before a PR can be merged. Don't ask for a merge while gates are red — fix them first.
 
