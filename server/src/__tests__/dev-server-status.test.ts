@@ -18,7 +18,7 @@ import {
   writeDevServerRestartRequest,
 } from "../dev-server-status.js";
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 
 function createTempStatusFile(payload: unknown) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "taskcore-dev-status-"));
@@ -195,10 +195,7 @@ describe("dev server status helpers", () => {
     mkdirSync(lockPath);
     writeFileSync(
       path.join(lockPath, "owner.json"),
-      JSON.stringify({
-        pid: process.pid,
-        acquiredAt: new Date().toISOString(),
-      }),
+      JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }),
       "utf8",
     );
 
