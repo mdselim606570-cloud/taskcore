@@ -8,6 +8,7 @@ const mockFeedbackService = vi.hoisted(() => ({
   listIssueVotesForUser: vi.fn(),
   listFeedbackTraces: vi.fn(),
   saveIssueVote: vi.fn(),
+  flushPendingFeedbackTraces: vi.fn(() => new Promise(() => {})),
 }));
 
 const mockIssueService = vi.hoisted(() => ({
@@ -18,13 +19,6 @@ const mockIssueService = vi.hoisted(() => ({
   findMentionedAgents: vi.fn(),
 }));
 
-const mockFeedbackExportService = vi.hoisted(() => ({
-  flushPendingFeedbackTraces: vi.fn(async () => ({
-    attempted: 1,
-    sent: 1,
-    failed: 0,
-  })),
-}));
 const mockAccessService = vi.hoisted(() => ({
   canUser: vi.fn(),
   hasPermission: vi.fn(),
@@ -37,6 +31,7 @@ const mockHeartbeatService = vi.hoisted(() => ({
   reportRunActivity: vi.fn(async () => undefined),
   getRun: vi.fn(async () => null),
   getActiveRunForAgent: vi.fn(async () => null),
+  getQueuedAssignmentRunForIssue: vi.fn(async () => null),
   cancelRun: vi.fn(async () => null),
 }));
 const mockInstanceSettingsService = vi.hoisted(() => ({
@@ -95,9 +90,7 @@ vi.mock("../services/index.js", () => ({
   companySkillService: () => ({
     completeTestRunForIssue: vi.fn(async () => null),
   }),
-  documentAnnotationService: () => ({
-    remapOpenThreadsForDocument: async () => [],
-  }),
+  documentAnnotationService: () => ({ remapOpenThreadsForDocument: async () => [] }),
   documentService: () => ({}),
   executionWorkspaceService: () => mockExecutionWorkspaceService,
   goalService: () => ({}),
@@ -144,27 +137,13 @@ async function createApp(actor: Record<string, unknown>) {
     (req as any).actor = actor;
     next();
   });
-  app.use(
-    "/api",
-    issueRoutes({} as any, {} as any, {
-      feedbackExportService: mockFeedbackExportService,
-    }),
-  );
+  app.use("/api", issueRoutes({} as any, {} as any));
   const routeErrors: string[] = [];
   app.locals.routeErrors = routeErrors;
-  app.use(
-    (
-      error: unknown,
-      _req: express.Request,
-      _res: express.Response,
-      next: express.NextFunction,
-    ) => {
-      routeErrors.push(
-        error instanceof Error ? (error.stack ?? error.message) : String(error),
-      );
-      next(error);
-    },
-  );
+  app.use((error: unknown, _req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    routeErrors.push(error instanceof Error ? error.stack ?? error.message : String(error));
+    next(error);
+  });
   app.use(errorHandler);
   return app;
 }
@@ -172,11 +151,6 @@ async function createApp(actor: Record<string, unknown>) {
 describe("issue feedback trace routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockFeedbackExportService.flushPendingFeedbackTraces.mockResolvedValue({
-      attempted: 1,
-      sent: 1,
-      failed: 0,
-    });
     mockHeartbeatService.wakeup.mockResolvedValue(undefined);
     mockHeartbeatService.reportRunActivity.mockResolvedValue(undefined);
     mockHeartbeatService.getRun.mockResolvedValue(null);
@@ -194,7 +168,7 @@ describe("issue feedback trace routes", () => {
     mockLogActivity.mockResolvedValue(undefined);
   });
 
-  it("flushes a newly shared feedback trace immediately after saving the vote", async () => {
+  it("returns the saved vote without waiting for feedback uploads", async () => {
     const targetId = "11111111-1111-4111-8111-111111111111";
     mockIssueService.getById.mockResolvedValue({
       id: "issue-1",
@@ -231,13 +205,9 @@ describe("issue feedback trace routes", () => {
       });
 
     expect([200, 201]).toContain(res.status);
-    expect(
-      mockFeedbackExportService.flushPendingFeedbackTraces,
-    ).toHaveBeenCalledWith({
-      companyId: "company-1",
-      traceId: "trace-1",
-      limit: 1,
-    });
+    expect(mockFeedbackService.saveIssueVote).toHaveBeenCalledTimes(1);
+    expect(mockFeedbackService.flushPendingFeedbackTraces).not.toHaveBeenCalled();
+
   });
 
   it("rejects non-board callers before fetching a feedback trace", async () => {
@@ -269,13 +239,8 @@ describe("issue feedback trace routes", () => {
 
     const res = await request(app).get("/api/feedback-traces/trace-1");
 
-    expect(
-      res.status,
-      JSON.stringify({ body: res.body, errors: app.locals.routeErrors }),
-    ).toBe(404);
-    expect(
-      mockFeedbackService.getFeedbackTraceById,
-    ).toHaveBeenCalledExactlyOnceWith("trace-1", true);
+    expect(res.status, JSON.stringify({ body: res.body, errors: app.locals.routeErrors })).toBe(404);
+    expect(mockFeedbackService.getFeedbackTraceById).toHaveBeenCalledExactlyOnceWith("trace-1", true);
     expect(mockFeedbackService.getFeedbackTraceBundle).not.toHaveBeenCalled();
   });
 
@@ -296,13 +261,8 @@ describe("issue feedback trace routes", () => {
 
     const res = await request(app).get("/api/feedback-traces/trace-1/bundle");
 
-    expect(
-      res.status,
-      JSON.stringify({ body: res.body, errors: app.locals.routeErrors }),
-    ).toBe(404);
-    expect(
-      mockFeedbackService.getFeedbackTraceBundle,
-    ).toHaveBeenCalledExactlyOnceWith("trace-1");
+    expect(res.status, JSON.stringify({ body: res.body, errors: app.locals.routeErrors })).toBe(404);
+    expect(mockFeedbackService.getFeedbackTraceBundle).toHaveBeenCalledExactlyOnceWith("trace-1");
     expect(mockFeedbackService.getFeedbackTraceById).not.toHaveBeenCalled();
   });
 });
