@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { setupCommandFailureResultJson } from "../services/workspace-setup-command-failure.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -14,6 +15,7 @@ import {
   agents,
   companies,
   createDb,
+  closeRegisteredClients,
   executionWorkspaces,
   heartbeatRuns,
   issueComments,
@@ -42,6 +44,7 @@ import {
   refreshRemoteTrackingBaseRef,
   releaseRuntimeServicesForRun,
   UnresolvedWorkspaceBaseRefError,
+  readUnresolvedWorkspaceBaseRefDiagnostic,
   resetRuntimeServicesForTests,
   resetRuntimeServicePortReservationsForTests,
   MANAGED_RUNTIME_PUBLIC_URL_ENV,
@@ -49,6 +52,7 @@ import {
   resolveRuntimeProvisionCommand,
   resolveWorkspaceRuntimeReadinessTimeoutSec,
   resolveShell,
+  runWorkspaceJobForControl,
   sanitizeRuntimeServiceBaseEnv,
   setWorkspaceRuntimeExposureDepsForTests,
   startRuntimeServicesForWorkspaceControl,
@@ -79,11 +83,13 @@ import {
 import { resolveTaskcoreConfigPath } from "../paths.ts";
 import type { WorkspaceOperation } from "@taskcore/shared";
 import type { WorkspaceOperationRecorder } from "../services/workspace-operations.ts";
+import { HttpError } from "../errors.ts";
 import { deriveWorktreeInstanceId } from "../services/workspace-instance-cleanup.ts";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
 
 const RUNTIME_OWNED_GIT_BRANCH_METADATA = {
   createdByRuntime: true,
@@ -98,12 +104,7 @@ function stableStringifyForTest(value: unknown): string {
   }
   if (value && typeof value === "object") {
     const rec = value as Record<string, unknown>;
-    return `{${Object.keys(rec)
-      .sort()
-      .map(
-        (key) => `${JSON.stringify(key)}:${stableStringifyForTest(rec[key])}`,
-      )
-      .join(",")}}`;
+    return `{${Object.keys(rec).sort().map((key) => `${JSON.stringify(key)}:${stableStringifyForTest(rec[key])}`).join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -119,39 +120,36 @@ function workspaceBranchIncoherenceFingerprintForTest(input: {
   actualHeadSha: string | null;
 }) {
   const digest = createHash("sha256")
-    .update(
-      stableStringifyForTest({
-        version: 1,
-        reason: "git_worktree_branch_incoherence",
-        sourceIssueId: input.sourceIssueId,
-        executionWorkspaceId: input.executionWorkspaceId,
-        worktreePath: path.resolve(input.worktreePath),
-        expectedBranch: input.expectedBranch,
-        actualBranch: input.actualBranch,
-        cleanliness: input.cleanliness,
-        expectedHeadSha: input.expectedHeadSha,
-        actualHeadSha: input.actualHeadSha,
-      }),
-    )
+    .update(stableStringifyForTest({
+      version: 1,
+      reason: "git_worktree_branch_incoherence",
+      sourceIssueId: input.sourceIssueId,
+      executionWorkspaceId: input.executionWorkspaceId,
+      worktreePath: path.resolve(input.worktreePath),
+      expectedBranch: input.expectedBranch,
+      actualBranch: input.actualBranch,
+      cleanliness: input.cleanliness,
+      expectedHeadSha: input.expectedHeadSha,
+      actualHeadSha: input.actualHeadSha,
+    }))
     .digest("hex");
   return `workspace_incoherence:v1:sha256:${digest}`;
 }
 
 const leasedRunIds = new Set<string>();
-const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const externalRuntimeControlDatabaseUrl = resolveExternalTestDatabaseUrl("TASKCORE_WORKSPACE_RUNTIME_CONTROL_TEST_DATABASE_URL");
+const embeddedPostgresSupport: Awaited<ReturnType<typeof getEmbeddedPostgresTestSupport>> = externalRuntimeControlDatabaseUrl ? { supported: true } : await getEmbeddedPostgresTestSupport();
+// The explicit fixture belongs only to the service-control suite. Other DB
+// suites must not allocate an embedded or admin-owned database in this mode.
+const describeEmbeddedPostgres = !externalRuntimeControlDatabaseUrl && embeddedPostgresSupport.supported ? describe : describe.skip;
+const describeRuntimeControl = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 if (!embeddedPostgresSupport.supported) {
   console.warn(
     `Skipping embedded Postgres workspace-runtime tests on this host: ${embeddedPostgresSupport.reason ?? "unsupported environment"}`,
   );
 }
-const provisionWorktreeScriptPath = new URL(
-  "../../../scripts/provision-worktree.sh",
-  import.meta.url,
-);
+const provisionWorktreeScriptPath = new URL("../../../scripts/setup-taskcore-worktree.sh", import.meta.url);
 
 async function runGit(cwd: string, args: string[]) {
   await execFileAsync("git", args, { cwd });
@@ -165,10 +163,7 @@ async function runPnpm(cwd: string, args: string[]) {
   await execFileAsync("pnpm", args, { cwd });
 }
 
-async function writeRegisteredSourceConfig(
-  baseCwd: string,
-  instanceId = "source-instance",
-) {
+async function writeRegisteredSourceConfig(baseCwd: string, instanceId = "source-instance") {
   const configDir = path.join(baseCwd, ".taskcore");
   await fs.mkdir(configDir, { recursive: true });
   await fs.writeFile(path.join(configDir, "config.json"), "{}\n", "utf8");
@@ -180,10 +175,8 @@ async function writeRegisteredSourceConfig(
 }
 
 async function createTempRepo(defaultBranch = "main") {
-  const repoRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-worktree-repo-"),
-  );
-  await runGit(repoRoot, ["init"]);
+  const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-repo-"));
+  await runGit(repoRoot, ["init", "--initial-branch", defaultBranch]);
   await runGit(repoRoot, ["config", "user.email", "taskcore@example.com"]);
   await runGit(repoRoot, ["config", "user.name", "Taskcore Test"]);
   await fs.writeFile(path.join(repoRoot, "README.md"), "hello\n", "utf8");
@@ -268,15 +261,11 @@ async function expectPersistedBranchMismatchRejected(input: {
 
 async function createClonedRepoWithRemote() {
   const sourceRepo = await createTempRepo("master");
-  const remoteDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-worktree-remote-"),
-  );
+  const remoteDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-remote-"));
   const remotePath = path.join(remoteDir, "taskcore.git");
   await execFileAsync("git", ["clone", "--bare", sourceRepo, remotePath]);
 
-  const cloneRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-worktree-clone-"),
-  );
+  const cloneRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-clone-"));
   const repoRoot = path.join(cloneRoot, "taskcore");
   await execFileAsync("git", ["clone", remotePath, repoRoot]);
   await runGit(repoRoot, ["config", "user.email", "taskcore@example.com"]);
@@ -284,11 +273,7 @@ async function createClonedRepoWithRemote() {
   return { sourceRepo, remotePath, repoRoot };
 }
 
-async function advanceRemoteMaster(
-  sourceRepo: string,
-  remotePath: string,
-  fileName: string,
-) {
+async function advanceRemoteMaster(sourceRepo: string, remotePath: string, fileName: string) {
   await fs.writeFile(path.join(sourceRepo, fileName), `${fileName}\n`, "utf8");
   await runGit(sourceRepo, ["add", fileName]);
   await runGit(sourceRepo, ["commit", "-m", `Add ${fileName}`]);
@@ -316,8 +301,9 @@ async function pushRemoteOnlyBranch(
   return sha;
 }
 
-function realizeWorktreeForTest(repoRoot: string, repoRef: string | null) {
+function realizeWorktreeForTest(repoRoot: string, repoRef: string | null, resolveGitAuth?: Parameters<typeof realizeExecutionWorkspace>[0]["resolveGitAuth"]) {
   return realizeExecutionWorkspace({
+    resolveGitAuth,
     base: {
       baseCwd: repoRoot,
       source: "project_primary",
@@ -356,6 +342,7 @@ function buildWorkspace(cwd: string): RealizedExecutionWorkspace {
     strategy: "project_primary",
     cwd,
     branchName: null,
+    branchCreatedByRuntime: false,
     worktreePath: null,
     warnings: [],
     created: false,
@@ -365,7 +352,7 @@ function buildWorkspace(cwd: string): RealizedExecutionWorkspace {
 async function closeNetServer(server: net.Server) {
   if (!server.listening) return;
   await new Promise<void>((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
+    server.close((error) => error ? reject(error) : resolve());
   });
 }
 
@@ -398,9 +385,7 @@ async function reserveContiguousPorts(count: number) {
       }
       return { basePort, servers };
     } catch {
-      await Promise.all(
-        servers.map((server) => closeNetServer(server).catch(() => undefined)),
-      );
+      await Promise.all(servers.map((server) => closeNetServer(server).catch(() => undefined)));
     }
   }
   throw new Error(`Failed to reserve ${count} contiguous test ports`);
@@ -428,7 +413,7 @@ function createWorkspaceOperationRecorderDouble() {
       executionWorkspaceId = nextExecutionWorkspaceId;
     },
     recordOperation: async (input) => {
-      const result = await input.run();
+      const result = await input.run(async () => {});
       operations.push({
         phase: input.phase,
         command: input.command ?? null,
@@ -519,90 +504,66 @@ describe("resolveManagedTaskcoreRuntimePublicOrigin", () => {
   };
 
   it("leaves explicit operator origin configuration unchanged", () => {
-    expect(
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: { TASKCORE_PUBLIC_URL: "https://operator.example.com" },
-        exposedUrl: "https://managed-worktree.example.com",
-      }),
-    ).toBeNull();
+    expect(resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: { TASKCORE_PUBLIC_URL: "https://operator.example.com" },
+      exposedUrl: "https://managed-worktree.example.com",
+    })).toBeNull();
 
-    expect(
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: { BETTER_AUTH_URL: "https://auth.example.com" },
-        exposedUrl: "https://managed-worktree.example.com",
-      }),
-    ).toBeNull();
+    expect(resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: { BETTER_AUTH_URL: "https://auth.example.com" },
+      exposedUrl: "https://managed-worktree.example.com",
+    })).toBeNull();
   });
 
   it("infers browser-reachable HTTPS and loopback origins", () => {
-    expect(
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: {},
-        exposedUrl: "https://taskcore-dev.tail29c1aa.ts.net/path?ignored=true",
-        exposedUrlTemplate:
-          "https://{{workspace.branchName}}.tail29c1aa.ts.net",
-      }),
-    ).toBe("https://taskcore-dev.tail29c1aa.ts.net");
-    expect(
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: {},
-        exposedUrl: "http://127.0.0.1:45439",
-      }),
-    ).toBe("http://127.0.0.1:45439");
+    expect(resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: {},
+      exposedUrl: "https://taskcore-dev.tail29c1aa.ts.net/path?ignored=true",
+      exposedUrlTemplate: "https://{{workspace.branchName}}.tail29c1aa.ts.net",
+    })).toBe("https://taskcore-dev.tail29c1aa.ts.net");
+    expect(resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: {},
+      exposedUrl: "http://127.0.0.1:45439",
+    })).toBe("http://127.0.0.1:45439");
   });
 
   it("rejects internal-only and unsafe inferred origins with actionable guidance", () => {
-    expect(() =>
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: {},
-        exposedUrl: "http://taskcore-dev:45439",
-      }),
-    ).toThrow(
-      /internal-only.*Configure TASKCORE_PUBLIC_URL or BETTER_AUTH_URL/,
-    );
-    expect(() =>
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: {},
-        exposedUrl: "http://10.0.0.8:45439",
-      }),
-    ).toThrow(/non-loopback OAuth callbacks require HTTPS/);
+    expect(() => resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: {},
+      exposedUrl: "http://taskcore-dev:45439",
+    })).toThrow(/internal-only.*Configure TASKCORE_PUBLIC_URL or BETTER_AUTH_URL/);
+    expect(() => resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: {},
+      exposedUrl: "http://10.0.0.8:45439",
+    })).toThrow(/non-loopback OAuth callbacks require HTTPS/);
   });
 
   it("keeps interpolated hostnames inside the operator-configured domain", () => {
-    expect(() =>
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: {},
-        exposedUrl: "https://evil.com/workaround.tail29c1aa.ts.net",
-        exposedUrlTemplate:
-          "https://{{workspace.branchName}}.tail29c1aa.ts.net",
-      }),
-    ).toThrow(
-      /outside the hostname boundary configured by expose\.urlTemplate/,
-    );
+    expect(() => resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: {},
+      exposedUrl: "https://evil.com/workaround.tail29c1aa.ts.net",
+      exposedUrlTemplate: "https://{{workspace.branchName}}.tail29c1aa.ts.net",
+    })).toThrow(/outside the hostname boundary configured by expose\.urlTemplate/);
 
-    expect(() =>
-      resolveManagedTaskcoreRuntimePublicOrigin({
-        ...baseInput,
-        environment: {},
-        exposedUrl: "https://managed-worktree.taskcore.dev",
-        exposedUrlTemplate: "https://{{workspace.branchName}}.com",
-      }),
-    ).toThrow(/does not define a stable hostname boundary/);
+    expect(() => resolveManagedTaskcoreRuntimePublicOrigin({
+      ...baseInput,
+      environment: {},
+      exposedUrl: "https://managed-worktree.taskcore.dev",
+      exposedUrlTemplate: "https://{{workspace.branchName}}.com",
+    })).toThrow(/does not define a stable hostname boundary/);
   });
 });
 
 describe("resolveRuntimeProvisionCommand", () => {
   it("backfills deferred seeding for legacy managed git worktrees", async () => {
-    const baseCwd = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-provision-"),
-    );
+    const baseCwd = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-provision-"));
     const cwd = path.join(baseCwd, "worktree");
     try {
       await fs.mkdir(path.join(baseCwd, "scripts"), { recursive: true });
@@ -631,12 +592,10 @@ describe("resolveRuntimeProvisionCommand", () => {
       expect(resolveRuntimeProvisionCommand({ config: {}, workspace })).toBe(
         "bash ./scripts/provision-worktree-runtime.sh",
       );
-      expect(
-        resolveRuntimeProvisionCommand({
-          config: { runtimeProvisionCommand: "./custom-provision.sh" },
-          workspace,
-        }),
-      ).toBe("./custom-provision.sh");
+      expect(resolveRuntimeProvisionCommand({
+        config: { runtimeProvisionCommand: "./custom-provision.sh" },
+        workspace,
+      })).toBe("./custom-provision.sh");
 
       await fs.writeFile(path.join(cwd, ".taskcore", "seed-complete"), "{}\n");
       expect(resolveRuntimeProvisionCommand({ config: {}, workspace })).toBe(
@@ -671,18 +630,10 @@ describe("resolveRuntimeProvisionCommand", () => {
           attemptId: "attempt",
           startedAt: "2026-08-18T00:00:00.000Z",
           finishedAt: "2026-08-18T00:01:00.000Z",
-          diagnostics: [
-            {
-              phase: "complete",
-              status: "succeeded",
-              at: "2026-08-18T00:01:00.000Z",
-            },
-          ],
+          diagnostics: [{ phase: "complete", status: "succeeded", at: "2026-08-18T00:01:00.000Z" }],
         }),
       );
-      expect(resolveRuntimeProvisionCommand({ config: {}, workspace })).toBe(
-        "",
-      );
+      expect(resolveRuntimeProvisionCommand({ config: {}, workspace })).toBe("");
     } finally {
       await fs.rm(baseCwd, { recursive: true, force: true });
     }
@@ -690,58 +641,50 @@ describe("resolveRuntimeProvisionCommand", () => {
 });
 
 describe("refreshRemoteTrackingBaseRef git auth", () => {
+  it("does not diagnose a missing remote branch as a rejected credential", async () => {
+    const { repoRoot } = await createClonedRepoWithRemote();
+    const warnings = await refreshRemoteTrackingBaseRef(repoRoot, "origin/main", async () => ({
+      configArgs: [],
+      env: { GIT_TERMINAL_PROMPT: "0" },
+      source: "server_environment",
+      secretName: null,
+    }));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("couldn't find remote ref refs/heads/main");
+    expect(warnings[0]).toContain("server-environment GitHub credential");
+    expect(warnings[0]).not.toContain("rejected");
+    expect(warnings[0]).not.toContain("authenticated with");
+  });
+
   it("offers the remote URL to the provider and keeps ambient behavior when it returns null", async () => {
     const { remotePath, repoRoot } = await createClonedRepoWithRemote();
     const offeredUrls: string[] = [];
-    const warnings = await refreshRemoteTrackingBaseRef(
-      repoRoot,
-      "origin/master",
-      async (remoteUrl) => {
-        offeredUrls.push(remoteUrl);
-        return null;
-      },
-    );
+    const warnings = await refreshRemoteTrackingBaseRef(repoRoot, "origin/master", async (remoteUrl) => {
+      offeredUrls.push(remoteUrl);
+      return null;
+    });
     expect(warnings).toEqual([]);
     expect(offeredUrls).toEqual([remotePath]);
   });
 
   it("attributes a failed authenticated fetch to the credential that was used", async () => {
     const { repoRoot } = await createClonedRepoWithRemote();
-    await runGit(repoRoot, [
-      "remote",
-      "set-url",
-      "origin",
-      path.join(os.tmpdir(), "taskcore-missing-remote", "repo.git"),
-    ]);
-    const warnings = await refreshRemoteTrackingBaseRef(
-      repoRoot,
-      "origin/master",
-      async () => ({
-        configArgs: [],
-        env: { GIT_TERMINAL_PROMPT: "0" },
-        source: "company_secret",
-        secretName: "GH_TOKEN",
-      }),
-    );
+    await runGit(repoRoot, ["remote", "set-url", "origin", path.join(os.tmpdir(), "taskcore-missing-remote", "repo.git")]);
+    const warnings = await refreshRemoteTrackingBaseRef(repoRoot, "origin/master", async () => ({
+      configArgs: [],
+      env: { GIT_TERMINAL_PROMPT: "0" },
+      source: "company_secret",
+      secretName: "GH_TOKEN",
+    }));
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("Could not refresh base ref origin/master");
-    expect(warnings[0]).toContain(
-      "the GH_TOKEN company-secret GitHub credential",
-    );
+    expect(warnings[0]).toContain("the GH_TOKEN company-secret GitHub credential");
   });
 
   it("keeps the unauthenticated failure warning credential-free without a provider", async () => {
     const { repoRoot } = await createClonedRepoWithRemote();
-    await runGit(repoRoot, [
-      "remote",
-      "set-url",
-      "origin",
-      path.join(os.tmpdir(), "taskcore-missing-remote", "repo.git"),
-    ]);
-    const warnings = await refreshRemoteTrackingBaseRef(
-      repoRoot,
-      "origin/master",
-    );
+    await runGit(repoRoot, ["remote", "set-url", "origin", path.join(os.tmpdir(), "taskcore-missing-remote", "repo.git")]);
+    const warnings = await refreshRemoteTrackingBaseRef(repoRoot, "origin/master");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("Could not refresh base ref origin/master");
     expect(warnings[0]).not.toContain("GitHub credential");
@@ -750,18 +693,9 @@ describe("refreshRemoteTrackingBaseRef git auth", () => {
 
 describe("ensureServerWorkspaceLinksCurrent", () => {
   it("relinks stale server workspace dependencies inside the current repo root", async () => {
-    const repoRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-links-"),
-    );
-    const staleRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-links-stale-"),
-    );
-    const serverNodeModulesScopeDir = path.join(
-      repoRoot,
-      "server",
-      "node_modules",
-      "@taskcore",
-    );
+    const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-links-"));
+    const staleRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-links-stale-"));
+    const serverNodeModulesScopeDir = path.join(repoRoot, "server", "node_modules", "@khulnasoft");
     const expectedPackageDir = path.join(repoRoot, "packages", "db");
     const stalePackageDir = path.join(staleRoot, "db");
 
@@ -769,16 +703,8 @@ describe("ensureServerWorkspaceLinksCurrent", () => {
     await fs.mkdir(expectedPackageDir, { recursive: true });
     await fs.mkdir(stalePackageDir, { recursive: true });
     await fs.mkdir(serverNodeModulesScopeDir, { recursive: true });
-    await fs.writeFile(
-      path.join(repoRoot, ".git"),
-      "gitdir: /tmp/taskcore-main/.git/worktrees/runtime-links\n",
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "pnpm-workspace.yaml"),
-      "packages:\n  - packages/*\n  - server\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, ".git"), "gitdir: /tmp/taskcore-main/.git/worktrees/runtime-links\n", "utf8");
+    await fs.writeFile(path.join(repoRoot, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - server\n", "utf8");
     await fs.writeFile(
       path.join(repoRoot, "server", "package.json"),
       JSON.stringify({
@@ -799,42 +725,22 @@ describe("ensureServerWorkspaceLinksCurrent", () => {
       JSON.stringify({ name: "@taskcore/db" }),
       "utf8",
     );
-    await fs.symlink(
-      stalePackageDir,
-      path.join(serverNodeModulesScopeDir, "db"),
-    );
+    await fs.symlink(stalePackageDir, path.join(serverNodeModulesScopeDir, "db"));
 
     await ensureServerWorkspaceLinksCurrent(path.join(repoRoot, "server"));
-    expect(await fs.realpath(path.join(serverNodeModulesScopeDir, "db"))).toBe(
-      await fs.realpath(expectedPackageDir),
-    );
+    expect(await fs.realpath(path.join(serverNodeModulesScopeDir, "db"))).toBe(await fs.realpath(expectedPackageDir));
   });
 
   it("skips relinking when server workspace dependencies already point at the repo", async () => {
-    const repoRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-links-current-"),
-    );
-    const serverNodeModulesScopeDir = path.join(
-      repoRoot,
-      "server",
-      "node_modules",
-      "@taskcore",
-    );
+    const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-links-current-"));
+    const serverNodeModulesScopeDir = path.join(repoRoot, "server", "node_modules", "@khulnasoft");
     const expectedPackageDir = path.join(repoRoot, "packages", "db");
 
     await fs.mkdir(path.join(repoRoot, "server"), { recursive: true });
     await fs.mkdir(expectedPackageDir, { recursive: true });
     await fs.mkdir(serverNodeModulesScopeDir, { recursive: true });
-    await fs.writeFile(
-      path.join(repoRoot, ".git"),
-      "gitdir: /tmp/taskcore-main/.git/worktrees/runtime-links-current\n",
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "pnpm-workspace.yaml"),
-      "packages:\n  - packages/*\n  - server\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, ".git"), "gitdir: /tmp/taskcore-main/.git/worktrees/runtime-links-current\n", "utf8");
+    await fs.writeFile(path.join(repoRoot, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - server\n", "utf8");
     await fs.writeFile(
       path.join(repoRoot, "server", "package.json"),
       JSON.stringify({
@@ -850,27 +756,15 @@ describe("ensureServerWorkspaceLinksCurrent", () => {
       JSON.stringify({ name: "@taskcore/db" }),
       "utf8",
     );
-    await fs.symlink(
-      expectedPackageDir,
-      path.join(serverNodeModulesScopeDir, "db"),
-    );
+    await fs.symlink(expectedPackageDir, path.join(serverNodeModulesScopeDir, "db"));
 
     await ensureServerWorkspaceLinksCurrent(path.join(repoRoot, "server"));
   });
 
   it("skips relinking outside linked git worktrees", async () => {
-    const repoRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-links-non-worktree-"),
-    );
-    const staleRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-links-non-worktree-stale-"),
-    );
-    const serverNodeModulesScopeDir = path.join(
-      repoRoot,
-      "server",
-      "node_modules",
-      "@taskcore",
-    );
+    const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-links-non-worktree-"));
+    const staleRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-links-non-worktree-stale-"));
+    const serverNodeModulesScopeDir = path.join(repoRoot, "server", "node_modules", "@khulnasoft");
     const expectedPackageDir = path.join(repoRoot, "packages", "db");
     const stalePackageDir = path.join(staleRoot, "db");
 
@@ -879,11 +773,7 @@ describe("ensureServerWorkspaceLinksCurrent", () => {
     await fs.mkdir(expectedPackageDir, { recursive: true });
     await fs.mkdir(stalePackageDir, { recursive: true });
     await fs.mkdir(serverNodeModulesScopeDir, { recursive: true });
-    await fs.writeFile(
-      path.join(repoRoot, "pnpm-workspace.yaml"),
-      "packages:\n  - packages/*\n  - server\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - server\n", "utf8");
     await fs.writeFile(
       path.join(repoRoot, "server", "package.json"),
       JSON.stringify({
@@ -904,50 +794,67 @@ describe("ensureServerWorkspaceLinksCurrent", () => {
       JSON.stringify({ name: "@taskcore/db" }),
       "utf8",
     );
-    await fs.symlink(
-      stalePackageDir,
-      path.join(serverNodeModulesScopeDir, "db"),
-    );
+    await fs.symlink(stalePackageDir, path.join(serverNodeModulesScopeDir, "db"));
 
     await ensureServerWorkspaceLinksCurrent(path.join(repoRoot, "server"));
-    expect(await fs.realpath(path.join(serverNodeModulesScopeDir, "db"))).toBe(
-      await fs.realpath(stalePackageDir),
-    );
+    expect(await fs.realpath(path.join(serverNodeModulesScopeDir, "db"))).toBe(await fs.realpath(stalePackageDir));
   });
 });
 
 describe("realizeExecutionWorkspace", () => {
+  it.each(["primary", "linked"] as const)("realizes from a %s checkout with separate Git metadata without adopting its unrelated parent", async sourceKind => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-separate-owner-"));
+    try {
+      const wrongOwner = path.join(root, "wrong-owner"), primary = path.join(root, "source");
+      const common = path.join(wrongOwner, "separate-metadata");
+      await fs.mkdir(wrongOwner);
+      await runGit(wrongOwner, ["init", "-b", "main"]);
+      await runGit(wrongOwner, ["config", "user.email", "test@example.test"]);
+      await runGit(wrongOwner, ["config", "user.name", "Test"]);
+      await fs.writeFile(path.join(wrongOwner, "wrong.txt"), "UNRELATED_PARENT_BYTES");
+      await runGit(wrongOwner, ["add", "."]);
+      await runGit(wrongOwner, ["commit", "-m", "unrelated"]);
+      await execFileAsync("git", ["init", "-b", "main", "--separate-git-dir", common, primary]);
+      await runGit(primary, ["config", "user.email", "test@example.test"]);
+      await runGit(primary, ["config", "user.name", "Test"]);
+      await fs.writeFile(path.join(primary, "source.txt"), "AUTHORIZED_SOURCE_BYTES");
+      await runGit(primary, ["add", "."]);
+      await runGit(primary, ["commit", "-m", "source"]);
+      const source = sourceKind === "primary" ? primary : path.join(root, "linked-source");
+      if (sourceKind === "linked") await runGit(primary, ["worktree", "add", "-b", "linked-source", source]);
+      const wrongHead = await readGit(wrongOwner, ["rev-parse", "HEAD"]);
+      const expectedHead = await readGit(source, ["rev-parse", "HEAD"]);
+      const workspace = await realizeWorktreeForTest(source, "HEAD");
+      expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(expectedHead);
+      expect(await fs.readFile(path.join(workspace.cwd, "source.txt"), "utf8")).toBe("AUTHORIZED_SOURCE_BYTES");
+      await expect(fs.stat(path.join(workspace.cwd, "wrong.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readGit(wrongOwner, ["rev-parse", "HEAD"])).toBe(wrongHead);
+      expect(await readGit(wrongOwner, ["branch", "--list", workspace.branchName!])).toBe("");
+      expect(await fs.realpath(path.resolve(workspace.cwd, await readGit(workspace.cwd, ["rev-parse", "--git-common-dir"])))).toBe(await fs.realpath(common));
+      const reused = await realizeWorktreeForTest(source, "HEAD");
+      expect(reused.cwd).toBe(workspace.cwd);
+      expect(reused.created).toBe(false);
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
+  });
+
   it("defaults new git worktrees to freshly fetched origin/master", async () => {
     const sourceRepo = await createTempRepo("master");
-    const remoteDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-remote-"),
-    );
+    const remoteDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-remote-"));
     const remotePath = path.join(remoteDir, "taskcore.git");
     await execFileAsync("git", ["clone", "--bare", sourceRepo, remotePath]);
 
-    const cloneRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-clone-"),
-    );
+    const cloneRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-clone-"));
     const repoRoot = path.join(cloneRoot, "taskcore");
     await execFileAsync("git", ["clone", remotePath, repoRoot]);
     await runGit(repoRoot, ["config", "user.email", "taskcore@example.com"]);
     await runGit(repoRoot, ["config", "user.name", "Taskcore Test"]);
 
-    await fs.writeFile(
-      path.join(sourceRepo, "auth-fix.txt"),
-      "cookie fix\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(sourceRepo, "auth-fix.txt"), "cookie fix\n", "utf8");
     await runGit(sourceRepo, ["add", "auth-fix.txt"]);
     await runGit(sourceRepo, ["commit", "-m", "Add auth fix"]);
     await runGit(sourceRepo, ["push", remotePath, "master"]);
-    const expectedRemoteHead = await readGit(sourceRepo, [
-      "rev-parse",
-      "master",
-    ]);
-    expect(await readGit(repoRoot, ["rev-parse", "origin/master"])).not.toBe(
-      expectedRemoteHead,
-    );
+    const expectedRemoteHead = await readGit(sourceRepo, ["rev-parse", "master"]);
+    expect(await readGit(repoRoot, ["rev-parse", "origin/master"])).not.toBe(expectedRemoteHead);
 
     const workspace = await realizeExecutionWorkspace({
       base: {
@@ -977,12 +884,8 @@ describe("realizeExecutionWorkspace", () => {
     });
 
     expect(workspace.baseRefSha).toBe(expectedRemoteHead);
-    expect(await readGit(repoRoot, ["rev-parse", "origin/master"])).toBe(
-      expectedRemoteHead,
-    );
-    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(
-      expectedRemoteHead,
-    );
+    expect(await readGit(repoRoot, ["rev-parse", "origin/master"])).toBe(expectedRemoteHead);
+    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(expectedRemoteHead);
   });
 
   it("creates and reuses a git worktree for an issue-scoped branch", async () => {
@@ -1052,11 +955,7 @@ describe("realizeExecutionWorkspace", () => {
       projectPolicy: parseProjectExecutionWorkspacePolicy({
         enabled: true,
         defaultMode: "isolated_workspace",
-        workspaceStrategy: {
-          type: "git_worktree",
-          baseRef: "main",
-          provisionCommand: "true",
-        },
+        workspaceStrategy: { type: "git_worktree", baseRef: "main", provisionCommand: "true" },
       }),
       issueSettings: parseIssueExecutionWorkspaceSettings({
         mode: "isolated_workspace",
@@ -1076,89 +975,84 @@ describe("realizeExecutionWorkspace", () => {
           repoRef: "HEAD",
         },
         config,
-        issue: {
-          id: "issue-1",
-          identifier: "TEST-1",
-          title: "Keep project setup",
-        },
+        issue: { id: "issue-1", identifier: "TEST-1", title: "Keep project setup" },
         agent: { id: "agent-1", name: "Test agent", companyId: "company-1" },
       });
       expect(workspace.created).toBe(true);
-      expect(workspace.baseRefSha).toBe(
-        await readGit(repoRoot, ["rev-parse", "release"]),
-      );
-      await expect(
-        fs.stat(path.join(workspace.cwd, ".git")),
-      ).resolves.toBeTruthy();
+      expect(workspace.baseRefSha).toBe(await readGit(repoRoot, ["rev-parse", "release"]));
+      await expect(fs.stat(path.join(workspace.cwd, ".git"))).resolves.toBeTruthy();
     } finally {
       await fs.rm(repoRoot, { recursive: true, force: true });
     }
   });
 
-  it.each([false, true])(
-    "realizes a plain Taskcore checkout without a local seed instance (image default env: %s)",
-    async (defaultConfigInEnv) => {
-      const repoRoot = await createTempRepo();
-      const taskcoreHome = await fs.realpath(
-        await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-env-only-home-")),
-      );
-      const previousEnv = {
-        TASKCORE_HOME: process.env.TASKCORE_HOME,
-        TASKCORE_CONFIG: process.env.TASKCORE_CONFIG,
-        TASKCORE_INSTANCE_ID: process.env.TASKCORE_INSTANCE_ID,
-      };
-      try {
-        await fs.mkdir(path.join(repoRoot, "scripts"));
-        await fs.copyFile(
-          provisionWorktreeScriptPath,
-          path.join(repoRoot, "scripts", "provision-worktree.sh"),
-        );
-        await runGit(repoRoot, ["add", "scripts/provision-worktree.sh"]);
-        await runGit(repoRoot, [
-          "commit",
-          "-m",
-          "Add Taskcore worktree provisioner",
-        ]);
-        process.env.TASKCORE_HOME = taskcoreHome;
-        process.env.TASKCORE_INSTANCE_ID = "default";
-        if (defaultConfigInEnv)
-          process.env.TASKCORE_CONFIG = path.join(
-            taskcoreHome,
-            "instances",
-            "default",
-            "config.json",
-          );
-        else delete process.env.TASKCORE_CONFIG;
+  it("names a failed project provision command with its exit status and output (CF1)", async () => {
+    const repoRoot = await createTempRepo();
+    const config = buildExecutionWorkspaceAdapterConfig({
+      agentConfig: {},
+      projectPolicy: parseProjectExecutionWorkspacePolicy({
+        enabled: true,
+        defaultMode: "isolated_workspace",
+        workspaceStrategy: { type: "git_worktree", baseRef: "main", provisionCommand: "bash ./scripts/missing-provisioner.sh" },
+      }),
+      issueSettings: null,
+      mode: "isolated_workspace",
+      legacyUseProjectWorkspace: null,
+    });
+    try {
+      const failure = await realizeExecutionWorkspace({
+        base: { baseCwd: repoRoot, source: "project_primary", projectId: "project-1", workspaceId: "workspace-1", repoUrl: null, repoRef: "HEAD" },
+        config,
+        issue: { id: "issue-1", identifier: "TEST-1", title: "Broken setup" },
+        agent: { id: "agent-1", name: "Test agent", companyId: "company-1" },
+      }).then(() => null, (error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(setupCommandFailureResultJson(failure)).toEqual({ setupCommandFailure: {
+        step: "workspace_provision", command: "bash ./scripts/missing-provisioner.sh", exitCode: 127,
+        output: expect.stringContaining("No such file or directory"),
+        message: expect.stringMatching(/^The project's workspace provision command "bash \.\/scripts\/missing-provisioner\.sh" failed with exit code 127: .*No such file or directory/),
+      } });
+    } finally {
+      await fs.rm(repoRoot, { recursive: true, force: true });
+    }
+  });
 
-        const workspace = await realizeWorktreeForTest(repoRoot, "HEAD");
+  it.each([false, true])("realizes a plain Taskcore checkout without a local seed instance (image default env: %s)", async (defaultConfigInEnv) => {
+    const repoRoot = await createTempRepo();
+    const taskcoreHome = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-env-only-home-")));
+    const previousEnv = {
+      TASKCORE_HOME: process.env.TASKCORE_HOME,
+      TASKCORE_CONFIG: process.env.TASKCORE_CONFIG,
+      TASKCORE_INSTANCE_ID: process.env.TASKCORE_INSTANCE_ID,
+    };
+    try {
+      await fs.mkdir(path.join(repoRoot, "scripts"));
+      await fs.copyFile(provisionWorktreeScriptPath, path.join(repoRoot, "scripts", "provision-worktree.sh"));
+      await runGit(repoRoot, ["add", "scripts/provision-worktree.sh"]);
+      await runGit(repoRoot, ["commit", "-m", "Add Taskcore worktree provisioner"]);
+      process.env.TASKCORE_HOME = taskcoreHome;
+      process.env.TASKCORE_INSTANCE_ID = "default";
+      if (defaultConfigInEnv) process.env.TASKCORE_CONFIG = path.join(taskcoreHome, "instances", "default", "config.json");
+      else delete process.env.TASKCORE_CONFIG;
 
-        expect(workspace.strategy).toBe("git_worktree");
-        expect(workspace.created).toBe(true);
-        expect(await readGit(workspace.cwd, ["branch", "--show-current"])).toBe(
-          workspace.branchName,
-        );
-        for (const file of [
-          "config.json",
-          ".env",
-          "seed-manifest.json",
-          "seed-pending",
-          "seed-complete",
-        ]) {
-          expect(existsSync(path.join(workspace.cwd, ".taskcore", file))).toBe(
-            false,
-          );
-        }
-        expect(await fs.readdir(taskcoreHome)).toEqual([]);
-      } finally {
-        for (const [key, value] of Object.entries(previousEnv)) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-        await fs.rm(repoRoot, { recursive: true, force: true });
-        await fs.rm(taskcoreHome, { recursive: true, force: true });
+      const workspace = await realizeWorktreeForTest(repoRoot, "HEAD");
+
+      expect(workspace.strategy).toBe("git_worktree");
+      expect(workspace.created).toBe(true);
+      expect(await readGit(workspace.cwd, ["branch", "--show-current"])).toBe(workspace.branchName);
+      for (const file of ["config.json", ".env", "seed-manifest.json", "seed-pending", "seed-complete"]) {
+        expect(existsSync(path.join(workspace.cwd, ".taskcore", file))).toBe(false);
       }
-    },
-  );
+      expect(await fs.readdir(taskcoreHome)).toEqual([]);
+    } finally {
+      for (const [key, value] of Object.entries(previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await fs.rm(repoRoot, { recursive: true, force: true });
+      await fs.rm(taskcoreHome, { recursive: true, force: true });
+    }
+  });
 
   it("defaults the repo-provided worktree provisioner for git worktree strategies", async () => {
     const repoRoot = await createTempRepo();
@@ -1175,11 +1069,7 @@ describe("realizeExecutionWorkspace", () => {
       "utf8",
     );
     await runGit(repoRoot, ["add", "scripts/provision-worktree.sh"]);
-    await runGit(repoRoot, [
-      "commit",
-      "-m",
-      "Add repository worktree provisioner",
-    ]);
+    await runGit(repoRoot, ["commit", "-m", "Add repository worktree provisioner"]);
 
     const workspace = await realizeExecutionWorkspace({
       base: {
@@ -1209,10 +1099,7 @@ describe("realizeExecutionWorkspace", () => {
     });
 
     await expect(
-      fs.readFile(
-        path.join(workspace.cwd, ".taskcore", "default-provision-ran"),
-        "utf8",
-      ),
+      fs.readFile(path.join(workspace.cwd, ".taskcore", "default-provision-ran"), "utf8"),
     ).resolves.toBe("provisioned\n");
   });
 
@@ -1247,11 +1134,7 @@ describe("realizeExecutionWorkspace", () => {
     });
     expect(initial.baseRefSha).toMatch(/^[0-9a-f]{40}$/);
 
-    await fs.writeFile(
-      path.join(repoRoot, "server-auth-fix.txt"),
-      "cookie fix\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "server-auth-fix.txt"), "cookie fix\n", "utf8");
     await runGit(repoRoot, ["add", "server-auth-fix.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Add auth runtime fix"]);
 
@@ -1293,11 +1176,7 @@ describe("realizeExecutionWorkspace", () => {
     const { repoRoot } = await createClonedRepoWithRemote();
     const originHead = await readGit(repoRoot, ["rev-parse", "origin/master"]);
 
-    await fs.writeFile(
-      path.join(repoRoot, "unpushed.txt"),
-      "local only\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "unpushed.txt"), "local only\n", "utf8");
     await runGit(repoRoot, ["add", "unpushed.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Unpushed local work"]);
     const localHead = await readGit(repoRoot, ["rev-parse", "master"]);
@@ -1306,20 +1185,14 @@ describe("realizeExecutionWorkspace", () => {
     const workspace = await realizeWorktreeForTest(repoRoot, null);
 
     expect(workspace.baseRefSha).toBe(originHead);
-    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(
-      originHead,
-    );
+    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(originHead);
   });
 
   it("maps a configured local branch base ref to origin/<branch> for fresh worktrees", async () => {
     const { repoRoot } = await createClonedRepoWithRemote();
     const originHead = await readGit(repoRoot, ["rev-parse", "origin/master"]);
 
-    await fs.writeFile(
-      path.join(repoRoot, "unpushed.txt"),
-      "local only\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "unpushed.txt"), "local only\n", "utf8");
     await runGit(repoRoot, ["add", "unpushed.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Unpushed local work"]);
     const localHead = await readGit(repoRoot, ["rev-parse", "master"]);
@@ -1329,23 +1202,16 @@ describe("realizeExecutionWorkspace", () => {
 
     expect(workspace.repoRef).toBe("origin/master");
     expect(workspace.baseRefSha).toBe(originHead);
-    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(
-      originHead,
-    );
+    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(originHead);
   });
 
   it("fast-forwards an unstarted reused worktree to the advanced origin/master", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
 
     const initial = await realizeWorktreeForTest(repoRoot, null);
     const initialHead = await readGit(initial.cwd, ["rev-parse", "HEAD"]);
 
-    const advancedHead = await advanceRemoteMaster(
-      sourceRepo,
-      remotePath,
-      "auth-fix.txt",
-    );
+    const advancedHead = await advanceRemoteMaster(sourceRepo, remotePath, "auth-fix.txt");
     expect(advancedHead).not.toBe(initialHead);
 
     const reused = await realizeWorktreeForTest(repoRoot, null);
@@ -1358,15 +1224,10 @@ describe("realizeExecutionWorkspace", () => {
   });
 
   it("does not reset a reused worktree that already has task commits", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
 
     const initial = await realizeWorktreeForTest(repoRoot, null);
-    await fs.writeFile(
-      path.join(initial.cwd, "task-work.txt"),
-      "in progress\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(initial.cwd, "task-work.txt"), "in progress\n", "utf8");
     await runGit(initial.cwd, ["add", "task-work.txt"]);
     await runGit(initial.cwd, ["commit", "-m", "Task work in progress"]);
     const taskHead = await readGit(initial.cwd, ["rev-parse", "HEAD"]);
@@ -1382,35 +1243,8 @@ describe("realizeExecutionWorkspace", () => {
     ]);
   });
 
-  it("does not reset a reused worktree with untracked changes", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
-
-    const initial = await realizeWorktreeForTest(repoRoot, null);
-    const initialHead = await readGit(initial.cwd, ["rev-parse", "HEAD"]);
-    await fs.writeFile(
-      path.join(initial.cwd, "scratch.txt"),
-      "uncommitted scratch\n",
-      "utf8",
-    );
-
-    await advanceRemoteMaster(sourceRepo, remotePath, "auth-fix.txt");
-
-    const reused = await realizeWorktreeForTest(repoRoot, null);
-
-    expect(reused.created).toBe(false);
-    expect(await readGit(reused.cwd, ["rev-parse", "HEAD"])).toBe(initialHead);
-    await expect(
-      fs.readFile(path.join(reused.cwd, "scratch.txt"), "utf8"),
-    ).resolves.toBe("uncommitted scratch\n");
-    expect(reused.warnings).toEqual([
-      expect.stringContaining("is behind origin/master by 1 commit"),
-    ]);
-  });
-
   it("does not reset a reused worktree with untracked changes when status.showUntrackedFiles=no", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
 
     const initial = await realizeWorktreeForTest(repoRoot, null);
     const initialHead = await readGit(initial.cwd, ["rev-parse", "HEAD"]);
@@ -1418,11 +1252,7 @@ describe("realizeExecutionWorkspace", () => {
     // `git status --porcelain`, which would let the clean-tree guard pass and a
     // `reset --hard` destroy the scratch file below.
     await readGit(initial.cwd, ["config", "status.showUntrackedFiles", "no"]);
-    await fs.writeFile(
-      path.join(initial.cwd, "scratch.txt"),
-      "uncommitted scratch\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(initial.cwd, "scratch.txt"), "uncommitted scratch\n", "utf8");
 
     await advanceRemoteMaster(sourceRepo, remotePath, "auth-fix.txt");
 
@@ -1430,31 +1260,21 @@ describe("realizeExecutionWorkspace", () => {
 
     expect(reused.created).toBe(false);
     expect(await readGit(reused.cwd, ["rev-parse", "HEAD"])).toBe(initialHead);
-    await expect(
-      fs.readFile(path.join(reused.cwd, "scratch.txt"), "utf8"),
-    ).resolves.toBe("uncommitted scratch\n");
+    await expect(fs.readFile(path.join(reused.cwd, "scratch.txt"), "utf8")).resolves.toBe(
+      "uncommitted scratch\n",
+    );
     expect(reused.warnings).toEqual([
       expect.stringContaining("is behind origin/master by 1 commit"),
     ]);
   });
 
   it("bases a fresh worktree on a remote-only branch supplied as fix/foo", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
-    const remoteSha = await pushRemoteOnlyBranch(
-      sourceRepo,
-      remotePath,
-      "fix/foo",
-      "remote-only.txt",
-    );
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
+    const remoteSha = await pushRemoteOnlyBranch(sourceRepo, remotePath, "fix/foo", "remote-only.txt");
 
     // The clone never learned the branch: no local ref and no remote-tracking ref.
-    await expect(
-      readGit(repoRoot, ["rev-parse", "--verify", "fix/foo"]),
-    ).rejects.toThrow();
-    await expect(
-      readGit(repoRoot, ["rev-parse", "--verify", "origin/fix/foo"]),
-    ).rejects.toThrow();
+    await expect(readGit(repoRoot, ["rev-parse", "--verify", "fix/foo"])).rejects.toThrow();
+    await expect(readGit(repoRoot, ["rev-parse", "--verify", "origin/fix/foo"])).rejects.toThrow();
 
     const workspace = await realizeWorktreeForTest(repoRoot, "fix/foo");
 
@@ -1465,18 +1285,10 @@ describe("realizeExecutionWorkspace", () => {
   });
 
   it("bases a fresh worktree on a remote-only branch supplied as origin/fix/foo", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
-    const remoteSha = await pushRemoteOnlyBranch(
-      sourceRepo,
-      remotePath,
-      "fix/bar",
-      "remote-only.txt",
-    );
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
+    const remoteSha = await pushRemoteOnlyBranch(sourceRepo, remotePath, "fix/bar", "remote-only.txt");
 
-    await expect(
-      readGit(repoRoot, ["rev-parse", "--verify", "origin/fix/bar"]),
-    ).rejects.toThrow();
+    await expect(readGit(repoRoot, ["rev-parse", "--verify", "origin/fix/bar"])).rejects.toThrow();
 
     const workspace = await realizeWorktreeForTest(repoRoot, "origin/fix/bar");
 
@@ -1489,10 +1301,7 @@ describe("realizeExecutionWorkspace", () => {
   it("stops before git worktree add when the base ref is absent on origin", async () => {
     const { repoRoot } = await createClonedRepoWithRemote();
 
-    const error = await realizeWorktreeForTest(
-      repoRoot,
-      "fix/does-not-exist",
-    ).then(
+    const error = await realizeWorktreeForTest(repoRoot, "fix/does-not-exist").then(
       () => null,
       (caught: unknown) => caught,
     );
@@ -1502,17 +1311,40 @@ describe("realizeExecutionWorkspace", () => {
     expect(unresolved.requestedRef).toBe("fix/does-not-exist");
     expect(unresolved.recoveryIdentityRef).toBe("origin/fix/does-not-exist");
     expect(unresolved.attemptedRefs).toEqual(["origin/fix/does-not-exist"]);
+    const diagnostic = readUnresolvedWorkspaceBaseRefDiagnostic(Object.freeze(unresolved));
+    expect(diagnostic).toEqual({ schemaVersion: 1, remoteLookup: "resolved", authLookup: "not_requested",
+      fetch: "failed", fetchExitCode: 128, fetchFailureKind: "remote_ref_not_found", refResolution: "failed", refExitCode: 128 });
+    diagnostic!.fetch = "succeeded";
+    expect(readUnresolvedWorkspaceBaseRefDiagnostic(unresolved)?.fetch).toBe("failed");
+    expect(JSON.stringify(readUnresolvedWorkspaceBaseRefDiagnostic(unresolved))).not.toContain("fix/");
+    const forged = Object.assign(new UnresolvedWorkspaceBaseRefError({ requestedRef: "private-ref",
+      recoveryIdentityRef: "private-ref", attemptedRefs: [] }), { baseRefDiagnostic: diagnostic });
+    expect(readUnresolvedWorkspaceBaseRefDiagnostic(forged)).toBeNull();
     // No worktree directory was created for the fresh-create path.
     await expect(
-      fs.stat(
-        path.join(
-          repoRoot,
-          ".taskcore",
-          "worktrees",
-          "PAP-447-add-worktree-support",
-        ),
-      ),
+      fs.stat(path.join(repoRoot, ".taskcore", "worktrees", "PAP-447-add-worktree-support")),
     ).rejects.toThrow();
+  });
+
+  it("rejects explicit main on a master-only remote and succeeds after correcting the base ref", async () => {
+    const { repoRoot } = await createClonedRepoWithRemote();
+    const error = await realizeWorktreeForTest(repoRoot, "main").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(UnresolvedWorkspaceBaseRefError);
+    const unresolved = error as UnresolvedWorkspaceBaseRefError;
+    expect(unresolved.requestedRef).toBe("main");
+    expect(unresolved.defaultBranch).toBe("master");
+    expect(unresolved.attemptedRefs).toEqual(["origin/main"]);
+    expect(unresolved.fetchError).toContain("couldn't find remote ref refs/heads/main");
+    expect(unresolved.message).toContain("Check that the ref exists");
+    expect(unresolved.message).not.toContain("authenticated fetch");
+    await expect(
+      fs.stat(path.join(repoRoot, ".taskcore", "worktrees", "PAP-447-add-worktree-support")),
+    ).rejects.toThrow();
+
+    const workspace = await realizeWorktreeForTest(repoRoot, "master");
+    expect(workspace.created).toBe(true);
+    expect(workspace.baseRefSha).toBe(await readGit(repoRoot, ["rev-parse", "origin/master"]));
+    expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(workspace.baseRefSha);
   });
 
   it("gives equivalent spellings of one absent remote ref the same recovery identity", async () => {
@@ -1521,26 +1353,17 @@ describe("realizeExecutionWorkspace", () => {
     // The unqualified form and the remote-tracking form name the same remote
     // branch. Both must map to one `recoveryIdentityRef`, so recovery does not
     // treat a spelling change as a new blocker.
-    const unqualified = await realizeWorktreeForTest(
-      repoRoot,
-      "fix/absent",
-    ).then(
+    const unqualified = await realizeWorktreeForTest(repoRoot, "fix/absent").then(
       () => null,
       (caught: unknown) => caught,
     );
-    const remoteTracking = await realizeWorktreeForTest(
-      repoRoot,
-      "origin/fix/absent",
-    ).then(
+    const remoteTracking = await realizeWorktreeForTest(repoRoot, "origin/fix/absent").then(
       () => null,
       (caught: unknown) => caught,
     );
     // The full remote-tracking spelling names the same branch as well. It must
     // map to the same canonical recovery identity, not to its raw spelling.
-    const fullRemoteTracking = await realizeWorktreeForTest(
-      repoRoot,
-      "refs/remotes/origin/fix/absent",
-    ).then(
+    const fullRemoteTracking = await realizeWorktreeForTest(repoRoot, "refs/remotes/origin/fix/absent").then(
       () => null,
       (caught: unknown) => caught,
     );
@@ -1549,39 +1372,25 @@ describe("realizeExecutionWorkspace", () => {
     expect(remoteTracking).toBeInstanceOf(UnresolvedWorkspaceBaseRefError);
     expect(fullRemoteTracking).toBeInstanceOf(UnresolvedWorkspaceBaseRefError);
     const unqualifiedError = unqualified as UnresolvedWorkspaceBaseRefError;
-    const remoteTrackingError =
-      remoteTracking as UnresolvedWorkspaceBaseRefError;
-    const fullRemoteTrackingError =
-      fullRemoteTracking as UnresolvedWorkspaceBaseRefError;
+    const remoteTrackingError = remoteTracking as UnresolvedWorkspaceBaseRefError;
+    const fullRemoteTrackingError = fullRemoteTracking as UnresolvedWorkspaceBaseRefError;
     // Each error keeps its own operator spelling for the human notice.
     expect(unqualifiedError.requestedRef).toBe("fix/absent");
     expect(remoteTrackingError.requestedRef).toBe("origin/fix/absent");
-    expect(fullRemoteTrackingError.requestedRef).toBe(
-      "refs/remotes/origin/fix/absent",
-    );
+    expect(fullRemoteTrackingError.requestedRef).toBe("refs/remotes/origin/fix/absent");
     // All three share one canonical recovery identity.
     expect(unqualifiedError.recoveryIdentityRef).toBe("origin/fix/absent");
     expect(remoteTrackingError.recoveryIdentityRef).toBe("origin/fix/absent");
-    expect(fullRemoteTrackingError.recoveryIdentityRef).toBe(
-      "origin/fix/absent",
-    );
+    expect(fullRemoteTrackingError.recoveryIdentityRef).toBe("origin/fix/absent");
   });
 
   it("surfaces an authenticated fetch failure as an unresolved base ref, not a crash", async () => {
     const { repoRoot } = await createClonedRepoWithRemote();
     // Point origin at a path that no repository backs. The authenticated fetch
     // fails, so the ref never resolves and the resolver reports the fetch error.
-    await runGit(repoRoot, [
-      "remote",
-      "set-url",
-      "origin",
-      path.join(os.tmpdir(), "taskcore-missing-remote.git"),
-    ]);
+    await runGit(repoRoot, ["remote", "set-url", "origin", path.join(os.tmpdir(), "taskcore-missing-remote.git")]);
 
-    const error = await realizeWorktreeForTest(
-      repoRoot,
-      "fix/unreachable",
-    ).then(
+    const error = await realizeWorktreeForTest(repoRoot, "fix/unreachable").then(
       () => null,
       (caught: unknown) => caught,
     );
@@ -1590,21 +1399,98 @@ describe("realizeExecutionWorkspace", () => {
     const unresolved = error as UnresolvedWorkspaceBaseRefError;
     expect(unresolved.requestedRef).toBe("fix/unreachable");
     expect(unresolved.fetchError).toEqual(
-      expect.stringContaining(
-        "Could not refresh base ref origin/fix/unreachable",
-      ),
+      expect.stringContaining("Could not refresh base ref origin/fix/unreachable"),
     );
+    expect(readUnresolvedWorkspaceBaseRefDiagnostic(unresolved)).toEqual({ schemaVersion: 1,
+      remoteLookup: "resolved", authLookup: "not_requested", fetch: "failed", fetchExitCode: 128,
+      fetchFailureKind: "unknown", refResolution: "failed", refExitCode: 128 });
+  });
+
+  it.each(["missing", "empty"] as const)("records the actual lookup and fetch outcome for a %s origin", async (mode) => {
+    const { repoRoot } = await createClonedRepoWithRemote();
+    await runGit(repoRoot, mode === "missing" ? ["remote", "remove", "origin"] : ["config", "remote.origin.url", ""]);
+    const remoteUrl = mode === "empty" ? await readGit(repoRoot, ["remote", "get-url", "origin"]) : null;
+    if (mode === "empty") expect(["", "origin"]).toContain(remoteUrl);
+    let authCalls = 0;
+    const error = await realizeWorktreeForTest(repoRoot, "absent-fixture", async () => { authCalls++; return null; }).catch(error => error);
+    expect(error).toBeInstanceOf(UnresolvedWorkspaceBaseRefError);
+    if (mode === "missing") {
+      expect(error.fetchError).toBeNull();
+      expect(authCalls).toBe(0);
+      expect(readUnresolvedWorkspaceBaseRefDiagnostic(error)).toEqual({ schemaVersion: 1,
+        remoteLookup: "failed", authLookup: "not_requested", fetch: "not_attempted", refResolution: "failed", refExitCode: 128 });
+    } else if (remoteUrl === "") {
+      expect(error.fetchError).toBeNull();
+      expect(authCalls).toBe(1);
+      expect(error.defaultBranch).toBeNull();
+      expect(readUnresolvedWorkspaceBaseRefDiagnostic(error)).toEqual({ schemaVersion: 1,
+        remoteLookup: "empty", authLookup: "not_requested", fetch: "not_attempted", refResolution: "failed", refExitCode: 128 });
+    } else {
+      // Git returns the remote name when its URL is empty, then the fetch fails.
+      expect(error.fetchError).toBeTruthy();
+      // Fetch and the bounded default-branch suggestion each use the credential resolver.
+      expect(authCalls).toBe(2);
+      expect(error.defaultBranch).toBeNull();
+      expect(readUnresolvedWorkspaceBaseRefDiagnostic(error)).toEqual({ schemaVersion: 1,
+        remoteLookup: "resolved", authLookup: "unavailable", fetch: "failed", fetchExitCode: 128,
+        fetchFailureKind: "unknown", refResolution: "failed", refExitCode: 128 });
+    }
+  });
+
+  it("isolates rejected and unavailable auth lookup evidence during concurrent real Git failures", async () => {
+    const results = await Promise.all(["failed", "unavailable"].map(async authLookup => {
+      const { repoRoot } = await createClonedRepoWithRemote();
+      const error = await realizeWorktreeForTest(repoRoot, "absent-fixture", async () => {
+        if (authLookup === "failed") throw new Error("private-auth-lookup-failure");
+        return null;
+      }).catch(error => error);
+      expect(error).toBeInstanceOf(UnresolvedWorkspaceBaseRefError);
+      expect(error.fetchError).not.toContain("private-auth-");
+      return { authLookup, diagnostic: readUnresolvedWorkspaceBaseRefDiagnostic(error) };
+    }));
+    for (const { authLookup, diagnostic } of results) expect(diagnostic).toEqual({ schemaVersion: 1,
+      remoteLookup: "resolved", authLookup, fetch: "failed", fetchExitCode: 128,
+      fetchFailureKind: "remote_ref_not_found", refResolution: "failed", refExitCode: 128 });
+  });
+
+  it.each([
+    ["authentication_failed", "fatal: Authentication failed for 'https://fixture.example.invalid/private-repo'\n", 128],
+    ["dns_failure", "fatal: unable to access 'https://fixture.example.invalid/private-repo': Could not resolve host: fixture.example.invalid\n", 128],
+    ["unknown", "fatal: Authentication failed for 'https://fixture.example.invalid/private-repo'\nfatal: unable to create local lock\n", 128],
+    ["unknown", "fatal: Authentication failed for 'https://fixture.example.invalid/private-repo'\n" + "private-output".repeat(700), 128],
+    [undefined, "", 0],
+  ] as const)("records only bounded fetch process evidence (%s)", async (kind, stderr, code) => {
+    const { repoRoot } = await createClonedRepoWithRemote();
+    await runGit(repoRoot, ["remote", "set-url", "origin", "https://fixture.example.invalid/private-repo"]);
+    const bin = path.join(repoRoot, "fixture-bin"), calls = path.join(repoRoot, "fixture-calls.jsonl");
+    await fs.mkdir(bin);
+    await fs.writeFile(path.join(bin, "git"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+process.stderr.write(${JSON.stringify(stderr)}, () => { process.exitCode = ${code}; });
+`);
+    await fs.chmod(path.join(bin, "git"), 0o700);
+    const error = await realizeWorktreeForTest(repoRoot, "absent-fixture", async () => ({
+      configArgs: [], env: { PATH: `${bin}:${process.env.PATH}` }, source: "server_env",
+    })).catch(error => error);
+    expect(error).toBeInstanceOf(UnresolvedWorkspaceBaseRefError);
+    const diagnostic = readUnresolvedWorkspaceBaseRefDiagnostic(error);
+    expect(diagnostic).toEqual({ schemaVersion: 1, remoteLookup: "resolved", authLookup: "resolved",
+      fetch: code === 0 ? "succeeded" : "failed", fetchExitCode: code,
+      ...(kind ? { fetchFailureKind: kind } : {}), refResolution: "failed", refExitCode: 128 });
+    expect(JSON.stringify(diagnostic)).not.toContain("private-");
+    expect(JSON.stringify(diagnostic)).not.toContain("example.invalid");
+    expect((await fs.readFile(calls, "utf8")).trim().split("\n").map(line => JSON.parse(line))).toEqual([
+      ["fetch", "--prune", "origin", "+refs/heads/absent-fixture:refs/remotes/origin/absent-fixture"],
+      ["ls-remote", "--symref", "origin", "HEAD"],
+    ]);
+    expect(error.defaultBranch).toBeNull();
   });
 
   it("rejects reusing an empty directory that only looks like a worktree because it sits inside the repo", async () => {
     const repoRoot = await createTempRepo();
     const branchName = "PAP-447-add-worktree-support";
-    const poisonedPath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      branchName,
-    );
+    const poisonedPath = path.join(repoRoot, ".taskcore", "worktrees", branchName);
     await fs.mkdir(poisonedPath, { recursive: true });
 
     await expect(
@@ -1634,27 +1520,16 @@ describe("realizeExecutionWorkspace", () => {
           companyId: "company-1",
         },
       }),
-    ).rejects.toThrow(
-      /not a reusable git worktree \(path is not registered in `git worktree list`\)\./,
-    );
+    ).rejects.toThrow(/not a reusable git worktree \(path is not registered in `git worktree list`\)\./);
   });
 
   it("reuses the current linked worktree instead of nesting another worktree inside it", async () => {
     const repoRoot = await createTempRepo();
     const branchName = "PAP-1355-worktree-reuse";
-    const currentWorktree = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      branchName,
-    );
+    const currentWorktree = path.join(repoRoot, ".taskcore", "worktrees", branchName);
 
     await fs.mkdir(path.dirname(currentWorktree), { recursive: true });
-    await execFileAsync(
-      "git",
-      ["worktree", "add", "-b", branchName, currentWorktree, "HEAD"],
-      { cwd: repoRoot },
-    );
+    await execFileAsync("git", ["worktree", "add", "-b", branchName, currentWorktree, "HEAD"], { cwd: repoRoot });
 
     const realized = await realizeExecutionWorkspace({
       base: {
@@ -1686,9 +1561,7 @@ describe("realizeExecutionWorkspace", () => {
     const expectedWorktreePath = await fs.realpath(currentWorktree);
     expect(realized.created).toBe(false);
     await expect(fs.realpath(realized.cwd)).resolves.toBe(expectedWorktreePath);
-    await expect(fs.realpath(realized.worktreePath ?? "")).resolves.toBe(
-      expectedWorktreePath,
-    );
+    await expect(fs.realpath(realized.worktreePath ?? "")).resolves.toBe(expectedWorktreePath);
   });
 
   it("repairs a clean linked worktree whose branch drifted from the expected issue branch", async () => {
@@ -1754,9 +1627,7 @@ describe("realizeExecutionWorkspace", () => {
 
     expect(repaired.created).toBe(false);
     expect(repaired.cwd).toBe(initial.cwd);
-    await expect(
-      readGit(initial.cwd, ["branch", "--show-current"]),
-    ).resolves.toBe("PAP-447-add-worktree-support");
+    await expect(readGit(initial.cwd, ["branch", "--show-current"])).resolves.toBe("PAP-447-add-worktree-support");
     expect(operations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1767,9 +1638,7 @@ describe("realizeExecutionWorkspace", () => {
             expectedBranchName: "PAP-447-add-worktree-support",
             actualBranchName: "unexpected-branch",
             sourceIssueId: "issue-1",
-            fingerprint: expect.stringMatching(
-              /^workspace_incoherence:v1:sha256:/,
-            ),
+            fingerprint: expect.stringMatching(/^workspace_incoherence:v1:sha256:/),
           }),
         }),
       ]),
@@ -1779,20 +1648,11 @@ describe("realizeExecutionWorkspace", () => {
   it("reuses an already checked out branch from git worktree metadata even when the target path differs", async () => {
     const repoRoot = await createTempRepo();
     const branchName = "PAP-1355-worktree-reuse";
-    const existingWorktree = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      branchName,
-    );
+    const existingWorktree = path.join(repoRoot, ".taskcore", "worktrees", branchName);
     const { recorder, operations } = createWorkspaceOperationRecorderDouble();
 
     await fs.mkdir(path.dirname(existingWorktree), { recursive: true });
-    await execFileAsync(
-      "git",
-      ["worktree", "add", "-b", branchName, existingWorktree, "HEAD"],
-      { cwd: repoRoot },
-    );
+    await execFileAsync("git", ["worktree", "add", "-b", branchName, existingWorktree, "HEAD"], { cwd: repoRoot });
 
     const realized = await realizeExecutionWorkspace({
       base: {
@@ -1858,8 +1718,7 @@ describe("realizeExecutionWorkspace", () => {
       issue: {
         id: "issue-unsafe",
         identifier: "PAP-991",
-        title:
-          "there should be a setting for the allowance of thumbs up / thumbs down data; `rm -rf`",
+        title: "there should be a setting for the allowance of thumbs up / thumbs down data; `rm -rf`",
       },
       agent: {
         id: "agent-1",
@@ -1909,6 +1768,47 @@ describe("realizeExecutionWorkspace", () => {
     expect(path.basename(realized.cwd)).toBe("PAP-992.hotfix-april-1");
   });
 
+  it.each(["configured", "builtin"] as const)("skips %s host provisioning for fresh, reused and restored sandbox worktrees", async kind => {
+    const repoRoot = await createTempRepo();
+    const marker = path.join(repoRoot, "host-provision-ran");
+    await fs.mkdir(path.join(repoRoot, "scripts"));
+    const script = kind === "configured" ? "custom.sh" : "provision-worktree.sh";
+    await fs.writeFile(path.join(repoRoot, "scripts", script),
+      `#!/bin/sh\nprintf 'host execution\n' > '${marker}'\n`);
+    await runGit(repoRoot, ["add", "scripts"]);
+    await runGit(repoRoot, ["commit", "-m", "Repository-controlled provision script"]);
+    const command = kind === "configured" ? `bash ./scripts/${script}` : undefined;
+    const input = {
+      base: { baseCwd: repoRoot, source: "project_primary" as const, projectId: "project-1",
+        workspaceId: "source-1", repoUrl: null, repoRef: "HEAD" },
+      config: { workspaceStrategy: { type: "git_worktree", baseRef: "main", provisionCommand: command } },
+      issue: { id: "issue-sandbox", identifier: "PAP-449", title: "Sandbox files" },
+      agent: { id: "agent-1", name: "Sandbox worker", companyId: "company-1" },
+      skipHostProvision: true,
+    };
+    const fresh = await realizeExecutionWorkspace(input);
+    expect(fresh.created).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+    const reused = await realizeExecutionWorkspace(input);
+    expect(reused.cwd).toBe(fresh.cwd);
+    expect(reused.created).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    const restoreInput = { base: input.base, issue: input.issue, agent: input.agent, skipHostProvision: true,
+      workspace: { mode: "isolated_workspace", strategyType: "git_worktree", cwd: fresh.cwd,
+        providerRef: fresh.cwd, projectId: "project-1", projectWorkspaceId: "source-1", repoUrl: null,
+        baseRef: "main", branchName: fresh.branchName, config: { provisionCommand: command },
+        metadata: RUNTIME_OWNED_GIT_BRANCH_METADATA } };
+    expect((await ensurePersistedExecutionWorkspaceAvailable(restoreInput))?.cwd).toBe(fresh.cwd);
+    expect(existsSync(marker)).toBe(false);
+    await fs.rm(fresh.cwd, { recursive: true, force: true });
+    expect(existsSync(fresh.cwd)).toBe(false);
+    expect((await ensurePersistedExecutionWorkspaceAvailable(restoreInput))?.cwd).toBe(fresh.cwd);
+    expect(existsSync(marker)).toBe(false);
+    await expect(fs.readFile(path.join(fresh.cwd, "README.md"), "utf8")).resolves.toBe("hello\n");
+    await ensurePersistedExecutionWorkspaceAvailable({ ...restoreInput, skipHostProvision: undefined });
+    await expect(fs.readFile(marker, "utf8")).resolves.toBe("host execution\n");
+  });
+
   it("runs a configured provision command inside the derived worktree", async () => {
     const repoRoot = await createTempRepo();
     await fs.mkdir(path.join(repoRoot, "scripts"), { recursive: true });
@@ -1954,21 +1854,15 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await expect(
-      fs.readFile(
-        path.join(workspace.cwd, ".taskcore-provision-branch"),
-        "utf8",
-      ),
-    ).resolves.toBe("PAP-448-run-provision-command\n");
-    await expect(
-      fs.readFile(path.join(workspace.cwd, ".taskcore-provision-base"), "utf8"),
-    ).resolves.toBe(`${repoRoot}\n`);
-    await expect(
-      fs.readFile(
-        path.join(workspace.cwd, ".taskcore-provision-created"),
-        "utf8",
-      ),
-    ).resolves.toBe("true\n");
+    await expect(fs.readFile(path.join(workspace.cwd, ".taskcore-provision-branch"), "utf8")).resolves.toBe(
+      "PAP-448-run-provision-command\n",
+    );
+    await expect(fs.readFile(path.join(workspace.cwd, ".taskcore-provision-base"), "utf8")).resolves.toBe(
+      `${repoRoot}\n`,
+    );
+    await expect(fs.readFile(path.join(workspace.cwd, ".taskcore-provision-created"), "utf8")).resolves.toBe(
+      "true\n",
+    );
 
     const reused = await realizeExecutionWorkspace({
       base: {
@@ -1998,9 +1892,7 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await expect(
-      fs.readFile(path.join(reused.cwd, ".taskcore-provision-created"), "utf8"),
-    ).resolves.toBe("false\n");
+    await expect(fs.readFile(path.join(reused.cwd, ".taskcore-provision-created"), "utf8")).resolves.toBe("false\n");
   });
 
   it("uses the latest repo-managed provision script when reusing an existing worktree", async () => {
@@ -2046,12 +1938,7 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await expect(
-      fs.readFile(
-        path.join(initial.cwd, ".taskcore-provision-version"),
-        "utf8",
-      ),
-    ).resolves.toBe("v1\n");
+    await expect(fs.readFile(path.join(initial.cwd, ".taskcore-provision-version"), "utf8")).resolves.toBe("v1\n");
 
     await fs.writeFile(
       path.join(repoRoot, "scripts", "provision.sh"),
@@ -2065,9 +1952,7 @@ describe("realizeExecutionWorkspace", () => {
     await runGit(repoRoot, ["add", "scripts/provision.sh"]);
     await runGit(repoRoot, ["commit", "-m", "Update provision script"]);
 
-    await expect(
-      fs.readFile(path.join(initial.cwd, "scripts", "provision.sh"), "utf8"),
-    ).resolves.toContain("v1");
+    await expect(fs.readFile(path.join(initial.cwd, "scripts", "provision.sh"), "utf8")).resolves.toContain("v1");
 
     const reused = await realizeExecutionWorkspace({
       base: {
@@ -2097,9 +1982,7 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await expect(
-      fs.readFile(path.join(reused.cwd, ".taskcore-provision-version"), "utf8"),
-    ).resolves.toBe("v2\n");
+    await expect(fs.readFile(path.join(reused.cwd, ".taskcore-provision-version"), "utf8")).resolves.toBe("v2\n");
   }, 30_000);
 
   it("writes an isolated repo-local Taskcore config and worktree branding when provisioning", async () => {
@@ -2111,15 +1994,9 @@ describe("realizeExecutionWorkspace", () => {
     const previousHome = process.env.TASKCORE_HOME;
     const previousInstanceId = process.env.TASKCORE_INSTANCE_ID;
     const previousWorktreesDir = process.env.TASKCORE_WORKTREES_DIR;
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-home-"),
-    );
-    const isolatedWorktreeHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktrees-"),
-    );
-    const isolatedBin = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-bin-"),
-    );
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-home-"));
+    const isolatedWorktreeHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktrees-"));
+    const isolatedBin = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-bin-"));
     const instanceId = "worktree-base";
     const sharedConfigDir = path.join(taskcoreHome, "instances", instanceId);
     const sharedConfigPath = path.join(sharedConfigDir, "config.json");
@@ -2196,17 +2073,11 @@ describe("realizeExecutionWorkspace", () => {
       ) + "\n",
       "utf8",
     );
-    await fs.writeFile(
-      sharedEnvPath,
-      'DATABASE_URL="postgres://worktree:test@db.example.com:6543/taskcore"\n',
-      "utf8",
-    );
+    await fs.writeFile(sharedEnvPath, 'DATABASE_URL="postgres://worktree:test@db.example.com:6543/taskcore"\n', "utf8");
 
     await fs.mkdir(path.join(repoRoot, "scripts"), { recursive: true });
     await fs.copyFile(
-      fileURLToPath(
-        new URL("../../../scripts/provision-worktree.sh", import.meta.url),
-      ),
+      fileURLToPath(new URL("../../../scripts/setup-taskcore-worktree.sh", import.meta.url)),
       path.join(repoRoot, "scripts", "provision-worktree.sh"),
     );
     await runGit(repoRoot, ["add", "scripts/provision-worktree.sh"]);
@@ -2255,12 +2126,8 @@ describe("realizeExecutionWorkspace", () => {
       );
 
       expect(configStats.isSymbolicLink()).toBe(false);
-      expect(configContents.database.embeddedPostgresDataDir).toBe(
-        path.join(expectedInstanceRoot, "db"),
-      );
-      expect(configContents.database.embeddedPostgresDataDir).not.toBe(
-        path.join(sharedConfigDir, "db"),
-      );
+      expect(configContents.database.embeddedPostgresDataDir).toBe(path.join(expectedInstanceRoot, "db"));
+      expect(configContents.database.embeddedPostgresDataDir).not.toBe(path.join(sharedConfigDir, "db"));
       expect(configContents.server.port).not.toBe(3100);
       expect(configContents.secrets.localEncrypted.keyFilePath).toBe(
         path.join(expectedInstanceRoot, "secrets", "master.key"),
@@ -2269,13 +2136,9 @@ describe("realizeExecutionWorkspace", () => {
       const envVars = parseEnvContents(envContents);
       expect(envVars.TASKCORE_HOME).toBe(isolatedWorktreeHome);
       expect(envVars.TASKCORE_INSTANCE_ID).toBe(expectedInstanceId);
-      expect(await fs.realpath(envVars.TASKCORE_CONFIG!)).toBe(
-        await fs.realpath(configPath),
-      );
+      expect(await fs.realpath(envVars.TASKCORE_CONFIG!)).toBe(await fs.realpath(configPath));
       expect(envVars.TASKCORE_IN_WORKTREE).toBe("true");
-      expect(envVars.TASKCORE_WORKTREE_NAME).toBe(
-        "PAP-885-show-worktree-banner",
-      );
+      expect(envVars.TASKCORE_WORKTREE_NAME).toBe("PAP-885-show-worktree-banner");
 
       process.chdir(workspace.cwd);
       expect(resolveTaskcoreConfigPath()).toBe(configPath);
@@ -2296,24 +2159,16 @@ describe("realizeExecutionWorkspace", () => {
         ) + "\n",
         "utf8",
       );
-      await fs.writeFile(
-        envPath,
-        `${envContents}TASKCORE_WORKTREE_COLOR="#112233"\n`,
-        "utf8",
-      );
+      await fs.writeFile(envPath, `${envContents}TASKCORE_WORKTREE_COLOR="#112233"\n`, "utf8");
 
       const reusedWorkspace = await realizeExecutionWorkspace(workspaceInput);
-      const reusedConfigContents = JSON.parse(
-        await fs.readFile(configPath, "utf8"),
-      );
+      const reusedConfigContents = JSON.parse(await fs.readFile(configPath, "utf8"));
       const reusedEnvContents = await fs.readFile(envPath, "utf8");
 
       expect(reusedWorkspace.cwd).toBe(workspace.cwd);
       expect(reusedWorkspace.created).toBe(false);
       expect(reusedConfigContents.server.port).toBe(preservedPort);
-      expect(reusedConfigContents.database.embeddedPostgresDataDir).toBe(
-        path.join(expectedInstanceRoot, "db"),
-      );
+      expect(reusedConfigContents.database.embeddedPostgresDataDir).toBe(path.join(expectedInstanceRoot, "db"));
       expect(reusedEnvContents).toContain('TASKCORE_WORKTREE_COLOR="#112233"');
     } finally {
       process.chdir(previousCwd);
@@ -2337,13 +2192,13 @@ describe("realizeExecutionWorkspace", () => {
     }
   }, 15_000);
 
-  it("provisions worktree-local pnpm node_modules instead of reusing base-repo links", async () => {
+  it(
+    "provisions worktree-local pnpm node_modules instead of reusing base-repo links",
+    async () => {
     const repoRoot = await createTempRepo();
     await writeRegisteredSourceConfig(repoRoot);
     await fs.mkdir(path.join(repoRoot, "scripts"), { recursive: true });
-    await fs.mkdir(path.join(repoRoot, "packages", "shared"), {
-      recursive: true,
-    });
+    await fs.mkdir(path.join(repoRoot, "packages", "shared"), { recursive: true });
     await fs.mkdir(path.join(repoRoot, "server"), { recursive: true });
     await fs.writeFile(
       path.join(repoRoot, "package.json"),
@@ -2378,11 +2233,7 @@ describe("realizeExecutionWorkspace", () => {
       ),
       "utf8",
     );
-    await fs.writeFile(
-      path.join(repoRoot, "packages", "shared", "index.js"),
-      "export const value = 'shared';\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "packages", "shared", "index.js"), "export const value = 'shared';\n", "utf8");
     await fs.writeFile(
       path.join(repoRoot, "server", "package.json"),
       JSON.stringify(
@@ -2399,19 +2250,9 @@ describe("realizeExecutionWorkspace", () => {
       ),
       "utf8",
     );
-    await fs.writeFile(
-      path.join(repoRoot, "server", "index.js"),
-      "export {};\n",
-      "utf8",
-    );
-    await fs.copyFile(
-      provisionWorktreeScriptPath,
-      path.join(repoRoot, "scripts", "provision-worktree.sh"),
-    );
-    await fs.chmod(
-      path.join(repoRoot, "scripts", "provision-worktree.sh"),
-      0o755,
-    );
+    await fs.writeFile(path.join(repoRoot, "server", "index.js"), "export {};\n", "utf8");
+    await fs.copyFile(provisionWorktreeScriptPath, path.join(repoRoot, "scripts", "provision-worktree.sh"));
+    await fs.chmod(path.join(repoRoot, "scripts", "provision-worktree.sh"), 0o755);
     await runPnpm(repoRoot, ["install"]);
     await runGit(repoRoot, ["add", "."]);
     await runGit(repoRoot, ["commit", "-m", "Add pnpm workspace fixture"]);
@@ -2444,31 +2285,17 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    expect(
-      (
-        await fs.lstat(path.join(workspace.cwd, "node_modules"))
-      ).isSymbolicLink(),
-    ).toBe(false);
-    expect(
-      (
-        await fs.lstat(path.join(workspace.cwd, "server", "node_modules"))
-      ).isSymbolicLink(),
-    ).toBe(false);
-    await expect(
-      fs.realpath(
-        path.join(workspace.cwd, "server", "node_modules", "@repo", "shared"),
-      ),
-    ).resolves.toBe(
+    expect((await fs.lstat(path.join(workspace.cwd, "node_modules"))).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(path.join(workspace.cwd, "server", "node_modules"))).isSymbolicLink()).toBe(false);
+    await expect(fs.realpath(path.join(workspace.cwd, "server", "node_modules", "@repo", "shared"))).resolves.toBe(
       await fs.realpath(path.join(workspace.cwd, "packages", "shared")),
     );
-    await expect(
-      fs.realpath(
-        path.join(repoRoot, "server", "node_modules", "@repo", "shared"),
-      ),
-    ).resolves.toBe(
+    await expect(fs.realpath(path.join(repoRoot, "server", "node_modules", "@repo", "shared"))).resolves.toBe(
       await fs.realpath(path.join(repoRoot, "packages", "shared")),
     );
-  }, 30_000);
+    },
+    30_000,
+  );
 
   it("provisions successfully when install is needed but there are no symlinked node_modules to move", async () => {
     const repoRoot = await createTempRepo();
@@ -2502,28 +2329,13 @@ describe("realizeExecutionWorkspace", () => {
       ].join("\n"),
       "utf8",
     );
-    await fs.copyFile(
-      provisionWorktreeScriptPath,
-      path.join(repoRoot, "scripts", "provision-worktree.sh"),
-    );
-    await fs.chmod(
-      path.join(repoRoot, "scripts", "provision-worktree.sh"),
-      0o755,
-    );
+    await fs.copyFile(provisionWorktreeScriptPath, path.join(repoRoot, "scripts", "provision-worktree.sh"));
+    await fs.chmod(path.join(repoRoot, "scripts", "provision-worktree.sh"), 0o755);
 
     await fs.mkdir(path.join(repoRoot, "node_modules"), { recursive: true });
-    await fs.writeFile(
-      path.join(repoRoot, "node_modules", ".keep"),
-      "",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "node_modules", ".keep"), "", "utf8");
 
-    await runGit(repoRoot, [
-      "add",
-      "package.json",
-      "pnpm-lock.yaml",
-      "scripts/provision-worktree.sh",
-    ]);
+    await runGit(repoRoot, ["add", "package.json", "pnpm-lock.yaml", "scripts/provision-worktree.sh"]);
     await runGit(repoRoot, ["commit", "-m", "Add minimal provision fixture"]);
 
     const workspace = await realizeExecutionWorkspace({
@@ -2554,15 +2366,13 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await expect(
-      fs.readFile(path.join(workspace.cwd, ".taskcore", "config.json"), "utf8"),
-    ).resolves.toContain('"database"');
+    await expect(fs.readFile(path.join(workspace.cwd, ".taskcore", "config.json"), "utf8")).resolves.toContain(
+      "\"database\"",
+    );
   }, 30_000);
 
   it("reinstalls worktree-local pnpm dependencies when package metadata changes", async () => {
-    const tempRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-stale-deps-"),
-    );
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-stale-deps-"));
     const baseRoot = path.join(tempRoot, "base");
     const worktreeRoot = path.join(tempRoot, "worktree");
     const fakeBin = path.join(tempRoot, "bin");
@@ -2573,9 +2383,7 @@ describe("realizeExecutionWorkspace", () => {
     try {
       await fs.mkdir(path.join(baseRoot, "node_modules"), { recursive: true });
       await writeRegisteredSourceConfig(baseRoot);
-      await fs.mkdir(path.join(worktreeRoot, "node_modules"), {
-        recursive: true,
-      });
+      await fs.mkdir(path.join(worktreeRoot, "node_modules"), { recursive: true });
       await fs.mkdir(path.join(worktreeRoot, "ui"), { recursive: true });
       await fs.mkdir(fakeBin, { recursive: true });
       await fs.copyFile(provisionWorktreeScriptPath, scriptPath);
@@ -2600,22 +2408,18 @@ describe("realizeExecutionWorkspace", () => {
       );
       await fs.writeFile(
         path.join(worktreeRoot, "ui", "package.json"),
-        JSON.stringify(
-          { name: "ui", private: true, dependencies: {} },
-          null,
-          2,
-        ),
+        JSON.stringify({ name: "ui", private: true, dependencies: {} }, null, 2),
         "utf8",
       );
       await fs.writeFile(
         fakePnpmPath,
         [
           "#!/bin/sh",
-          'if [ "$1" = "taskcore" ] && [ "$2" = "--help" ]; then',
+          "if [ \"$1\" = \"khulnasoft\" ] && [ \"$2\" = \"--help\" ]; then",
           "  exit 1",
           "fi",
-          'if [ "$1" = "install" ] && [ "$2" = "--prod=false" ] && [ "$3" = "--frozen-lockfile" ]; then',
-          '  mkdir -p "$PWD/node_modules"',
+          "if [ \"$1\" = \"install\" ] && [ \"$2\" = \"--prod=false\" ] && [ \"$3\" = \"--frozen-lockfile\" ]; then",
+          "  mkdir -p \"$PWD/node_modules\"",
           `  echo "install:$*" >> ${JSON.stringify(installLogPath)}`,
           "  exit 0",
           "fi",
@@ -2626,16 +2430,15 @@ describe("realizeExecutionWorkspace", () => {
       );
       await fs.chmod(fakePnpmPath, 0o755);
 
-      const runScript = () =>
-        execFileAsync(scriptPath, [], {
-          cwd: worktreeRoot,
-          env: {
-            ...process.env,
-            PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
-            TASKCORE_WORKSPACE_BASE_CWD: baseRoot,
-            TASKCORE_WORKSPACE_CWD: worktreeRoot,
-          },
-        });
+      const runScript = () => execFileAsync(scriptPath, [], {
+        cwd: worktreeRoot,
+        env: {
+          ...process.env,
+          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+          TASKCORE_WORKSPACE_BASE_CWD: baseRoot,
+          TASKCORE_WORKSPACE_CWD: worktreeRoot,
+        },
+      });
 
       await runScript();
       await runScript();
@@ -2646,11 +2449,7 @@ describe("realizeExecutionWorkspace", () => {
       await fs.writeFile(
         path.join(worktreeRoot, "ui", "package.json"),
         JSON.stringify(
-          {
-            name: "ui",
-            private: true,
-            dependencies: { "@xterm/addon-fit": "^0.11.0" },
-          },
+          { name: "ui", private: true, dependencies: { "@xterm/addon-fit": "^0.11.0" } },
           null,
           2,
         ),
@@ -2667,9 +2466,7 @@ describe("realizeExecutionWorkspace", () => {
   }, 30_000);
 
   it("fails instead of writing an unseeded fallback config when worktree init errors after CLI detection succeeds", async () => {
-    const tempRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-provision-fail-"),
-    );
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-provision-fail-"));
     const baseRoot = path.join(tempRoot, "base");
     const worktreeRoot = path.join(tempRoot, "worktree");
     const fakeBin = path.join(tempRoot, "bin");
@@ -2687,11 +2484,11 @@ describe("realizeExecutionWorkspace", () => {
         fakePnpmPath,
         [
           "#!/bin/sh",
-          'if [ "$1" = "taskcore" ] && [ "$2" = "--help" ]; then',
+          "if [ \"$1\" = \"khulnasoft\" ] && [ \"$2\" = \"--help\" ]; then",
           "  exit 0",
           "fi",
-          'if [ "$1" = "taskcore" ] && [ "$2" = "worktree" ] && [ "$3" = "init" ]; then',
-          '  echo "simulated init failure" >&2',
+          "if [ \"$1\" = \"khulnasoft\" ] && [ \"$2\" = \"worktree\" ] && [ \"$3\" = \"init\" ]; then",
+          "  echo \"simulated init failure\" >&2",
           "  exit 42",
           "fi",
           "exit 0",
@@ -2718,21 +2515,15 @@ describe("realizeExecutionWorkspace", () => {
 
       expect(caught).toBeTruthy();
       expect(String(caught)).toContain("simulated init failure");
-      await expect(
-        fs.stat(path.join(worktreeRoot, ".taskcore", "config.json")),
-      ).rejects.toThrow();
-      await expect(
-        fs.stat(path.join(worktreeRoot, ".taskcore", ".env")),
-      ).rejects.toThrow();
+      await expect(fs.stat(path.join(worktreeRoot, ".taskcore", "config.json"))).rejects.toThrow();
+      await expect(fs.stat(path.join(worktreeRoot, ".taskcore", ".env"))).rejects.toThrow();
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true });
     }
   });
 
   it("regenerates stale worktree config that points at another host", async () => {
-    const tempRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-stale-config-"),
-    );
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-stale-config-"));
     const baseRoot = path.join(tempRoot, "base");
     const worktreeRoot = path.join(tempRoot, "worktree");
     const fakeBin = path.join(tempRoot, "bin");
@@ -2752,8 +2543,7 @@ describe("realizeExecutionWorkspace", () => {
         JSON.stringify({
           database: {
             mode: "embedded-postgres",
-            embeddedPostgresDataDir:
-              "/Users/example/.taskcore-worktrees/instances/stale/db",
+            embeddedPostgresDataDir: "/Users/example/.taskcore-worktrees/instances/stale/db",
           },
           logging: {
             mode: "file",
@@ -2762,15 +2552,13 @@ describe("realizeExecutionWorkspace", () => {
           storage: {
             provider: "local_disk",
             localDisk: {
-              baseDir:
-                "/Users/example/.taskcore-worktrees/instances/stale/data/storage",
+              baseDir: "/Users/example/.taskcore-worktrees/instances/stale/data/storage",
             },
           },
           secrets: {
             provider: "local_encrypted",
             localEncrypted: {
-              keyFilePath:
-                "/Users/example/.taskcore-worktrees/instances/stale/secrets/master.key",
+              keyFilePath: "/Users/example/.taskcore-worktrees/instances/stale/secrets/master.key",
             },
           },
         }),
@@ -2790,13 +2578,13 @@ describe("realizeExecutionWorkspace", () => {
         fakePnpmPath,
         [
           "#!/bin/sh",
-          'if [ "$1" = "taskcore" ] && [ "$2" = "--help" ]; then',
+          "if [ \"$1\" = \"khulnasoft\" ] && [ \"$2\" = \"--help\" ]; then",
           "  exit 0",
           "fi",
-          'if [ "$1" = "taskcore" ] && [ "$2" = "worktree" ] && [ "$3" = "init" ]; then',
-          '  mkdir -p "$PWD/.taskcore"',
-          '  printf \'%s\\n\' \'{"database":{"embeddedPostgresDataDir":"\'$PWD\'/.taskcore/runtime/db"}}\' > "$PWD/.taskcore/config.json"',
-          '  printf \'%s\\n\' "TASKCORE_HOME=$PWD/.taskcore/runtime" "TASKCORE_INSTANCE_ID=healthy" "TASKCORE_CONFIG=$PWD/.taskcore/config.json" > "$PWD/.taskcore/.env"',
+          "if [ \"$1\" = \"khulnasoft\" ] && [ \"$2\" = \"worktree\" ] && [ \"$3\" = \"init\" ]; then",
+          "  mkdir -p \"$PWD/.taskcore\"",
+          "  printf '%s\\n' '{\"database\":{\"embeddedPostgresDataDir\":\"'$PWD'/.taskcore/runtime/db\"}}' > \"$PWD/.taskcore/config.json\"",
+          "  printf '%s\\n' \"TASKCORE_HOME=$PWD/.taskcore/runtime\" \"TASKCORE_INSTANCE_ID=healthy\" \"TASKCORE_CONFIG=$PWD/.taskcore/config.json\" > \"$PWD/.taskcore/.env\"",
           "  exit 0",
           "fi",
           "exit 0",
@@ -2816,26 +2604,18 @@ describe("realizeExecutionWorkspace", () => {
         },
       });
 
-      expect(result.stderr).toContain(
-        "Existing isolated Taskcore worktree config is stale for this host; regenerating.",
-      );
-      await expect(
-        fs.readFile(path.join(taskcoreDir, ".env"), "utf8"),
-      ).resolves.toContain(
+      expect(result.stderr).toContain("Existing isolated Taskcore worktree config is stale for this host; regenerating.");
+      await expect(fs.readFile(path.join(taskcoreDir, ".env"), "utf8")).resolves.toContain(
         `TASKCORE_CONFIG=${worktreeRoot}/.taskcore/config.json`,
       );
-      await expect(
-        fs.readFile(path.join(taskcoreDir, "config.json"), "utf8"),
-      ).resolves.toContain(worktreeRoot);
+      await expect(fs.readFile(path.join(taskcoreDir, "config.json"), "utf8")).resolves.toContain(worktreeRoot);
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true });
     }
   });
 
   it("retries worktree-local pnpm install without a frozen lockfile when the lockfile is outdated", async () => {
-    const tempRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-outdated-lockfile-"),
-    );
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-outdated-lockfile-"));
     const baseRoot = path.join(tempRoot, "base");
     const worktreeRoot = path.join(tempRoot, "worktree");
     const fakeBin = path.join(tempRoot, "bin");
@@ -2871,16 +2651,16 @@ describe("realizeExecutionWorkspace", () => {
         fakePnpmPath,
         [
           "#!/bin/sh",
-          'if [ "$1" = "taskcore" ] && [ "$2" = "--help" ]; then',
+          "if [ \"$1\" = \"khulnasoft\" ] && [ \"$2\" = \"--help\" ]; then",
           "  exit 1",
           "fi",
-          'if [ "$1" = "install" ] && [ "$2" = "--prod=false" ] && [ "$3" = "--frozen-lockfile" ]; then',
-          '  echo "ERR_PNPM_OUTDATED_LOCKFILE" >&2',
+          "if [ \"$1\" = \"install\" ] && [ \"$2\" = \"--prod=false\" ] && [ \"$3\" = \"--frozen-lockfile\" ]; then",
+          "  echo \"ERR_PNPM_OUTDATED_LOCKFILE\" >&2",
           "  exit 1",
           "fi",
-          'if [ "$1" = "install" ] && [ "$2" = "--prod=false" ] && [ "$3" = "--no-frozen-lockfile" ]; then',
-          '  mkdir -p "$PWD/node_modules"',
-          '  : > "$PWD/node_modules/.retry-success"',
+          "if [ \"$1\" = \"install\" ] && [ \"$2\" = \"--prod=false\" ] && [ \"$3\" = \"--no-frozen-lockfile\" ]; then",
+          "  mkdir -p \"$PWD/node_modules\"",
+          "  : > \"$PWD/node_modules/.retry-success\"",
           "  exit 0",
           "fi",
           "exit 0",
@@ -2900,158 +2680,17 @@ describe("realizeExecutionWorkspace", () => {
         },
       });
 
-      expect(result.stderr).toContain(
-        "retrying install without --frozen-lockfile",
+      expect(result.stderr).toContain("retrying install without --frozen-lockfile");
+      await expect(fs.readFile(path.join(worktreeRoot, "node_modules", ".retry-success"), "utf8")).resolves.toBe("");
+      await expect(fs.readFile(path.join(worktreeRoot, ".taskcore", "config.json"), "utf8")).resolves.toContain(
+        "\"database\"",
       );
-      await expect(
-        fs.readFile(
-          path.join(worktreeRoot, "node_modules", ".retry-success"),
-          "utf8",
-        ),
-      ).resolves.toBe("");
-      await expect(
-        fs.readFile(
-          path.join(worktreeRoot, ".taskcore", "config.json"),
-          "utf8",
-        ),
-      ).resolves.toContain('"database"');
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true });
     }
   });
 
-  it("provisions worktree-local pnpm node_modules instead of reusing base-repo links", async () => {
-    const repoRoot = await createTempRepo();
-    await writeRegisteredSourceConfig(repoRoot);
-    await fs.mkdir(path.join(repoRoot, "scripts"), { recursive: true });
-    await fs.mkdir(path.join(repoRoot, "packages", "shared"), {
-      recursive: true,
-    });
-    await fs.mkdir(path.join(repoRoot, "server"), { recursive: true });
-    await fs.writeFile(
-      path.join(repoRoot, "package.json"),
-      JSON.stringify(
-        {
-          name: "workspace-root",
-          private: true,
-          packageManager: "pnpm@9.15.4",
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "pnpm-workspace.yaml"),
-      ["packages:", "  - packages/*", "  - server", ""].join("\n"),
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "packages", "shared", "package.json"),
-      JSON.stringify(
-        {
-          name: "@repo/shared",
-          version: "1.0.0",
-          private: true,
-          type: "module",
-          exports: "./index.js",
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "packages", "shared", "index.js"),
-      "export const value = 'shared';\n",
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "server", "package.json"),
-      JSON.stringify(
-        {
-          name: "server",
-          private: true,
-          type: "module",
-          dependencies: {
-            "@repo/shared": "workspace:*",
-          },
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(repoRoot, "server", "index.js"),
-      "export {};\n",
-      "utf8",
-    );
-    await fs.copyFile(
-      provisionWorktreeScriptPath,
-      path.join(repoRoot, "scripts", "provision-worktree.sh"),
-    );
-    await fs.chmod(
-      path.join(repoRoot, "scripts", "provision-worktree.sh"),
-      0o755,
-    );
-    await runPnpm(repoRoot, ["install"]);
-    await runGit(repoRoot, ["add", "."]);
-    await runGit(repoRoot, ["commit", "-m", "Add pnpm workspace fixture"]);
 
-    const workspace = await realizeExecutionWorkspace({
-      base: {
-        baseCwd: repoRoot,
-        source: "project_primary",
-        projectId: "project-1",
-        workspaceId: "workspace-1",
-        repoUrl: null,
-        repoRef: "HEAD",
-      },
-      config: {
-        workspaceStrategy: {
-          type: "git_worktree",
-          branchTemplate: "{{issue.identifier}}-{{slug}}",
-          provisionCommand: "bash ./scripts/provision-worktree.sh",
-        },
-      },
-      issue: {
-        id: "issue-1",
-        identifier: "PAP-551",
-        title: "Provision local workspace dependencies",
-      },
-      agent: {
-        id: "agent-1",
-        name: "Codex Coder",
-        companyId: "company-1",
-      },
-    });
-
-    expect(
-      (
-        await fs.lstat(path.join(workspace.cwd, "node_modules"))
-      ).isSymbolicLink(),
-    ).toBe(false);
-    expect(
-      (
-        await fs.lstat(path.join(workspace.cwd, "server", "node_modules"))
-      ).isSymbolicLink(),
-    ).toBe(false);
-    await expect(
-      fs.realpath(
-        path.join(workspace.cwd, "server", "node_modules", "@repo", "shared"),
-      ),
-    ).resolves.toBe(
-      await fs.realpath(path.join(workspace.cwd, "packages", "shared")),
-    );
-    await expect(
-      fs.realpath(
-        path.join(repoRoot, "server", "node_modules", "@repo", "shared"),
-      ),
-    ).resolves.toBe(
-      await fs.realpath(path.join(repoRoot, "packages", "shared")),
-    );
-  }, 15_000);
 
   it("records worktree setup and provision operations when a recorder is provided", async () => {
     const repoRoot = await createTempRepo();
@@ -3153,16 +2792,12 @@ describe("realizeExecutionWorkspace", () => {
       recorder,
     });
 
-    const provisionOperation = operations.find(
-      (operation) => operation.phase === "workspace_provision",
-    );
+    const provisionOperation = operations.find((operation) => operation.phase === "workspace_provision");
     expect(provisionOperation?.result.metadata).toMatchObject({
       stdoutTruncated: true,
       stderrTruncated: false,
     });
-    expect(provisionOperation?.result.stdout).toContain(
-      "[output truncated to last",
-    );
+    expect(provisionOperation?.result.stdout).toContain("[output truncated to last");
     expect(provisionOperation?.result.stdout?.length ?? 0).toBeLessThan(300000);
   }, 10_000);
 
@@ -3171,16 +2806,10 @@ describe("realizeExecutionWorkspace", () => {
     const branchName = "PAP-450-recreate-missing-worktree";
 
     await runGit(repoRoot, ["checkout", "-b", branchName]);
-    await fs.writeFile(
-      path.join(repoRoot, "feature.txt"),
-      "preserve me\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "feature.txt"), "preserve me\n", "utf8");
     await runGit(repoRoot, ["add", "feature.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Add preserved feature"]);
-    const expectedHead = (
-      await execFileAsync("git", ["rev-parse", branchName], { cwd: repoRoot })
-    ).stdout.trim();
+    const expectedHead = (await execFileAsync("git", ["rev-parse", branchName], { cwd: repoRoot })).stdout.trim();
     await runGit(repoRoot, ["checkout", "main"]);
 
     const workspace = await realizeExecutionWorkspace({
@@ -3211,12 +2840,8 @@ describe("realizeExecutionWorkspace", () => {
     });
 
     expect(workspace.branchName).toBe(branchName);
-    await expect(
-      fs.readFile(path.join(workspace.cwd, "feature.txt"), "utf8"),
-    ).resolves.toBe("preserve me\n");
-    const actualHead = (
-      await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: workspace.cwd })
-    ).stdout.trim();
+    await expect(fs.readFile(path.join(workspace.cwd, "feature.txt"), "utf8")).resolves.toBe("preserve me\n");
+    const actualHead = (await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: workspace.cwd })).stdout.trim();
     expect(actualHead).toBe(expectedHead);
   });
 
@@ -3238,16 +2863,10 @@ describe("realizeExecutionWorkspace", () => {
     await runGit(repoRoot, ["commit", "-m", "Add restore script"]);
 
     await runGit(repoRoot, ["checkout", "-b", branchName]);
-    await fs.writeFile(
-      path.join(repoRoot, "feature.txt"),
-      "persisted\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "feature.txt"), "persisted\n", "utf8");
     await runGit(repoRoot, ["add", "feature.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Add persisted feature"]);
-    const expectedHead = (
-      await execFileAsync("git", ["rev-parse", branchName], { cwd: repoRoot })
-    ).stdout.trim();
+    const expectedHead = (await execFileAsync("git", ["rev-parse", branchName], { cwd: repoRoot })).stdout.trim();
     await runGit(repoRoot, ["checkout", "main"]);
 
     const initial = await realizeExecutionWorkspace({
@@ -3317,15 +2936,9 @@ describe("realizeExecutionWorkspace", () => {
 
     expect(restored).not.toBeNull();
     expect(restored?.cwd).toBe(initial.cwd);
-    await expect(
-      fs.readFile(path.join(initial.cwd, "feature.txt"), "utf8"),
-    ).resolves.toBe("persisted\n");
-    await expect(
-      fs.readFile(path.join(initial.cwd, ".taskcore-restored-branch"), "utf8"),
-    ).resolves.toBe(`${branchName}\n`);
-    const actualHead = (
-      await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: initial.cwd })
-    ).stdout.trim();
+    await expect(fs.readFile(path.join(initial.cwd, "feature.txt"), "utf8")).resolves.toBe("persisted\n");
+    await expect(fs.readFile(path.join(initial.cwd, ".taskcore-restored-branch"), "utf8")).resolves.toBe(`${branchName}\n`);
+    const actualHead = (await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: initial.cwd })).stdout.trim();
     expect(actualHead).toBe(expectedHead);
   }, 15_000);
 
@@ -3339,14 +2952,7 @@ describe("realizeExecutionWorkspace", () => {
     const worktreePath = path.join(symlinkedWorktreeRoot, expectedBranch);
     await fs.mkdir(realWorktreeRoot, { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      realWorktreePath,
-      "HEAD",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, realWorktreePath, "HEAD"]);
     await fs.symlink(realWorktreeRoot, symlinkedWorktreeRoot, "dir");
     const { recorder, operations } = createWorkspaceOperationRecorderDouble();
 
@@ -3386,9 +2992,7 @@ describe("realizeExecutionWorkspace", () => {
     });
 
     expect(restored?.cwd).toBe(worktreePath);
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(expectedBranch);
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(expectedBranch);
     expect(operations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -3400,9 +3004,7 @@ describe("realizeExecutionWorkspace", () => {
             actualBranchName: actualBranch,
             sourceIssueId: "issue-1",
             executionWorkspaceId: "execution-workspace-1",
-            fingerprint: expect.stringMatching(
-              /^workspace_incoherence:v1:sha256:/,
-            ),
+            fingerprint: expect.stringMatching(/^workspace_incoherence:v1:sha256:/),
           }),
         }),
       ]),
@@ -3412,21 +3014,12 @@ describe("realizeExecutionWorkspace", () => {
   it("reattaches a clean forward detached HEAD to the recorded persisted git worktree branch", async () => {
     const repoRoot = await createTempRepo();
     const branchName = "PAP-454-reattach-detached-head";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      branchName,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", branchName);
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", branchName]);
     await runGit(repoRoot, ["worktree", "add", worktreePath, branchName]);
     await runGit(worktreePath, ["checkout", "--detach"]);
-    await fs.writeFile(
-      path.join(worktreePath, "detached.txt"),
-      "detached work\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(worktreePath, "detached.txt"), "detached work\n", "utf8");
     await runGit(worktreePath, ["add", "detached.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Add detached work"]);
     const detachedHead = await readGit(worktreePath, ["rev-parse", "HEAD"]);
@@ -3466,88 +3059,62 @@ describe("realizeExecutionWorkspace", () => {
     });
 
     expect(restored?.branchName).toBe(branchName);
-    expect(restored?.warnings).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("moved the recorded branch to that HEAD"),
-      ]),
-    );
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(branchName);
-    await expect(readGit(worktreePath, ["rev-parse", "HEAD"])).resolves.toBe(
-      detachedHead,
-    );
+    expect(restored?.warnings).toEqual(expect.arrayContaining([
+      expect.stringContaining("moved the recorded branch to that HEAD"),
+    ]));
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(branchName);
+    await expect(readGit(worktreePath, ["rev-parse", "HEAD"])).resolves.toBe(detachedHead);
   }, 15_000);
 
   it("rejects dirty persisted git worktree branch incoherence with bounded recovery evidence", async () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-455-reject-dirty-branch-mismatch";
     const actualBranch = "PAP-455-publish-head";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      "HEAD",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "untracked.txt"),
-      "not safe to switch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, "HEAD"]);
+    await fs.writeFile(path.join(worktreePath, "untracked.txt"), "not safe to switch\n", "utf8");
 
-    await expect(
-      ensurePersistedExecutionWorkspaceAvailable({
-        base: {
-          baseCwd: repoRoot,
-          source: "project_primary",
-          projectId: "project-1",
-          workspaceId: "workspace-1",
-          repoUrl: null,
-          repoRef: "HEAD",
-        },
-        workspace: {
-          id: "execution-workspace-2",
-          mode: "isolated_workspace",
-          strategyType: "git_worktree",
-          cwd: worktreePath,
-          providerRef: worktreePath,
-          projectId: "project-1",
-          projectWorkspaceId: "workspace-1",
-          repoUrl: null,
-          baseRef: "HEAD",
-          branchName: expectedBranch,
-          metadata: RUNTIME_OWNED_GIT_BRANCH_METADATA,
-        },
-        issue: {
-          id: "issue-2",
-          identifier: "PAP-455",
-          title: "Reject dirty branch mismatch",
-        },
-        agent: {
-          id: "agent-1",
-          name: "Codex Coder",
-          companyId: "company-1",
-        },
-        enableWorkspaceDirtyQuarantineRepair: false,
-      }),
-    ).rejects.toMatchObject({
+    await expect(ensurePersistedExecutionWorkspaceAvailable({
+      base: {
+        baseCwd: repoRoot,
+        source: "project_primary",
+        projectId: "project-1",
+        workspaceId: "workspace-1",
+        repoUrl: null,
+        repoRef: "HEAD",
+      },
+      workspace: {
+        id: "execution-workspace-2",
+        mode: "isolated_workspace",
+        strategyType: "git_worktree",
+        cwd: worktreePath,
+        providerRef: worktreePath,
+        projectId: "project-1",
+        projectWorkspaceId: "workspace-1",
+        repoUrl: null,
+        baseRef: "HEAD",
+        branchName: expectedBranch,
+        metadata: RUNTIME_OWNED_GIT_BRANCH_METADATA,
+      },
+      issue: {
+        id: "issue-2",
+        identifier: "PAP-455",
+        title: "Reject dirty branch mismatch",
+      },
+      agent: {
+        id: "agent-1",
+        name: "Codex Coder",
+        companyId: "company-1",
+      },
+      enableWorkspaceDirtyQuarantineRepair: false,
+    })).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
           reason: "git_worktree_branch_incoherence",
-          fingerprint: expect.stringMatching(
-            /^workspace_incoherence:v1:sha256:/,
-          ),
+          fingerprint: expect.stringMatching(/^workspace_incoherence:v1:sha256:/),
           sourceIssueId: "issue-2",
           sourceIdentifier: "PAP-455",
           executionWorkspaceId: "execution-workspace-2",
@@ -3576,50 +3143,43 @@ describe("realizeExecutionWorkspace", () => {
   it("routes non-reusable persisted git worktrees through workspace validation recovery", async () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-455-not-registered-worktree";
-    const detachedWorktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const detachedWorktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
     await fs.mkdir(path.dirname(detachedWorktreePath), { recursive: true });
     await execFileAsync("git", ["clone", repoRoot, detachedWorktreePath]);
     await runGit(detachedWorktreePath, ["checkout", "-B", expectedBranch]);
 
-    await expect(
-      ensurePersistedExecutionWorkspaceAvailable({
-        base: {
-          baseCwd: repoRoot,
-          source: "project_primary",
-          projectId: "project-1",
-          workspaceId: "workspace-1",
-          repoUrl: null,
-          repoRef: "HEAD",
-        },
-        workspace: {
-          id: "execution-workspace-not-registered",
-          mode: "isolated_workspace",
-          strategyType: "git_worktree",
-          cwd: detachedWorktreePath,
-          providerRef: detachedWorktreePath,
-          projectId: "project-1",
-          projectWorkspaceId: "workspace-1",
-          repoUrl: null,
-          baseRef: "HEAD",
-          branchName: expectedBranch,
-        },
-        issue: {
-          id: "issue-not-registered",
-          identifier: "PAP-455",
-          title: "Reject unregistered persisted worktree",
-        },
-        agent: {
-          id: "agent-1",
-          name: "Codex Coder",
-          companyId: "company-1",
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(ensurePersistedExecutionWorkspaceAvailable({
+      base: {
+        baseCwd: repoRoot,
+        source: "project_primary",
+        projectId: "project-1",
+        workspaceId: "workspace-1",
+        repoUrl: null,
+        repoRef: "HEAD",
+      },
+      workspace: {
+        id: "execution-workspace-not-registered",
+        mode: "isolated_workspace",
+        strategyType: "git_worktree",
+        cwd: detachedWorktreePath,
+        providerRef: detachedWorktreePath,
+        projectId: "project-1",
+        projectWorkspaceId: "workspace-1",
+        repoUrl: null,
+        baseRef: "HEAD",
+        branchName: expectedBranch,
+      },
+      issue: {
+        id: "issue-not-registered",
+        identifier: "PAP-455",
+        title: "Reject unregistered persisted worktree",
+      },
+      agent: {
+        id: "agent-1",
+        name: "Codex Coder",
+        companyId: "company-1",
+      },
+    })).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: {
@@ -3664,16 +3224,11 @@ describe("realizeExecutionWorkspace", () => {
 
     const actualBranch = "PAP-456-push-pr-head";
     await runGit(initial.cwd, ["checkout", "-b", actualBranch]);
-    await fs.writeFile(
-      path.join(initial.cwd, "publish.txt"),
-      "publish\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(initial.cwd, "publish.txt"), "publish\n", "utf8");
     await runGit(initial.cwd, ["add", "publish.txt"]);
     await runGit(initial.cwd, ["commit", "-m", "Add publish branch work"]);
 
-    if (!initial.branchName)
-      throw new Error("expected realized worktree branch name");
+    if (!initial.branchName) throw new Error("expected realized worktree branch name");
     const restored = await ensurePersistedExecutionWorkspaceAvailable({
       base: {
         baseCwd: repoRoot,
@@ -3709,52 +3264,28 @@ describe("realizeExecutionWorkspace", () => {
     });
 
     expect(restored?.branchName).toBe(actualBranch);
-    expect(restored?.warnings).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("adopted it for subsequent runs"),
-      ]),
-    );
-    await expect(
-      readGit(initial.cwd, ["branch", "--show-current"]),
-    ).resolves.toBe(actualBranch);
+    expect(restored?.warnings).toEqual(expect.arrayContaining([
+      expect.stringContaining("adopted it for subsequent runs"),
+    ]));
+    await expect(readGit(initial.cwd, ["branch", "--show-current"])).resolves.toBe(actualBranch);
   }, 15_000);
 
   it("classifies persisted git worktree branch incoherence as diverged when the checked-out branch is not forward", async () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-457-recorded-work";
     const actualBranch = "PAP-457-sibling-work";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
 
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      "HEAD",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, "HEAD"]);
 
     await runGit(repoRoot, ["checkout", expectedBranch]);
-    await fs.writeFile(
-      path.join(repoRoot, "recorded.txt"),
-      "recorded branch work\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "recorded.txt"), "recorded branch work\n", "utf8");
     await runGit(repoRoot, ["add", "recorded.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Add recorded branch work"]);
 
-    await fs.writeFile(
-      path.join(worktreePath, "actual.txt"),
-      "actual branch work\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(worktreePath, "actual.txt"), "actual branch work\n", "utf8");
     await runGit(worktreePath, ["add", "actual.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Add actual branch work"]);
 
@@ -3814,9 +3345,7 @@ describe("realizeExecutionWorkspace", () => {
             actualBranchExists: true,
             sameHead: false,
             ancestryVerdict: "diverged",
-            plainLanguageReason: expect.stringContaining(
-              "cannot prove a forward-only reconciliation",
-            ),
+            plainLanguageReason: expect.stringContaining("cannot prove a forward-only reconciliation"),
           }),
         }),
       },
@@ -3827,23 +3356,11 @@ describe("realizeExecutionWorkspace", () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-458-deleted-recorded-branch";
     const actualBranch = "PAP-458-actual-work";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
 
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      "HEAD",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, "HEAD"]);
     await runGit(repoRoot, ["branch", "-D", expectedBranch]);
 
     let error: unknown = null;
@@ -3905,15 +3422,12 @@ describe("realizeExecutionWorkspace", () => {
             expectedHeadSha: null,
             sameHead: false,
             ancestryVerdict: "unknown",
-            plainLanguageReason: expect.stringContaining(
-              "missing a resolvable HEAD commit",
-            ),
+            plainLanguageReason: expect.stringContaining("missing a resolvable HEAD commit"),
           }),
           safeRepair: expect.objectContaining({
             attempted: false,
             succeeded: false,
-            reason:
-              "forward reconciliation adoption requires database access to audit after workspace realization",
+            reason: "forward reconciliation adoption requires database access to audit after workspace realization",
           }),
         }),
       },
@@ -3924,23 +3438,11 @@ describe("realizeExecutionWorkspace", () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-458-deleted-recorded-branch-flag-off";
     const actualBranch = "PAP-458-actual-work-flag-off";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
 
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      "HEAD",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, "HEAD"]);
     await runGit(repoRoot, ["branch", "-D", expectedBranch]);
 
     let error: unknown = null;
@@ -4008,43 +3510,19 @@ describe("realizeExecutionWorkspace", () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-459-recorded-content";
     const actualBranch = "PAP-459-rewritten-content";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
 
     await runGit(repoRoot, ["checkout", "-b", expectedBranch]);
-    await fs.writeFile(
-      path.join(repoRoot, "same-content.txt"),
-      "same content\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "same-content.txt"), "same content\n", "utf8");
     await runGit(repoRoot, ["add", "same-content.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Add content on recorded branch"]);
     await runGit(repoRoot, ["checkout", "main"]);
 
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      "main",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "same-content.txt"),
-      "same content\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, "main"]);
+    await fs.writeFile(path.join(worktreePath, "same-content.txt"), "same content\n", "utf8");
     await runGit(worktreePath, ["add", "same-content.txt"]);
-    await runGit(worktreePath, [
-      "commit",
-      "-m",
-      "Add content on rewritten branch",
-    ]);
+    await runGit(worktreePath, ["commit", "-m", "Add content on rewritten branch"]);
 
     await expectPersistedBranchMismatchRejected({
       repoRoot,
@@ -4062,37 +3540,17 @@ describe("realizeExecutionWorkspace", () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-459-recorded-task";
     const actualBranch = "PAP-999-unrelated-task";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
 
     await runGit(repoRoot, ["checkout", "-b", expectedBranch]);
-    await fs.writeFile(
-      path.join(repoRoot, "recorded-task.txt"),
-      "recorded task work\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "recorded-task.txt"), "recorded task work\n", "utf8");
     await runGit(repoRoot, ["add", "recorded-task.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Add recorded task work"]);
     await runGit(repoRoot, ["checkout", "main"]);
 
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      "main",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "unrelated-task.txt"),
-      "unrelated task work\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, "main"]);
+    await fs.writeFile(path.join(worktreePath, "unrelated-task.txt"), "unrelated task work\n", "utf8");
     await runGit(worktreePath, ["add", "unrelated-task.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Add unrelated task work"]);
 
@@ -4112,30 +3570,14 @@ describe("realizeExecutionWorkspace", () => {
     const repoRoot = await createTempRepo();
     const expectedBranch = "PAP-459-recorded-ahead";
     const actualBranch = "PAP-459-live-behind";
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
 
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      actualBranch,
-      worktreePath,
-      expectedBranch,
-    ]);
+    await runGit(repoRoot, ["worktree", "add", "-b", actualBranch, worktreePath, expectedBranch]);
 
     await runGit(repoRoot, ["checkout", expectedBranch]);
-    await fs.writeFile(
-      path.join(repoRoot, "recorded-ahead.txt"),
-      "recorded branch moved ahead\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "recorded-ahead.txt"), "recorded branch moved ahead\n", "utf8");
     await runGit(repoRoot, ["add", "recorded-ahead.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Move recorded branch ahead"]);
 
@@ -4152,9 +3594,7 @@ describe("realizeExecutionWorkspace", () => {
   }, 15_000);
 
   it("does not reuse a missing persisted local filesystem workspace", async () => {
-    const baseCwd = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-workspace-base-"),
-    );
+    const baseCwd = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-workspace-base-"));
     const missingCwd = path.join(baseCwd, "missing-workspace");
 
     const restored = await ensurePersistedExecutionWorkspaceAvailable({
@@ -4236,9 +3676,7 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await fs.rm(path.join(initial.cwd, ".taskcore-restored-state"), {
-      force: true,
-    });
+    await fs.rm(path.join(initial.cwd, ".taskcore-restored-state"), { force: true });
 
     await ensurePersistedExecutionWorkspaceAvailable({
       base: {
@@ -4275,9 +3713,7 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await expect(
-      fs.readFile(path.join(initial.cwd, ".taskcore-restored-state"), "utf8"),
-    ).resolves.toBe("reprovisioned\n");
+    await expect(fs.readFile(path.join(initial.cwd, ".taskcore-restored-state"), "utf8")).resolves.toBe("reprovisioned\n");
   }, 15_000);
 
   it("rejects an empty base checkout path with a clear cause", async () => {
@@ -4382,9 +3818,7 @@ describe("realizeExecutionWorkspace", () => {
     // exists locally. Note: refs/remotes/origin/HEAD is NOT set by a manual
     // fetch — that requires git clone or git remote set-head. This test
     // exercises the heuristic fallback path in detectDefaultBranch.
-    const bareRemote = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-bare-"),
-    );
+    const bareRemote = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-bare-"));
     await runGit(bareRemote, ["init", "--bare"]);
     await runGit(repoRoot, ["remote", "add", "origin", bareRemote]);
     await runGit(repoRoot, ["push", "-u", "origin", "master"]);
@@ -4423,9 +3857,7 @@ describe("realizeExecutionWorkspace", () => {
     expect(workspace.strategy).toBe("git_worktree");
     expect(workspace.created).toBe(true);
     // The worktree should have been created successfully from the canonical remote base.
-    const worktreeOp = operations.find(
-      (op) => op.phase === "worktree_prepare" && op.metadata?.created,
-    );
+    const worktreeOp = operations.find(op => op.phase === "worktree_prepare" && op.metadata?.created);
     expect(worktreeOp).toBeDefined();
     expect(worktreeOp!.metadata!.baseRef).toBe("origin/master");
   }, 10_000);
@@ -4434,9 +3866,7 @@ describe("realizeExecutionWorkspace", () => {
     const repoRoot = await createTempRepo("main");
     await runGit(repoRoot, ["branch", "-f", "master", "main"]);
 
-    const bareRemote = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-worktree-bare-symref-"),
-    );
+    const bareRemote = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-worktree-bare-symref-"));
     await runGit(bareRemote, ["init", "--bare"]);
     await runGit(repoRoot, ["remote", "add", "origin", bareRemote]);
     await runGit(repoRoot, ["branch", "-f", "master"]);
@@ -4478,9 +3908,7 @@ describe("realizeExecutionWorkspace", () => {
 
     expect(workspace.strategy).toBe("git_worktree");
     expect(workspace.created).toBe(true);
-    const worktreeOp = operations.find(
-      (op) => op.phase === "worktree_prepare" && op.metadata?.created,
-    );
+    const worktreeOp = operations.find(op => op.phase === "worktree_prepare" && op.metadata?.created);
     expect(worktreeOp).toBeDefined();
     expect(worktreeOp!.metadata!.baseRef).toBe("origin/master");
   }, 10_000);
@@ -4519,6 +3947,7 @@ describe("realizeExecutionWorkspace", () => {
 
     const cleanup = await cleanupExecutionWorkspaceArtifacts({
       workspace: {
+        companyId: "company-1",
         id: "execution-workspace-1",
         cwd: workspace.cwd,
         providerType: "git_worktree",
@@ -4544,9 +3973,7 @@ describe("realizeExecutionWorkspace", () => {
     expect(cleanup.warnings).toEqual([]);
     await expect(fs.stat(workspace.cwd)).rejects.toThrow();
     await expect(
-      execFileAsync("git", ["branch", "--list", workspace.branchName!], {
-        cwd: repoRoot,
-      }),
+      execFileAsync("git", ["branch", "--list", workspace.branchName!], { cwd: repoRoot }),
     ).resolves.toMatchObject({
       stdout: "",
     });
@@ -4597,6 +4024,7 @@ describe("realizeExecutionWorkspace", () => {
 
     const cleanup = await cleanupExecutionWorkspaceArtifacts({
       workspace: {
+        companyId: "company-1",
         id: "execution-workspace-reused-cleanup",
         cwd: reused.cwd,
         providerType: "git_worktree",
@@ -4623,13 +4051,9 @@ describe("realizeExecutionWorkspace", () => {
     expect(cleanup.warnings).toEqual([]);
     await expect(fs.stat(reused.cwd)).rejects.toThrow();
     await expect(
-      execFileAsync(
-        "git",
-        ["rev-parse", "--verify", `refs/heads/${reused.branchName}`],
-        {
-          cwd: repoRoot,
-        },
-      ),
+      execFileAsync("git", ["rev-parse", "--verify", `refs/heads/${reused.branchName}`], {
+        cwd: repoRoot,
+      }),
     ).rejects.toThrow();
   });
 
@@ -4669,6 +4093,7 @@ describe("realizeExecutionWorkspace", () => {
 
     const cleanup = await cleanupExecutionWorkspaceArtifacts({
       workspace: {
+        companyId: "company-1",
         id: "execution-workspace-1",
         cwd: workspace.cwd,
         providerType: "git_worktree",
@@ -4687,25 +4112,14 @@ describe("realizeExecutionWorkspace", () => {
       },
       expectedBranchHeadSha: expectedHeadSha,
       beforeBranchDelete: async () => {
-        await runGit(repoRoot, [
-          "update-ref",
-          `refs/heads/${workspace.branchName}`,
-          racedHeadSha,
-        ]);
+        await runGit(repoRoot, ["update-ref", `refs/heads/${workspace.branchName}`, racedHeadSha]);
       },
     });
 
     expect(cleanup.cleaned).toBe(true);
     expect(cleanup.warnings).toHaveLength(1);
-    expect(cleanup.warnings[0]).toContain(
-      `Skipped deleting branch "${workspace.branchName}"`,
-    );
-    expect(
-      await readGit(repoRoot, [
-        "rev-parse",
-        `refs/heads/${workspace.branchName}`,
-      ]),
-    ).toBe(racedHeadSha);
+    expect(cleanup.warnings[0]).toContain(`Skipped deleting branch "${workspace.branchName}"`);
+    expect(await readGit(repoRoot, ["rev-parse", `refs/heads/${workspace.branchName}`])).toBe(racedHeadSha);
   });
 
   it("keeps an unmerged runtime-created branch and warns instead of force deleting it", async () => {
@@ -4738,16 +4152,13 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    await fs.writeFile(
-      path.join(workspace.cwd, "unmerged.txt"),
-      "still here\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(workspace.cwd, "unmerged.txt"), "still here\n", "utf8");
     await runGit(workspace.cwd, ["add", "unmerged.txt"]);
     await runGit(workspace.cwd, ["commit", "-m", "Keep unmerged work"]);
 
     const cleanup = await cleanupExecutionWorkspaceArtifacts({
       workspace: {
+        companyId: "company-1",
         id: "execution-workspace-1",
         cwd: workspace.cwd,
         providerType: "git_worktree",
@@ -4770,13 +4181,9 @@ describe("realizeExecutionWorkspace", () => {
 
     expect(cleanup.cleaned).toBe(true);
     expect(cleanup.warnings).toHaveLength(1);
-    expect(cleanup.warnings[0]).toContain(
-      `Skipped deleting branch "${workspace.branchName}"`,
-    );
+    expect(cleanup.warnings[0]).toContain(`Skipped deleting branch "${workspace.branchName}"`);
     await expect(
-      execFileAsync("git", ["branch", "--list", workspace.branchName!], {
-        cwd: repoRoot,
-      }),
+      execFileAsync("git", ["branch", "--list", workspace.branchName!], { cwd: repoRoot }),
     ).resolves.toMatchObject({
       stdout: expect.stringContaining(workspace.branchName!),
     });
@@ -4813,9 +4220,7 @@ describe("realizeExecutionWorkspace", () => {
       },
     });
 
-    const worktreesDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-cleanup-instances-"),
-    );
+    const worktreesDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-cleanup-instances-"));
     const instanceId = deriveWorktreeInstanceId(workspace.cwd);
     const instanceRoot = path.join(worktreesDir, "instances", instanceId);
     await fs.mkdir(path.join(instanceRoot, "db"), { recursive: true });
@@ -4830,6 +4235,7 @@ describe("realizeExecutionWorkspace", () => {
 
     await cleanupExecutionWorkspaceArtifacts({
       workspace: {
+        companyId: "company-1",
         id: "execution-workspace-1",
         cwd: workspace.cwd,
         providerType: "git_worktree",
@@ -4869,18 +4275,13 @@ describe("realizeExecutionWorkspace", () => {
     expect(operations[3]?.metadata).toMatchObject({
       cleanupAction: "branch_delete",
     });
-    await expect(fs.stat(instanceRoot)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expect(fs.stat(instanceRoot)).rejects.toMatchObject({ code: "ENOENT" });
     await fs.rm(worktreesDir, { recursive: true, force: true });
   });
 });
 
 describe("ensureRuntimeServicesForRun", () => {
-  function configureRuntimeProvisionTestHome(
-    workspaceRoot: string,
-    suffix: string,
-  ) {
+  function configureRuntimeProvisionTestHome(workspaceRoot: string, suffix: string) {
     const previousTaskcoreHome = process.env.TASKCORE_HOME;
     const previousTaskcoreInstanceId = process.env.TASKCORE_INSTANCE_ID;
     process.env.TASKCORE_HOME = workspaceRoot;
@@ -4888,8 +4289,7 @@ describe("ensureRuntimeServicesForRun", () => {
     return () => {
       if (previousTaskcoreHome === undefined) delete process.env.TASKCORE_HOME;
       else process.env.TASKCORE_HOME = previousTaskcoreHome;
-      if (previousTaskcoreInstanceId === undefined)
-        delete process.env.TASKCORE_INSTANCE_ID;
+      if (previousTaskcoreInstanceId === undefined) delete process.env.TASKCORE_INSTANCE_ID;
       else process.env.TASKCORE_INSTANCE_ID = previousTaskcoreInstanceId;
     };
   }
@@ -4907,8 +4307,8 @@ describe("ensureRuntimeServicesForRun", () => {
           {
             name: "web",
             command:
-              input.serviceCommand ??
-              `${JSON.stringify(process.execPath)} -e ${JSON.stringify("setInterval(() => {}, 1000)")}`,
+              input.serviceCommand
+              ?? `${JSON.stringify(process.execPath)} -e ${JSON.stringify("setInterval(() => {}, 1000)")}`,
             lifecycle: "shared",
             reuseScope: "execution_workspace",
             stopPolicy: { type: "manual" },
@@ -4945,14 +4345,37 @@ describe("ensureRuntimeServicesForRun", () => {
     };
   }
 
+  it.each(["configured", "builtin"] as const)("suppresses %s runtime provision scripts for remote runs without disabling local provisioning", async kind => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-provision-"));
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "remote-runtime-provision");
+    const marker = path.join(workspaceRoot, "runtime-script-ran");
+    const command = `printf host-runtime > '${marker}'`;
+    await fs.mkdir(path.join(workspaceRoot, "scripts"));
+    await fs.writeFile(path.join(workspaceRoot, "scripts", "provision-worktree-runtime.sh"), `${command}\n`);
+    const workspace = { ...buildWorkspace(workspaceRoot), strategy: "git_worktree" as const, worktreePath: workspaceRoot };
+    const config = runtimeProvisionTestConfig({ provisionCommand: kind === "configured" ? command : undefined });
+    const { recorder, operations } = createWorkspaceOperationRecorderDouble();
+    const input = { runId: randomUUID(), agent: { id: "agent-1", name: "Remote worker", companyId: "company-1" },
+      issue: null, workspace, config, executionWorkspaceId: randomUUID(), adapterEnv: {}, recorder };
+    try {
+      expect(await ensureRuntimeServicesForRun({ ...input, skipHostProvision: true })).toHaveLength(1);
+      await expect(fs.readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(operations.filter(operation => ["workspace_seed", "workspace_runtime_provision"].includes(operation.phase))).toHaveLength(0);
+      await stopRuntimeServicesForExecutionWorkspace({ executionWorkspaceId: input.executionWorkspaceId, workspaceCwd: workspaceRoot });
+      const local = ensureRuntimeServicesForRun({ ...input, runId: randomUUID() });
+      if (kind === "builtin") await expect(local).rejects.toThrow(/without a readable seed manifest/);
+      else expect(await local).toHaveLength(1);
+      expect(await fs.readFile(marker, "utf8")).toBe("host-runtime");
+    } finally {
+      await stopRuntimeServicesForExecutionWorkspace({ executionWorkspaceId: input.executionWorkspaceId, workspaceCwd: workspaceRoot });
+      await fs.rm(workspaceRoot, { recursive: true, force: true });
+      restoreTaskcoreEnv();
+    }
+  });
+
   it("runs runtime provisioning once when service starts race for the same workspace", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-provision-race-"),
-    );
-    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(
-      workspaceRoot,
-      "runtime-provision-race",
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-provision-race-"));
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "runtime-provision-race");
     const counterPath = path.join(workspaceRoot, "runtime-provision-count.txt");
     const provisionScript = [
       "const fs = require('node:fs');",
@@ -4967,24 +4390,14 @@ describe("ensureRuntimeServicesForRun", () => {
 
     try {
       const [first, second] = await Promise.all([
-        startRuntimeServicesForWorkspaceControl(
-          runtimeProvisionStartInput({ workspace, config, recorder }),
-        ),
-        startRuntimeServicesForWorkspaceControl(
-          runtimeProvisionStartInput({ workspace, config, recorder }),
-        ),
+        startRuntimeServicesForWorkspaceControl(runtimeProvisionStartInput({ workspace, config, recorder })),
+        startRuntimeServicesForWorkspaceControl(runtimeProvisionStartInput({ workspace, config, recorder })),
       ]);
 
       expect(first).toHaveLength(1);
       expect(second).toHaveLength(1);
-      expect(
-        (await fs.readFile(counterPath, "utf8")).trim().split("\n"),
-      ).toEqual(["run"]);
-      expect(
-        operations.filter(
-          (operation) => operation.phase === "workspace_runtime_provision",
-        ),
-      ).toHaveLength(1);
+      expect((await fs.readFile(counterPath, "utf8")).trim().split("\n")).toEqual(["run"]);
+      expect(operations.filter((operation) => operation.phase === "workspace_runtime_provision")).toHaveLength(1);
 
       await stopRuntimeServicesForExecutionWorkspace({
         executionWorkspaceId: "execution-workspace-1",
@@ -4993,14 +4406,8 @@ describe("ensureRuntimeServicesForRun", () => {
       await startRuntimeServicesForWorkspaceControl(
         runtimeProvisionStartInput({ workspace, config, recorder }),
       );
-      expect(
-        (await fs.readFile(counterPath, "utf8")).trim().split("\n"),
-      ).toEqual(["run", "run"]);
-      expect(
-        operations.filter(
-          (operation) => operation.phase === "workspace_runtime_provision",
-        ),
-      ).toHaveLength(2);
+      expect((await fs.readFile(counterPath, "utf8")).trim().split("\n")).toEqual(["run", "run"]);
+      expect(operations.filter((operation) => operation.phase === "workspace_runtime_provision")).toHaveLength(2);
     } finally {
       await stopRuntimeServicesForExecutionWorkspace({
         executionWorkspaceId: "execution-workspace-1",
@@ -5012,17 +4419,9 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("logs runtime provisioning failure and retries it on the next service start", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-provision-retry-"),
-    );
-    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(
-      workspaceRoot,
-      "runtime-provision-retry",
-    );
-    const attemptPath = path.join(
-      workspaceRoot,
-      "runtime-provision-attempt.txt",
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-provision-retry-"));
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "runtime-provision-retry");
+    const attemptPath = path.join(workspaceRoot, "runtime-provision-attempt.txt");
     const provisionScript = [
       "const fs = require('node:fs');",
       `const attemptPath = ${JSON.stringify(attemptPath)};`,
@@ -5052,17 +4451,13 @@ describe("ensureRuntimeServicesForRun", () => {
       );
       expect(services).toHaveLength(1);
       expect(await fs.readFile(attemptPath, "utf8")).toBe("2");
-      expect(logs).toContainEqual(
-        expect.objectContaining({
-          stream: "stderr",
-          chunk: expect.stringContaining("runtime seed exploded"),
-        }),
-      );
+      expect(logs).toContainEqual(expect.objectContaining({
+        stream: "stderr",
+        chunk: expect.stringContaining("runtime seed exploded"),
+      }));
       expect(
         operations
-          .filter(
-            (operation) => operation.phase === "workspace_runtime_provision",
-          )
+          .filter((operation) => operation.phase === "workspace_runtime_provision")
           .map((operation) => operation.result.status),
       ).toEqual(["failed", "succeeded"]);
     } finally {
@@ -5076,13 +4471,8 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("records the built-in deferred seed as failed when its manifest is not verified", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-workspace-seed-operation-"),
-    );
-    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(
-      workspaceRoot,
-      "workspace-seed-operation",
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-workspace-seed-operation-"));
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "workspace-seed-operation");
     const scriptsDir = path.join(workspaceRoot, "scripts");
     const markerDir = path.join(workspaceRoot, ".taskcore");
     await fs.mkdir(scriptsDir, { recursive: true });
@@ -5139,13 +4529,8 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("keeps an explicit command matching the built-in seed command as runtime provisioning", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-explicit-runtime-provision-"),
-    );
-    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(
-      workspaceRoot,
-      "explicit-runtime-provision",
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-explicit-runtime-provision-"));
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "explicit-runtime-provision");
     const scriptsDir = path.join(workspaceRoot, "scripts");
     await fs.mkdir(scriptsDir, { recursive: true });
     await fs.writeFile(
@@ -5187,13 +4572,8 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("does not create a runtime provision operation when the command is absent", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-provision-noop-"),
-    );
-    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(
-      workspaceRoot,
-      "runtime-provision-noop",
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-provision-noop-"));
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "runtime-provision-noop");
     const workspace = buildWorkspace(workspaceRoot);
     const config = runtimeProvisionTestConfig({});
     const { recorder, operations } = createWorkspaceOperationRecorderDouble();
@@ -5215,14 +4595,9 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("preserves the selected persisted runtime id when starting one configured service", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-selected-id-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-selected-id-"));
     const workspace = buildWorkspace(workspaceRoot);
-    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(
-      workspaceRoot,
-      "runtime-selected-id",
-    );
+    const restoreTaskcoreEnv = configureRuntimeProvisionTestHome(workspaceRoot, "runtime-selected-id");
     const runtimeServiceId = randomUUID();
     const config = runtimeProvisionTestConfig({});
 
@@ -5246,9 +4621,7 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("leaves manual runtime services untouched during agent runs", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-manual-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-manual-"));
     const workspace = buildWorkspace(workspaceRoot);
 
     const services = await ensureRuntimeServicesForRun({
@@ -5279,17 +4652,15 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("enables UI dev middleware by default for managed Taskcore worktree runtimes", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-ui-dev-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-ui-dev-"));
     const workspace = buildWorkspace(workspaceRoot);
     const serviceScript =
-      "const http=require('node:http');" +
-      "http.createServer((req,res)=>{" +
-      "if(req.url==='/api/health'){res.setHeader('content-type','application/json');" +
-      "res.end(JSON.stringify({status:'ok'}));return;}" +
-      "res.end(process.env.TASKCORE_UI_DEV_MIDDLEWARE||'missing');" +
-      "}).listen(Number(process.env.PORT),'127.0.0.1');";
+      "const http=require('node:http');"
+      + "http.createServer((req,res)=>{"
+      + "if(req.url==='/api/health'){res.setHeader('content-type','application/json');"
+      + "res.end(JSON.stringify({status:'ok'}));return;}"
+      + "res.end(process.env.TASKCORE_UI_DEV_MIDDLEWARE||'missing');"
+      + "}).listen(Number(process.env.PORT),'127.0.0.1');";
 
     try {
       const [runtime] = await startRuntimeServicesForWorkspaceControl({
@@ -5299,34 +4670,31 @@ describe("ensureRuntimeServicesForRun", () => {
         executionWorkspaceId: "execution-workspace-ui-dev",
         config: {
           workspaceRuntime: {
-            services: [
-              {
-                name: "taskcore-dev",
-                command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serviceScript)}`,
-                port: { type: "auto" },
-                readiness: {
-                  type: "http",
-                  urlTemplate: "http://127.0.0.1:{{port}}",
-                  timeoutSec: 10,
-                  intervalMs: 100,
-                },
-                expose: {
-                  type: "url",
-                  urlTemplate: "http://127.0.0.1:{{port}}",
-                },
-                lifecycle: "shared",
-                reuseScope: "execution_workspace",
-                stopPolicy: { type: "manual" },
+            services: [{
+              name: "taskcore-dev",
+              command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serviceScript)}`,
+              port: { type: "auto" },
+              readiness: {
+                type: "http",
+                urlTemplate: "http://127.0.0.1:{{port}}",
+                timeoutSec: 10,
+                intervalMs: 100,
               },
-            ],
+              expose: {
+                type: "url",
+                urlTemplate: "http://127.0.0.1:{{port}}",
+              },
+              lifecycle: "shared",
+              reuseScope: "execution_workspace",
+              stopPolicy: { type: "manual" },
+            }],
           },
         },
         adapterEnv: {},
       });
 
-      await expect(
-        fetch(`${runtime!.url}/ui-mode`).then((response) => response.text()),
-      ).resolves.toBe("true");
+      await expect(fetch(`${runtime!.url}/ui-mode`).then((response) => response.text()))
+        .resolves.toBe("true");
     } finally {
       await stopRuntimeServicesForExecutionWorkspace({
         executionWorkspaceId: "execution-workspace-ui-dev",
@@ -5337,12 +4705,8 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("injects isolated browser callback origins into separate worktree runtimes", async () => {
-    const firstRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-origin-first-"),
-    );
-    const secondRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-origin-second-"),
-    );
+    const firstRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-origin-first-"));
+    const secondRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-origin-second-"));
     const firstWorkspace: RealizedExecutionWorkspace = {
       ...buildWorkspace(firstRoot),
       source: "task_session",
@@ -5358,12 +4722,12 @@ describe("ensureRuntimeServicesForRun", () => {
       worktreePath: secondRoot,
     };
     const serviceScript =
-      "const http=require('node:http');" +
-      "http.createServer((req,res)=>{" +
-      "if(req.url==='/api/health'){res.setHeader('content-type','application/json');" +
-      "res.end(JSON.stringify({status:'ok'}));return;}" +
-      `res.end(process.env.${MANAGED_RUNTIME_PUBLIC_URL_ENV}||'missing');` +
-      "}).listen(Number(process.env.PORT),'127.0.0.1');";
+      "const http=require('node:http');"
+      + "http.createServer((req,res)=>{"
+      + "if(req.url==='/api/health'){res.setHeader('content-type','application/json');"
+      + "res.end(JSON.stringify({status:'ok'}));return;}"
+      + `res.end(process.env.${MANAGED_RUNTIME_PUBLIC_URL_ENV}||'missing');`
+      + "}).listen(Number(process.env.PORT),'127.0.0.1');";
     const config = {
       workspaceRuntime: {
         services: [
@@ -5388,11 +4752,7 @@ describe("ensureRuntimeServicesForRun", () => {
         ],
       },
     };
-    const actor = {
-      id: "agent-1",
-      name: "Codex Coder",
-      companyId: "company-1",
-    };
+    const actor = { id: "agent-1", name: "Codex Coder", companyId: "company-1" };
 
     try {
       const [first] = await startRuntimeServicesForWorkspaceControl({
@@ -5413,16 +4773,10 @@ describe("ensureRuntimeServicesForRun", () => {
       });
 
       expect(first?.id).not.toBe(second?.id);
-      await expect(
-        fetch(`http://127.0.0.1:${first!.port}/origin`).then((response) =>
-          response.text(),
-        ),
-      ).resolves.toBe("https://pap-17121-first.tail29c1aa.ts.net");
-      await expect(
-        fetch(`http://127.0.0.1:${second!.port}/origin`).then((response) =>
-          response.text(),
-        ),
-      ).resolves.toBe("https://pap-17121-second.tail29c1aa.ts.net");
+      await expect(fetch(`http://127.0.0.1:${first!.port}/origin`).then((response) => response.text()))
+        .resolves.toBe("https://pap-17121-first.tail29c1aa.ts.net");
+      await expect(fetch(`http://127.0.0.1:${second!.port}/origin`).then((response) => response.text()))
+        .resolves.toBe("https://pap-17121-second.tail29c1aa.ts.net");
     } finally {
       await stopRuntimeServicesForExecutionWorkspace({
         executionWorkspaceId: "execution-workspace-first",
@@ -5438,9 +4792,7 @@ describe("ensureRuntimeServicesForRun", () => {
   }, 15_000);
 
   it("requires Taskcore dev runtime services to pass /api/health readiness", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-health-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-health-"));
     const workspace = buildWorkspace(workspaceRoot);
     const runId = "run-taskcore-health";
     const serviceCommand =
@@ -5489,18 +4841,14 @@ describe("ensureRuntimeServicesForRun", () => {
         // readiness check fails for the health URL. Do not assert the exact reason
         // string: under load the last probe near the deadline can get a small
         // budget and abort with a timeout before it reads the HTTP 503 response.
-      ).rejects.toThrow(
-        /Readiness check failed for http:\/\/127\.0\.0\.1:\d+\/api\/health/,
-      );
+      ).rejects.toThrow(/Readiness check failed for http:\/\/127\.0\.0\.1:\d+\/api\/health/);
     } finally {
       await releaseRuntimeServicesForRun(runId);
     }
   });
 
   it("replaces a reused Taskcore dev runtime whose 2xx health payload is unhealthy", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-misreported-health-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-misreported-health-"));
     const workspace = buildWorkspace(workspaceRoot);
     const serviceCommand =
       "node -e \"let healthy=true;const http=require('node:http');http.createServer((req,res)=>{if(req.url==='/misreport'){healthy=false;res.end('failed');return;}if(req.url==='/api/health'){res.setHeader('content-type','application/json');res.end(JSON.stringify(healthy?{status:'ok'}:{status:'unhealthy',error:'database_unreachable'}));return;}res.end('ok')}).listen(Number(process.env.PORT),'127.0.0.1')\"";
@@ -5509,42 +4857,24 @@ describe("ensureRuntimeServicesForRun", () => {
       issue: null,
       workspace,
       executionWorkspaceId: "execution-workspace-health",
-      config: {
-        workspaceRuntime: {
-          services: [
-            {
-              name: "taskcore-dev",
-              command: serviceCommand,
-              cwd: ".",
-              port: { type: "auto" as const },
-              // This checks replacement, not startup latency. Allow the same startup
-              // budget as other real-process fixtures on busy CI hosts.
-              readiness: {
-                type: "http" as const,
-                urlTemplate: "http://127.0.0.1:{{port}}",
-                timeoutSec: 10,
-                intervalMs: 100,
-              },
-              expose: {
-                type: "url" as const,
-                urlTemplate: "http://127.0.0.1:{{port}}",
-              },
-              lifecycle: "shared" as const,
-              stopPolicy: { type: "manual" as const },
-            },
-          ],
-        },
-      },
+      config: { workspaceRuntime: { services: [{
+        name: "taskcore-dev",
+        command: serviceCommand,
+        cwd: ".",
+        port: { type: "auto" as const },
+        // This checks replacement, not startup latency. Allow the same startup
+        // budget as other real-process fixtures on busy CI hosts.
+        readiness: { type: "http" as const, urlTemplate: "http://127.0.0.1:{{port}}", timeoutSec: 10, intervalMs: 100 },
+        expose: { type: "url" as const, urlTemplate: "http://127.0.0.1:{{port}}" },
+        lifecycle: "shared" as const,
+        stopPolicy: { type: "manual" as const },
+      }] } },
       adapterEnv: {},
     };
     try {
       const [first] = await startRuntimeServicesForWorkspaceControl(input);
-      await expect(fetch(`${first!.url}/misreport`)).resolves.toMatchObject({
-        ok: true,
-      });
-      await expect(fetch(`${first!.url}/api/health`)).resolves.toMatchObject({
-        ok: true,
-      });
+      await expect(fetch(`${first!.url}/misreport`)).resolves.toMatchObject({ ok: true });
+      await expect(fetch(`${first!.url}/api/health`)).resolves.toMatchObject({ ok: true });
       const [[replacement], [concurrentReuse]] = await Promise.all([
         startRuntimeServicesForWorkspaceControl(input),
         startRuntimeServicesForWorkspaceControl(input),
@@ -5563,9 +4893,7 @@ describe("ensureRuntimeServicesForRun", () => {
   }, 30_000);
 
   it("reuses a shared Taskcore dev runtime after one transient unhealthy response", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-transient-health-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-transient-health-"));
     const workspace = buildWorkspace(workspaceRoot);
     const serviceCommand =
       "node -e \"let failNext=false;const http=require('node:http');http.createServer((req,res)=>{if(req.url==='/fail-next'){failNext=true;res.end('armed');return;}if(req.url==='/api/health'){res.setHeader('content-type','application/json');const healthy=!failNext;failNext=false;res.end(JSON.stringify({status:healthy?'ok':'unhealthy'}));return;}res.end('ok')}).listen(Number(process.env.PORT),'127.0.0.1')\"";
@@ -5574,39 +4902,23 @@ describe("ensureRuntimeServicesForRun", () => {
       issue: null,
       workspace,
       executionWorkspaceId: "execution-workspace-transient-health",
-      config: {
-        workspaceRuntime: {
-          services: [
-            {
-              name: "taskcore-dev",
-              command: serviceCommand,
-              cwd: ".",
-              port: { type: "auto" as const },
-              // This checks reuse after a transient failure, not startup latency. Allow the same startup
-              // budget as other real-process fixtures on busy CI hosts.
-              readiness: {
-                type: "http" as const,
-                urlTemplate: "http://127.0.0.1:{{port}}",
-                timeoutSec: 10,
-                intervalMs: 100,
-              },
-              expose: {
-                type: "url" as const,
-                urlTemplate: "http://127.0.0.1:{{port}}",
-              },
-              lifecycle: "shared" as const,
-              stopPolicy: { type: "manual" as const },
-            },
-          ],
-        },
-      },
+      config: { workspaceRuntime: { services: [{
+        name: "taskcore-dev",
+        command: serviceCommand,
+        cwd: ".",
+        port: { type: "auto" as const },
+        // This checks reuse after a transient failure, not startup latency. Allow the same startup
+        // budget as other real-process fixtures on busy CI hosts.
+        readiness: { type: "http" as const, urlTemplate: "http://127.0.0.1:{{port}}", timeoutSec: 10, intervalMs: 100 },
+        expose: { type: "url" as const, urlTemplate: "http://127.0.0.1:{{port}}" },
+        lifecycle: "shared" as const,
+        stopPolicy: { type: "manual" as const },
+      }] } },
       adapterEnv: {},
     };
     try {
       const [first] = await startRuntimeServicesForWorkspaceControl(input);
-      await expect(fetch(`${first!.url}/fail-next`)).resolves.toMatchObject({
-        ok: true,
-      });
+      await expect(fetch(`${first!.url}/fail-next`)).resolves.toMatchObject({ ok: true });
       const [reused] = await startRuntimeServicesForWorkspaceControl(input);
       expect(reused?.id).toBe(first?.id);
       expect(reused?.reused).toBe(true);
@@ -5620,66 +4932,57 @@ describe("ensureRuntimeServicesForRun", () => {
   }, 30_000);
 
   it("rejects an unreachable exposed origin even when readiness uses a local probe", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-explicit-readiness-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-explicit-readiness-"));
     const workspace = buildWorkspace(workspaceRoot);
     const runId = "run-taskcore-explicit-readiness";
     const serviceCommand =
       "node -e \"const http=require('node:http'); http.createServer((req,res)=>{ if (req.url==='/api/health') { res.end('ok'); return; } res.statusCode=404; res.end('not found'); }).listen(Number(process.env.PORT), '127.0.0.1')\"";
 
     try {
-      await expect(
-        ensureRuntimeServicesForRun({
-          runId,
-          agent: {
-            id: "agent-1",
-            name: "Codex Coder",
-            companyId: "company-1",
-          },
-          issue: null,
-          workspace,
-          config: {
-            workspaceRuntime: {
-              services: [
-                {
-                  name: "taskcore-dev",
-                  command: serviceCommand,
-                  cwd: ".",
-                  port: { type: "auto" },
-                  readiness: {
-                    type: "http",
-                    urlTemplate: "http://127.0.0.1:{{port}}/api/health",
-                    timeoutSec: 3,
-                    intervalMs: 100,
-                  },
-                  expose: {
-                    type: "url",
-                    urlTemplate:
-                      "http://not-a-real-taskcore-host.invalid:{{port}}",
-                  },
-                  lifecycle: "shared",
-                  stopPolicy: {
-                    type: "manual",
-                  },
+      await expect(ensureRuntimeServicesForRun({
+        runId,
+        agent: {
+          id: "agent-1",
+          name: "Codex Coder",
+          companyId: "company-1",
+        },
+        issue: null,
+        workspace,
+        config: {
+          workspaceRuntime: {
+            services: [
+              {
+                name: "taskcore-dev",
+                command: serviceCommand,
+                cwd: ".",
+                port: { type: "auto" },
+                readiness: {
+                  type: "http",
+                  urlTemplate: "http://127.0.0.1:{{port}}/api/health",
+                  timeoutSec: 3,
+                  intervalMs: 100,
                 },
-              ],
-            },
+                expose: {
+                  type: "url",
+                  urlTemplate: "http://not-a-real-taskcore-host.invalid:{{port}}",
+                },
+                lifecycle: "shared",
+                stopPolicy: {
+                  type: "manual",
+                },
+              },
+            ],
           },
-          adapterEnv: {},
-        }),
-      ).rejects.toThrow(
-        /internal-only or non-resolvable.*Configure TASKCORE_PUBLIC_URL or BETTER_AUTH_URL/,
-      );
+        },
+        adapterEnv: {},
+      })).rejects.toThrow(/internal-only or non-resolvable.*Configure TASKCORE_PUBLIC_URL or BETTER_AUTH_URL/);
     } finally {
       await releaseRuntimeServicesForRun(runId);
     }
   });
 
   it("reuses shared runtime services across runs and starts a new service after release", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-workspace-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-workspace-"));
     const workspace = buildWorkspace(workspaceRoot);
     const serviceCommand =
       "node -e \"require('node:http').createServer((req,res)=>res.end('ok')).listen(Number(process.env.PORT), '127.0.0.1')\"";
@@ -5778,15 +5081,8 @@ describe("ensureRuntimeServicesForRun", () => {
   }, 10_000);
 
   it("does not reuse project-scoped shared services across different workspace launch contexts", async () => {
-    const primaryWorkspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-primary-"),
-    );
-    const worktreeWorkspaceRoot = path.join(
-      primaryWorkspaceRoot,
-      ".taskcore",
-      "worktrees",
-      "PAP-874-chat-speed-issues",
-    );
+    const primaryWorkspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-primary-"));
+    const worktreeWorkspaceRoot = path.join(primaryWorkspaceRoot, ".taskcore", "worktrees", "PAP-874-chat-speed-issues");
     await fs.mkdir(worktreeWorkspaceRoot, { recursive: true });
 
     const primaryWorkspace = buildWorkspace(primaryWorkspaceRoot);
@@ -5870,27 +5166,19 @@ describe("ensureRuntimeServicesForRun", () => {
     expect(primaryServices[0]?.reused).toBe(false);
     expect(executionServices[0]?.reused).toBe(false);
     expect(executionServices[0]?.id).not.toBe(primaryServices[0]?.id);
-    expect(executionServices[0]?.executionWorkspaceId).toBe(
-      "execution-workspace-1",
-    );
+    expect(executionServices[0]?.executionWorkspaceId).toBe("execution-workspace-1");
     expect(executionServices[0]?.cwd).toBe(worktreeWorkspaceRoot);
     expect(executionServices[0]?.url).not.toBe(primaryServices[0]?.url);
 
     const primaryResponse = await fetch(primaryServices[0]!.url!);
-    expect(await primaryResponse.text()).toBe(
-      path.join(primaryWorkspaceRoot, ".taskcore", "runtime-services"),
-    );
+    expect(await primaryResponse.text()).toBe(path.join(primaryWorkspaceRoot, ".taskcore", "runtime-services"));
 
     const executionResponse = await fetch(executionServices[0]!.url!);
-    expect(await executionResponse.text()).toBe(
-      path.join(worktreeWorkspaceRoot, ".taskcore", "runtime-services"),
-    );
+    expect(await executionResponse.text()).toBe(path.join(worktreeWorkspaceRoot, ".taskcore", "runtime-services"));
   });
 
   it("does not leak parent Taskcore instance env into runtime service commands", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-env-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-env-"));
     const workspace = buildWorkspace(workspaceRoot);
     const envCapturePath = path.join(workspaceRoot, "captured-env.json");
     const serviceCommand = [
@@ -5957,9 +5245,7 @@ describe("ensureRuntimeServicesForRun", () => {
     });
 
     expect(services).toHaveLength(1);
-    const captured = JSON.parse(
-      await fs.readFile(envCapturePath, "utf8"),
-    ) as Record<string, string | null>;
+    const captured = JSON.parse(await fs.readFile(envCapturePath, "utf8")) as Record<string, string | null>;
     expect(captured.taskcoreConfig).toBeNull();
     expect(captured.taskcoreHome).toBeNull();
     expect(captured.taskcoreInstanceId).toBeNull();
@@ -5972,9 +5258,7 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("stops execution workspace runtime services by executionWorkspaceId", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-stop-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-stop-"));
     const workspace = buildWorkspace(workspaceRoot);
     const runId = "run-stop";
     leasedRunIds.add(runId);
@@ -6028,15 +5312,9 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("does not stop services in sibling directories when matching by workspace cwd", async () => {
-    const workspaceParent = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-sibling-"),
-    );
+    const workspaceParent = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-sibling-"));
     const targetWorkspaceRoot = path.join(workspaceParent, "project");
-    const siblingWorkspaceRoot = path.join(
-      workspaceParent,
-      "project-extended",
-      "service",
-    );
+    const siblingWorkspaceRoot = path.join(workspaceParent, "project-extended", "service");
     await fs.mkdir(targetWorkspaceRoot, { recursive: true });
     await fs.mkdir(siblingWorkspaceRoot, { recursive: true });
 
@@ -6093,9 +5371,7 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("starts only the selected workspace-controlled runtime service", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-control-start-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-control-start-"));
     const workspace = buildWorkspace(workspaceRoot);
 
     const services = await startRuntimeServicesForWorkspaceControl({
@@ -6156,9 +5432,7 @@ describe("ensureRuntimeServicesForRun", () => {
   });
 
   it("stops only the selected execution workspace runtime service", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-control-stop-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-control-stop-"));
     const workspace = buildWorkspace(workspaceRoot);
 
     const services = await startRuntimeServicesForWorkspaceControl({
@@ -6240,12 +5514,7 @@ describe("buildWorkspaceRuntimeDesiredStatePatch", () => {
       workspaceRuntime: {
         commands: [
           { id: "web", name: "web", kind: "service", command: "pnpm dev" },
-          {
-            id: "db-migrate",
-            name: "db:migrate",
-            kind: "job",
-            command: "pnpm db:migrate",
-          },
+          { id: "db-migrate", name: "db:migrate", kind: "job", command: "pnpm db:migrate" },
         ],
       },
     });
@@ -6288,7 +5557,9 @@ describe("buildWorkspaceRuntimeDesiredStatePatch", () => {
     const baseInput = {
       config: {
         workspaceRuntime: {
-          services: [{ name: "web", command: "pnpm dev" }],
+          services: [
+            { name: "web", command: "pnpm dev" },
+          ],
         },
       },
       currentDesiredState: "manual" as const,
@@ -6296,24 +5567,20 @@ describe("buildWorkspaceRuntimeDesiredStatePatch", () => {
       serviceIndex: 0,
     };
 
-    expect(
-      buildWorkspaceRuntimeDesiredStatePatch({
-        ...baseInput,
-        action: "start",
-      }),
-    ).toEqual({
+    expect(buildWorkspaceRuntimeDesiredStatePatch({
+      ...baseInput,
+      action: "start",
+    })).toEqual({
       desiredState: "manual",
       serviceStates: {
         "0": "manual",
       },
     });
 
-    expect(
-      buildWorkspaceRuntimeDesiredStatePatch({
-        ...baseInput,
-        action: "stop",
-      }),
-    ).toEqual({
+    expect(buildWorkspaceRuntimeDesiredStatePatch({
+      ...baseInput,
+      action: "stop",
+    })).toEqual({
       desiredState: "manual",
       serviceStates: {
         "0": "manual",
@@ -6407,12 +5674,6 @@ describe("resolveShell (shell fallback)", () => {
     expect(resolveShell()).toBe("sh");
   });
 
-  it("falls back to /bin/sh on darwin when SHELL is unset", () => {
-    delete process.env.SHELL;
-    Object.defineProperty(process, "platform", { value: "darwin" });
-    expect(resolveShell()).toBe("/bin/sh");
-  });
-
   it("treats empty SHELL as unset and uses platform fallback", () => {
     process.env.SHELL = "";
     Object.defineProperty(process, "platform", { value: "linux" });
@@ -6447,9 +5708,7 @@ describe("readLocalServicePortOwner", () => {
     }
 
     const server = net.createServer();
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : null;
@@ -6468,9 +5727,7 @@ describe("readLocalServicePortOwner", () => {
   });
 
   it("attributes a Windows listener to a descendant of the launched process", async () => {
-    const fakeBin = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-windows-tools-"),
-    );
+    const fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-windows-tools-"));
     const previousPath = process.env.PATH;
     const port = 43_123;
     const listenerPid = 43_210;
@@ -6490,9 +5747,7 @@ describe("readLocalServicePortOwner", () => {
 
     try {
       await expect(readLocalServicePortOwner(port)).resolves.toBe(listenerPid);
-      await expect(
-        isLocalServiceProcessOwnedBy(listenerPid, launchedPid),
-      ).resolves.toBe(true);
+      await expect(isLocalServiceProcessOwnedBy(listenerPid, launchedPid)).resolves.toBe(true);
     } finally {
       if (previousPath === undefined) delete process.env.PATH;
       else process.env.PATH = previousPath;
@@ -6501,21 +5756,15 @@ describe("readLocalServicePortOwner", () => {
   });
 
   it("accepts service cwd nested within the requested workspace", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-workspace-"),
-    );
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-workspace-"));
     const serviceCwd = path.join(workspace, "server");
     await fs.mkdir(serviceCwd);
 
-    await expect(
-      isLocalServiceProcessInWorkspace(serviceCwd, workspace),
-    ).resolves.toBe(true);
+    await expect(isLocalServiceProcessInWorkspace(serviceCwd, workspace)).resolves.toBe(true);
   });
 
   it("preserves newlines and trailing whitespace from Darwin lsof cwd output", async () => {
-    const fakeBin = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-lsof-tools-"),
-    );
+    const fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-lsof-tools-"));
     const previousPath = process.env.PATH;
     const reportedCwd = path.join(os.tmpdir(), "taskcore-runtime-line\nbreak ");
     const output = `p${process.pid}\0fcwd\0n${reportedCwd}\0\n`;
@@ -6528,9 +5777,7 @@ describe("readLocalServicePortOwner", () => {
     process.env.PATH = fakeBin;
 
     try {
-      await expect(readLocalServiceProcessCwd(process.pid)).resolves.toBe(
-        reportedCwd,
-      );
+      await expect(readLocalServiceProcessCwd(process.pid)).resolves.toBe(reportedCwd);
     } finally {
       if (previousPath === undefined) delete process.env.PATH;
       else process.env.PATH = previousPath;
@@ -6541,9 +5788,7 @@ describe("readLocalServicePortOwner", () => {
   it("returns null for invalid PIDs and a missing Darwin lsof binary", async () => {
     await expect(readLocalServiceProcessCwd(-1)).resolves.toBeNull();
 
-    const fakeBin = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-missing-lsof-"),
-    );
+    const fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-missing-lsof-"));
     const previousPath = process.env.PATH;
     Object.defineProperty(process, "platform", { value: "darwin" });
     process.env.PATH = fakeBin;
@@ -6565,15 +5810,11 @@ describe("readLocalServicePortOwner", () => {
     }
 
     const server = net.createServer();
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : null;
     const serviceKey = `unsupported-cwd-${randomUUID()}`;
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `unsupported-cwd-${randomUUID()}`;
     expect(port).toBeTypeOf("number");
@@ -6600,16 +5841,14 @@ describe("readLocalServicePortOwner", () => {
       });
       Object.defineProperty(process, "platform", { value: "darwin" });
 
-      await expect(
-        findAdoptableLocalService({
-          serviceKey,
-          cwd: process.cwd(),
-          port,
-        }),
-      ).resolves.toMatchObject({ pid: expect.any(Number), port });
+      await expect(findAdoptableLocalService({
+        serviceKey,
+        cwd: process.cwd(),
+        port,
+      })).resolves.toMatchObject({ pid: expect.any(Number), port });
     } finally {
       await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
+        server.close((error) => error ? reject(error) : resolve());
       });
       await fs.rm(taskcoreHome, { recursive: true, force: true });
     }
@@ -6617,19 +5856,13 @@ describe("readLocalServicePortOwner", () => {
 
   it("trusts unavailable cwd for registry records only on unsupported platforms", async () => {
     Object.defineProperty(process, "platform", { value: "darwin" });
-    await expect(
-      isLocalServiceRegistryCwdCompatible(null, process.cwd()),
-    ).resolves.toBe(false);
+    await expect(isLocalServiceRegistryCwdCompatible(null, process.cwd())).resolves.toBe(false);
 
     Object.defineProperty(process, "platform", { value: "linux" });
-    await expect(
-      isLocalServiceRegistryCwdCompatible(null, process.cwd()),
-    ).resolves.toBe(false);
+    await expect(isLocalServiceRegistryCwdCompatible(null, process.cwd())).resolves.toBe(false);
 
     Object.defineProperty(process, "platform", { value: "win32" });
-    await expect(
-      isLocalServiceRegistryCwdCompatible(null, process.cwd()),
-    ).resolves.toBe(true);
+    await expect(isLocalServiceRegistryCwdCompatible(null, process.cwd())).resolves.toBe(true);
   });
 
   it("refuses to adopt a listener whose real cwd belongs to another workspace", async () => {
@@ -6640,15 +5873,9 @@ describe("readLocalServicePortOwner", () => {
       return;
     }
 
-    const targetWorkspace = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-target-"),
-    );
-    const ownerWorkspace = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-owner-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const targetWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-target-"));
+    const ownerWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-owner-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `cross-workspace-${randomUUID()}`;
     const serviceKey = `cross-workspace-${randomUUID()}`;
@@ -6668,23 +5895,17 @@ describe("readLocalServicePortOwner", () => {
         if (Number.isInteger(value) && value > 0) resolve(value);
       });
       child.once("error", reject);
-      child.once("exit", (code) =>
-        reject(
-          new Error(`Port owner exited before listening: ${code ?? "unknown"}`),
-        ),
-      );
+      child.once("exit", (code) => reject(new Error(`Port owner exited before listening: ${code ?? "unknown"}`)));
     });
 
     try {
-      await expect(
-        findAdoptableLocalService({
-          serviceKey,
-          serviceName: "node",
-          command: "node",
-          cwd: targetWorkspace,
-          port,
-        }),
-      ).resolves.toBeNull();
+      await expect(findAdoptableLocalService({
+        serviceKey,
+        serviceName: "node",
+        command: "node",
+        cwd: targetWorkspace,
+        port,
+      })).resolves.toBeNull();
 
       await writeLocalServiceRegistryRecord({
         version: 1,
@@ -6705,42 +5926,31 @@ describe("readLocalServicePortOwner", () => {
         lastSeenAt: new Date().toISOString(),
         metadata: null,
       });
-      await expect(
-        findAdoptableLocalService({
-          serviceKey,
-          serviceName: "node",
-          command: "node",
-          cwd: targetWorkspace,
-          port,
-        }),
-      ).resolves.toBeNull();
+      await expect(findAdoptableLocalService({
+        serviceKey,
+        serviceName: "node",
+        command: "node",
+        cwd: targetWorkspace,
+        port,
+      })).resolves.toBeNull();
 
-      await expect(
-        startRuntimeServicesForWorkspaceControl({
-          actor: { id: "agent-1", name: "Codex Coder", companyId: "company-1" },
-          issue: null,
-          workspace: buildWorkspace(targetWorkspace),
-          config: {
-            workspaceRuntime: {
-              services: [
-                {
-                  name: "web",
-                  command: "node",
-                  cwd: ".",
-                  port,
-                  lifecycle: "shared",
-                },
-              ],
-            },
+      await expect(startRuntimeServicesForWorkspaceControl({
+        actor: { id: "agent-1", name: "Codex Coder", companyId: "company-1" },
+        issue: null,
+        workspace: buildWorkspace(targetWorkspace),
+        config: {
+          workspaceRuntime: {
+            services: [{
+              name: "web",
+              command: "node",
+              cwd: ".",
+              port,
+              lifecycle: "shared",
+            }],
           },
-          adapterEnv: {},
-        }),
-      ).rejects.toThrow(
-        new RegExp(
-          `cross-workspace port conflict.*pid ${child.pid}.*${ownerWorkspace.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-          "i",
-        ),
-      );
+        },
+        adapterEnv: {},
+      })).rejects.toThrow(new RegExp(`cross-workspace port conflict.*pid ${child.pid}.*${ownerWorkspace.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i"));
     } finally {
       child.kill("SIGTERM");
       await new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -6756,12 +5966,8 @@ describe("readLocalServicePortOwner", () => {
       return;
     }
 
-    const workspace = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-adopt-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-adopt-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `adopt-port-owner-${randomUUID()}`;
     const serviceKey = `adopt-port-owner-${randomUUID()}`;
@@ -6785,25 +5991,19 @@ describe("readLocalServicePortOwner", () => {
         if (Number.isInteger(value) && value > 0) resolve(value);
       });
       child.once("error", reject);
-      child.once("exit", (code) =>
-        reject(
-          new Error(`Port owner exited before listening: ${code ?? "unknown"}`),
-        ),
-      );
+      child.once("exit", (code) => reject(new Error(`Port owner exited before listening: ${code ?? "unknown"}`)));
     });
 
     try {
       // No registry record is written: this is the "registry lost, service still
       // running" path that falls through to adoptLocalServiceFromPortOwner.
-      await expect(
-        findAdoptableLocalService({
-          serviceKey,
-          serviceName: "node",
-          command: "node",
-          cwd: workspace,
-          port,
-        }),
-      ).resolves.toMatchObject({ pid: expect.any(Number), port });
+      await expect(findAdoptableLocalService({
+        serviceKey,
+        serviceName: "node",
+        command: "node",
+        cwd: workspace,
+        port,
+      })).resolves.toMatchObject({ pid: expect.any(Number), port });
     } finally {
       child.kill("SIGTERM");
       await new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -6820,17 +6020,13 @@ describe("readLocalServicePortOwner", () => {
       return;
     }
 
-    const workspace = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-ws-"),
-    );
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-ws-"));
     // A sibling directory whose name is the workspace name plus one space.
     // These are different directories, so a listener in one must not be
     // adopted into the other.
     const lookalike = `${workspace} `;
     await fs.mkdir(lookalike, { recursive: true });
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `adopt-whitespace-${randomUUID()}`;
     const serviceKey = `adopt-whitespace-${randomUUID()}`;
@@ -6850,23 +6046,17 @@ describe("readLocalServicePortOwner", () => {
         if (Number.isInteger(value) && value > 0) resolve(value);
       });
       child.once("error", reject);
-      child.once("exit", (code) =>
-        reject(
-          new Error(`Port owner exited before listening: ${code ?? "unknown"}`),
-        ),
-      );
+      child.once("exit", (code) => reject(new Error(`Port owner exited before listening: ${code ?? "unknown"}`)));
     });
 
     try {
-      await expect(
-        findAdoptableLocalService({
-          serviceKey,
-          serviceName: "node",
-          command: "node",
-          cwd: workspace,
-          port,
-        }),
-      ).resolves.toBeNull();
+      await expect(findAdoptableLocalService({
+        serviceKey,
+        serviceName: "node",
+        command: "node",
+        cwd: workspace,
+        port,
+      })).resolves.toBeNull();
     } finally {
       child.kill("SIGTERM");
       await new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -6879,14 +6069,10 @@ describe("readLocalServicePortOwner", () => {
 
 describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
   let db!: ReturnType<typeof createDb>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-workspace-dirty-quarantine-",
-    );
+    tempDb = await startEmbeddedPostgresTestDatabase("taskcore-workspace-dirty-quarantine-");
     db = createDb(tempDb.connectionString);
   }, 20_000);
 
@@ -6912,36 +6098,13 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
     actualBranch: string;
   }) {
     const repoRoot = await createTempRepo();
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      input.expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", input.expectedBranch);
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", input.expectedBranch]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      input.actualBranch,
-      worktreePath,
-      input.expectedBranch,
-    ]);
-    const actualBranchHead = await readGit(worktreePath, [
-      "rev-parse",
-      input.actualBranch,
-    ]);
-    await fs.appendFile(
-      path.join(worktreePath, "README.md"),
-      "dirty tracked work\n",
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(worktreePath, "untracked.txt"),
-      "dirty untracked work\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", input.actualBranch, worktreePath, input.expectedBranch]);
+    const actualBranchHead = await readGit(worktreePath, ["rev-parse", input.actualBranch]);
+    await fs.appendFile(path.join(worktreePath, "README.md"), "dirty tracked work\n", "utf8");
+    await fs.writeFile(path.join(worktreePath, "untracked.txt"), "dirty untracked work\n", "utf8");
     return { repoRoot, worktreePath, actualBranchHead };
   }
 
@@ -7033,19 +6196,17 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
     });
     await db
       .update(issues)
-      .set({
-        executionWorkspaceId: sourceWorkspaceId,
-        executionRunId: runId,
-        updatedAt: now,
-      })
+      .set({ executionWorkspaceId: sourceWorkspaceId, executionRunId: runId, updatedAt: now })
       .where(eq(issues.id, sourceIssueId));
 
-    let claimant: {
-      issueId: string;
-      workspaceId: string;
-      runId: string | null;
-      identifier: string;
-    } | null = null;
+    let claimant:
+      | {
+        issueId: string;
+        workspaceId: string;
+        runId: string | null;
+        identifier: string;
+      }
+      | null = null;
     if (input.claimant && input.claimant !== "none") {
       const claimantIssueId = randomUUID();
       const claimantWorkspaceId = randomUUID();
@@ -7083,18 +6244,8 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
         strategyType: "git_worktree",
         name: input.actualBranch,
         status: "active",
-        cwd: path.join(
-          input.repoRoot,
-          ".taskcore",
-          "claimants",
-          claimantWorkspaceId,
-        ),
-        providerRef: path.join(
-          input.repoRoot,
-          ".taskcore",
-          "claimants",
-          claimantWorkspaceId,
-        ),
+        cwd: path.join(input.repoRoot, ".taskcore", "claimants", claimantWorkspaceId),
+        providerRef: path.join(input.repoRoot, ".taskcore", "claimants", claimantWorkspaceId),
         baseRef: "HEAD",
         branchName: input.actualBranch,
         providerType: "git_worktree",
@@ -7181,11 +6332,10 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
   it("quarantines dirty foreign-branch work into a rescue branch before restoring the recorded branch", async () => {
     const expectedBranch = "PAP-455-recorded";
     const actualBranch = "PAP-455-live";
-    const { repoRoot, worktreePath, actualBranchHead } =
-      await createDirtyMismatchRepo({
-        expectedBranch,
-        actualBranch,
-      });
+    const { repoRoot, worktreePath, actualBranchHead } = await createDirtyMismatchRepo({
+      expectedBranch,
+      actualBranch,
+    });
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
       worktreePath,
@@ -7206,28 +6356,15 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
     });
 
     expect(restored?.branchName).toBe(expectedBranch);
-    const warning = restored?.warnings.find((entry) =>
-      entry.includes("dirty worktree state was quarantined"),
-    );
+    const warning = restored?.warnings.find((entry) => entry.includes("dirty worktree state was quarantined"));
     expect(warning).toBeTruthy();
     const rescueBranch = warning?.match(/"([^"]+)"/)?.[1] ?? "";
     expect(rescueBranch).toMatch(/^taskcore\/rescue\/PAP-455\/\d{8}T\d{6}Z$/);
-    const rescueCommitSha = await readGit(repoRoot, [
-      "rev-parse",
-      rescueBranch,
-    ]);
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(expectedBranch);
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.toBe("");
-    await expect(readGit(repoRoot, ["rev-parse", actualBranch])).resolves.toBe(
-      actualBranchHead,
-    );
-    await expect(
-      readGit(repoRoot, ["show", `${rescueBranch}:untracked.txt`]),
-    ).resolves.toBe("dirty untracked work");
+    const rescueCommitSha = await readGit(repoRoot, ["rev-parse", rescueBranch]);
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(expectedBranch);
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.toBe("");
+    await expect(readGit(repoRoot, ["rev-parse", actualBranch])).resolves.toBe(actualBranchHead);
+    await expect(readGit(repoRoot, ["show", `${rescueBranch}:untracked.txt`])).resolves.toBe("dirty untracked work");
 
     const comments = await db
       .select()
@@ -7236,9 +6373,7 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
     expect(comments).toHaveLength(1);
     expect(comments[0]?.issueId).toBe(ids.sourceIssueId);
     expect(comments[0]?.body).toContain(`Rescue branch: \`${rescueBranch}\``);
-    expect(comments[0]?.body).toContain(
-      `Rescue commit: \`${rescueCommitSha}\``,
-    );
+    expect(comments[0]?.body).toContain(`Rescue commit: \`${rescueCommitSha}\``);
     expect(comments[0]?.body).toContain("Dirty file count: `2`");
     expect(comments[0]?.body).toContain("`untracked.txt`");
     expect(comments[0]?.body).toContain("- Claimant: none");
@@ -7256,73 +6391,46 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
           rescueBranch,
           rescueCommitSha,
           fileCount: 2,
-          dirtyPathSample: expect.arrayContaining([
-            "README.md",
-            "untracked.txt",
-          ]),
+          dirtyPathSample: expect.arrayContaining(["README.md", "untracked.txt"]),
         }),
       }),
     ]);
-    expect(operations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          command: `git checkout -b ${rescueBranch}`,
-          metadata: expect.objectContaining({
-            branchIncoherenceDirtyQuarantineRepair: true,
-            rescueBranch,
-            fileCount: 2,
-          }),
+    expect(operations).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        command: `git checkout -b ${rescueBranch}`,
+        metadata: expect.objectContaining({
+          branchIncoherenceDirtyQuarantineRepair: true,
+          rescueBranch,
+          fileCount: 2,
         }),
-        expect.objectContaining({
-          command: null,
-          metadata: expect.objectContaining({
-            branchIncoherenceDirtyQuarantineRepair: true,
-            rescueBranch,
-            rescueCommitSha,
-          }),
+      }),
+      expect.objectContaining({
+        command: null,
+        metadata: expect.objectContaining({
+          branchIncoherenceDirtyQuarantineRepair: true,
+          rescueBranch,
+          rescueCommitSha,
         }),
-      ]),
-    );
+      }),
+    ]));
   }, 20_000);
 
   it("quarantines a worktree wedged mid-rebase and clears the interrupted rebase state", async () => {
     const expectedBranch = "PAP-456-recorded";
     const repoRoot = await createTempRepo("master");
-    const worktreePath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      expectedBranch,
-    );
+    const worktreePath = path.join(repoRoot, ".taskcore", "worktrees", expectedBranch);
     await fs.mkdir(path.dirname(worktreePath), { recursive: true });
     await runGit(repoRoot, ["branch", expectedBranch]);
     await runGit(repoRoot, ["worktree", "add", worktreePath, expectedBranch]);
-    await fs.writeFile(
-      path.join(worktreePath, "README.md"),
-      "feature change\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(worktreePath, "README.md"), "feature change\n", "utf8");
     await runGit(worktreePath, ["commit", "-am", "Feature change"]);
-    const expectedBranchHead = await readGit(worktreePath, [
-      "rev-parse",
-      expectedBranch,
-    ]);
-    await fs.writeFile(
-      path.join(repoRoot, "README.md"),
-      "master change\n",
-      "utf8",
-    );
+    const expectedBranchHead = await readGit(worktreePath, ["rev-parse", expectedBranch]);
+    await fs.writeFile(path.join(repoRoot, "README.md"), "master change\n", "utf8");
     await runGit(repoRoot, ["commit", "-am", "Master change"]);
     await expect(runGit(worktreePath, ["rebase", "master"])).rejects.toThrow();
-    const rebaseStatePath = await readGit(worktreePath, [
-      "rev-parse",
-      "--git-path",
-      "rebase-merge",
-    ]);
+    const rebaseStatePath = await readGit(worktreePath, ["rev-parse", "--git-path", "rebase-merge"]);
     expect(existsSync(path.resolve(worktreePath, rebaseStatePath))).toBe(true);
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe("");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe("");
 
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
@@ -7344,26 +6452,16 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
     });
 
     expect(restored?.branchName).toBe(expectedBranch);
-    const warning = restored?.warnings.find((entry) =>
-      entry.includes("dirty worktree state was quarantined"),
-    );
+    const warning = restored?.warnings.find((entry) => entry.includes("dirty worktree state was quarantined"));
     expect(warning).toContain("An interrupted git rebase was also cleared");
     const rescueBranch = warning?.match(/"([^"]+)"/)?.[1] ?? "";
     expect(rescueBranch).toMatch(/^taskcore\/rescue\/PAP-456\/\d{8}T\d{6}Z$/);
 
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(expectedBranch);
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.toBe("");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(expectedBranch);
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.toBe("");
     expect(existsSync(path.resolve(worktreePath, rebaseStatePath))).toBe(false);
-    await expect(
-      readGit(repoRoot, ["rev-parse", expectedBranch]),
-    ).resolves.toBe(expectedBranchHead);
-    await expect(
-      readGit(repoRoot, ["show", `${rescueBranch}:README.md`]),
-    ).resolves.toContain("<<<<<<<");
+    await expect(readGit(repoRoot, ["rev-parse", expectedBranch])).resolves.toBe(expectedBranchHead);
+    await expect(readGit(repoRoot, ["show", `${rescueBranch}:README.md`])).resolves.toContain("<<<<<<<");
 
     const comments = await db
       .select()
@@ -7376,10 +6474,7 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
   it("refuses dirty quarantine repair when the live branch has an active claimant", async () => {
     const expectedBranch = "PAP-456-recorded";
     const actualBranch = "PAP-456-live";
-    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({
-      expectedBranch,
-      actualBranch,
-    });
+    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({ expectedBranch, actualBranch });
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
       worktreePath,
@@ -7389,23 +6484,18 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
       claimant: "active",
     });
 
-    await expect(
-      restoreDirtyQuarantine({
-        repoRoot,
-        worktreePath,
-        expectedBranch,
-        actualBranch,
-        ids,
-      }),
-    ).rejects.toMatchObject({
+    await expect(restoreDirtyQuarantine({
+      repoRoot,
+      worktreePath,
+      expectedBranch,
+      actualBranch,
+      ids,
+    })).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
           cleanliness: "dirty",
-          dirtyPathSample: expect.arrayContaining([
-            "README.md",
-            "untracked.txt",
-          ]),
+          dirtyPathSample: expect.arrayContaining(["README.md", "untracked.txt"]),
           contention: expect.objectContaining({
             claimedByWorkspaceId: ids.claimant!.workspaceId,
             claimedByIssueIdentifier: ids.claimant!.identifier,
@@ -7423,21 +6513,14 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
         }),
       },
     });
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(actualBranch);
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.not.toBe("");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(actualBranch);
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.not.toBe("");
   }, 20_000);
 
   it("refuses dirty quarantine repair when the live branch has an idle claimant", async () => {
     const expectedBranch = "PAP-457-recorded";
     const actualBranch = "PAP-457-live";
-    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({
-      expectedBranch,
-      actualBranch,
-    });
+    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({ expectedBranch, actualBranch });
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
       worktreePath,
@@ -7447,23 +6530,18 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
       claimant: "idle",
     });
 
-    await expect(
-      restoreDirtyQuarantine({
-        repoRoot,
-        worktreePath,
-        expectedBranch,
-        actualBranch,
-        ids,
-      }),
-    ).rejects.toMatchObject({
+    await expect(restoreDirtyQuarantine({
+      repoRoot,
+      worktreePath,
+      expectedBranch,
+      actualBranch,
+      ids,
+    })).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
           cleanliness: "dirty",
-          dirtyPathSample: expect.arrayContaining([
-            "README.md",
-            "untracked.txt",
-          ]),
+          dirtyPathSample: expect.arrayContaining(["README.md", "untracked.txt"]),
           contention: expect.objectContaining({
             claimedByWorkspaceId: ids.claimant!.workspaceId,
             claimedByIssueIdentifier: ids.claimant!.identifier,
@@ -7477,21 +6555,14 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
         }),
       },
     });
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(actualBranch);
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.not.toBe("");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(actualBranch);
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.not.toBe("");
   }, 20_000);
 
   it("refuses dirty quarantine repair while the execution workspace has an active runtime service", async () => {
     const expectedBranch = "PAP-458-recorded";
     const actualBranch = "PAP-458-live";
-    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({
-      expectedBranch,
-      actualBranch,
-    });
+    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({ expectedBranch, actualBranch });
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
       worktreePath,
@@ -7529,15 +6600,13 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
       healthStatus: "healthy",
     });
 
-    await expect(
-      restoreDirtyQuarantine({
-        repoRoot,
-        worktreePath,
-        expectedBranch,
-        actualBranch,
-        ids,
-      }),
-    ).rejects.toMatchObject({
+    await expect(restoreDirtyQuarantine({
+      repoRoot,
+      worktreePath,
+      expectedBranch,
+      actualBranch,
+      ids,
+    })).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
@@ -7551,28 +6620,19 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
         }),
       },
     });
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(actualBranch);
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.not.toBe("");
-    await expect(
-      readGit(repoRoot, [
-        "for-each-ref",
-        "--format=%(refname:short)",
-        "refs/heads/taskcore/rescue",
-      ]),
-    ).resolves.toBe("");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(actualBranch);
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.not.toBe("");
+    await expect(readGit(repoRoot, [
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/heads/taskcore/rescue",
+    ])).resolves.toBe("");
   }, 20_000);
 
   it("falls back to validation failure when git reports index-lock contention during quarantine", async () => {
     const expectedBranch = "PAP-459-recorded";
     const actualBranch = "PAP-459-live";
-    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({
-      expectedBranch,
-      actualBranch,
-    });
+    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({ expectedBranch, actualBranch });
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
       worktreePath,
@@ -7581,22 +6641,16 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
       sourceIdentifier: "PAP-459",
       claimant: "none",
     });
-    const lockPath = await readGit(worktreePath, [
-      "rev-parse",
-      "--git-path",
-      "index.lock",
-    ]);
+    const lockPath = await readGit(worktreePath, ["rev-parse", "--git-path", "index.lock"]);
     await fs.writeFile(lockPath, "locked\n", "utf8");
     try {
-      await expect(
-        restoreDirtyQuarantine({
-          repoRoot,
-          worktreePath,
-          expectedBranch,
-          actualBranch,
-          ids,
-        }),
-      ).rejects.toMatchObject({
+      await expect(restoreDirtyQuarantine({
+        repoRoot,
+        worktreePath,
+        expectedBranch,
+        actualBranch,
+        ids,
+      })).rejects.toMatchObject({
         code: "workspace_validation_failed",
         resultJson: {
           workspaceValidation: expect.objectContaining({
@@ -7612,18 +6666,13 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
     } finally {
       await fs.rm(lockPath, { force: true });
     }
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(actualBranch);
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(actualBranch);
   }, 20_000);
 
   it("best-effort restores the recorded branch when the rescue commit fails", async () => {
     const expectedBranch = "PAP-460-recorded";
     const actualBranch = "PAP-460-live";
-    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({
-      expectedBranch,
-      actualBranch,
-    });
+    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({ expectedBranch, actualBranch });
     const ids = await seedDirtyQuarantineRecords({
       repoRoot,
       worktreePath,
@@ -7632,30 +6681,19 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
       sourceIdentifier: "PAP-460",
       claimant: "none",
     });
-    const commonDirRaw = await readGit(worktreePath, [
-      "rev-parse",
-      "--git-common-dir",
-    ]);
-    const commonDir = path.isAbsolute(commonDirRaw)
-      ? commonDirRaw
-      : path.resolve(worktreePath, commonDirRaw);
+    const commonDirRaw = await readGit(worktreePath, ["rev-parse", "--git-common-dir"]);
+    const commonDir = path.isAbsolute(commonDirRaw) ? commonDirRaw : path.resolve(worktreePath, commonDirRaw);
     const hookPath = path.join(commonDir, "hooks", "commit-msg");
     await fs.mkdir(path.dirname(hookPath), { recursive: true });
-    await fs.writeFile(
-      hookPath,
-      "#!/bin/sh\necho rescue commit blocked >&2\nexit 1\n",
-      { mode: 0o755 },
-    );
+    await fs.writeFile(hookPath, "#!/bin/sh\necho rescue commit blocked >&2\nexit 1\n", { mode: 0o755 });
 
-    await expect(
-      restoreDirtyQuarantine({
-        repoRoot,
-        worktreePath,
-        expectedBranch,
-        actualBranch,
-        ids,
-      }),
-    ).rejects.toMatchObject({
+    await expect(restoreDirtyQuarantine({
+      repoRoot,
+      worktreePath,
+      expectedBranch,
+      actualBranch,
+      ids,
+    })).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
@@ -7667,788 +6705,613 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
         }),
       },
     });
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe(expectedBranch);
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.not.toBe("");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe(expectedBranch);
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.not.toBe("");
   }, 20_000);
 });
 
-describeEmbeddedPostgres(
-  "workspace runtime service control persistence",
-  () => {
-    let db!: ReturnType<typeof createDb>;
-    let tempDb: Awaited<
-      ReturnType<typeof startEmbeddedPostgresTestDatabase>
-    > | null = null;
+describeRuntimeControl("workspace runtime service control persistence", () => {
+  let db!: ReturnType<typeof createDb>;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
-    beforeAll(async () => {
-      tempDb = await startEmbeddedPostgresTestDatabase(
-        "taskcore-workspace-runtime-control-",
-      );
-      db = createDb(tempDb.connectionString);
-    }, 20_000);
+  beforeAll(async () => {
+    if (!externalRuntimeControlDatabaseUrl) tempDb = await startEmbeddedPostgresTestDatabase("taskcore-workspace-runtime-control-");
+    db = createDb(externalRuntimeControlDatabaseUrl ?? tempDb!.connectionString,
+      externalRuntimeControlDatabaseUrl ? { maxConnections: 4 } : undefined);
+  }, 20_000);
 
-    afterAll(async () => {
-      await tempDb?.cleanup();
+  afterAll(async () => {
+    if (externalRuntimeControlDatabaseUrl) await closeRegisteredClients(externalRuntimeControlDatabaseUrl, { scope: "database" });
+    await tempDb?.cleanup();
+  });
+
+  afterEach(async () => {
+    // Terminate the real child processes this block starts and persist their
+    // stopped rows before the row deletes below. A left-over child exits later
+    // and its detached exit handler then writes a workspace_runtime_services row
+    // that references the deleted project, which raises an unhandled foreign-key
+    // error in the next test.
+    await resetRuntimeServicesForTests({ terminateProcesses: true });
+    // Service control writes activity_log rows. Delete them before the company
+    // delete so a lingering foreign-key row cannot block the company delete and
+    // leak rows into the next test.
+    await db.delete(activityLog);
+    await db.delete(workspaceRuntimeServices);
+    await db.delete(executionWorkspaces);
+    await db.delete(projectWorkspaces);
+    await db.delete(issues);
+    await db.delete(projects);
+    await db.delete(agents);
+    await db.delete(companies);
+  });
+
+  it("persists provisioning before starting and excludes provision time from readiness timeout", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-slow-control-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-control-home-"));
+    const previousTaskcoreHome = process.env.TASKCORE_HOME;
+    const previousTaskcoreInstanceId = process.env.TASKCORE_INSTANCE_ID;
+    process.env.TASKCORE_HOME = taskcoreHome;
+    process.env.TASKCORE_INSTANCE_ID = `runtime-control-${randomUUID()}`;
+
+    const companyId = randomUUID();
+    const projectId = randomUUID();
+    const projectWorkspaceId = randomUUID();
+    const issueId = randomUUID();
+    const executionWorkspaceId = randomUUID();
+    const provisionMarkerPath = path.join(workspaceRoot, "runtime-provisioning.marker");
+    const markerPath = path.join(workspaceRoot, "runtime-spawned.marker");
+    const provisionScript = [
+      `require("node:fs").writeFileSync(${JSON.stringify(provisionMarkerPath)}, "provisioning");`,
+      "setTimeout(() => {}, 1200);",
+    ].join(" ");
+    const runtimeProvisionCommand =
+      `${JSON.stringify(process.execPath)} -e ${JSON.stringify(provisionScript)}`;
+    const serverScript = [
+      `require("node:fs").writeFileSync(${JSON.stringify(markerPath)}, "spawned");`,
+      "setTimeout(() => {",
+      "  require(\"node:http\")",
+      "    .createServer((_req, res) => { res.end(\"ok\"); })",
+      "    .listen(Number(process.env.PORT), \"127.0.0.1\");",
+      "}, 100);",
+      "setInterval(() => {}, 1000);",
+    ].join(" ");
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serverScript)}`;
+
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Taskcore",
+      issuePrefix: `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Runtime control",
+      status: "in_progress",
+    });
+    await db.insert(projectWorkspaces).values({
+      id: projectWorkspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      sourceType: "local_path",
+      cwd: workspaceRoot,
+      isPrimary: true,
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      projectId,
+      title: "Source task",
+      status: "in_progress",
+      priority: "high",
+    });
+    await db.insert(executionWorkspaces).values({
+      id: executionWorkspaceId,
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      sourceIssueId: issueId,
+      mode: "isolated_workspace",
+      strategyType: "git_worktree",
+      name: "Runtime control workspace",
+      status: "active",
+      providerType: "git_worktree",
+      cwd: workspaceRoot,
+      providerRef: workspaceRoot,
+      branchName: "feature/runtime-control",
+      baseRef: "main",
     });
 
-    afterEach(async () => {
-      // Terminate the real child processes this block starts and persist their
-      // stopped rows before the row deletes below. A left-over child exits later
-      // and its detached exit handler then writes a workspace_runtime_services row
-      // that references the deleted project, which raises an unhandled foreign-key
-      // error in the next test.
-      await resetRuntimeServicesForTests({ terminateProcesses: true });
-      // Service control writes activity_log rows. Delete them before the company
-      // delete so a lingering foreign-key row cannot block the company delete and
-      // leak rows into the next test.
-      await db.delete(activityLog);
-      await db.delete(workspaceRuntimeServices);
-      await db.delete(executionWorkspaces);
-      await db.delete(projectWorkspaces);
-      await db.delete(issues);
-      await db.delete(projects);
-      await db.delete(agents);
-      await db.delete(companies);
-    });
-
-    it("persists provisioning before starting and excludes provision time from readiness timeout", async () => {
-      const workspaceRoot = await fs.mkdtemp(
-        path.join(os.tmpdir(), "taskcore-runtime-slow-control-"),
-      );
-      const taskcoreHome = await fs.mkdtemp(
-        path.join(os.tmpdir(), "taskcore-runtime-control-home-"),
-      );
-      const previousTaskcoreHome = process.env.TASKCORE_HOME;
-      const previousTaskcoreInstanceId = process.env.TASKCORE_INSTANCE_ID;
-      process.env.TASKCORE_HOME = taskcoreHome;
-      process.env.TASKCORE_INSTANCE_ID = `runtime-control-${randomUUID()}`;
-
-      const companyId = randomUUID();
-      const projectId = randomUUID();
-      const projectWorkspaceId = randomUUID();
-      const issueId = randomUUID();
-      const executionWorkspaceId = randomUUID();
-      const provisionMarkerPath = path.join(
-        workspaceRoot,
-        "runtime-provisioning.marker",
-      );
-      const markerPath = path.join(workspaceRoot, "runtime-spawned.marker");
-      const provisionScript = [
-        `require("node:fs").writeFileSync(${JSON.stringify(provisionMarkerPath)}, "provisioning");`,
-        "setTimeout(() => {}, 1200);",
-      ].join(" ");
-      const runtimeProvisionCommand = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(provisionScript)}`;
-      const serverScript = [
-        `require("node:fs").writeFileSync(${JSON.stringify(markerPath)}, "spawned");`,
-        "setTimeout(() => {",
-        '  require("node:http")',
-        '    .createServer((_req, res) => { res.end("ok"); })',
-        '    .listen(Number(process.env.PORT), "127.0.0.1");',
-        "}, 100);",
-        "setInterval(() => {}, 1000);",
-      ].join(" ");
-      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serverScript)}`;
-
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix: `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
-        requireBoardApprovalForNewAgents: false,
-      });
-      await db.insert(projects).values({
-        id: projectId,
-        companyId,
-        name: "Runtime control",
-        status: "in_progress",
-      });
-      await db.insert(projectWorkspaces).values({
-        id: projectWorkspaceId,
-        companyId,
-        projectId,
-        name: "Primary",
-        sourceType: "local_path",
-        cwd: workspaceRoot,
-        isPrimary: true,
-      });
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        projectId,
-        title: "Source task",
-        status: "in_progress",
-        priority: "high",
-      });
-      await db.insert(executionWorkspaces).values({
-        id: executionWorkspaceId,
-        companyId,
-        projectId,
-        projectWorkspaceId,
-        sourceIssueId: issueId,
-        mode: "isolated_workspace",
-        strategyType: "git_worktree",
-        name: "Runtime control workspace",
-        status: "active",
-        providerType: "git_worktree",
-        cwd: workspaceRoot,
-        providerRef: workspaceRoot,
-        branchName: "feature/runtime-control",
-        baseRef: "main",
-      });
-
-      const waitForMarker = async (filePath: string) => {
-        const deadline = Date.now() + 5_000;
-        while (Date.now() < deadline) {
-          if (existsSync(filePath)) return;
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        throw new Error("Timed out waiting for runtime service process marker");
-      };
-      const waitForPersistedStatus = async (status: string) => {
-        const deadline = Date.now() + 5_000;
-        while (Date.now() < deadline) {
-          const row = await db
-            .select()
-            .from(workspaceRuntimeServices)
-            .where(
-              eq(
-                workspaceRuntimeServices.executionWorkspaceId,
-                executionWorkspaceId,
-              ),
-            )
-            .then((rows) => rows[0] ?? null);
-          if (row?.status === status) return row;
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        throw new Error(
-          `Timed out waiting for persisted runtime service status ${status}`,
-        );
-      };
-
-      const startPromise = startRuntimeServicesForWorkspaceControl({
-        db,
-        invocationId: randomUUID(),
-        actor: {
-          id: null,
-          name: "Board",
-          companyId,
-        },
-        issue: {
-          id: issueId,
-          identifier: null,
-          title: "Source task",
-        },
-        workspace: {
-          baseCwd: workspaceRoot,
-          source: "task_session",
-          projectId,
-          workspaceId: projectWorkspaceId,
-          repoUrl: null,
-          repoRef: "main",
-          strategy: "git_worktree",
-          cwd: workspaceRoot,
-          branchName: "feature/runtime-control",
-          worktreePath: workspaceRoot,
-          warnings: [],
-          created: false,
-        },
-        executionWorkspaceId,
-        config: {
-          runtimeProvisionCommand,
-          workspaceRuntime: {
-            services: [
-              {
-                name: "web",
-                command,
-                lifecycle: "shared",
-                reuseScope: "execution_workspace",
-                port: { type: "auto", envKey: "PORT" },
-                expose: { urlTemplate: "http://127.0.0.1:{{port}}" },
-                readiness: { type: "http", intervalMs: 50, timeoutSec: 1 },
-                stopPolicy: { type: "manual" },
-              },
-            ],
-          },
-        },
-        adapterEnv: {},
-      });
-      startPromise.catch(() => undefined);
-
-      try {
-        await waitForMarker(provisionMarkerPath);
-        const provisioningRow = await waitForPersistedStatus("provisioning");
-        expect(provisioningRow).toMatchObject({
-          executionWorkspaceId,
-          serviceName: "web",
-          status: "provisioning",
-          healthStatus: "unknown",
-          providerRef: null,
-        });
-        expect(existsSync(markerPath)).toBe(false);
-
-        await waitForMarker(markerPath);
-        // Readiness begins before the PID-bearing transaction commits. Keep the
-        // listener independent of DB reads and verify the completed records.
-        const services = await startPromise;
-        expect(services).toHaveLength(1);
-        expect(services[0]).toMatchObject({
-          id: provisioningRow.id,
-          companyId,
-          projectId,
-          projectWorkspaceId,
-          executionWorkspaceId,
-          issueId,
-          serviceName: "web",
-          status: "running",
-          healthStatus: "healthy",
-        });
-        expect(services[0]!.providerRef).toMatch(/^\d+$/);
-        expect(services[0]!.port).toEqual(expect.any(Number));
-
-        const runningRow = await waitForPersistedStatus("running");
-        expect(runningRow).toMatchObject({
-          id: provisioningRow.id,
-          companyId,
-          projectId,
-          projectWorkspaceId,
-          executionWorkspaceId,
-          issueId,
-          serviceName: "web",
-          status: "running",
-          healthStatus: "healthy",
-          providerRef: services[0]!.providerRef,
-          port: services[0]!.port,
-        });
-        await expect(fetch(services[0]!.url!)).resolves.toMatchObject({
-          ok: true,
-        });
-        const runtimeProvisionOperations = await db
-          .select()
-          .from(workspaceOperations)
-          .where(
-            eq(workspaceOperations.executionWorkspaceId, executionWorkspaceId),
-          );
-        expect(runtimeProvisionOperations).toEqual([
-          expect.objectContaining({
-            phase: "workspace_runtime_provision",
-            status: "succeeded",
-            command: runtimeProvisionCommand,
-          }),
-        ]);
-      } finally {
-        await startPromise.catch(() => undefined);
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId,
-          workspaceCwd: workspaceRoot,
-        });
-        await fs.rm(taskcoreHome, { recursive: true, force: true });
-        if (previousTaskcoreHome === undefined)
-          delete process.env.TASKCORE_HOME;
-        else process.env.TASKCORE_HOME = previousTaskcoreHome;
-        if (previousTaskcoreInstanceId === undefined)
-          delete process.env.TASKCORE_INSTANCE_ID;
-        else process.env.TASKCORE_INSTANCE_ID = previousTaskcoreInstanceId;
+    const waitForMarker = async (filePath: string) => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        if (existsSync(filePath)) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
-    }, 15_000);
+      throw new Error("Timed out waiting for runtime service process marker");
+    };
+    const waitForPersistedStatus = async (status: string, requireProviderRef = false) => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const row = await db
+          .select()
+          .from(workspaceRuntimeServices)
+          .where(eq(workspaceRuntimeServices.executionWorkspaceId, executionWorkspaceId))
+          .then((rows) => rows[0] ?? null);
+        // The provisional starting row is durable before spawn; the child can
+        // write its marker before the subsequent PID update reaches the DB.
+        if (row?.status === status && (!requireProviderRef || /^\d+$/.test(row.providerRef ?? ""))) return row;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error(`Timed out waiting for persisted runtime service status ${status}`);
+    };
 
-    async function createRuntimeFixture(input?: {
-      companyId?: string;
-      workspaceModes?: Array<"isolated_workspace" | "shared_workspace">;
-    }) {
-      const companyId = input?.companyId ?? randomUUID();
-      const agentId = randomUUID();
-      const projectId = randomUUID();
-      const projectWorkspaceId = randomUUID();
-      const baseRoot = await fs.mkdtemp(
-        path.join(os.tmpdir(), "taskcore-runtime-port-fixture-"),
-      );
-      const workspaceModes = input?.workspaceModes ?? ["isolated_workspace"];
-      const workspaceRows = await Promise.all(
-        workspaceModes.map(async (mode, index) => {
-          const cwd = await fs.mkdtemp(
-            path.join(baseRoot, `workspace-${index}-`),
-          );
-          return {
-            id: randomUUID(),
-            cwd,
-            mode,
-          };
-        }),
-      );
-
-      await db.insert(companies).values({
-        id: companyId,
-        name: `Runtime ports ${companyId.slice(0, 8)}`,
-        issuePrefix: `R${companyId.replace(/-/g, "").slice(0, 7).toUpperCase()}`,
-        requireBoardApprovalForNewAgents: false,
-      });
-      await db.insert(agents).values({
-        id: agentId,
+    const startPromise = startRuntimeServicesForWorkspaceControl({
+      db,
+      invocationId: randomUUID(),
+      actor: {
+        id: null,
+        name: "Board",
         companyId,
-        name: "Runtime Port Agent",
-        role: "engineer",
-        status: "active",
-        adapterType: "codex_local",
-        adapterConfig: {},
-        runtimeConfig: {},
-        permissions: {},
-      });
-      await db.insert(projects).values({
-        id: projectId,
-        companyId,
-        name: "Runtime port allocation",
-        status: "in_progress",
-      });
-      await db.insert(projectWorkspaces).values({
-        id: projectWorkspaceId,
-        companyId,
-        projectId,
-        name: "Primary",
-        sourceType: "local_path",
-        cwd: baseRoot,
-        isPrimary: true,
-      });
-      await db.insert(executionWorkspaces).values(
-        workspaceRows.map((workspace, index) => ({
-          id: workspace.id,
-          companyId,
-          projectId,
-          projectWorkspaceId,
-          mode: workspace.mode,
-          strategyType:
-            workspace.mode === "isolated_workspace"
-              ? "git_worktree"
-              : "project_primary",
-          name: `Runtime workspace ${index + 1}`,
-          status: "active",
-          providerType: "local_fs",
-          cwd: workspace.cwd,
-          providerRef: workspace.cwd,
-        })),
-      );
-
-      const realizedWorkspace = (
-        workspace: (typeof workspaceRows)[number],
-      ): RealizedExecutionWorkspace => ({
-        baseCwd: baseRoot,
+      },
+      issue: {
+        id: issueId,
+        identifier: null,
+        title: "Source task",
+      },
+      workspace: {
+        baseCwd: workspaceRoot,
         source: "task_session",
         projectId,
         workspaceId: projectWorkspaceId,
         repoUrl: null,
-        repoRef: "HEAD",
-        strategy:
-          workspace.mode === "isolated_workspace"
-            ? "git_worktree"
-            : "project_primary",
-        cwd: workspace.cwd,
-        branchName: null,
-        worktreePath:
-          workspace.mode === "isolated_workspace" ? workspace.cwd : null,
+        repoRef: "main",
+        strategy: "git_worktree",
+        cwd: workspaceRoot,
+        branchName: "feature/runtime-control",
+        branchCreatedByRuntime: false,
+        worktreePath: workspaceRoot,
         warnings: [],
         created: false,
-      });
-
-      return {
-        companyId,
-        agentId,
-        projectId,
-        projectWorkspaceId,
-        workspaces: workspaceRows,
-        actor: { id: agentId, name: "Runtime Port Agent", companyId },
-        realizedWorkspace,
-        cleanup: async () =>
-          await fs.rm(baseRoot, { recursive: true, force: true }),
-      };
-    }
-
-    function fixedPortRuntimeConfig(port: number, command?: string) {
-      const serverCommand =
-        command ??
-        [
-          JSON.stringify(process.execPath),
-          "-e",
-          JSON.stringify(
-            "require('node:http').createServer((_req,res)=>res.end('ok')).listen(Number(process.env.PORT),'127.0.0.1')",
-          ),
-        ].join(" ");
-      return {
+      },
+      executionWorkspaceId,
+      config: {
+        runtimeProvisionCommand,
         workspaceRuntime: {
           services: [
             {
               name: "web",
-              command: serverCommand,
-              port: { type: "fixed", value: port, envKey: "PORT" },
-              readiness: {
-                type: "http",
-                urlTemplate: "http://127.0.0.1:{{port}}",
-                timeoutSec: 5,
-                intervalMs: 25,
-              },
-              expose: { type: "url", urlTemplate: "http://127.0.0.1:{{port}}" },
-              lifecycle: "shared",
-              reuseScope: "execution_workspace",
-              stopPolicy: { type: "manual" },
-            },
-          ],
-        },
-      };
-    }
-
-    async function createRuntimeHome() {
-      const taskcoreHome = await fs.mkdtemp(
-        path.join(os.tmpdir(), "taskcore-runtime-port-home-"),
-      );
-      const previousTaskcoreHome = process.env.TASKCORE_HOME;
-      const previousTaskcoreInstanceId = process.env.TASKCORE_INSTANCE_ID;
-      process.env.TASKCORE_HOME = taskcoreHome;
-      process.env.TASKCORE_INSTANCE_ID = `runtime-ports-${randomUUID()}`;
-      return async () => {
-        if (previousTaskcoreHome === undefined)
-          delete process.env.TASKCORE_HOME;
-        else process.env.TASKCORE_HOME = previousTaskcoreHome;
-        if (previousTaskcoreInstanceId === undefined)
-          delete process.env.TASKCORE_INSTANCE_ID;
-        else process.env.TASKCORE_INSTANCE_ID = previousTaskcoreInstanceId;
-        await fs.rm(taskcoreHome, { recursive: true, force: true });
-      };
-    }
-
-    async function isLoopbackPortFree(port: number) {
-      const probe = net.createServer();
-      return await new Promise<boolean>((resolve) => {
-        probe.once("error", () => resolve(false));
-        probe.listen(port, "127.0.0.1", () => {
-          probe.close(() => resolve(true));
-        });
-      });
-    }
-
-    function httpsRuntimeConfig(command: string) {
-      return {
-        workspaceRuntime: {
-          services: [
-            {
-              name: "taskcore-dev",
               command,
-              env: { TASKCORE_PUBLIC_URL: "http://127.0.0.1:3100" },
-              port: { type: "fixed", value: 45_439, envKey: "PORT" },
-              readiness: {
-                type: "http",
-                urlTemplate: "http://127.0.0.1:{{port}}",
-                timeoutSec: 5,
-                intervalMs: 25,
-              },
-              expose: {
-                type: "tailscale_https",
-                hostname: "auto",
-                publicPort: "same",
-                includeTaskcoreViteHmr: true,
-                failurePolicy: "fail_closed",
-              },
               lifecycle: "shared",
               reuseScope: "execution_workspace",
+              port: { type: "auto", envKey: "PORT" },
+              expose: { urlTemplate: "http://127.0.0.1:{{port}}" },
+              readiness: { type: "http", intervalMs: 50, timeoutSec: 1 },
               stopPolicy: { type: "manual" },
             },
           ],
         },
-      };
+      },
+      adapterEnv: {},
+    });
+    startPromise.catch(() => undefined);
+
+    try {
+      await waitForMarker(provisionMarkerPath);
+      const provisioningRow = await waitForPersistedStatus("provisioning");
+      expect(provisioningRow).toMatchObject({
+        executionWorkspaceId,
+        serviceName: "web",
+        status: "provisioning",
+        healthStatus: "unknown",
+        providerRef: null,
+      });
+      expect(existsSync(markerPath)).toBe(false);
+
+      await waitForMarker(markerPath);
+      // Readiness begins before the PID-bearing transaction commits. Keep the
+      // listener independent of DB reads and verify the completed records.
+      const services = await startPromise;
+      expect(services).toHaveLength(1);
+      expect(services[0]).toMatchObject({
+        id: provisioningRow.id,
+        companyId,
+        projectId,
+        projectWorkspaceId,
+        executionWorkspaceId,
+        issueId,
+        serviceName: "web",
+        status: "running",
+        healthStatus: "healthy",
+      });
+      expect(services[0]!.providerRef).toMatch(/^\d+$/);
+      expect(services[0]!.port).toEqual(expect.any(Number));
+
+      const runningRow = await waitForPersistedStatus("running");
+      expect(runningRow).toMatchObject({
+        id: provisioningRow.id,
+        companyId,
+        projectId,
+        projectWorkspaceId,
+        executionWorkspaceId,
+        issueId,
+        serviceName: "web",
+        status: "running",
+        healthStatus: "healthy",
+        providerRef: services[0]!.providerRef,
+        port: services[0]!.port,
+      });
+      await expect(fetch(services[0]!.url!)).resolves.toMatchObject({ ok: true });
+      const runtimeProvisionOperations = await db
+        .select()
+        .from(workspaceOperations)
+        .where(eq(workspaceOperations.executionWorkspaceId, executionWorkspaceId));
+      expect(runtimeProvisionOperations).toEqual([
+        expect.objectContaining({
+          phase: "workspace_runtime_provision",
+          status: "succeeded",
+          command: runtimeProvisionCommand,
+        }),
+      ]);
+    } finally {
+      await startPromise.catch(() => undefined);
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId,
+        workspaceCwd: workspaceRoot,
+      });
+      await fs.rm(taskcoreHome, { recursive: true, force: true });
+      if (previousTaskcoreHome === undefined) delete process.env.TASKCORE_HOME;
+      else process.env.TASKCORE_HOME = previousTaskcoreHome;
+      if (previousTaskcoreInstanceId === undefined) delete process.env.TASKCORE_INSTANCE_ID;
+      else process.env.TASKCORE_INSTANCE_ID = previousTaskcoreInstanceId;
     }
+  }, 15_000);
 
-    it("waits for every managed process-tree listener before requesting HTTPS exposure", async () => {
-      const fixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const delayedHmrScript = [
-        "const http=require('node:http');",
-        "const port=Number(process.env.PORT);",
-        "http.createServer((req,res)=>{if(req.url==='/api/health'){res.setHeader('content-type','application/json');res.end(JSON.stringify({status:'ok'}));return;}res.end('ok')}).listen(port,'127.0.0.1');",
-        "setTimeout(()=>http.createServer((_req,res)=>res.end('hmr')).listen(port+10000,'127.0.0.1'),750);",
-        "setInterval(()=>{},1000);",
-      ].join("");
-      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(delayedHmrScript)}`;
-      let reservedListeners: Array<{
-        purpose: "app" | "vite_hmr";
-        port: number;
-      }> = [];
-      let exposeCalls = 0;
-      const broker = {
-        async reserve(
-          _runtimeId: string,
-          listeners: Array<{ purpose: "app" | "vite_hmr"; port: number }>,
-        ) {
-          reservedListeners = listeners.map((listener) => ({ ...listener }));
-          return {
-            handle: "managed-listener-handle-1234",
-            reservedPorts: listeners.map((listener) => listener.port),
-          };
-        },
-        async expose(_runtimeId: string, handle: string) {
-          exposeCalls += 1;
-          const owners = await Promise.all(
-            reservedListeners.map((listener) =>
-              readLocalServicePortOwner(listener.port),
-            ),
-          );
-          if (owners.some((owner) => owner === null)) {
-            throw new Error("listener_ownership_mismatch");
-          }
-          return {
-            handle,
-            publicPorts: reservedListeners.map((listener) => listener.port),
-          };
-        },
-        async remove() {
-          return {
-            removedPorts: reservedListeners.map((listener) => listener.port),
-          };
-        },
-        async list() {
-          return [];
-        },
+  async function createRuntimeFixture(input?: {
+    companyId?: string;
+    workspaceModes?: Array<"isolated_workspace" | "shared_workspace">;
+  }) {
+    const companyId = input?.companyId ?? randomUUID();
+    const agentId = randomUUID();
+    const projectId = randomUUID();
+    const projectWorkspaceId = randomUUID();
+    const baseRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-port-fixture-"));
+    const workspaceModes = input?.workspaceModes ?? ["isolated_workspace"];
+    const workspaceRows = await Promise.all(workspaceModes.map(async (mode, index) => {
+      const cwd = await fs.mkdtemp(path.join(baseRoot, `workspace-${index}-`));
+      return {
+        id: randomUUID(),
+        cwd,
+        mode,
       };
-      setWorkspaceRuntimeExposureDepsForTests({
-        broker,
-        isPortAvailable: isLoopbackPortFree,
-        isBrokerAvailable: async () => true,
-        resolveHostname: async () => "runner.tail123.ts.net",
-        probeHealth: async () => true,
-        now: () => new Date().toISOString(),
+    }));
+
+    await db.insert(companies).values({
+      id: companyId,
+      name: `Runtime ports ${companyId.slice(0, 8)}`,
+      issuePrefix: `R${companyId.replace(/-/g, "").slice(0, 7).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Runtime Port Agent",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Runtime port allocation",
+      status: "in_progress",
+    });
+    await db.insert(projectWorkspaces).values({
+      id: projectWorkspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      sourceType: "local_path",
+      cwd: baseRoot,
+      isPrimary: true,
+    });
+    await db.insert(executionWorkspaces).values(workspaceRows.map((workspace, index) => ({
+      id: workspace.id,
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      mode: workspace.mode,
+      strategyType: workspace.mode === "isolated_workspace" ? "git_worktree" : "project_primary",
+      name: `Runtime workspace ${index + 1}`,
+      status: "active",
+      providerType: "local_fs",
+      cwd: workspace.cwd,
+      providerRef: workspace.cwd,
+    })));
+
+    const realizedWorkspace = (workspace: typeof workspaceRows[number]): RealizedExecutionWorkspace => ({
+      baseCwd: baseRoot,
+      source: "task_session",
+      projectId,
+      workspaceId: projectWorkspaceId,
+      repoUrl: null,
+      repoRef: "HEAD",
+      strategy: workspace.mode === "isolated_workspace" ? "git_worktree" : "project_primary",
+      cwd: workspace.cwd,
+      branchName: null,
+      branchCreatedByRuntime: false,
+      worktreePath: workspace.mode === "isolated_workspace" ? workspace.cwd : null,
+      warnings: [],
+      created: false,
+    });
+
+    return {
+      companyId,
+      agentId,
+      projectId,
+      projectWorkspaceId,
+      workspaces: workspaceRows,
+      actor: { id: agentId, name: "Runtime Port Agent", companyId },
+      realizedWorkspace,
+      cleanup: async () => await fs.rm(baseRoot, { recursive: true, force: true }),
+    };
+  }
+
+  function fixedPortRuntimeConfig(port: number, command?: string) {
+    const serverCommand = command ?? [
+      JSON.stringify(process.execPath),
+      "-e",
+      JSON.stringify(
+        "require('node:http').createServer((_req,res)=>res.end('ok')).listen(Number(process.env.PORT),'127.0.0.1')",
+      ),
+    ].join(" ");
+    return {
+      workspaceRuntime: {
+        services: [{
+          name: "web",
+          command: serverCommand,
+          port: { type: "fixed", value: port, envKey: "PORT" },
+          readiness: {
+            type: "http",
+            urlTemplate: "http://127.0.0.1:{{port}}",
+            timeoutSec: 5,
+            intervalMs: 25,
+          },
+          expose: { type: "url", urlTemplate: "http://127.0.0.1:{{port}}" },
+          lifecycle: "shared",
+          reuseScope: "execution_workspace",
+          stopPolicy: { type: "manual" },
+        }],
+      },
+    };
+  }
+
+  async function createRuntimeHome() {
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-port-home-"));
+    const previousTaskcoreHome = process.env.TASKCORE_HOME;
+    const previousTaskcoreInstanceId = process.env.TASKCORE_INSTANCE_ID;
+    process.env.TASKCORE_HOME = taskcoreHome;
+    process.env.TASKCORE_INSTANCE_ID = `runtime-ports-${randomUUID()}`;
+    return async () => {
+      if (previousTaskcoreHome === undefined) delete process.env.TASKCORE_HOME;
+      else process.env.TASKCORE_HOME = previousTaskcoreHome;
+      if (previousTaskcoreInstanceId === undefined) delete process.env.TASKCORE_INSTANCE_ID;
+      else process.env.TASKCORE_INSTANCE_ID = previousTaskcoreInstanceId;
+      await fs.rm(taskcoreHome, { recursive: true, force: true });
+    };
+  }
+
+  async function isLoopbackPortFree(port: number) {
+    const probe = net.createServer();
+    return await new Promise<boolean>((resolve) => {
+      probe.once("error", () => resolve(false));
+      probe.listen(port, "127.0.0.1", () => {
+        probe.close(() => resolve(true));
       });
+    });
+  }
 
-      try {
-        const started = (
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config: httpsRuntimeConfig(command),
-            adapterEnv: {},
-          })
-        )[0]!;
+  function httpsRuntimeConfig(command: string) {
+    return {
+      workspaceRuntime: {
+        services: [{
+          name: "taskcore-dev",
+          command,
+          env: { TASKCORE_PUBLIC_URL: "http://127.0.0.1:3100" },
+          port: { type: "fixed", value: 45_439, envKey: "PORT" },
+          readiness: {
+            type: "http",
+            urlTemplate: "http://127.0.0.1:{{port}}",
+            timeoutSec: 5,
+            intervalMs: 25,
+          },
+          expose: {
+            type: "tailscale_https",
+            hostname: "auto",
+            publicPort: "same",
+            includeTaskcoreViteHmr: true,
+            failurePolicy: "fail_closed",
+          },
+          lifecycle: "shared",
+          reuseScope: "execution_workspace",
+          stopPolicy: { type: "manual" },
+        }],
+      },
+    };
+  }
 
-        expect(exposeCalls).toBe(1);
-        expect(reservedListeners.map((listener) => listener.port)).toEqual([
-          started.port,
-          deriveViteHmrPort(started.port!),
-        ]);
-        expect(started).toMatchObject({
-          status: "running",
-          healthStatus: "healthy",
-          url: `https://runner.tail123.ts.net:${started.port}`,
-          exposure: { state: "ready" },
-        });
-      } finally {
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        }).catch(() => undefined);
-        await resetRuntimeServicesForTests({ terminateProcesses: true });
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-      }
-    }, 15_000);
-
-    it("rejects a foreign listener that races onto a reserved HTTPS companion port", async () => {
-      const fixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const appOnlyScript = [
-        "const http=require('node:http');",
-        "http.createServer((_req,res)=>res.end('ok')).listen(Number(process.env.PORT),'127.0.0.1');",
-        "setInterval(()=>{},1000);",
-      ].join("");
-      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(appOnlyScript)}`;
-      let foreignHmr: net.Server | null = null;
-      let exposeCalls = 0;
-      let reservedPorts: number[] = [];
-      const broker = {
-        async reserve(
-          _runtimeId: string,
-          listeners: Array<{ purpose: "app" | "vite_hmr"; port: number }>,
-        ) {
-          reservedPorts = listeners.map((listener) => listener.port);
-          const hmrPort = listeners.find(
-            (listener) => listener.purpose === "vite_hmr",
-          )!.port;
-          foreignHmr = net.createServer((socket) => socket.destroy());
-          await new Promise<void>((resolve, reject) => {
-            foreignHmr!.once("error", reject);
-            foreignHmr!.listen(hmrPort, "127.0.0.1", resolve);
-          });
-          return { handle: "foreign-listener-handle-1234", reservedPorts };
-        },
-        async expose(_runtimeId: string, handle: string) {
-          exposeCalls += 1;
-          return { handle, publicPorts: reservedPorts };
-        },
-        async remove() {
-          return { removedPorts: reservedPorts };
-        },
-        async list() {
-          return [];
-        },
-      };
-      setWorkspaceRuntimeExposureDepsForTests({
-        broker,
-        isPortAvailable: isLoopbackPortFree,
-        isBrokerAvailable: async () => true,
-        resolveHostname: async () => "runner.tail123.ts.net",
-        probeHealth: async () => true,
-        now: () => new Date().toISOString(),
-      });
-
-      try {
-        await expect(
-          startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config: httpsRuntimeConfig(command),
-            adapterEnv: {},
-          }),
-        ).rejects.toThrow(/could not bind allocated port/);
-        expect(exposeCalls).toBe(0);
-      } finally {
-        if (foreignHmr) {
-          await new Promise<void>((resolve) =>
-            foreignHmr!.close(() => resolve()),
-          );
+  it("waits for every managed process-tree listener before requesting HTTPS exposure", async () => {
+    const fixture = await createRuntimeFixture();
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const delayedHmrScript = [
+      "const http=require('node:http');",
+      "const port=Number(process.env.PORT);",
+      "http.createServer((req,res)=>{if(req.url==='/api/health'){res.setHeader('content-type','application/json');res.end(JSON.stringify({status:'ok'}));return;}res.end('ok')}).listen(port,'127.0.0.1');",
+      "setTimeout(()=>http.createServer((_req,res)=>res.end('hmr')).listen(port+10000,'127.0.0.1'),750);",
+      "setInterval(()=>{},1000);",
+    ].join("");
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(delayedHmrScript)}`;
+    let reservedListeners: Array<{ purpose: "app" | "vite_hmr"; port: number }> = [];
+    let exposeCalls = 0;
+    const broker = {
+      async reserve(_runtimeId: string, listeners: Array<{ purpose: "app" | "vite_hmr"; port: number }>) {
+        reservedListeners = listeners.map((listener) => ({ ...listener }));
+        return {
+          handle: "managed-listener-handle-1234",
+          reservedPorts: listeners.map((listener) => listener.port),
+        };
+      },
+      async expose(_runtimeId: string, handle: string) {
+        exposeCalls += 1;
+        const owners = await Promise.all(
+          reservedListeners.map((listener) => readLocalServicePortOwner(listener.port)),
+        );
+        if (owners.some((owner) => owner === null)) {
+          throw new Error("listener_ownership_mismatch");
         }
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        }).catch(() => undefined);
-        await resetRuntimeServicesForTests({ terminateProcesses: true });
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-      }
-    }, 15_000);
+        return {
+          handle,
+          publicPorts: reservedListeners.map((listener) => listener.port),
+        };
+      },
+      async remove() {
+        return { removedPorts: reservedListeners.map((listener) => listener.port) };
+      },
+      async list() {
+        return [];
+      },
+    };
+    setWorkspaceRuntimeExposureDepsForTests({
+      broker,
+      isPortAvailable: isLoopbackPortFree,
+      isBrokerAvailable: async () => true,
+      resolveHostname: async () => "runner.tail123.ts.net",
+      probeHealth: async () => true,
+      now: () => new Date().toISOString(),
+    });
 
-    it("allocates distinct persisted ports for concurrent isolated siblings without stopping either service", async () => {
-      const fixture = await createRuntimeFixture({
-        workspaceModes: ["isolated_workspace", "isolated_workspace"],
+    try {
+      const started = (await startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config: httpsRuntimeConfig(command),
+        adapterEnv: {},
+      }))[0]!;
+
+      expect(exposeCalls).toBe(1);
+      expect(reservedListeners.map((listener) => listener.port)).toEqual([
+        started.port,
+        deriveViteHmrPort(started.port!),
+      ]);
+      expect(started).toMatchObject({
+        status: "running",
+        healthStatus: "healthy",
+        url: `https://runner.tail123.ts.net:${started.port}`,
+        exposure: { state: "ready" },
       });
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const basePort = await findFreePort();
-      const config = fixedPortRuntimeConfig(basePort);
-      const startedWorkspaceIds: string[] = [];
+    } finally {
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      await resetRuntimeServicesForTests({ terminateProcesses: true });
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 15_000);
 
-      try {
-        const [first, second] = await Promise.all(
-          fixture.workspaces.map(async (workspace) => {
-            const result = await startRuntimeServicesForWorkspaceControl({
-              db,
-              actor: fixture.actor,
-              issue: null,
-              workspace: fixture.realizedWorkspace(workspace),
-              executionWorkspaceId: workspace.id,
-              config,
-              adapterEnv: {},
-            });
-            startedWorkspaceIds.push(workspace.id);
-            return result[0]!;
-          }),
-        );
+  it("rejects a foreign listener that races onto a reserved HTTPS companion port", async () => {
+    const fixture = await createRuntimeFixture();
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const appOnlyScript = [
+      "const http=require('node:http');",
+      "http.createServer((_req,res)=>res.end('ok')).listen(Number(process.env.PORT),'127.0.0.1');",
+      "setInterval(()=>{},1000);",
+    ].join("");
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(appOnlyScript)}`;
+    let foreignHmr: net.Server | null = null;
+    let exposeCalls = 0;
+    let reservedPorts: number[] = [];
+    const broker = {
+      async reserve(_runtimeId: string, listeners: Array<{ purpose: "app" | "vite_hmr"; port: number }>) {
+        reservedPorts = listeners.map((listener) => listener.port);
+        const hmrPort = listeners.find((listener) => listener.purpose === "vite_hmr")!.port;
+        foreignHmr = net.createServer((socket) => socket.destroy());
+        await new Promise<void>((resolve, reject) => {
+          foreignHmr!.once("error", reject);
+          foreignHmr!.listen(hmrPort, "127.0.0.1", resolve);
+        });
+        return { handle: "foreign-listener-handle-1234", reservedPorts };
+      },
+      async expose(_runtimeId: string, handle: string) {
+        exposeCalls += 1;
+        return { handle, publicPorts: reservedPorts };
+      },
+      async remove() {
+        return { removedPorts: reservedPorts };
+      },
+      async list() {
+        return [];
+      },
+    };
+    setWorkspaceRuntimeExposureDepsForTests({
+      broker,
+      isPortAvailable: isLoopbackPortFree,
+      isBrokerAvailable: async () => true,
+      resolveHostname: async () => "runner.tail123.ts.net",
+      probeHealth: async () => true,
+      now: () => new Date().toISOString(),
+    });
 
-        // The two lanes claim ports concurrently in-process. The allocator guarantees
-        // distinct ports, but not which lane wins the base port. It depends on the
-        // scheduling order. So assert order-independent invariants, not array index.
-        const lowerPort = Math.min(first.port!, second.port!);
-        const upperPort = Math.max(first.port!, second.port!);
-        const maxAllocatablePort =
-          basePort + WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS - 1;
-        expect(first.port).not.toBe(second.port);
-        expect(lowerPort).toBe(basePort);
-        expect(upperPort).toBeGreaterThan(basePort);
-        expect(upperPort).toBeLessThanOrEqual(maxAllocatablePort);
-        expect(first.url).toBe(`http://127.0.0.1:${first.port}`);
-        expect(second.url).toBe(`http://127.0.0.1:${second.port}`);
-        await expect(fetch(first.url!)).resolves.toMatchObject({ ok: true });
-        await expect(fetch(second.url!)).resolves.toMatchObject({ ok: true });
-
-        const persisted = await db
-          .select()
-          .from(workspaceRuntimeServices)
-          .where(eq(workspaceRuntimeServices.companyId, fixture.companyId));
-        expect(persisted).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              executionWorkspaceId: fixture.workspaces[0]!.id,
-              port: first.port,
-              url: first.url,
-              status: "running",
-            }),
-            expect.objectContaining({
-              executionWorkspaceId: fixture.workspaces[1]!.id,
-              port: second.port,
-              url: second.url,
-              status: "running",
-            }),
-          ]),
-        );
-      } finally {
-        await Promise.all(
-          startedWorkspaceIds.map(async (executionWorkspaceId) => {
-            const workspace = fixture.workspaces.find(
-              (entry) => entry.id === executionWorkspaceId,
-            )!;
-            await stopRuntimeServicesForExecutionWorkspace({
-              db,
-              executionWorkspaceId,
-              workspaceCwd: workspace.cwd,
-            }).catch(() => undefined);
-          }),
-        );
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
+    try {
+      await expect(startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config: httpsRuntimeConfig(command),
+        adapterEnv: {},
+      })).rejects.toThrow(/could not bind allocated port/);
+      expect(exposeCalls).toBe(0);
+    } finally {
+      if (foreignHmr) {
+        await new Promise<void>((resolve) => foreignHmr!.close(() => resolve()));
       }
-    }, 20_000);
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      await resetRuntimeServicesForTests({ terminateProcesses: true });
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 15_000);
 
-    it("commits fixed-port reservations before readiness windows longer than 60 seconds", async () => {
-      const fixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const basePort = await findFreePort();
-      const spawnedMarkerPath = path.join(
-        workspace.cwd,
-        "slow-readiness-spawned.marker",
-      );
-      const releaseMarkerPath = path.join(
-        workspace.cwd,
-        "slow-readiness-release.marker",
-      );
-      const serverScript = [
-        "const fs=require('node:fs');",
-        "const http=require('node:http');",
-        `const spawned=${JSON.stringify(spawnedMarkerPath)};`,
-        `const release=${JSON.stringify(releaseMarkerPath)};`,
-        "fs.writeFileSync(spawned,'spawned');",
-        "const timer=setInterval(()=>{",
-        "if(!fs.existsSync(release))return;",
-        "clearInterval(timer);",
-        "http.createServer((_req,res)=>res.end('ok')).listen(Number(process.env.PORT),'127.0.0.1');",
-        "},25);",
-        "setInterval(()=>{},1000);",
-      ].join("");
-      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serverScript)}`;
-      const config = fixedPortRuntimeConfig(basePort, command);
-      config.workspaceRuntime.services[0]!.readiness.timeoutSec = 70;
-      let startPromise: ReturnType<
-        typeof startRuntimeServicesForWorkspaceControl
-      > | null = null;
+  it("allocates distinct persisted ports for concurrent isolated siblings without stopping either service", async () => {
+    const fixture = await createRuntimeFixture({
+      workspaceModes: ["isolated_workspace", "isolated_workspace"],
+    });
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const basePort = await findFreePort();
+    const config = fixedPortRuntimeConfig(basePort);
+    const startedWorkspaceIds: string[] = [];
 
-      try {
-        startPromise = startRuntimeServicesForWorkspaceControl({
+    try {
+      const [first, second] = await Promise.all(fixture.workspaces.map(async (workspace) => {
+        const result = await startRuntimeServicesForWorkspaceControl({
           db,
           actor: fixture.actor,
           issue: null,
@@ -8457,429 +7320,471 @@ describeEmbeddedPostgres(
           config,
           adapterEnv: {},
         });
-        startPromise.catch(() => undefined);
+        startedWorkspaceIds.push(workspace.id);
+        return result[0]!;
+      }));
 
-        const markerDeadline = Date.now() + 5_000;
-        while (!existsSync(spawnedMarkerPath) && Date.now() < markerDeadline) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        expect(existsSync(spawnedMarkerPath)).toBe(true);
+      // A free-port probe is not a reservation. Both siblings must own distinct
+      // live ports in the allocator's bounded range even if the preferred port
+      // becomes unavailable before allocation.
+      const lowerPort = Math.min(first.port!, second.port!);
+      const upperPort = Math.max(first.port!, second.port!);
+      const maxAllocatablePort = basePort + WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS - 1;
+      expect(first.port).not.toBe(second.port);
+      expect(lowerPort).toBeGreaterThanOrEqual(basePort);
+      expect(upperPort).toBeGreaterThan(basePort);
+      expect(upperPort).toBeLessThanOrEqual(maxAllocatablePort);
+      expect(first.url).toBe(`http://127.0.0.1:${first.port}`);
+      expect(second.url).toBe(`http://127.0.0.1:${second.port}`);
+      await expect(fetch(first.url!)).resolves.toMatchObject({ ok: true });
+      await expect(fetch(second.url!)).resolves.toMatchObject({ ok: true });
 
-        const parentWrite = (async () =>
-          await db
-            .update(executionWorkspaces)
-            .set({ updatedAt: new Date() })
-            .where(eq(executionWorkspaces.id, workspace.id)))();
-        const parentWriteOutcome = await Promise.race([
-          parentWrite.then(() => "committed" as const),
-          new Promise<"locked">((resolve) =>
-            setTimeout(() => resolve("locked"), 2_000),
-          ),
-        ]);
-
-        const readinessWaitStartedAt = Date.now();
-        await new Promise((resolve) => setTimeout(resolve, 60_250));
-        expect(Date.now() - readinessWaitStartedAt).toBeGreaterThanOrEqual(
-          60_000,
-        );
-
-        await fs.writeFile(releaseMarkerPath, "release");
-        const started = (await startPromise)[0]!;
-        await parentWrite;
-
-        expect(parentWriteOutcome).toBe("committed");
-        expect(started).toMatchObject({
-          port: basePort,
-          url: `http://127.0.0.1:${basePort}`,
+      const persisted = await db
+        .select()
+        .from(workspaceRuntimeServices)
+        .where(eq(workspaceRuntimeServices.companyId, fixture.companyId));
+      expect(persisted).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          executionWorkspaceId: fixture.workspaces[0]!.id,
+          port: first.port,
+          url: first.url,
           status: "running",
-          healthStatus: "healthy",
-        });
-        const persisted = await db
-          .select()
-          .from(workspaceRuntimeServices)
-          .where(
-            eq(workspaceRuntimeServices.executionWorkspaceId, workspace.id),
-          )
-          .then((rows) => rows[0] ?? null);
-        expect(persisted).toMatchObject({
-          port: basePort,
-          url: `http://127.0.0.1:${basePort}`,
+        }),
+        expect.objectContaining({
+          executionWorkspaceId: fixture.workspaces[1]!.id,
+          port: second.port,
+          url: second.url,
           status: "running",
-        });
-      } finally {
-        await fs.writeFile(releaseMarkerPath, "release").catch(() => undefined);
-        await startPromise?.catch(() => undefined);
+        }),
+      ]));
+    } finally {
+      await Promise.all(startedWorkspaceIds.map(async (executionWorkspaceId) => {
+        const workspace = fixture.workspaces.find((entry) => entry.id === executionWorkspaceId)!;
         await stopRuntimeServicesForExecutionWorkspace({
           db,
-          executionWorkspaceId: workspace.id,
+          executionWorkspaceId,
           workspaceCwd: workspace.cwd,
         }).catch(() => undefined);
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-      }
-    }, 80_000);
+      }));
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 20_000);
 
-    it("reuses a stopped isolated workspace's actual port when it is free", async () => {
-      const fixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const config = fixedPortRuntimeConfig(await findFreePort());
+  it("commits fixed-port reservations across the configured database idle timeout", async () => {
+    const fixture = await createRuntimeFixture();
+    const readinessDb = createDb(externalRuntimeControlDatabaseUrl ?? tempDb!.connectionString, { idleTimeoutSeconds: 1, maxConnections: 1 });
+    const [initialConnection] = await readinessDb.$client<{ pid: number }[]>`select pg_backend_pid() as pid`;
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const basePort = await findFreePort();
+    const spawnedMarkerPath = path.join(workspace.cwd, "slow-readiness-spawned.marker");
+    const releaseMarkerPath = path.join(workspace.cwd, "slow-readiness-release.marker");
+    const serverScript = [
+      "const fs=require('node:fs');",
+      "const http=require('node:http');",
+      `const spawned=${JSON.stringify(spawnedMarkerPath)};`,
+      `const release=${JSON.stringify(releaseMarkerPath)};`,
+      "fs.writeFileSync(spawned,'spawned');",
+      "const timer=setInterval(()=>{",
+      "if(!fs.existsSync(release))return;",
+      "clearInterval(timer);",
+      "http.createServer((_req,res)=>res.end('ok')).listen(Number(process.env.PORT),'127.0.0.1');",
+      "},25);",
+      "setInterval(()=>{},1000);",
+    ].join("");
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serverScript)}`;
+    const config = fixedPortRuntimeConfig(basePort, command);
+    config.workspaceRuntime.services[0]!.readiness.timeoutSec = 70;
+    let startPromise: ReturnType<typeof startRuntimeServicesForWorkspaceControl> | null = null;
 
-      try {
-        const first = (
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config,
-            adapterEnv: {},
-          })
-        )[0]!;
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        });
-
-        const restarted = (
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config,
-            adapterEnv: {},
-          })
-        )[0]!;
-
-        expect(restarted.id).toBe(first.id);
-        expect(restarted.port).toBe(first.port);
-        expect(restarted.url).toBe(first.url);
-        await expect(fetch(restarted.url!)).resolves.toMatchObject({
-          ok: true,
-        });
-      } finally {
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        }).catch(() => undefined);
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-      }
-    }, 20_000);
-
-    it("retries a bind race on the next bounded port and persists the selected URL", async () => {
-      const fixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const basePort = await findFreePort();
-      const markerPath = path.join(workspace.cwd, "bind-race.marker");
-      const blockerPidPath = path.join(workspace.cwd, "bind-race.pid");
-      const blockerScript = [
-        "const net=require('node:net');",
-        "const port=Number(process.argv[1]);",
-        "net.createServer((socket)=>socket.destroy()).listen(port,'127.0.0.1');",
-      ].join("");
-      const raceScript = [
-        "const fs=require('node:fs');",
-        "const http=require('node:http');",
-        "const {spawn}=require('node:child_process');",
-        `const marker=${JSON.stringify(markerPath)};`,
-        `const pidFile=${JSON.stringify(blockerPidPath)};`,
-        `const blockerScript=${JSON.stringify(blockerScript)};`,
-        "const port=Number(process.env.PORT);",
-        "const start=()=>http.createServer((_req,res)=>res.end('ok')).listen(port,'127.0.0.1');",
-        "if(!fs.existsSync(marker)){",
-        "fs.writeFileSync(marker,String(port));",
-        "const blocker=spawn(process.execPath,['-e',blockerScript,String(port)],{detached:true,stdio:'ignore'});",
-        "fs.writeFileSync(pidFile,String(blocker.pid));blocker.unref();setTimeout(start,200);",
-        "}else{start();}",
-        "setInterval(()=>{},1000);",
-      ].join("");
-      const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(raceScript)}`;
-
-      try {
-        const started = (
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config: fixedPortRuntimeConfig(basePort, command),
-            adapterEnv: {},
-          })
-        )[0]!;
-
-        expect(await fs.readFile(markerPath, "utf8")).toBe(String(basePort));
-        expect(started.port).toBeGreaterThan(basePort);
-        expect(started.url).toBe(`http://127.0.0.1:${started.port}`);
-        await expect(fetch(started.url!)).resolves.toMatchObject({ ok: true });
-        const persisted = await db
-          .select()
-          .from(workspaceRuntimeServices)
-          .where(
-            eq(workspaceRuntimeServices.executionWorkspaceId, workspace.id),
-          )
-          .then((rows) => rows[0] ?? null);
-        expect(persisted).toMatchObject({
-          port: started.port,
-          url: started.url,
-          status: "running",
-        });
-      } finally {
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        }).catch(() => undefined);
-        const blockerPid = Number.parseInt(
-          await fs.readFile(blockerPidPath, "utf8").catch(() => ""),
-          10,
-        );
-        if (Number.isInteger(blockerPid) && blockerPid > 0) {
-          try {
-            process.kill(blockerPid, "SIGTERM");
-          } catch {
-            // The bind-race process already exited.
-          }
-        }
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-      }
-    }, 20_000);
-
-    it("does not accept an occupied allocated port when listener ownership is unavailable", async () => {
-      const fixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const basePort = await findFreePort();
-      const fakeBin = await fs.mkdtemp(
-        path.join(os.tmpdir(), "taskcore-runtime-no-lsof-"),
-      );
-      const fakeLsof = path.join(fakeBin, "lsof");
-      const previousPath = process.env.PATH;
-      await fs.writeFile(fakeLsof, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      process.env.PATH = `${fakeBin}${path.delimiter}${previousPath ?? ""}`;
-
-      try {
-        await expect(
-          startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config: fixedPortRuntimeConfig(basePort),
-            adapterEnv: {},
-          }),
-        ).rejects.toMatchObject({
-          status: 409,
-          details: {
-            code: "workspace_runtime_port_allocation_exhausted",
-            port: basePort,
-            attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
-          },
-        });
-      } finally {
-        if (previousPath === undefined) delete process.env.PATH;
-        else process.env.PATH = previousPath;
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        }).catch(() => undefined);
-        await fs.rm(fakeBin, { recursive: true, force: true });
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-      }
-    }, 20_000);
-
-    it("returns a bounded structured conflict and exposes only same-company workspace references", async () => {
-      const fixture = await createRuntimeFixture({
-        workspaceModes: ["isolated_workspace", "isolated_workspace"],
+    try {
+      startPromise = startRuntimeServicesForWorkspaceControl({
+        db: readinessDb,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config,
+        adapterEnv: {},
       });
-      const otherCompanyFixture = await createRuntimeFixture();
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const reservation = await reserveContiguousPorts(
-        WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
-      );
-      const [baseReservation, ...otherReservations] = reservation.servers;
-      await closeNetServer(baseReservation!);
-      const firstWorkspace = fixture.workspaces[0]!;
-      const secondWorkspace = fixture.workspaces[1]!;
-      const otherCompanyWorkspace = otherCompanyFixture.workspaces[0]!;
-      const config = fixedPortRuntimeConfig(reservation.basePort);
+      startPromise.catch(() => undefined);
 
-      try {
-        const first = (
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(firstWorkspace),
-            executionWorkspaceId: firstWorkspace.id,
-            config,
-            adapterEnv: {},
-          })
-        )[0]!;
-        expect(first.port).toBe(reservation.basePort);
-
-        let sameCompanyError: unknown;
-        try {
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(secondWorkspace),
-            executionWorkspaceId: secondWorkspace.id,
-            config,
-            adapterEnv: {},
-          });
-        } catch (error) {
-          sameCompanyError = error;
-        }
-        expect(sameCompanyError).toMatchObject({
-          status: 409,
-          details: {
-            code: "workspace_runtime_port_allocation_exhausted",
-            port: reservation.basePort,
-            attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
-            conflictingExecutionWorkspaceId: firstWorkspace.id,
-            remediation: expect.any(String),
-          },
-        });
-        expect(JSON.stringify(sameCompanyError)).not.toMatch(/(?:pid|cwd)/i);
-
-        let otherCompanyError: unknown;
-        try {
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: otherCompanyFixture.actor,
-            issue: null,
-            workspace: otherCompanyFixture.realizedWorkspace(
-              otherCompanyWorkspace,
-            ),
-            executionWorkspaceId: otherCompanyWorkspace.id,
-            config,
-            adapterEnv: {},
-          });
-        } catch (error) {
-          otherCompanyError = error;
-        }
-        expect(otherCompanyError).toMatchObject({
-          status: 409,
-          details: {
-            code: "workspace_runtime_port_allocation_exhausted",
-            port: reservation.basePort,
-            attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
-          },
-        });
-        expect(otherCompanyError).not.toMatchObject({
-          details: {
-            conflictingExecutionWorkspaceId: firstWorkspace.id,
-          },
-        });
-        expect(JSON.stringify(otherCompanyError)).not.toContain(
-          firstWorkspace.id,
-        );
-      } finally {
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: firstWorkspace.id,
-          workspaceCwd: firstWorkspace.cwd,
-        }).catch(() => undefined);
-        await Promise.all(
-          otherReservations.map((server) =>
-            closeNetServer(server).catch(() => undefined),
-          ),
-        );
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
-        await otherCompanyFixture.cleanup();
+      const markerDeadline = Date.now() + 5_000;
+      while (!existsSync(spawnedMarkerPath) && Date.now() < markerDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
-    }, 30_000);
+      expect(existsSync(spawnedMarkerPath)).toBe(true);
 
-    it("keeps fixed ports strict for shared persisted workspaces and identity-less starts", async () => {
-      const fixture = await createRuntimeFixture({
-        workspaceModes: ["shared_workspace"],
+      const parentWrite = (async () => await db
+        .update(executionWorkspaces)
+        .set({ updatedAt: new Date() })
+        .where(eq(executionWorkspaces.id, workspace.id)))();
+      const parentWriteOutcome = await Promise.race([
+        parentWrite.then(() => "committed" as const),
+        new Promise<"locked">((resolve) => setTimeout(() => resolve("locked"), 2_000)),
+      ]);
+      expect(parentWriteOutcome).toBe("committed");
+
+      const readinessWaitStartedAt = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 1_250));
+      expect(Date.now() - readinessWaitStartedAt).toBeGreaterThanOrEqual(1_000);
+      const [reconnected] = await readinessDb.$client<{ pid: number }[]>`select pg_backend_pid() as pid`;
+      expect(reconnected!.pid).not.toBe(initialConnection!.pid);
+
+      await fs.writeFile(releaseMarkerPath, "release");
+      const started = (await startPromise)[0]!;
+      await parentWrite;
+
+      expect(started).toMatchObject({
+        port: basePort,
+        url: `http://127.0.0.1:${basePort}`,
+        status: "running",
+        healthStatus: "healthy",
       });
-      const cleanupRuntimeHome = await createRuntimeHome();
-      const workspace = fixture.workspaces[0]!;
-      const occupiedPort = await findFreePort();
-      const occupant = await listenOnPort(occupiedPort);
-      const config = fixedPortRuntimeConfig(occupiedPort);
+      const persisted = await db
+        .select()
+        .from(workspaceRuntimeServices)
+        .where(eq(workspaceRuntimeServices.executionWorkspaceId, workspace.id))
+        .then((rows) => rows[0] ?? null);
+      expect(persisted).toMatchObject({
+        port: basePort,
+        url: `http://127.0.0.1:${basePort}`,
+        status: "running",
+      });
+    } finally {
+      await fs.writeFile(releaseMarkerPath, "release").catch(() => undefined);
+      await startPromise?.catch(() => undefined);
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+      await readinessDb.$client.end({ timeout: 1 });
+    }
+  }, 80_000);
 
-      try {
-        let sharedWorkspaceError: unknown;
+  it("reuses a stopped isolated workspace's actual port when it is free", async () => {
+    const fixture = await createRuntimeFixture();
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const config = fixedPortRuntimeConfig(await findFreePort());
+
+    try {
+      const first = (await startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config,
+        adapterEnv: {},
+      }))[0]!;
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      });
+
+      const restarted = (await startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config,
+        adapterEnv: {},
+      }))[0]!;
+
+      expect(restarted.id).toBe(first.id);
+      expect(restarted.port).toBe(first.port);
+      expect(restarted.url).toBe(first.url);
+      await expect(fetch(restarted.url!)).resolves.toMatchObject({ ok: true });
+    } finally {
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 20_000);
+
+  it("retries a bind race on the next bounded port and persists the selected URL", async () => {
+    const fixture = await createRuntimeFixture();
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const basePort = await findFreePort();
+    const markerPath = path.join(workspace.cwd, "bind-race.marker");
+    const blockerPidPath = path.join(workspace.cwd, "bind-race.pid");
+    const blockerScript = [
+      "const net=require('node:net');",
+      "const port=Number(process.argv[1]);",
+      "net.createServer((socket)=>socket.destroy()).listen(port,'127.0.0.1',()=>process.send({ready:true}));",
+    ].join("");
+    const raceScript = [
+      "const fs=require('node:fs');",
+      "const http=require('node:http');",
+      "const {spawn}=require('node:child_process');",
+      `const marker=${JSON.stringify(markerPath)};`,
+      `const pidFile=${JSON.stringify(blockerPidPath)};`,
+      `const blockerScript=${JSON.stringify(blockerScript)};`,
+      "const port=Number(process.env.PORT);",
+      "const start=()=>http.createServer((_req,res)=>res.end('ok')).listen(port,'127.0.0.1');",
+      "if(!fs.existsSync(marker)){",
+      "fs.writeFileSync(marker,String(port));",
+      "const blocker=spawn(process.execPath,['-e',blockerScript,String(port)],{detached:true,stdio:['ignore','ignore','ignore','ipc']});",
+      "fs.writeFileSync(pidFile,String(blocker.pid));",
+      "const readyDeadline=setTimeout(()=>{throw new Error('Fixture blocker did not become ready');},5000);",
+      "blocker.once('message',(message)=>{if(message?.ready!==true)throw new Error('Invalid fixture readiness message');clearTimeout(readyDeadline);blocker.disconnect();blocker.unref();start();});",
+      "}else{start();}",
+      "setInterval(()=>{},1000);",
+    ].join("");
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(raceScript)}`;
+
+    try {
+      const started = (await startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config: fixedPortRuntimeConfig(basePort, command),
+        adapterEnv: {},
+      }))[0]!;
+
+      expect(await fs.readFile(markerPath, "utf8")).toBe(String(basePort));
+      expect(started.port).toBeGreaterThan(basePort);
+      expect(started.url).toBe(`http://127.0.0.1:${started.port}`);
+      await expect(fetch(started.url!)).resolves.toMatchObject({ ok: true });
+      const persisted = await db
+        .select()
+        .from(workspaceRuntimeServices)
+        .where(eq(workspaceRuntimeServices.executionWorkspaceId, workspace.id))
+        .then((rows) => rows[0] ?? null);
+      expect(persisted).toMatchObject({ port: started.port, url: started.url, status: "running" });
+    } finally {
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      const blockerPid = Number.parseInt(await fs.readFile(blockerPidPath, "utf8").catch(() => ""), 10);
+      if (Number.isInteger(blockerPid) && blockerPid > 0) {
         try {
-          await startRuntimeServicesForWorkspaceControl({
-            db,
-            actor: fixture.actor,
-            issue: null,
-            workspace: fixture.realizedWorkspace(workspace),
-            executionWorkspaceId: workspace.id,
-            config,
-            adapterEnv: {},
-          });
-        } catch (error) {
-          sharedWorkspaceError = error;
+          process.kill(blockerPid, "SIGTERM");
+        } catch {
+          // The bind-race process already exited.
         }
-        expect(sharedWorkspaceError).toBeInstanceOf(Error);
-        expect(sharedWorkspaceError).not.toMatchObject({ status: 409 });
-
-        const identitylessCwd = await fs.mkdtemp(
-          path.join(os.tmpdir(), "taskcore-runtime-identityless-"),
-        );
-        try {
-          await expect(
-            startRuntimeServicesForWorkspaceControl({
-              actor: { id: null, name: "Board", companyId: fixture.companyId },
-              issue: null,
-              workspace: buildWorkspace(identitylessCwd),
-              config,
-              adapterEnv: {},
-            }),
-          ).rejects.toBeInstanceOf(Error);
-        } finally {
-          await fs.rm(identitylessCwd, { recursive: true, force: true });
-        }
-
-        const rows = await db
-          .select()
-          .from(workspaceRuntimeServices)
-          .where(
-            eq(workspaceRuntimeServices.executionWorkspaceId, workspace.id),
-          );
-        expect(rows.every((row) => row.port === occupiedPort)).toBe(true);
-      } finally {
-        await closeNetServer(occupant);
-        await stopRuntimeServicesForExecutionWorkspace({
-          db,
-          executionWorkspaceId: workspace.id,
-          workspaceCwd: workspace.cwd,
-        }).catch(() => undefined);
-        await cleanupRuntimeHome();
-        await fixture.cleanup();
       }
-    }, 20_000);
-  },
-);
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 20_000);
+
+  // Exhaustion starts and stops all 32 candidates after ownership fails.
+  // Give their real-process stability checks and verified cleanup bounded headroom.
+  it("does not accept an occupied allocated port when listener ownership is unavailable", async () => {
+    const fixture = await createRuntimeFixture();
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const basePort = await findFreePort();
+    const fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-no-lsof-"));
+    const fakeLsof = path.join(fakeBin, "lsof");
+    const previousPath = process.env.PATH;
+    await fs.writeFile(fakeLsof, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    process.env.PATH = `${fakeBin}${path.delimiter}${previousPath ?? ""}`;
+
+    try {
+      await expect(startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(workspace),
+        executionWorkspaceId: workspace.id,
+        config: fixedPortRuntimeConfig(basePort),
+        adapterEnv: {},
+      })).rejects.toMatchObject({
+        status: 409,
+        details: {
+          code: "workspace_runtime_port_allocation_exhausted",
+          port: basePort,
+          attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
+        },
+      });
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      await fs.rm(fakeBin, { recursive: true, force: true });
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 60_000);
+
+  it("returns a bounded structured conflict and exposes only same-company workspace references", async () => {
+    const fixture = await createRuntimeFixture({
+      workspaceModes: ["isolated_workspace", "isolated_workspace"],
+    });
+    const otherCompanyFixture = await createRuntimeFixture();
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const reservation = await reserveContiguousPorts(WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS);
+    const [baseReservation, ...otherReservations] = reservation.servers;
+    await closeNetServer(baseReservation!);
+    const firstWorkspace = fixture.workspaces[0]!;
+    const secondWorkspace = fixture.workspaces[1]!;
+    const otherCompanyWorkspace = otherCompanyFixture.workspaces[0]!;
+    const config = fixedPortRuntimeConfig(reservation.basePort);
+
+    try {
+      const first = (await startRuntimeServicesForWorkspaceControl({
+        db,
+        actor: fixture.actor,
+        issue: null,
+        workspace: fixture.realizedWorkspace(firstWorkspace),
+        executionWorkspaceId: firstWorkspace.id,
+        config,
+        adapterEnv: {},
+      }))[0]!;
+      expect(first.port).toBe(reservation.basePort);
+
+      let sameCompanyError: unknown;
+      try {
+        await startRuntimeServicesForWorkspaceControl({
+          db,
+          actor: fixture.actor,
+          issue: null,
+          workspace: fixture.realizedWorkspace(secondWorkspace),
+          executionWorkspaceId: secondWorkspace.id,
+          config,
+          adapterEnv: {},
+        });
+      } catch (error) {
+        sameCompanyError = error;
+      }
+      expect(sameCompanyError).toMatchObject({
+        status: 409,
+        details: {
+          code: "workspace_runtime_port_allocation_exhausted",
+          port: reservation.basePort,
+          attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
+          conflictingExecutionWorkspaceId: firstWorkspace.id,
+          remediation: expect.any(String),
+        },
+      });
+      expect(JSON.stringify(sameCompanyError)).not.toMatch(/(?:pid|cwd)/i);
+
+      let otherCompanyError: unknown;
+      try {
+        await startRuntimeServicesForWorkspaceControl({
+          db,
+          actor: otherCompanyFixture.actor,
+          issue: null,
+          workspace: otherCompanyFixture.realizedWorkspace(otherCompanyWorkspace),
+          executionWorkspaceId: otherCompanyWorkspace.id,
+          config,
+          adapterEnv: {},
+        });
+      } catch (error) {
+        otherCompanyError = error;
+      }
+      expect(otherCompanyError).toMatchObject({
+        status: 409,
+        details: {
+          code: "workspace_runtime_port_allocation_exhausted",
+          port: reservation.basePort,
+          attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
+        },
+      });
+      expect(otherCompanyError).not.toMatchObject({
+        details: {
+          conflictingExecutionWorkspaceId: firstWorkspace.id,
+        },
+      });
+      expect(JSON.stringify(otherCompanyError)).not.toContain(firstWorkspace.id);
+    } finally {
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: firstWorkspace.id,
+        workspaceCwd: firstWorkspace.cwd,
+      }).catch(() => undefined);
+      await Promise.all(otherReservations.map((server) => closeNetServer(server).catch(() => undefined)));
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+      await otherCompanyFixture.cleanup();
+    }
+  }, 30_000);
+
+  it("keeps fixed ports strict for shared persisted workspaces and identity-less starts", async () => {
+    const fixture = await createRuntimeFixture({ workspaceModes: ["shared_workspace"] });
+    const cleanupRuntimeHome = await createRuntimeHome();
+    const workspace = fixture.workspaces[0]!;
+    const occupiedPort = await findFreePort();
+    const occupant = await listenOnPort(occupiedPort);
+    const config = fixedPortRuntimeConfig(occupiedPort);
+
+    try {
+      let sharedWorkspaceError: unknown;
+      try {
+        await startRuntimeServicesForWorkspaceControl({
+          db,
+          actor: fixture.actor,
+          issue: null,
+          workspace: fixture.realizedWorkspace(workspace),
+          executionWorkspaceId: workspace.id,
+          config,
+          adapterEnv: {},
+        });
+      } catch (error) {
+        sharedWorkspaceError = error;
+      }
+      expect(sharedWorkspaceError).toBeInstanceOf(Error);
+      expect(sharedWorkspaceError).not.toMatchObject({ status: 409 });
+
+      const identitylessCwd = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-identityless-"));
+      try {
+        await expect(startRuntimeServicesForWorkspaceControl({
+          actor: { id: null, name: "Board", companyId: fixture.companyId },
+          issue: null,
+          workspace: buildWorkspace(identitylessCwd),
+          config,
+          adapterEnv: {},
+        })).rejects.toBeInstanceOf(Error);
+      } finally {
+        await fs.rm(identitylessCwd, { recursive: true, force: true });
+      }
+
+      const rows = await db
+        .select()
+        .from(workspaceRuntimeServices)
+        .where(eq(workspaceRuntimeServices.executionWorkspaceId, workspace.id));
+      expect(rows.every((row) => row.port === occupiedPort)).toBe(true);
+    } finally {
+      await closeNetServer(occupant);
+      await stopRuntimeServicesForExecutionWorkspace({
+        db,
+        executionWorkspaceId: workspace.id,
+        workspaceCwd: workspace.cwd,
+      }).catch(() => undefined);
+      await cleanupRuntimeHome();
+      await fixture.cleanup();
+    }
+  }, 20_000);
+});
 
 describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   let db!: ReturnType<typeof createDb>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-workspace-runtime-",
-    );
+    tempDb = await startEmbeddedPostgresTestDatabase("taskcore-workspace-runtime-");
     db = createDb(tempDb.connectionString);
   }, 20_000);
 
@@ -8913,12 +7818,8 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   });
 
   it("restores desired services when one row is stopped and a live registered service has no row", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-desired-reconcile-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-desired-reconcile-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `runtime-desired-reconcile-${randomUUID()}`;
 
@@ -8927,30 +7828,19 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       try {
         // Keep both sockets open until both allocations finish. Closing the
         // first probe early lets the kernel return that same port again.
-        for (const probe of probes)
-          await new Promise<void>((resolve, reject) => {
-            probe.once("error", reject);
-            probe.listen(0, "127.0.0.1", resolve);
-          });
-        return probes.map((probe) => {
+        for (const probe of probes) await new Promise<void>((resolve, reject) => {
+          probe.once("error", reject);
+          probe.listen(0, "127.0.0.1", resolve);
+        });
+        return probes.map(probe => {
           const address = probe.address();
-          if (!address || typeof address !== "object")
-            throw new Error(
-              "Failed to reserve runtime reconciliation test port",
-            );
+          if (!address || typeof address !== "object") throw new Error("Failed to reserve runtime reconciliation test port");
           return address.port;
         });
       } finally {
-        await Promise.all(
-          probes
-            .filter((probe) => probe.listening)
-            .map(
-              (probe) =>
-                new Promise<void>((resolve, reject) => {
-                  probe.close((error) => (error ? reject(error) : resolve()));
-                }),
-            ),
-        );
+        await Promise.all(probes.filter(probe => probe.listening).map(probe => new Promise<void>((resolve, reject) => {
+          probe.close(error => error ? reject(error) : resolve());
+        })));
       }
     };
     const isLoopbackPortFree = async (port: number) => {
@@ -8987,12 +7877,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
           command,
           port: stoppedPort,
           expose: { urlTemplate: "http://127.0.0.1:{{port}}" },
-          readiness: {
-            type: "http",
-            urlTemplate: "http://127.0.0.1:{{port}}",
-            timeoutSec: 10,
-            intervalMs: 50,
-          },
+          readiness: { type: "http", urlTemplate: "http://127.0.0.1:{{port}}", timeoutSec: 10, intervalMs: 50 },
           lifecycle: "shared",
           reuseScope: "execution_workspace",
           stopPolicy: { type: "manual" },
@@ -9002,12 +7887,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
           command,
           port: livePort,
           expose: { urlTemplate: "http://127.0.0.1:{{port}}" },
-          readiness: {
-            type: "http",
-            urlTemplate: "http://127.0.0.1:{{port}}",
-            timeoutSec: 10,
-            intervalMs: 50,
-          },
+          readiness: { type: "http", urlTemplate: "http://127.0.0.1:{{port}}", timeoutSec: 10, intervalMs: 50 },
           lifecycle: "shared",
           reuseScope: "execution_workspace",
           stopPolicy: { type: "manual" },
@@ -9104,35 +7984,15 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       await resetRuntimeServicesForTests();
       const result = await reconcilePersistedRuntimeServicesOnStartup(db);
 
-      expect(result).toMatchObject({
-        reconciled: 0,
-        adopted: 0,
-        stopped: 0,
-        restarted: 1,
-        restartFailed: 0,
-      });
+      expect(result).toMatchObject({ reconciled: 0, adopted: 0, stopped: 0, restarted: 1, restartFailed: 0 });
       const rows = await db.select().from(workspaceRuntimeServices);
       expect(rows).toHaveLength(2);
-      expect(rows).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            id: stoppedServiceId,
-            port: stoppedPort,
-            status: "running",
-          }),
-          expect.objectContaining({
-            id: registryOnlyServiceId,
-            port: livePort,
-            status: "running",
-          }),
-        ]),
-      );
-      await expect(
-        fetch(`http://127.0.0.1:${stoppedPort}`),
-      ).resolves.toMatchObject({ ok: true });
-      await expect(
-        fetch(`http://127.0.0.1:${livePort}`),
-      ).resolves.toMatchObject({ ok: true });
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: stoppedServiceId, port: stoppedPort, status: "running" }),
+        expect.objectContaining({ id: registryOnlyServiceId, port: livePort, status: "running" }),
+      ]));
+      await expect(fetch(`http://127.0.0.1:${stoppedPort}`)).resolves.toMatchObject({ ok: true });
+      await expect(fetch(`http://127.0.0.1:${livePort}`)).resolves.toMatchObject({ ok: true });
     } finally {
       await stopRuntimeServicesForExecutionWorkspace({
         db,
@@ -9147,12 +8007,8 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
     // PAP-17158: an eligible workspace created before the feature must come
     // forward on the *same* workspace/runtime-service row — not by recreating it
     // — and must never keep its HTTP URL as a healthy fallback.
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-https-backfill-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-https-backfill-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     const previousTaskcoreHome = process.env.TASKCORE_HOME;
     const previousTaskcoreInstanceId = process.env.TASKCORE_INSTANCE_ID;
     const previousHttpsMode = process.env.TASKCORE_MANAGED_RUNTIME_HTTPS;
@@ -9161,30 +8017,11 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
 
     const reservePort = async () => {
       for (let attempt = 0; attempt < 100; attempt += 1) {
-        const probe = net.createServer();
-        // macOS can allocate an entire ephemeral range above 55535. Pick a
-        // bounded candidate so the test's HMR companion remains a valid port.
-        await new Promise<void>((resolve) => {
-          probe.once("error", () => resolve());
-          probe.listen(
-            20_000 + Math.floor(Math.random() * 20_000),
-            "127.0.0.1",
-            resolve,
-          );
-        });
-        if (!probe.listening) continue;
-        const address = probe.address();
-        const port =
-          typeof address === "object" && address ? address.port : null;
-        await new Promise<void>((resolve, reject) => {
-          probe.close((error) => (error ? reject(error) : resolve()));
-        });
-        if (port && port <= 55_535 && (port < 42_000 || port > 42_999))
-          return port;
+        // Keep both listeners below ephemeral client ports and outside the broker range.
+        const port = 12_000 + Math.floor(Math.random() * 6_000);
+        if (await isLoopbackPortFree(port) && await isLoopbackPortFree(port + 10_000)) return port;
       }
-      throw new Error(
-        "Failed to reserve an HTTPS backfill test port outside the broker range",
-      );
+      throw new Error("Failed to reserve app and HMR ports for the HTTPS backfill test");
     };
     const isLoopbackPortFree = async (port: number) => {
       const probe = net.createServer();
@@ -9214,12 +8051,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
           port: legacyPort,
           // The pre-feature block: backend URL only, no exposure declaration.
           expose: { type: "url", urlTemplate: "http://127.0.0.1:{{port}}" },
-          readiness: {
-            type: "http",
-            urlTemplate: "http://127.0.0.1:{{port}}",
-            timeoutSec: 10,
-            intervalMs: 50,
-          },
+          readiness: { type: "http", urlTemplate: "http://127.0.0.1:{{port}}", timeoutSec: 10, intervalMs: 50 },
           lifecycle: "shared",
           reuseScope: "project_workspace",
           stopPolicy: { type: "manual" },
@@ -9265,77 +8097,46 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
 
     // A broker fake that remembers what it published, so a second reconciliation
     // can recognize its own live listeners instead of tearing them down.
-    const exposedByRuntimeId = new Map<
-      string,
-      { port: number; purpose: "app" | "vite_hmr" }[]
-    >();
-    const pendingByHandle = new Map<
-      string,
-      {
-        runtimeId: string;
-        listeners: { port: number; purpose: "app" | "vite_hmr" }[];
-      }
-    >();
+    const exposedByRuntimeId = new Map<string, { port: number; purpose: "app" | "vite_hmr" }[]>();
+    const pendingByHandle = new Map<string, { runtimeId: string; listeners: { port: number; purpose: "app" | "vite_hmr" }[] }>();
     let handleCounter = 0;
     const brokerCalls: string[] = [];
     const broker = {
-      async reserve(
-        runtimeId: string,
-        listeners: { port: number; purpose: "app" | "vite_hmr" }[],
-      ) {
+      async reserve(runtimeId: string, listeners: { port: number; purpose: "app" | "vite_hmr" }[]) {
         brokerCalls.push("reserve");
         handleCounter += 1;
         const handle = `backfill-handle-${handleCounter}`;
-        pendingByHandle.set(handle, {
-          runtimeId,
-          listeners: listeners.map((l) => ({ ...l })),
-        });
-        return {
-          handle,
-          reservedPorts: listeners.map((listener) => listener.port),
-        };
+        pendingByHandle.set(handle, { runtimeId, listeners: listeners.map((l) => ({ ...l })) });
+        return { handle, reservedPorts: listeners.map((listener) => listener.port) };
       },
       async expose(runtimeId: string, handle: string) {
         brokerCalls.push("expose");
         const pending = pendingByHandle.get(handle);
-        if (!pending || pending.runtimeId !== runtimeId)
-          throw new Error("listener_ownership_mismatch");
+        if (!pending || pending.runtimeId !== runtimeId) throw new Error("listener_ownership_mismatch");
         exposedByRuntimeId.set(runtimeId, pending.listeners);
-        return {
-          handle,
-          publicPorts: pending.listeners.map((listener) => listener.port),
-        };
+        return { handle, publicPorts: pending.listeners.map((listener) => listener.port) };
       },
       async remove(runtimeId: string, handle: string) {
         brokerCalls.push("remove");
-        const listeners =
-          exposedByRuntimeId.get(runtimeId) ??
-          pendingByHandle.get(handle)?.listeners ??
-          [];
+        const listeners = exposedByRuntimeId.get(runtimeId) ?? pendingByHandle.get(handle)?.listeners ?? [];
         exposedByRuntimeId.delete(runtimeId);
         pendingByHandle.delete(handle);
         return { removedPorts: listeners.map((listener) => listener.port) };
       },
       async list() {
-        return [...exposedByRuntimeId.entries()].flatMap(
-          ([runtimeId, listeners]) =>
-            listeners.map((listener) => ({
-              runtimeId,
-              port: listener.port,
-              purpose: listener.purpose,
-            })),
+        return [...exposedByRuntimeId.entries()].flatMap(([runtimeId, listeners]) =>
+          listeners.map((listener) => ({ runtimeId, port: listener.port, purpose: listener.purpose })),
         );
       },
     };
-    const installExposureDeps = () =>
-      setWorkspaceRuntimeExposureDepsForTests({
-        broker,
-        isPortAvailable: isLoopbackPortFree,
-        isBrokerAvailable: async () => true,
-        resolveHostname: async () => "runner.tail123.ts.net",
-        probeHealth: async () => true,
-        now: () => new Date().toISOString(),
-      });
+    const installExposureDeps = () => setWorkspaceRuntimeExposureDepsForTests({
+      broker,
+      isPortAvailable: isLoopbackPortFree,
+      isBrokerAvailable: async () => true,
+      resolveHostname: async () => "runner.tail123.ts.net",
+      probeHealth: async () => true,
+      now: () => new Date().toISOString(),
+    });
 
     try {
       // ---- Before: the workspace as it exists today, on plain HTTP. ----
@@ -9345,11 +8146,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
         actor,
         issue: null,
         workspace,
-        config: {
-          workspaceRuntime,
-          desiredState: "running",
-          serviceStates: { "0": "running" },
-        },
+        config: { workspaceRuntime, desiredState: "running", serviceStates: { "0": "running" } },
         adapterEnv: {},
       });
       const runtimeServiceId = before[0]?.id;
@@ -9359,9 +8156,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       const [httpRow] = await db.select().from(workspaceRuntimeServices);
       expect(httpRow.exposure).toBeNull();
       expect(httpRow.url).toBe(`http://127.0.0.1:${legacyPort}`);
-      await expect(
-        fetch(`http://127.0.0.1:${legacyPort}`),
-      ).resolves.toMatchObject({ ok: true });
+      await expect(fetch(`http://127.0.0.1:${legacyPort}`)).resolves.toMatchObject({ ok: true });
       expect(brokerCalls).toEqual([]);
 
       // ---- Deploy: the feature turns on and Taskcore restarts. ----
@@ -9370,11 +8165,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       installExposureDeps();
 
       const result = await reconcilePersistedRuntimeServicesOnStartup(db);
-      expect(result).toMatchObject({
-        backfilled: 1,
-        restarted: 1,
-        restartFailed: 0,
-      });
+      expect(result).toMatchObject({ backfilled: 1, restarted: 1, restartFailed: 0 });
       expect(brokerCalls).toEqual(["reserve", "expose"]);
 
       // ---- After: same row, verified HTTPS URL, no HTTP anywhere. ----
@@ -9386,9 +8177,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       expect(httpsRow.port).not.toBe(legacyPort);
       expect(httpsRow.port).toBeGreaterThanOrEqual(42_000);
       expect(httpsRow.port).toBeLessThanOrEqual(42_999);
-      expect(httpsRow.url).toBe(
-        `https://runner.tail123.ts.net:${httpsRow.port}`,
-      );
+      expect(httpsRow.url).toBe(`https://runner.tail123.ts.net:${httpsRow.port}`);
       expect(httpsRow.exposure).toMatchObject({
         provider: "tailscale_https",
         state: "ready",
@@ -9414,29 +8203,22 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       await stopRuntimeServicesForProjectWorkspace({
         db,
         projectWorkspaceId,
-        workspaceCwd: workspaceRoot,
       }).catch(() => undefined);
       await resetRuntimeServicesForTests();
       await fs.rm(taskcoreHome, { recursive: true, force: true });
       await fs.rm(workspaceRoot, { recursive: true, force: true });
       if (previousTaskcoreHome === undefined) delete process.env.TASKCORE_HOME;
       else process.env.TASKCORE_HOME = previousTaskcoreHome;
-      if (previousTaskcoreInstanceId === undefined)
-        delete process.env.TASKCORE_INSTANCE_ID;
+      if (previousTaskcoreInstanceId === undefined) delete process.env.TASKCORE_INSTANCE_ID;
       else process.env.TASKCORE_INSTANCE_ID = previousTaskcoreInstanceId;
-      if (previousHttpsMode === undefined)
-        delete process.env.TASKCORE_MANAGED_RUNTIME_HTTPS;
+      if (previousHttpsMode === undefined) delete process.env.TASKCORE_MANAGED_RUNTIME_HTTPS;
       else process.env.TASKCORE_MANAGED_RUNTIME_HTTPS = previousHttpsMode;
     }
   }, 40_000);
 
   it("re-adopts a request-logging service on the same auto port after supervisor stdio closes", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-reconcile-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-reconcile-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `runtime-reconcile-${randomUUID()}`;
 
@@ -9557,12 +8339,8 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   });
 
   it("re-adopts a live service whose shell command differs from the surviving process argv", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-pnpm-reconcile-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-pnpm-reconcile-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     const previousTaskcoreHome = process.env.TASKCORE_HOME;
     const previousInstanceId = process.env.TASKCORE_INSTANCE_ID;
     process.env.TASKCORE_HOME = taskcoreHome;
@@ -9579,30 +8357,19 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
         // bounded candidate so the test's HMR companion remains a valid port.
         await new Promise<void>((resolve) => {
           probe.once("error", () => resolve());
-          probe.listen(
-            20_000 + Math.floor(Math.random() * 20_000),
-            "127.0.0.1",
-            resolve,
-          );
+          probe.listen(20_000 + Math.floor(Math.random() * 20_000), "127.0.0.1", resolve);
         });
         if (!probe.listening) continue;
         const address = probe.address();
-        const candidate =
-          typeof address === "object" && address ? address.port : null;
+        const candidate = typeof address === "object" && address ? address.port : null;
         await new Promise<void>((resolve, reject) => {
-          probe.close((error) => (error ? reject(error) : resolve()));
+          probe.close((error) => error ? reject(error) : resolve());
         });
-        if (
-          candidate &&
-          candidate <= 55_535 &&
-          (candidate < 42_000 || candidate > 42_999)
-        ) {
+        if (candidate && candidate <= 55_535 && (candidate < 42_000 || candidate > 42_999)) {
           return candidate;
         }
       }
-      throw new Error(
-        "Failed to reserve pnpm reconciliation test port outside the broker range",
-      );
+      throw new Error("Failed to reserve pnpm reconciliation test port outside the broker range");
     };
     const port = await reservePort();
 
@@ -9610,8 +8377,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
     const projectId = randomUUID();
     const executionWorkspaceId = randomUUID();
     const runtimeServiceId = randomUUID();
-    const command =
-      "env | sort > /tmp/guest-$$.env; exec pnpm dev --bind loopback";
+    const command = "env | sort > /tmp/guest-$$.env; exec pnpm dev --bind loopback";
     const service = {
       name: "web",
       command,
@@ -9628,18 +8394,16 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       stopPolicy: { type: "manual" },
     };
     const reuseKey = createHash("sha256")
-      .update(
-        stableStringifyForTest({
-          scopeType: "execution_workspace",
-          scopeId: executionWorkspaceId,
-          serviceName: service.name,
-          command,
-          cwd: workspaceRoot,
-          port,
-          env: {},
-          expose: null,
-        }),
-      )
+      .update(stableStringifyForTest({
+        scopeType: "execution_workspace",
+        scopeId: executionWorkspaceId,
+        serviceName: service.name,
+        command,
+        cwd: workspaceRoot,
+        port,
+        env: {},
+        expose: null,
+      }))
       .digest("hex");
     const wrapperPath = path.join(workspaceRoot, "pnpm.cjs");
     await fs.writeFile(
@@ -9667,9 +8431,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
         }
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      await expect(fetch(`http://127.0.0.1:${port}`)).resolves.toMatchObject({
-        ok: true,
-      });
+      await expect(fetch(`http://127.0.0.1:${port}`)).resolves.toMatchObject({ ok: true });
 
       await db.insert(companies).values({
         id: companyId,
@@ -9762,12 +8524,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       const rows = await db
         .select()
         .from(workspaceRuntimeServices)
-        .where(
-          eq(
-            workspaceRuntimeServices.executionWorkspaceId,
-            executionWorkspaceId,
-          ),
-        );
+        .where(eq(workspaceRuntimeServices.executionWorkspaceId, executionWorkspaceId));
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         id: runtimeServiceId,
@@ -9777,9 +8534,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
         providerRef: String(child.pid),
       });
       expect(await readLocalServicePortOwner(port)).toBe(child.pid);
-      await expect(fetch(`http://127.0.0.1:${port}`)).resolves.toMatchObject({
-        ok: true,
-      });
+      await expect(fetch(`http://127.0.0.1:${port}`)).resolves.toMatchObject({ ok: true });
     } finally {
       await stopRuntimeServicesForExecutionWorkspace({
         db,
@@ -9797,8 +8552,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       await resetRuntimeServicesForTests();
       if (previousTaskcoreHome === undefined) delete process.env.TASKCORE_HOME;
       else process.env.TASKCORE_HOME = previousTaskcoreHome;
-      if (previousInstanceId === undefined)
-        delete process.env.TASKCORE_INSTANCE_ID;
+      if (previousInstanceId === undefined) delete process.env.TASKCORE_INSTANCE_ID;
       else process.env.TASKCORE_INSTANCE_ID = previousInstanceId;
       await fs.rm(taskcoreHome, { recursive: true, force: true });
       await fs.rm(workspaceRoot, { recursive: true, force: true });
@@ -9806,22 +8560,15 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   }, 20_000);
 
   it("does not reuse a stopped auto-port service port while another process owns it", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-unhealthy-adopt-"),
-    );
-    const taskcoreHome = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-home-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-unhealthy-adopt-"));
+    const taskcoreHome = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-home-"));
     process.env.TASKCORE_HOME = taskcoreHome;
     process.env.TASKCORE_INSTANCE_ID = `runtime-unhealthy-adopt-${randomUUID()}`;
 
     const portProbe = net.createServer();
-    await new Promise<void>((resolve) =>
-      portProbe.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => portProbe.listen(0, "127.0.0.1", resolve));
     const address = portProbe.address();
-    const stalePort =
-      typeof address === "object" && address ? address.port : null;
+    const stalePort = typeof address === "object" && address ? address.port : null;
     await new Promise<void>((resolve, reject) => {
       portProbe.close((err) => {
         if (err) reject(err);
@@ -9879,10 +8626,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       await expect(fetch(rootUrl)).resolves.toMatchObject({ ok: true });
-      await expect(fetch(healthUrl)).resolves.toMatchObject({
-        ok: false,
-        status: 503,
-      });
+      await expect(fetch(healthUrl)).resolves.toMatchObject({ ok: false, status: 503 });
 
       await db.insert(companies).values({
         id: companyId,
@@ -10008,13 +8752,8 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
       expect(services[0]?.id).toBe(stoppedServiceId);
       expect(services[0]?.port).not.toBe(stalePort);
       expect(services[0]?.url).not.toBe(rootUrl);
-      await expect(fetch(services[0]!.url!)).resolves.toMatchObject({
-        ok: true,
-      });
-      await expect(fetch(healthUrl)).resolves.toMatchObject({
-        ok: false,
-        status: 503,
-      });
+      await expect(fetch(services[0]!.url!)).resolves.toMatchObject({ ok: true });
+      await expect(fetch(healthUrl)).resolves.toMatchObject({ ok: false, status: 503 });
       const stalePortOwnerPid = await readLocalServicePortOwner(stalePort!);
       expect(stalePortOwnerPid).not.toBeNull();
       expect(staleProcess.pid).toBeTypeOf("number");
@@ -10242,9 +8981,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   });
 
   it("persists controlled execution workspace stops as stopped", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-stop-persisted-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-stop-persisted-"));
     const companyId = randomUUID();
     const agentId = randomUUID();
     const projectId = randomUUID();
@@ -10365,9 +9102,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   });
 
   it("restarts a stopped auto-port service on the same port when rendered env changes", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-port-reuse-env-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-port-reuse-env-"));
     const companyId = randomUUID();
     const agentId = randomUUID();
     const projectId = randomUUID();
@@ -10492,9 +9227,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
   });
 
   it("restarts a stopped auto-port service on the same port when it is available", async () => {
-    const workspaceRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-runtime-port-reuse-"),
-    );
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-runtime-port-reuse-"));
     const companyId = randomUUID();
     const agentId = randomUUID();
     const projectId = randomUUID();
@@ -10733,6 +9466,7 @@ describe("workspace realization request additionalSources", () => {
       strategy: "project_primary",
       cwd: "/anchor",
       branchName: null,
+      branchCreatedByRuntime: false,
       worktreePath: null,
       warnings: [],
       created: false,
@@ -10855,11 +9589,7 @@ describe("workspace realization request additionalSources", () => {
       updatedAt: now,
     };
 
-    const record = buildWorkspaceRealizationRecord({
-      environment,
-      lease,
-      request,
-    });
+    const record = buildWorkspaceRealizationRecord({ environment, lease, request });
 
     // The record carries the resolved referenced-project path so the execution target can expose it.
     expect(record.additional).toEqual([
@@ -11020,11 +9750,7 @@ describe("workspace realization request additionalSources", () => {
       updatedAt: now,
     };
 
-    const record = buildWorkspaceRealizationRecord({
-      environment,
-      lease,
-      request,
-    });
+    const record = buildWorkspaceRealizationRecord({ environment, lease, request });
 
     expect(record.mode).toBe("in_place");
   });
@@ -11071,9 +9797,7 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     repoRoot: string,
     existingBranch: string,
     strategyOverrides: Record<string, unknown> = {},
-    recordedBranchOwnership: Parameters<
-      typeof realizeExecutionWorkspace
-    >[0]["recordedBranchOwnership"] = null,
+    recordedBranchOwnership: Parameters<typeof realizeExecutionWorkspace>[0]["recordedBranchOwnership"] = null,
   ) {
     return realizeExecutionWorkspace({
       base: {
@@ -11145,16 +9869,8 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     });
   }
 
-  async function createBranchWithCommit(
-    repoRoot: string,
-    branchName: string,
-    fileName: string,
-  ) {
-    const baseBranch = await readGit(repoRoot, [
-      "rev-parse",
-      "--abbrev-ref",
-      "HEAD",
-    ]);
+  async function createBranchWithCommit(repoRoot: string, branchName: string, fileName: string) {
+    const baseBranch = await readGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
     await runGit(repoRoot, ["checkout", "-b", branchName]);
     await fs.writeFile(path.join(repoRoot, fileName), `${fileName}\n`, "utf8");
     await runGit(repoRoot, ["add", fileName]);
@@ -11165,16 +9881,9 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
 
   it("attaches an isolated worktree checked out on exactly the requested branch", async () => {
     const repoRoot = await createTempRepo();
-    const branchTip = await createBranchWithCommit(
-      repoRoot,
-      "feature/preexisting-work",
-      "existing.txt",
-    );
+    const branchTip = await createBranchWithCommit(repoRoot, "feature/preexisting-work", "existing.txt");
 
-    const workspace = await realizeExistingBranch(
-      repoRoot,
-      "feature/preexisting-work",
-    );
+    const workspace = await realizeExistingBranch(repoRoot, "feature/preexisting-work");
 
     expect(workspace.strategy).toBe("git_worktree");
     expect(workspace.branchName).toBe("feature/preexisting-work");
@@ -11184,62 +9893,31 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     expect(workspace.branchCreatedByRuntime).toBe(false);
     expect(workspace.cwd).not.toBe(repoRoot);
     expect(workspace.cwd).toContain(path.join(".taskcore", "worktrees"));
-    expect(await readGit(workspace.cwd, ["branch", "--show-current"])).toBe(
-      "feature/preexisting-work",
-    );
+    expect(await readGit(workspace.cwd, ["branch", "--show-current"])).toBe("feature/preexisting-work");
     expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(branchTip);
-    expect(
-      await readGit(repoRoot, ["rev-parse", "feature/preexisting-work"]),
-    ).toBe(branchTip);
+    expect(await readGit(repoRoot, ["rev-parse", "feature/preexisting-work"])).toBe(branchTip);
   });
 
   it("reuses a registered legacy worktree that already has the branch checked out", async () => {
     const repoRoot = await createTempRepo();
-    const branchTip = await createBranchWithCommit(
-      repoRoot,
-      "feature/legacy-checkout",
-      "legacy.txt",
-    );
+    const branchTip = await createBranchWithCommit(repoRoot, "feature/legacy-checkout", "legacy.txt");
     const legacyPath = path.join(repoRoot, ".worktrees", "legacy-checkout");
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      legacyPath,
-      "feature/legacy-checkout",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", legacyPath, "feature/legacy-checkout"]);
 
-    const workspace = await realizeExistingBranch(
-      repoRoot,
-      "feature/legacy-checkout",
-    );
+    const workspace = await realizeExistingBranch(repoRoot, "feature/legacy-checkout");
 
     expect(workspace.cwd).toBe(await fs.realpath(legacyPath));
     expect(workspace.branchName).toBe("feature/legacy-checkout");
     expect(workspace.created).toBe(false);
     expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(branchTip);
-    expect(
-      await readGit(repoRoot, ["rev-parse", "feature/legacy-checkout"]),
-    ).toBe(branchTip);
+    expect(await readGit(repoRoot, ["rev-parse", "feature/legacy-checkout"])).toBe(branchTip);
   });
 
   it("does not let exact-branch reuse inherit runtime ownership", async () => {
     const repoRoot = await createTempRepo();
-    await createBranchWithCommit(
-      repoRoot,
-      "feature/operator-owned-reuse",
-      "operator-reuse.txt",
-    );
-    const legacyPath = path.join(
-      repoRoot,
-      ".worktrees",
-      "operator-owned-reuse",
-    );
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      legacyPath,
-      "feature/operator-owned-reuse",
-    ]);
+    await createBranchWithCommit(repoRoot, "feature/operator-owned-reuse", "operator-reuse.txt");
+    const legacyPath = path.join(repoRoot, ".worktrees", "operator-owned-reuse");
+    await runGit(repoRoot, ["worktree", "add", legacyPath, "feature/operator-owned-reuse"]);
 
     const workspace = await realizeExistingBranch(
       repoRoot,
@@ -11258,9 +9936,7 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
   it("fails closed when the requested branch does not exist and creates nothing", async () => {
     const repoRoot = await createTempRepo();
 
-    await expect(
-      realizeExistingBranch(repoRoot, "feature/never-created"),
-    ).rejects.toMatchObject({
+    await expect(realizeExistingBranch(repoRoot, "feature/never-created")).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
@@ -11270,46 +9946,19 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
       },
     });
 
+    expect(await readGit(repoRoot, ["branch", "--list", "feature/never-created"])).toBe("");
     expect(
-      await readGit(repoRoot, ["branch", "--list", "feature/never-created"]),
-    ).toBe("");
-    expect(
-      existsSync(
-        path.join(
-          repoRoot,
-          ".taskcore",
-          "worktrees",
-          "feature",
-          "never-created",
-        ),
-      ),
+      existsSync(path.join(repoRoot, ".taskcore", "worktrees", "feature", "never-created")),
     ).toBe(false);
   });
 
   it("fails closed instead of reconciling when the managed worktree path holds another branch", async () => {
     const repoRoot = await createTempRepo();
-    const branchTip = await createBranchWithCommit(
-      repoRoot,
-      "feature/pinned",
-      "pinned.txt",
-    );
-    const managedPath = path.join(
-      repoRoot,
-      ".taskcore",
-      "worktrees",
-      "feature/pinned",
-    );
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      "stale-occupant",
-      managedPath,
-    ]);
+    const branchTip = await createBranchWithCommit(repoRoot, "feature/pinned", "pinned.txt");
+    const managedPath = path.join(repoRoot, ".taskcore", "worktrees", "feature/pinned");
+    await runGit(repoRoot, ["worktree", "add", "-b", "stale-occupant", managedPath]);
 
-    await expect(
-      realizeExistingBranch(repoRoot, "feature/pinned"),
-    ).rejects.toMatchObject({
+    await expect(realizeExistingBranch(repoRoot, "feature/pinned")).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
         workspaceValidation: expect.objectContaining({
@@ -11319,30 +9968,19 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
       },
     });
 
-    expect(await readGit(repoRoot, ["rev-parse", "feature/pinned"])).toBe(
-      branchTip,
-    );
-    expect(await readGit(managedPath, ["branch", "--show-current"])).toBe(
-      "stale-occupant",
-    );
+    expect(await readGit(repoRoot, ["rev-parse", "feature/pinned"])).toBe(branchTip);
+    expect(await readGit(managedPath, ["branch", "--show-current"])).toBe("stale-occupant");
   });
 
   it("never fast-forwards an unstarted exact branch to a newer base ref", async () => {
-    const { sourceRepo, remotePath, repoRoot } =
-      await createClonedRepoWithRemote();
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
     const oldMaster = await readGit(repoRoot, ["rev-parse", "origin/master"]);
     await runGit(repoRoot, ["branch", "release/frozen", oldMaster]);
 
-    const first = await realizeExistingBranch(repoRoot, "release/frozen", {
-      baseRef: "origin/master",
-    });
+    const first = await realizeExistingBranch(repoRoot, "release/frozen", { baseRef: "origin/master" });
     expect(await readGit(first.cwd, ["rev-parse", "HEAD"])).toBe(oldMaster);
 
-    const newMaster = await advanceRemoteMaster(
-      sourceRepo,
-      remotePath,
-      "advance.txt",
-    );
+    const newMaster = await advanceRemoteMaster(sourceRepo, remotePath, "advance.txt");
     const reused = await restoreExistingBranch(repoRoot, first, {
       createdByRuntime: false,
       gitBranchOwnershipVersion: 1,
@@ -11350,9 +9988,7 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
 
     expect(reused?.cwd).toBe(first.cwd);
     expect(await readGit(first.cwd, ["rev-parse", "HEAD"])).toBe(oldMaster);
-    expect(await readGit(repoRoot, ["rev-parse", "release/frozen"])).toBe(
-      oldMaster,
-    );
+    expect(await readGit(repoRoot, ["rev-parse", "release/frozen"])).toBe(oldMaster);
     expect(newMaster).not.toBe(oldMaster);
   });
 
@@ -11361,11 +9997,7 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     async (mismatchKind) => {
       const repoRoot = await createTempRepo();
       const branchName = `feature/operator-owned-${mismatchKind === "forward branch" ? "forward" : "detached"}`;
-      const branchTip = await createBranchWithCommit(
-        repoRoot,
-        branchName,
-        "operator-owned-tip.txt",
-      );
+      const branchTip = await createBranchWithCommit(repoRoot, branchName, "operator-owned-tip.txt");
       const workspace = await realizeExistingBranch(repoRoot, branchName);
 
       if (mismatchKind === "forward branch") {
@@ -11373,24 +10005,15 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
       } else {
         await runGit(workspace.cwd, ["checkout", "--detach"]);
       }
-      await fs.writeFile(
-        path.join(workspace.cwd, "unexpected-forward-work.txt"),
-        "do not adopt\n",
-        "utf8",
-      );
+      await fs.writeFile(path.join(workspace.cwd, "unexpected-forward-work.txt"), "do not adopt\n", "utf8");
       await runGit(workspace.cwd, ["add", "unexpected-forward-work.txt"]);
       await runGit(workspace.cwd, ["commit", "-m", "Unexpected forward work"]);
-      const mismatchedHead = await readGit(workspace.cwd, [
-        "rev-parse",
-        "HEAD",
-      ]);
+      const mismatchedHead = await readGit(workspace.cwd, ["rev-parse", "HEAD"]);
 
-      await expect(
-        restoreExistingBranch(repoRoot, workspace, {
-          createdByRuntime: false,
-          gitBranchOwnershipVersion: 1,
-        }),
-      ).rejects.toMatchObject({
+      await expect(restoreExistingBranch(repoRoot, workspace, {
+        createdByRuntime: false,
+        gitBranchOwnershipVersion: 1,
+      })).rejects.toMatchObject({
         code: "workspace_validation_failed",
         resultJson: {
           workspaceValidation: expect.objectContaining({
@@ -11400,16 +10023,10 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
         },
       });
 
-      expect(
-        await readGit(repoRoot, ["rev-parse", `refs/heads/${branchName}`]),
-      ).toBe(branchTip);
-      expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(
-        mismatchedHead,
-      );
+      expect(await readGit(repoRoot, ["rev-parse", `refs/heads/${branchName}`])).toBe(branchTip);
+      expect(await readGit(workspace.cwd, ["rev-parse", "HEAD"])).toBe(mismatchedHead);
       if (mismatchKind === "detached commit") {
-        expect(await readGit(workspace.cwd, ["branch", "--show-current"])).toBe(
-          "",
-        );
+        expect(await readGit(workspace.cwd, ["branch", "--show-current"])).toBe("");
       }
     },
   );
@@ -11421,6 +10038,7 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
   ) {
     return {
       workspace: {
+        companyId: "company-1",
         id: "execution-workspace-1",
         cwd: workspace.cwd,
         providerType: "git_worktree",
@@ -11448,16 +10066,9 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
 
   it("terminal cleanup removes the worktree but preserves the attached pre-existing branch at its tip", async () => {
     const repoRoot = await createTempRepo();
-    const branchTip = await createBranchWithCommit(
-      repoRoot,
-      "feature/operator-owned",
-      "operator.txt",
-    );
+    const branchTip = await createBranchWithCommit(repoRoot, "feature/operator-owned", "operator.txt");
 
-    const workspace = await realizeExistingBranch(
-      repoRoot,
-      "feature/operator-owned",
-    );
+    const workspace = await realizeExistingBranch(repoRoot, "feature/operator-owned");
     expect(workspace.created).toBe(true);
     expect(workspace.branchCreatedByRuntime).toBe(false);
 
@@ -11468,25 +10079,13 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     expect(cleanup.cleaned).toBe(true);
     expect(cleanup.warnings).toEqual([]);
     await expect(fs.stat(workspace.cwd)).rejects.toThrow();
-    expect(
-      await readGit(repoRoot, [
-        "rev-parse",
-        "refs/heads/feature/operator-owned",
-      ]),
-    ).toBe(branchTip);
+    expect(await readGit(repoRoot, ["rev-parse", "refs/heads/feature/operator-owned"])).toBe(branchTip);
   });
 
   it("treats unversioned legacy ownership as operator-owned during cleanup", async () => {
     const repoRoot = await createTempRepo();
-    const branchTip = await createBranchWithCommit(
-      repoRoot,
-      "feature/legacy-owned",
-      "legacy-owned.txt",
-    );
-    const workspace = await realizeExistingBranch(
-      repoRoot,
-      "feature/legacy-owned",
-    );
+    const branchTip = await createBranchWithCommit(repoRoot, "feature/legacy-owned", "legacy-owned.txt");
+    const workspace = await realizeExistingBranch(repoRoot, "feature/legacy-owned");
     const cleanupInput = cleanupWorkspaceInput(workspace, repoRoot, branchTip);
 
     const cleanup = await cleanupExecutionWorkspaceArtifacts({
@@ -11500,18 +10099,12 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     expect(cleanup.cleaned).toBe(true);
     expect(cleanup.warnings).toEqual([]);
     await expect(fs.stat(workspace.cwd)).rejects.toThrow();
-    expect(
-      await readGit(repoRoot, ["rev-parse", "refs/heads/feature/legacy-owned"]),
-    ).toBe(branchTip);
+    expect(await readGit(repoRoot, ["rev-parse", "refs/heads/feature/legacy-owned"])).toBe(branchTip);
   });
 
   it("terminal cleanup preserves a pre-existing branch pinned via a literal branchTemplate", async () => {
     const repoRoot = await createTempRepo();
-    const branchTip = await createBranchWithCommit(
-      repoRoot,
-      "feature/literal-pin",
-      "literal.txt",
-    );
+    const branchTip = await createBranchWithCommit(repoRoot, "feature/literal-pin", "literal.txt");
 
     const workspace = await realizeExecutionWorkspace({
       base: {
@@ -11552,38 +10145,21 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     expect(cleanup.cleaned).toBe(true);
     expect(cleanup.warnings).toEqual([]);
     await expect(fs.stat(workspace.cwd)).rejects.toThrow();
-    expect(
-      await readGit(repoRoot, ["rev-parse", "refs/heads/feature/literal-pin"]),
-    ).toBe(branchTip);
+    expect(await readGit(repoRoot, ["rev-parse", "refs/heads/feature/literal-pin"])).toBe(branchTip);
   });
 
   it("restoring a persisted workspace keeps the recorded branch ownership", async () => {
     const repoRoot = await createTempRepo();
-    await createBranchWithCommit(
-      repoRoot,
-      "feature/persisted-ownership",
-      "persisted-ownership.txt",
-    );
-    const first = await realizeExistingBranch(
-      repoRoot,
-      "feature/persisted-ownership",
-    );
+    await createBranchWithCommit(repoRoot, "feature/persisted-ownership", "persisted-ownership.txt");
+    const first = await realizeExistingBranch(repoRoot, "feature/persisted-ownership");
 
-    const operatorOwned = await restoreExistingBranch(repoRoot, first, {
-      createdByRuntime: false,
-    });
+    const operatorOwned = await restoreExistingBranch(repoRoot, first, { createdByRuntime: false });
     expect(operatorOwned?.branchCreatedByRuntime).toBe(false);
 
-    const legacyOwned = await restoreExistingBranch(repoRoot, first, {
-      createdByRuntime: true,
-    });
+    const legacyOwned = await restoreExistingBranch(repoRoot, first, { createdByRuntime: true });
     expect(legacyOwned?.branchCreatedByRuntime).toBe(false);
 
-    const runtimeOwned = await restoreExistingBranch(
-      repoRoot,
-      first,
-      RUNTIME_OWNED_GIT_BRANCH_METADATA,
-    );
+    const runtimeOwned = await restoreExistingBranch(repoRoot, first, RUNTIME_OWNED_GIT_BRANCH_METADATA);
     expect(runtimeOwned?.branchCreatedByRuntime).toBe(true);
   });
 
@@ -11596,59 +10172,49 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
     await runGit(repoRoot, ["worktree", "remove", "--force", first.cwd]);
     await runGit(repoRoot, ["branch", "-D", branchName]);
 
-    await expect(
-      ensurePersistedExecutionWorkspaceAvailable({
-        base: {
-          baseCwd: repoRoot,
-          source: "project_primary",
-          projectId: "project-1",
-          workspaceId: "workspace-1",
-          repoUrl: null,
-          repoRef: "HEAD",
-        },
-        workspace: {
-          mode: "isolated_workspace",
-          strategyType: "git_worktree",
-          cwd: first.cwd,
-          providerRef: first.worktreePath,
-          projectId: "project-1",
-          projectWorkspaceId: "workspace-1",
-          repoUrl: null,
-          baseRef: "HEAD",
-          branchName,
-          metadata: { createdByRuntime: true },
-        },
-        issue: {
-          id: "issue-pr-prep",
-          identifier: "PAP-9004",
-          title: "Restore a missing operator-owned branch",
-        },
-        agent: {
-          id: "agent-1",
-          name: "Codex Coder",
-          companyId: "company-1",
-        },
-      }),
-    ).rejects.toThrow(`operator-owned branch "${branchName}" no longer exists`);
+    await expect(ensurePersistedExecutionWorkspaceAvailable({
+      base: {
+        baseCwd: repoRoot,
+        source: "project_primary",
+        projectId: "project-1",
+        workspaceId: "workspace-1",
+        repoUrl: null,
+        repoRef: "HEAD",
+      },
+      workspace: {
+        mode: "isolated_workspace",
+        strategyType: "git_worktree",
+        cwd: first.cwd,
+        providerRef: first.worktreePath,
+        projectId: "project-1",
+        projectWorkspaceId: "workspace-1",
+        repoUrl: null,
+        baseRef: "HEAD",
+        branchName,
+        metadata: { createdByRuntime: true },
+      },
+      issue: {
+        id: "issue-pr-prep",
+        identifier: "PAP-9004",
+        title: "Restore a missing operator-owned branch",
+      },
+      agent: {
+        id: "agent-1",
+        name: "Codex Coder",
+        companyId: "company-1",
+      },
+    })).rejects.toThrow(`operator-owned branch "${branchName}" no longer exists`);
 
     await expect(fs.stat(first.cwd)).rejects.toThrow();
-    await expect(
-      readGit(repoRoot, ["rev-parse", "--verify", branchName]),
-    ).rejects.toThrow();
+    await expect(readGit(repoRoot, ["rev-parse", "--verify", branchName])).rejects.toThrow();
   });
 
   it("fails closed when an existing branch is pinned on a non-worktree strategy", async () => {
     const repoRoot = await createTempRepo();
-    await createBranchWithCommit(
-      repoRoot,
-      "feature/wrong-mode",
-      "wrong-mode.txt",
-    );
+    await createBranchWithCommit(repoRoot, "feature/wrong-mode", "wrong-mode.txt");
 
     await expect(
-      realizeExistingBranch(repoRoot, "feature/wrong-mode", {
-        type: "project_primary",
-      }),
+      realizeExistingBranch(repoRoot, "feature/wrong-mode", { type: "project_primary" }),
     ).rejects.toMatchObject({
       code: "workspace_validation_failed",
       resultJson: {
@@ -11657,5 +10223,57 @@ describe("realizeExecutionWorkspace with an exact existing branch", () => {
         }),
       },
     });
+  });
+});
+
+describe("runWorkspaceJobForControl", () => {
+  const actor = { id: null, name: "Board", companyId: "company-1" };
+
+  it("reports a failing operator job as an unprocessable job result, not a server error", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-workspace-job-failure-"));
+    const { recorder, operations } = createWorkspaceOperationRecorderDouble();
+    const jobScript = "console.error('Restored patch differs from exact source'); process.exit(3);";
+
+    try {
+      const failure = await runWorkspaceJobForControl({
+        actor,
+        issue: null,
+        workspace: buildWorkspace(workspaceRoot),
+        command: {
+          name: "Recover retained files",
+          command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(jobScript)}`,
+        },
+        recorder,
+      }).then(() => null, (error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(HttpError);
+      expect(failure).toMatchObject({
+        status: 422,
+        message: 'Workspace job "Recover retained files" failed: Restored patch differs from exact source',
+        details: { code: "workspace_job_failed", exitCode: 3 },
+      });
+      expect(operations).toHaveLength(1);
+      expect(operations[0]?.result).toMatchObject({ status: "failed", exitCode: 3 });
+    } finally {
+      await fs.rm(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a job without a command as unprocessable", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-workspace-job-missing-"));
+    const { recorder, operations } = createWorkspaceOperationRecorderDouble();
+
+    try {
+      await expect(runWorkspaceJobForControl({
+        actor,
+        issue: null,
+        workspace: buildWorkspace(workspaceRoot),
+        command: { name: "Empty job" },
+        recorder,
+      })).rejects.toMatchObject({ status: 422, message: 'Workspace job "Empty job" is missing command' });
+      expect(operations).toHaveLength(0);
+    } finally {
+      await fs.rm(workspaceRoot, { recursive: true, force: true });
+    }
   });
 });
