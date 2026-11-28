@@ -1,41 +1,29 @@
-import {
-  isValidElement,
-  memo,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { PatchLines } from "./PatchLines";
+import { MarkdownWordStreaming, rehypeStreamingWords } from "./MarkdownWordStreaming";
+import { isValidElement, memo, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, ExternalLink, WrapText } from "lucide-react";
-import Markdown, {
-  defaultUrlTransform,
-  type Components,
-  type Options,
-} from "react-markdown";
+import { Check, Copy, MessageCircle, WrapText } from "lucide-react";
+import { useCoordinatorPresentation } from "./coordinator/CoordinatorPresentation";
+import { useCoordinatorChatReference } from "./coordinator/CoordinatorChatReferences";
+import { SidebarDocumentLink } from "./SidebarDocumentLink";
+import { buildDocumentAnnotationHash, parseDocumentAnnotationHash } from "@/lib/document-annotation-hash";
+import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "../lib/utils";
-import { GithubIcon } from "@/components/icons/github-icon";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { MarkdownUrlLink } from "./MarkdownUrlLink";
+import { recognizeLinkPreview, type LinkPreviewState } from "@taskcore/shared";
 import { Link, useCaseHref } from "@/lib/router";
 import { useTheme } from "../context/ThemeContext";
 import { useOptionalCompany } from "../context/CompanyContext";
-import {
-  mentionChipInlineStyle,
-  parseMentionChipHref,
-} from "../lib/mention-chips";
+import { mentionChipInlineStyle, parseMentionChipHref } from "../lib/mention-chips";
 import { issuesApi } from "../api/issues";
 import { ApiError } from "../api/client";
 import { LockedIssueChip } from "./LockedIssueChip";
 import { agentsApi } from "../api/agents";
 import { getCachedIssueDetail } from "../lib/issueDetailCache";
 import { queryKeys } from "../lib/queryKeys";
-import {
-  parseIssueReferenceFromHref,
-  remarkLinkIssueReferences,
-} from "../lib/issue-reference";
+import { parseIssueReferenceFromHref, remarkLinkIssueReferences } from "../lib/issue-reference";
 import { remarkLinkCaseReferences } from "../lib/case-reference";
 
 const CASE_HREF_RE = /^\/cases\/([A-Z][A-Z0-9]*-C\d+)$/i;
@@ -54,14 +42,16 @@ import {
 } from "../lib/remark-workspace-file-refs";
 import { remarkSoftBreaks } from "../lib/remark-soft-breaks";
 import { StatusIcon } from "./StatusIcon";
+import { taskStatusIconProps } from "../lib/task-status-presentation";
 import { WorkspaceFileLink } from "./WorkspaceFileLink";
 import { ExternalObjectStatusIcon } from "./ExternalObjectStatusIcon";
 import {
-  externalObjectCategoryLabel,
+  externalObjectDisplayStatusLabel,
   externalObjectLivenessLabel,
   externalObjectProviderLabel,
 } from "../lib/external-objects";
 import { normalizeExternalObjectHref } from "../lib/external-object-href";
+import { safeNavigableUrl } from "../lib/safe-url";
 import { copyTextToClipboard } from "../lib/clipboard";
 import type {
   Agent,
@@ -69,11 +59,7 @@ import type {
   ExternalObjectStatusCategory,
 } from "@taskcore/shared";
 
-function MarkdownAgentMention({
-  agentId,
-  children,
-  style,
-}: {
+function MarkdownAgentMention({ agentId, children, style }: {
   agentId: string;
   children: ReactNode;
   style?: React.CSSProperties;
@@ -92,15 +78,7 @@ function MarkdownAgentMention({
       href={`/agents/${agentId}`}
       className="taskcore-mention-chip taskcore-mention-chip--agent"
       data-mention-kind="agent"
-      style={{
-        ...mergeWrapStyle(style),
-        ...mentionChipInlineStyle({
-          kind: "agent",
-          agentId,
-          icon: null,
-          appearance,
-        }),
-      }}
+      style={{ ...mergeWrapStyle(style), ...mentionChipInlineStyle({ kind: "agent", agentId, icon: null, appearance }) }}
     >
       {children}
     </a>
@@ -124,10 +102,7 @@ export interface MarkdownExternalReference {
   displayTitle?: string | null;
 }
 
-export type MarkdownExternalReferenceMap = Record<
-  string,
-  MarkdownExternalReference
->;
+export type MarkdownExternalReferenceMap = Record<string, MarkdownExternalReference>;
 
 interface MarkdownBodyProps {
   children: string;
@@ -145,10 +120,7 @@ interface MarkdownBodyProps {
   /** Base href used for wikilinks when no resolver is supplied. */
   wikiLinkRoot?: string;
   /** Optional href resolver for wikilinks. Return null to leave a token as plain text. */
-  resolveWikiLinkHref?: (
-    target: string,
-    label: string,
-  ) => string | null | undefined;
+  resolveWikiLinkHref?: (target: string, label: string) => string | null | undefined;
   /**
    * Optional map of `normalizeExternalObjectHref(href)` → host-resolved metadata.
    * Hrefs in the markdown that resolve to one of these keys get the inline
@@ -157,10 +129,13 @@ interface MarkdownBodyProps {
   externalReferences?: MarkdownExternalReferenceMap;
   /** Optional resolver for relative image paths (e.g. within export packages) */
   resolveImageSrc?: (src: string) => string | null;
+  /** Resolve file links to app routes; null leaves the label without a link. */
+  resolveLinkHref?: (href: string) => string | null;
+  documentIssueId?: string;
   /** Called when a user clicks an inline image */
-  onImageClick?: (src: string) => void;
-  /** Keep untrusted decision media inert: image references and diagram source only. */
-  mediaMode?: "render" | "reference";
+  onImageClick?: (src: string, image: HTMLImageElement) => void;
+  /** Keep media inert as references, or omit images in compact text previews. */
+  mediaMode?: "render" | "reference" | "omit";
   /**
    * Resolver that decides which inline-code workspace file paths may be linked
    * to the issue file viewer. Omitting it (or returning null) leaves every
@@ -172,25 +147,27 @@ interface MarkdownBodyProps {
   resolveWorkspaceFileRef?: WorkspaceFileRefResolver;
 }
 
-let mermaidLoaderPromise: Promise<typeof import("mermaid").default> | null =
-  null;
+let mermaidLoaderPromise: Promise<typeof import("mermaid").default> | null = null;
 
 function MarkdownIssueLink({
   issuePathId,
   href,
   children,
+  documentLink = false,
 }: {
   issuePathId: string;
   href: string;
   children: ReactNode;
+  documentLink?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const chatReference = useCoordinatorChatReference(issuePathId);
   const [engaged, setEngaged] = useState(false);
   const { data, error } = useQuery({
     queryKey: queryKeys.issues.detail(issuePathId),
     // A transcript can mention dozens of tasks. Their full detail projections
     // are hover information, not prerequisites for reading this conversation.
-    enabled: engaged,
+    enabled: engaged && (!chatReference || documentLink),
     placeholderData: getCachedIssueDetail(queryClient, issuePathId),
     queryFn: () => issuesApi.get(issuePathId),
     staleTime: 60_000,
@@ -200,19 +177,32 @@ function MarkdownIssueLink({
       !(err instanceof ApiError && err.status === 404) && failureCount < 3,
   });
 
+  if (chatReference && !documentLink) {
+    const suffix = href.match(/[?#].*$/)?.[0] ?? "";
+    return <Link to={`${chatReference.href}${suffix}`} disableIssueQuicklook
+      className="font-normal underline" data-mention-kind="chat" aria-label={chatReference.label}>
+      <MessageCircle aria-hidden className="relative -top-px mr-1 inline-block size-4 align-middle" />{chatReference.label}
+    </Link>;
+  }
   // Mention of an issue this viewer can't read → existence-only locked chip
   // (never a title or a link), matching the locked-stub treatment on edges.
   if (error instanceof ApiError && error.status === 404) {
     return <LockedIssueChip identifier={issuePathId} unavailable />;
   }
 
+  if (documentLink) {
+    return <SidebarDocumentLink href={href} variant="inline" onPointerEnter={() => setEngaged(true)} onFocus={() => setEngaged(true)}>
+      <span className="underline underline-offset-4">{children}</span>
+    </SidebarDocumentLink>;
+  }
+
   const identifier = data?.identifier ?? issuePathId;
   const title = data?.title ?? identifier;
   const status = data?.status;
-  const issueLabel =
-    title !== identifier
-      ? `Issue ${identifier}: ${title}`
-      : `Issue ${identifier}`;
+  // Same presentation inputs as every task view, so a covered blocked task is
+  // the blue in-queue glyph here too, not the red blocked one (BUG-07).
+  const statusIconProps = data && status ? taskStatusIconProps({ ...data, status }) : null;
+  const issueLabel = title !== identifier ? `Issue ${identifier}: ${title}` : `Issue ${identifier}`;
 
   // Until the fetch settles we don't yet know whether this viewer can read the
   // issue. Keep the mention a plain link (clickable, styled as today) but hold
@@ -241,12 +231,8 @@ function MarkdownIssueLink({
       title={title}
       aria-label={issueLabel}
     >
-      {status ? (
-        <StatusIcon
-          status={status}
-          size="md"
-          className="relative -top-px mr-1 inline-block h-4 w-4 align-middle"
-        />
+      {statusIconProps ? (
+        <StatusIcon {...statusIconProps} size="md" className="relative -top-px mr-1 inline-block h-4 w-4 align-middle" />
       ) : null}
       {children}
     </Link>
@@ -286,19 +272,29 @@ function MarkdownExternalLink({
 }) {
   const provider = externalObjectProviderLabel(reference.providerKey);
   const displayKey = reference.displayKey?.trim() || provider;
-  const statusLabel =
-    reference.statusLabel ??
-    externalObjectCategoryLabel(reference.statusCategory);
+  const statusLabel = externalObjectDisplayStatusLabel(reference);
   const livenessLabel = externalObjectLivenessLabel(reference.liveness);
-  const livenessSuffix =
-    reference.liveness === "fresh" || reference.liveness === "unknown"
-      ? ""
-      : ` (${livenessLabel})`;
+  const livenessSuffix = reference.liveness === "fresh" || reference.liveness === "unknown"
+    || livenessLabel.toLowerCase() === statusLabel.toLowerCase()
+    ? ""
+    : ` (${livenessLabel})`;
   const titleParts = [
     reference.displayTitle ?? `${displayKey} ${statusLabel}`,
     `${displayKey} — ${statusLabel}${livenessSuffix}`,
   ];
   const title = titleParts.filter(Boolean).join(" · ");
+  if (recognizeLinkPreview(href)) {
+    const knownState: LinkPreviewState = reference.statusIconKey === "git-merge" || reference.statusLabel === "Merged" ? "merged"
+      : reference.statusLabel === "Merge conflicts" ? "conflicts"
+      : reference.statusLabel === "Draft" ? "draft"
+      : reference.statusCategory === "open" ? "open"
+      : reference.statusCategory === "closed" ? "closed" : "unknown";
+    return <MarkdownUrlLink href={href} title={title} knownState={knownState}
+      externalStatus={{ category: reference.statusCategory, liveness: reference.liveness,
+        ariaLabel: `${displayKey} ${statusLabel}${livenessSuffix}: ${reference.displayTitle ?? href}` }}>
+      {children}
+    </MarkdownUrlLink>;
+  }
   return (
     <a
       href={href}
@@ -379,20 +375,13 @@ const tableCellWrapStyle: React.CSSProperties = {
 };
 
 function isHtmlCommentNode(node: MarkdownAstNode) {
-  return (
-    node.type === "html" &&
-    typeof node.value === "string" &&
-    /^<!--[\s\S]*-->$/.test(node.value.trim())
-  );
+  return node.type === "html" && typeof node.value === "string" && /^<!--[\s\S]*-->$/.test(node.value.trim());
 }
 
 function isEscapedHtmlCommentPlaceholder(node: MarkdownAstNode) {
   if (node.type !== "text" || typeof node.value !== "string") return false;
   const value = node.value.trim();
-  return (
-    /^\\?<!--(?:\s*-{0,2}>?)?$/.test(value) ||
-    /^&lt;!--(?:\s*-{0,2}(?:&gt;)?)?$/.test(value)
-  );
+  return /^\\?<!--(?:\s*-{0,2}>?)?$/.test(value) || /^&lt;!--(?:\s*-{0,2}(?:&gt;)?)?$/.test(value);
 }
 
 function remarkDropHtmlComments() {
@@ -400,10 +389,7 @@ function remarkDropHtmlComments() {
     const visit = (node: MarkdownAstNode) => {
       const children = node.children;
       if (!children) return;
-      node.children = children.filter(
-        (child) =>
-          !isHtmlCommentNode(child) && !isEscapedHtmlCommentPlaceholder(child),
-      );
+      node.children = children.filter((child) => !isHtmlCommentNode(child) && !isEscapedHtmlCommentPlaceholder(child));
       for (const child of node.children) {
         visit(child);
       }
@@ -426,9 +412,7 @@ function mergeTableCellStyle(style?: React.CSSProperties): React.CSSProperties {
   };
 }
 
-function mergeScrollableBlockStyle(
-  style?: React.CSSProperties,
-): React.CSSProperties {
+function mergeScrollableBlockStyle(style?: React.CSSProperties): React.CSSProperties {
   return {
     ...scrollableBlockStyle,
     ...style,
@@ -437,19 +421,14 @@ function mergeScrollableBlockStyle(
 
 function flattenText(value: ReactNode): string {
   if (value == null) return "";
-  if (typeof value === "string" || typeof value === "number")
-    return String(value);
-  if (Array.isArray(value))
-    return value.map((item) => flattenText(item)).join("");
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.map((item) => flattenText(item)).join("");
   return "";
 }
 
 function extractMermaidSource(children: ReactNode): string | null {
   if (!isValidElement(children)) return null;
-  const childProps = children.props as {
-    className?: unknown;
-    children?: ReactNode;
-  };
+  const childProps = children.props as { className?: unknown; children?: ReactNode };
   if (typeof childProps.className !== "string") return null;
   if (!/\blanguage-mermaid\b/i.test(childProps.className)) return null;
   return flattenText(childProps.children).replace(/\n$/, "");
@@ -457,7 +436,10 @@ function extractMermaidSource(children: ReactNode): string | null {
 
 function safeMarkdownUrlTransform(url: string): string {
   if (url.startsWith(WORKSPACE_FILE_HREF_PREFIX)) return url;
-  return parseMentionChipHref(url) ? url : defaultUrlTransform(url);
+  const mention = parseMentionChipHref(url);
+  if (!mention) return defaultUrlTransform(url);
+  if (mention.kind === "issue") return safeNavigableUrl(url) ?? "";
+  return url;
 }
 
 type MarkdownAstNode = {
@@ -488,8 +470,7 @@ const WIKI_LINK_SKIP_PARENT_TYPES = new Set([
 function parseWikiLinkBody(body: string): ParsedWikiLink | null {
   const [rawTarget, ...rawLabelParts] = body.split("|");
   const target = rawTarget?.trim() ?? "";
-  const label =
-    rawLabelParts.length > 0 ? rawLabelParts.join("|").trim() : target;
+  const label = rawLabelParts.length > 0 ? rawLabelParts.join("|").trim() : target;
   if (!target || target.includes("[") || target.includes("]")) return null;
   return {
     target,
@@ -497,14 +478,22 @@ function parseWikiLinkBody(body: string): ParsedWikiLink | null {
   };
 }
 
+/**
+ * Agents sometimes write a company link as `//PAP/agents/...`. A browser reads
+ * that as a protocol-relative URL for a host named after the company prefix,
+ * which leaves the app. When the "host" is exactly a known company prefix, the
+ * link can only mean the company path, so render it as `/PAP/agents/...`.
+ */
+export function companyPathFromProtocolRelativeHref(href: string | undefined, knownPrefixes?: readonly string[]): string | undefined {
+  if (!href || !knownPrefixes?.length) return href;
+  const match = /^\/\/([^/?#]+)((?:[/?#].*)?)$/.exec(href.trim());
+  if (!match || !knownPrefixes.includes(match[1]!)) return href;
+  return `/${match[1]}${match[2] || ""}`;
+}
+
 function encodeWikiLinkTarget(target: string): string | null {
   const trimmed = target.trim();
-  if (
-    !trimmed ||
-    /^[a-z][a-z\d+.-]*:/i.test(trimmed) ||
-    trimmed.startsWith("//")
-  )
-    return null;
+  if (!trimmed || /^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith("//")) return null;
 
   const hashIndex = trimmed.indexOf("#");
   const rawPath = (hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed)
@@ -513,37 +502,24 @@ function encodeWikiLinkTarget(target: string): string | null {
   if (
     !rawPath ||
     rawPath.includes("\\") ||
-    rawPath
-      .split("/")
-      .some((segment) => !segment || segment === "." || segment === "..")
+    rawPath.split("/").some((segment) => !segment || segment === "." || segment === "..")
   ) {
     return null;
   }
 
-  const encodedPath = rawPath
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
+  const encodedPath = rawPath.split("/").map((segment) => encodeURIComponent(segment)).join("/");
   const rawHash = hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim() : "";
-  return rawHash
-    ? `${encodedPath}#${encodeURIComponent(rawHash)}`
-    : encodedPath;
+  return rawHash ? `${encodedPath}#${encodeURIComponent(rawHash)}` : encodedPath;
 }
 
-function defaultWikiLinkHref(
-  target: string,
-  wikiLinkRoot?: string,
-): string | null {
+function defaultWikiLinkHref(target: string, wikiLinkRoot?: string): string | null {
   const encodedTarget = encodeWikiLinkTarget(target);
   if (!encodedTarget) return null;
   const root = wikiLinkRoot?.trim().replace(/\/+$/, "") ?? "";
   return root ? `${root}/${encodedTarget}` : encodedTarget;
 }
 
-function createWikiLinkNode(
-  href: string,
-  wikiLink: ParsedWikiLink,
-): MarkdownAstNode {
+function createWikiLinkNode(href: string, wikiLink: ParsedWikiLink): MarkdownAstNode {
   return {
     type: "link",
     url: href,
@@ -562,10 +538,7 @@ function splitTextByWikiLinks(
   value: string,
   options: {
     wikiLinkRoot?: string;
-    resolveWikiLinkHref?: (
-      target: string,
-      label: string,
-    ) => string | null | undefined;
+    resolveWikiLinkHref?: (target: string, label: string) => string | null | undefined;
   },
 ): MarkdownAstNode[] {
   const nodes: MarkdownAstNode[] = [];
@@ -583,19 +556,12 @@ function splitTextByWikiLinks(
     let resolvedHref: string | null = null;
     if (wikiLink) {
       if (options.resolveWikiLinkHref) {
-        const customHref = options.resolveWikiLinkHref(
-          wikiLink.target,
-          wikiLink.label,
-        );
-        resolvedHref =
-          customHref === undefined
-            ? defaultWikiLinkHref(wikiLink.target, options.wikiLinkRoot)
-            : customHref;
+        const customHref = options.resolveWikiLinkHref(wikiLink.target, wikiLink.label);
+        resolvedHref = customHref === undefined
+          ? defaultWikiLinkHref(wikiLink.target, options.wikiLinkRoot)
+          : customHref;
       } else {
-        resolvedHref = defaultWikiLinkHref(
-          wikiLink.target,
-          options.wikiLinkRoot,
-        );
+        resolvedHref = defaultWikiLinkHref(wikiLink.target, options.wikiLinkRoot);
       }
     }
 
@@ -618,21 +584,13 @@ function transformWikiLinkChildren(
   node: MarkdownAstNode,
   options: {
     wikiLinkRoot?: string;
-    resolveWikiLinkHref?: (
-      target: string,
-      label: string,
-    ) => string | null | undefined;
+    resolveWikiLinkHref?: (target: string, label: string) => string | null | undefined;
   },
 ) {
-  if (!node.children || WIKI_LINK_SKIP_PARENT_TYPES.has(node.type ?? ""))
-    return;
+  if (!node.children || WIKI_LINK_SKIP_PARENT_TYPES.has(node.type ?? "")) return;
 
   node.children = node.children.flatMap((child) => {
-    if (
-      child.type === "text" &&
-      typeof child.value === "string" &&
-      child.value.includes("[[")
-    ) {
+    if (child.type === "text" && typeof child.value === "string" && child.value.includes("[[")) {
       return splitTextByWikiLinks(child.value, options);
     }
     transformWikiLinkChildren(child, options);
@@ -642,95 +600,13 @@ function transformWikiLinkChildren(
 
 function createRemarkWikiLinks(options: {
   wikiLinkRoot?: string;
-  resolveWikiLinkHref?: (
-    target: string,
-    label: string,
-  ) => string | null | undefined;
+  resolveWikiLinkHref?: (target: string, label: string) => string | null | undefined;
 }) {
   return function remarkWikiLinks() {
     return (tree: MarkdownAstNode) => {
       transformWikiLinkChildren(tree, options);
     };
   };
-}
-
-function isGitHubUrl(href: string | null | undefined): boolean {
-  if (!href) return false;
-  try {
-    const url = new URL(href);
-    return (
-      url.protocol === "https:" &&
-      (url.hostname === "github.com" || url.hostname === "www.github.com")
-    );
-  } catch {
-    return false;
-  }
-}
-
-function isExternalHttpUrl(href: string | null | undefined): boolean {
-  if (!href) return false;
-  try {
-    const url = new URL(href);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    if (typeof window === "undefined") return true;
-    return url.origin !== window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
-function renderLinkBody(
-  children: ReactNode,
-  leadingIcon: ReactNode,
-  trailingIcon: ReactNode,
-): ReactNode {
-  if (!leadingIcon && !trailingIcon) return children;
-
-  // React-markdown can pass arrays/elements for styled link text; the nowrap
-  // splitting below is intentionally limited to plain text links.
-  if (typeof children === "string" && children.length > 0) {
-    if (children.length === 1) {
-      return (
-        <span style={{ whiteSpace: "nowrap" }}>
-          {leadingIcon}
-          {children}
-          {trailingIcon}
-        </span>
-      );
-    }
-    const first = children[0];
-    const last = children[children.length - 1];
-    const middle = children.slice(1, -1);
-    return (
-      <>
-        {leadingIcon ? (
-          <span style={{ whiteSpace: "nowrap" }}>
-            {leadingIcon}
-            {first}
-          </span>
-        ) : (
-          first
-        )}
-        {middle}
-        {trailingIcon ? (
-          <span style={{ whiteSpace: "nowrap" }}>
-            {last}
-            {trailingIcon}
-          </span>
-        ) : (
-          last
-        )}
-      </>
-    );
-  }
-
-  return (
-    <>
-      {leadingIcon}
-      {children}
-      {trailingIcon}
-    </>
-  );
 }
 
 function CodeBlock({
@@ -740,6 +616,10 @@ function CodeBlock({
   children: ReactNode;
   preProps: React.HTMLAttributes<HTMLPreElement>;
 }) {
+  const code = Array.isArray(children) ? children.find(isValidElement) : children;
+  const patchCode = isValidElement<{ className?: string; children?: ReactNode }>(code)
+    && /\blanguage-(diff|patch)\b/i.test(code.props.className ?? "");
+  const patchText = patchCode ? flattenText(code.props.children) : null;
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   const [wrapLines, setWrapLines] = useState(false);
@@ -749,7 +629,7 @@ function CodeBlock({
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const handleCopy = useCallback(async () => {
-    const text = preRef.current?.innerText ?? flattenText(children);
+    const text = patchText ?? preRef.current?.innerText ?? flattenText(children);
     try {
       await copyTextToClipboard(text);
       setFailed(false);
@@ -763,23 +643,18 @@ function CodeBlock({
       setCopied(false);
       setFailed(false);
     }, 1500);
-  }, [children]);
+  }, [children, patchText]);
 
   const copyLabel = failed ? "Copy failed" : copied ? "Copied!" : "Copy";
   const wrapLabel = wrapLines ? "Unwrap lines" : "Wrap lines";
 
   return (
-    <div
-      className="taskcore-markdown-codeblock"
-      data-wrap-lines={wrapLines || undefined}
-    >
+    <div className="taskcore-markdown-codeblock" data-wrap-lines={wrapLines || undefined}>
       <pre
         {...preProps}
         ref={preRef}
         style={{
-          ...mergeScrollableBlockStyle(
-            preProps.style as React.CSSProperties | undefined,
-          ),
+          ...mergeScrollableBlockStyle(preProps.style as React.CSSProperties | undefined),
           ...(wrapLines
             ? {
                 overflowX: "hidden",
@@ -790,7 +665,7 @@ function CodeBlock({
             : null),
         }}
       >
-        {children}
+        {patchText !== null ? <code className="language-diff"><PatchLines text={patchText} /></code> : children}
       </pre>
       <div
         className="taskcore-markdown-codeblock-actions"
@@ -803,16 +678,13 @@ function CodeBlock({
           aria-label={wrapLabel}
           title={wrapLabel}
           className="taskcore-markdown-codeblock-action taskcore-markdown-codeblock-wrap"
-          style={
-            wrapLines
-              ? {
-                  ...codeBlockWrapActionStyle,
-                  borderColor:
-                    "color-mix(in oklab, var(--primary) 38%, transparent)",
-                  color: "var(--primary)",
-                }
-              : codeBlockWrapActionStyle
-          }
+          style={wrapLines
+            ? {
+                ...codeBlockWrapActionStyle,
+                borderColor: "color-mix(in oklab, var(--primary) 38%, transparent)",
+                color: "var(--primary)",
+              }
+            : codeBlockWrapActionStyle}
           aria-pressed={wrapLines}
           data-active={wrapLines || undefined}
         >
@@ -833,22 +705,14 @@ function CodeBlock({
           ) : (
             <Copy aria-hidden="true" className="h-3.5 w-3.5" />
           )}
-          <span className="taskcore-markdown-codeblock-action-label">
-            {copyLabel}
-          </span>
+          <span className="taskcore-markdown-codeblock-action-label">{copyLabel}</span>
         </button>
       </div>
     </div>
   );
 }
 
-function MermaidDiagramBlock({
-  source,
-  darkMode,
-}: {
-  source: string;
-  darkMode: boolean;
-}) {
+function MermaidDiagramBlock({ source, darkMode }: { source: string; darkMode: boolean }) {
   const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -867,10 +731,7 @@ function MermaidDiagramBlock({
           fontFamily: "inherit",
           suppressErrorRendering: true,
         });
-        const rendered = await mermaid.render(
-          `taskcore-mermaid-${renderId}`,
-          source,
-        );
+        const rendered = await mermaid.render(`taskcore-mermaid-${renderId}`, source);
         if (!active) return;
         setSvg(rendered.svg);
       })
@@ -894,15 +755,8 @@ function MermaidDiagramBlock({
         <div dangerouslySetInnerHTML={{ __html: svg }} />
       ) : (
         <>
-          <p
-            className={cn(
-              "taskcore-mermaid-status",
-              error && "taskcore-mermaid-status-error",
-            )}
-          >
-            {error
-              ? `Unable to render Mermaid diagram: ${error}`
-              : "Rendering Mermaid diagram..."}
+          <p className={cn("taskcore-mermaid-status", error && "taskcore-mermaid-status-error")}>
+            {error ? `Unable to render Mermaid diagram: ${error}` : "Rendering Mermaid diagram..."}
           </p>
           <pre className="taskcore-mermaid-source">
             <code className="language-mermaid">{source}</code>
@@ -925,11 +779,20 @@ function MarkdownBodyImpl({
   resolveWikiLinkHref,
   externalReferences,
   resolveImageSrc,
+  resolveLinkHref,
+  documentIssueId,
   onImageClick,
   mediaMode = "render",
   resolveWorkspaceFileRef,
 }: MarkdownBodyProps) {
   const { theme } = useTheme();
+  const coordinator = useCoordinatorPresentation();
+  const streamWords = useContext(MarkdownWordStreaming);
+  const scopedUrlTransform = useCallback((url: string, key: string) => {
+    const safeUrl = safeMarkdownUrlTransform(url);
+    const target = key === "href" && documentIssueId ? parseDocumentAnnotationHash(safeUrl) : null;
+    return target && !target.documentIssueId ? buildDocumentAnnotationHash({ ...target, documentIssueId }) : safeUrl;
+  }, [documentIssueId]);
   // Read company prefixes non-throwingly: MarkdownBody renders in surfaces that
   // may lack a CompanyProvider. A null context (or no companies yet) leaves
   // knownPrefixes undefined, which keeps issue auto-linking permissive.
@@ -941,16 +804,19 @@ function MarkdownBodyImpl({
     () => (companies?.length ? companies.map((c) => c.issuePrefix) : undefined),
     [companies],
   );
-  const externalReferenceLookup =
-    useMemo<MarkdownExternalReferenceMap | null>(() => {
-      if (!externalReferences) return null;
-      const lookup: MarkdownExternalReferenceMap = {};
-      for (const [key, value] of Object.entries(externalReferences)) {
-        const normalized = normalizeExternalObjectHref(key) ?? key;
-        lookup[normalized] = value;
-      }
-      return lookup;
-    }, [externalReferences]);
+  const knownPrefixSet = useMemo(
+    () => (knownPrefixes ? new Set(knownPrefixes.map((prefix) => prefix.toUpperCase())) : undefined),
+    [knownPrefixes],
+  );
+  const externalReferenceLookup = useMemo<MarkdownExternalReferenceMap | null>(() => {
+    if (!externalReferences) return null;
+    const lookup: MarkdownExternalReferenceMap = {};
+    for (const [key, value] of Object.entries(externalReferences)) {
+      const normalized = normalizeExternalObjectHref(key) ?? key;
+      lookup[normalized] = value;
+    }
+    return lookup;
+  }, [externalReferences]);
   // react-markdown treats the values of `components` as component *types* and
   // the `remarkPlugins` array by identity. Rebuilding either on every render
   // forces react-markdown to unmount/remount the rendered tree, which discards
@@ -958,14 +824,9 @@ function MarkdownBodyImpl({
   // parent re-renders frequently (see PAP-10767). Memoize both so re-renders
   // that don't change the inputs are cheap and non-destructive.
   const remarkPlugins = useMemo<NonNullable<Options["remarkPlugins"]>>(() => {
-    const plugins: NonNullable<Options["remarkPlugins"]> = [
-      remarkGfm,
-      remarkDropHtmlComments,
-    ];
+    const plugins: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkDropHtmlComments];
     if (enableWikiLinks) {
-      plugins.push(
-        createRemarkWikiLinks({ wikiLinkRoot, resolveWikiLinkHref }),
-      );
+      plugins.push(createRemarkWikiLinks({ wikiLinkRoot, resolveWikiLinkHref }));
     }
     if (resolveWorkspaceFileRef) {
       plugins.push(createRemarkWorkspaceFileRefs(resolveWorkspaceFileRef));
@@ -980,349 +841,222 @@ function MarkdownBodyImpl({
       plugins.push(remarkSoftBreaks);
     }
     return plugins;
-  }, [
-    enableWikiLinks,
-    wikiLinkRoot,
-    resolveWikiLinkHref,
-    resolveWorkspaceFileRef,
-    linkIssueReferences,
-    linkCaseReferences,
-    knownPrefixes,
-    softBreaks,
-  ]);
+  }, [enableWikiLinks, wikiLinkRoot, resolveWikiLinkHref, resolveWorkspaceFileRef, linkIssueReferences, linkCaseReferences, knownPrefixes, softBreaks]);
   const components = useMemo<Components>(() => {
     const map: Components = {
-      p: ({
-        node: _node,
-        style: paragraphStyle,
-        children: paragraphChildren,
-        ...paragraphProps
-      }) => (
-        <p
-          {...paragraphProps}
-          style={mergeWrapStyle(
-            paragraphStyle as React.CSSProperties | undefined,
-          )}
-        >
-          {paragraphChildren}
-        </p>
-      ),
-      li: ({
-        node: _node,
-        style: listItemStyle,
-        children: listItemChildren,
-        ...listItemProps
-      }) => (
-        <li
-          {...listItemProps}
-          style={mergeWrapStyle(
-            listItemStyle as React.CSSProperties | undefined,
-          )}
-        >
-          {listItemChildren}
-        </li>
-      ),
-      blockquote: ({
-        node: _node,
-        style: blockquoteStyle,
-        children: blockquoteChildren,
-        ...blockquoteProps
-      }) => (
-        <blockquote
-          {...blockquoteProps}
-          style={mergeWrapStyle(
-            blockquoteStyle as React.CSSProperties | undefined,
-          )}
-        >
-          {blockquoteChildren}
-        </blockquote>
-      ),
-      table: ({
-        node: _node,
-        style: tableStyle,
-        children: tableChildren,
-        ...tableProps
-      }) => (
-        <div
-          className="taskcore-markdown-table-scroll"
-          role="region"
-          aria-label="Scrollable table"
-          tabIndex={0}
-        >
-          <table
-            {...tableProps}
-            style={tableStyle as React.CSSProperties | undefined}
-          >
-            {tableChildren}
-          </table>
-        </div>
-      ),
-      td: ({
-        node: _node,
-        style: tableCellStyle,
-        children: tableCellChildren,
-        ...tableCellProps
-      }) => (
-        <td
-          {...tableCellProps}
-          style={mergeTableCellStyle(
-            tableCellStyle as React.CSSProperties | undefined,
-          )}
-        >
-          {tableCellChildren}
-        </td>
-      ),
-      th: ({
-        node: _node,
-        style: tableHeaderStyle,
-        children: tableHeaderChildren,
-        ...tableHeaderProps
-      }) => (
-        <th
-          {...tableHeaderProps}
-          style={mergeTableCellStyle(
-            tableHeaderStyle as React.CSSProperties | undefined,
-          )}
-        >
-          {tableHeaderChildren}
-        </th>
-      ),
-      pre: ({ node: _node, children: preChildren, ...preProps }) => {
-        const mermaidSource = extractMermaidSource(preChildren);
-        if (mermaidSource && mediaMode === "render") {
-          return (
-            <MermaidDiagramBlock
-              source={mermaidSource}
-              darkMode={theme === "dark"}
-            />
-          );
-        }
-        return <CodeBlock preProps={preProps}>{preChildren}</CodeBlock>;
-      },
-      code: ({
-        node: _node,
-        style: codeStyle,
-        children: codeChildren,
-        ...codeProps
-      }) => (
-        <code
-          {...codeProps}
-          style={mergeWrapStyle(codeStyle as React.CSSProperties | undefined)}
-        >
-          {codeChildren}
-        </code>
-      ),
-      a: ({
-        node: _node,
-        href,
-        style: linkStyle,
-        children: linkChildren,
-        ...anchorProps
-      }) => {
-        const workspaceFileRef = parseWorkspaceFileHref(href);
-        if (workspaceFileRef) {
-          return (
-            <WorkspaceFileLink
-              workspaceFileRef={workspaceFileRef}
-              label={linkChildren}
-              className={
-                typeof anchorProps.className === "string"
-                  ? anchorProps.className
-                  : undefined
-              }
-            />
-          );
-        }
-
-        const dataProps = anchorProps as Record<string, unknown>;
-        const isWikiLink = dataProps["data-taskcore-wiki-link"] === "true";
-        if (
-          isWikiLink &&
-          href &&
-          !/^[a-z][a-z\d+.-]*:/i.test(href) &&
-          !href.startsWith("//")
-        ) {
-          return (
-            <Link
-              to={href}
-              {...anchorProps}
-              rel="noreferrer"
-              style={mergeWrapStyle(
-                linkStyle as React.CSSProperties | undefined,
-              )}
-            >
-              {linkChildren}
-            </Link>
-          );
-        }
-
-        const issueRef = linkIssueReferences
-          ? parseIssueReferenceFromHref(href)
-          : null;
-        if (issueRef) {
-          return (
-            <MarkdownIssueLink
-              issuePathId={issueRef.issuePathId}
-              href={issueRef.href}
-            >
-              {linkChildren}
-            </MarkdownIssueLink>
-          );
-        }
-
-        const caseIdentifier = linkCaseReferences
-          ? caseIdentifierFromHref(href)
-          : null;
-        if (caseIdentifier) {
-          return (
-            <MarkdownCaseLink identifier={caseIdentifier}>
-              {linkChildren}
-            </MarkdownCaseLink>
-          );
-        }
-
-        const parsed = href ? parseMentionChipHref(href) : null;
-        if (parsed) {
-          if (parsed.kind === "agent") {
-            return (
-              <MarkdownAgentMention
-                agentId={parsed.agentId}
-                style={linkStyle as React.CSSProperties | undefined}
-              >
-                {linkChildren}
-              </MarkdownAgentMention>
-            );
-          }
-          const targetHref =
-            parsed.kind === "project"
-              ? `/projects/${parsed.projectId}`
-              : parsed.kind === "issue"
-                ? `/issues/${parsed.identifier}`
-                : parsed.kind === "skill"
-                  ? `/skills/${parsed.skillId}`
-                  : parsed.kind === "routine"
-                    ? `/routines/${parsed.routineId}`
-                    : "/company/settings/access";
-          return (
-            <a
-              href={targetHref}
-              className={cn(
-                "taskcore-mention-chip",
-                `taskcore-mention-chip--${parsed.kind}`,
-                parsed.kind === "project" && "taskcore-project-mention-chip",
-              )}
-              data-mention-kind={parsed.kind}
-              style={{
-                ...mergeWrapStyle(linkStyle as React.CSSProperties | undefined),
-                ...mentionChipInlineStyle(parsed),
-              }}
-            >
-              {linkChildren}
-            </a>
-          );
-        }
-        const externalReference =
-          href && externalReferenceLookup
-            ? (externalReferenceLookup[
-                normalizeExternalObjectHref(href) ?? ""
-              ] ?? null)
-            : null;
-        if (externalReference && href) {
-          return (
-            <MarkdownExternalLink href={href} reference={externalReference}>
-              {linkChildren}
-            </MarkdownExternalLink>
-          );
-        }
-
-        const isGitHubLink = isGitHubUrl(href);
-        const isExternal = isExternalHttpUrl(href);
-        const leadingIcon = isGitHubLink ? (
-          <GithubIcon
-            aria-hidden="true"
-            className="mr-1 inline h-3.5 w-3.5 align-(--va-0_125em)"
-          />
-        ) : null;
-        const trailingIcon =
-          isExternal && !isGitHubLink ? (
-            <ExternalLink
-              aria-hidden="true"
-              className="ml-1 inline h-3 w-3 align-(--va-0_125em)"
-            />
-          ) : null;
+    p: ({ node: _node, style: paragraphStyle, children: paragraphChildren, ...paragraphProps }) => (
+      <p {...paragraphProps} style={mergeWrapStyle(paragraphStyle as React.CSSProperties | undefined)}>
+        {paragraphChildren}
+      </p>
+    ),
+    li: ({ node: _node, style: listItemStyle, children: listItemChildren, ...listItemProps }) => (
+      <li {...listItemProps} style={mergeWrapStyle(listItemStyle as React.CSSProperties | undefined)}>
+        {listItemChildren}
+      </li>
+    ),
+    blockquote: ({ node: _node, style: blockquoteStyle, children: blockquoteChildren, ...blockquoteProps }) => (
+      <blockquote {...blockquoteProps} style={mergeWrapStyle(blockquoteStyle as React.CSSProperties | undefined)}>
+        {blockquoteChildren}
+      </blockquote>
+    ),
+    table: ({ node: _node, style: tableStyle, children: tableChildren, ...tableProps }) => (
+      <div
+        className="taskcore-markdown-table-scroll max-w-full overflow-x-auto"
+        role="region"
+        aria-label="Scrollable table"
+        tabIndex={0}
+      >
+        <table {...tableProps} style={tableStyle as React.CSSProperties | undefined}>
+          {tableChildren}
+        </table>
+      </div>
+    ),
+    td: ({ node: _node, style: tableCellStyle, children: tableCellChildren, ...tableCellProps }) => (
+      <td {...tableCellProps} style={mergeTableCellStyle(tableCellStyle as React.CSSProperties | undefined)}>
+        {tableCellChildren}
+      </td>
+    ),
+    th: ({ node: _node, style: tableHeaderStyle, children: tableHeaderChildren, ...tableHeaderProps }) => (
+      <th {...tableHeaderProps} style={mergeTableCellStyle(tableHeaderStyle as React.CSSProperties | undefined)}>
+        {tableHeaderChildren}
+      </th>
+    ),
+    pre: ({ node: _node, children: preChildren, ...preProps }) => {
+      const mermaidSource = extractMermaidSource(preChildren);
+      if (mermaidSource && mediaMode === "render") {
+        return <MermaidDiagramBlock source={mermaidSource} darkMode={theme === "dark"} />;
+      }
+      return <CodeBlock preProps={preProps}>{preChildren}</CodeBlock>;
+    },
+    code: ({ node: _node, style: codeStyle, children: codeChildren, ...codeProps }) => (
+      <code {...codeProps} style={mergeWrapStyle(codeStyle as React.CSSProperties | undefined)}>
+        {codeChildren}
+      </code>
+    ),
+    a: ({ node: _node, href: rawHref, style: linkStyle, children: linkChildren, ...anchorProps }) => {
+      const href = companyPathFromProtocolRelativeHref(rawHref, knownPrefixes);
+      const workspaceFileRef = parseWorkspaceFileHref(href);
+      if (workspaceFileRef) {
         return (
-          <a
-            href={href}
-            {...(isExternal
-              ? { target: "_blank", rel: "noopener noreferrer" }
-              : { rel: "noreferrer" })}
+          <WorkspaceFileLink
+            workspaceFileRef={workspaceFileRef}
+            label={linkChildren}
+            className={typeof anchorProps.className === "string" ? anchorProps.className : undefined}
+          />
+        );
+      }
+
+      const dataProps = anchorProps as Record<string, unknown>;
+      const isWikiLink = dataProps["data-taskcore-wiki-link"] === "true";
+      if (isWikiLink && href && !/^[a-z][a-z\d+.-]*:/i.test(href) && !href.startsWith("//")) {
+        return (
+          <Link
+            to={href}
+            {...anchorProps}
+            rel="noreferrer"
             style={mergeWrapStyle(linkStyle as React.CSSProperties | undefined)}
           >
-            {renderLinkBody(linkChildren, leadingIcon, trailingIcon)}
+            {linkChildren}
+          </Link>
+        );
+      }
+
+      const issueRef = linkIssueReferences ? parseIssueReferenceFromHref(href, knownPrefixSet) : null;
+      const documentHash = href?.includes("#") ? href.slice(href.indexOf("#")) : null;
+      const documentLink = Boolean(coordinator && documentHash && parseDocumentAnnotationHash(documentHash));
+      if (documentLink && href?.startsWith("#")) {
+        return <SidebarDocumentLink href={href} variant="inline">
+          <span className="underline underline-offset-4">{linkChildren}</span>
+        </SidebarDocumentLink>;
+      }
+      if (issueRef) {
+        return (
+          <MarkdownIssueLink issuePathId={issueRef.issuePathId} href={issueRef.href} documentLink={documentLink}>
+            {linkChildren}
+          </MarkdownIssueLink>
+        );
+      }
+
+      const caseIdentifier = linkCaseReferences ? caseIdentifierFromHref(href) : null;
+      if (caseIdentifier) {
+        return <MarkdownCaseLink identifier={caseIdentifier}>{linkChildren}</MarkdownCaseLink>;
+      }
+
+      const parsed = href ? parseMentionChipHref(href) : null;
+      if (parsed) {
+        if (parsed.kind === "agent") {
+          return (
+            <MarkdownAgentMention agentId={parsed.agentId} style={linkStyle as React.CSSProperties | undefined}>
+              {linkChildren}
+            </MarkdownAgentMention>
+          );
+        }
+        const targetHref = parsed.kind === "project"
+          ? `/projects/${parsed.projectId}`
+          : parsed.kind === "issue"
+            ? `/issues/${parsed.identifier}`
+            : parsed.kind === "skill"
+              ? `/skills/${parsed.skillId}`
+              : parsed.kind === "routine"
+                ? `/routines/${parsed.routineId}`
+                : "/company/settings/access";
+        return (
+          <a
+            href={targetHref}
+            className={cn(
+              "taskcore-mention-chip",
+              `taskcore-mention-chip--${parsed.kind}`,
+              parsed.kind === "project" && "taskcore-project-mention-chip",
+            )}
+            data-mention-kind={parsed.kind}
+            style={{ ...mergeWrapStyle(linkStyle as React.CSSProperties | undefined), ...mentionChipInlineStyle(parsed) }}
+          >
+            {linkChildren}
           </a>
         );
-      },
+      }
+      const externalReference = href && externalReferenceLookup
+        ? externalReferenceLookup[normalizeExternalObjectHref(href) ?? ""] ?? null
+        : null;
+      if (externalReference && href) {
+        return (
+          <MarkdownExternalLink href={href} reference={externalReference}>
+            {linkChildren}
+          </MarkdownExternalLink>
+        );
+      }
+
+      const resolvedHref = href && resolveLinkHref ? resolveLinkHref(href) : href;
+      if (resolveLinkHref && resolvedHref !== href) {
+        return resolvedHref ? (
+          <Link to={resolvedHref} style={mergeWrapStyle(linkStyle as React.CSSProperties | undefined)}>
+            {linkChildren}
+          </Link>
+        ) : <>{linkChildren}</>;
+      }
+      return (
+        <MarkdownUrlLink href={href} title={anchorProps.title} style={mergeWrapStyle(linkStyle as React.CSSProperties | undefined)}>
+          {linkChildren}
+        </MarkdownUrlLink>
+      );
+    },
     };
-    if (mediaMode === "reference") {
+    if (mediaMode === "omit") {
+      map.img = () => null;
+    } else if (mediaMode === "reference") {
       map.img = ({ src, alt, title }) => (
         <span data-markdown-image-reference title={title}>
-          Image: {alt || "Untitled image"}
-          {src ? ` (${src})` : ""}
+          Image: {alt || "Untitled image"}{src ? ` (${src})` : ""}
         </span>
       );
     } else if (resolveImageSrc || onImageClick) {
       map.img = ({ node: _node, src, alt, ...imgProps }) => {
         const resolved = resolveImageSrc && src ? resolveImageSrc(src) : null;
         const finalSrc = resolved ?? src;
+        const clickSrc = onImageClick ? safeNavigableUrl(finalSrc) : null;
         return (
           <img
             {...imgProps}
             src={finalSrc}
             alt={alt ?? ""}
-            onClick={
-              onImageClick && finalSrc
-                ? (e) => {
-                    e.preventDefault();
-                    onImageClick(finalSrc);
-                  }
-                : undefined
-            }
-            style={
-              onImageClick
-                ? {
-                    cursor: "pointer",
-                    ...(imgProps.style as React.CSSProperties | undefined),
-                  }
-                : (imgProps.style as React.CSSProperties | undefined)
-            }
+            role={clickSrc ? "button" : undefined}
+            tabIndex={clickSrc ? 0 : undefined}
+            aria-label={clickSrc ? `Open image: ${alt || "Untitled image"}` : undefined}
+            onClick={onImageClick && clickSrc ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onImageClick(clickSrc, e.currentTarget);
+            } : undefined}
+            onKeyDown={onImageClick && clickSrc ? (e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              e.stopPropagation();
+              onImageClick(clickSrc, e.currentTarget);
+            } : undefined}
+            className={cn(imgProps.className, clickSrc && "cursor-pointer")}
           />
         );
       };
     }
     return map;
-  }, [
-    theme,
-    linkIssueReferences,
-    linkCaseReferences,
-    externalReferenceLookup,
-    resolveImageSrc,
-    onImageClick,
-    mediaMode,
-  ]);
+  }, [theme, coordinator, linkIssueReferences, linkCaseReferences, externalReferenceLookup, resolveImageSrc, resolveLinkHref, onImageClick, mediaMode, knownPrefixes, knownPrefixSet]);
 
   return (
     <div
       className={cn(
         "taskcore-markdown prose prose-sm min-w-0 max-w-full break-words overflow-hidden",
         theme === "dark" && "prose-invert",
+        // Customer content: masked in session replay, skipped by autocapture.
+        ANALYTICS_MASK_CLASS,
         className,
       )}
       style={mergeWrapStyle(style)}
     >
       <Markdown
         remarkPlugins={remarkPlugins}
+        rehypePlugins={streamWords ? [rehypeStreamingWords] : undefined}
         components={components}
-        urlTransform={safeMarkdownUrlTransform}
+        urlTransform={documentIssueId ? scopedUrlTransform : safeMarkdownUrlTransform}
       >
         {children}
       </Markdown>
