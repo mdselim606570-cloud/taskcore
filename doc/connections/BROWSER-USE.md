@@ -25,15 +25,15 @@ Taskcore does not create or import profiles.
 
 ## Reviewed actions
 
-| Action             | Risk                | Scope and behavior                                                       |
-| ------------------ | ------------------- | ------------------------------------------------------------------------ |
-| `browser_start`    | Destructive-capable | Delegate a task; optional allowed profile and lower cost cap.            |
-| `browser_status`   | Read                | Current run status, sanitized result, progress and recorded run cost.    |
+| Action | Risk | Scope and behavior |
+| --- | --- | --- |
+| `browser_start` | Destructive-capable | Delegate a task; optional allowed profile and lower cost cap. |
+| `browser_status` | Read | Current run status, sanitized result, progress and recorded run cost. |
 | `browser_continue` | Destructive-capable | Start a new turn in an idle owned conversation. Busy sessions reject it. |
-| `browser_cancel`   | Destructive-capable | Cancel hosted agent work; keep the browser for the idle window.          |
-| `browser_end`      | Destructive-capable | Cancel work and stop every browser registered to the conversation.       |
-| `browser_sessions` | Read                | List conversations for the current task, agent and selected grant only.  |
-| `browser_profiles` | Read                | List existing profiles explicitly allowed for the selected grant.        |
+| `browser_cancel` | Destructive-capable | Cancel hosted agent work; keep the browser for the idle window. |
+| `browser_end` | Destructive-capable | Cancel work and stop every browser registered to the conversation. |
+| `browser_sessions` | Read | List conversations for the current task, agent and selected grant only. |
+| `browser_profiles` | Read | List existing profiles explicitly allowed for the selected grant. |
 
 Start, continue and control are conservative because a natural-language browser
 task can change external systems. They use the normal Allowed / Ask first / Off
@@ -57,7 +57,7 @@ revoked access means no skill. The run-scoped bundle exposes its short descripti
 for discovery and contains the detailed `SKILL.md` for using this connection.
 Adapters that cannot isolate skill files receive the same authorized instructions
 in their run context. Nothing is added to an agent's saved skill preferences.
-Retired `taskcore/taskcore/browser-use` selections are stripped from runtime
+Retired `khulnasoft/taskcore/browser-use` selections are stripped from runtime
 overlays; unrelated browser skills keep their own names and behavior.
 The idempotent migration updates pre-release app/connection and financial keys
 to `browser-use-cloud` without replacing credentials, grants, or browser records.
@@ -72,7 +72,12 @@ runs and browser instances. Each hosted run records its invocation, parent run,
 event cursor and cost checkpoint. A leased reconciler polls minimal status,
 drains bounded event pages, discovers browser instances by conversation, and
 checks each instance's authoritative conversation association. Restarting the
-server resumes reconciliation. A lost paid-create response becomes an explicit
+server resumes reconciliation. The app schedules the next check from saved
+session deadlines and cleanup leases. Session writes wake it after commit.
+With no live sessions it performs no recurring browser database scan. Existing
+sessions still poll provider state (about three seconds while running, fifteen
+while idle), enforce expiry and access changes, and retry failed cleanup.
+A lost paid-create response becomes an explicit
 unknown outcome and is never submitted again automatically; the operator must
 inspect Browser Use before starting replacement work.
 
@@ -172,7 +177,7 @@ The live test-drive used a fresh
 database with one company, one agent and one task; it contains no cloned inbox or
 task history. The connection was configured through the normal setup wizard and
 given a $1 per-run limit with fresh browsers. Browser Use completed a real v4 run
-that explored `taskcore.ing`, visited About and returned to the homepage. The
+that explored `taskcore.khulnasoft.com`, visited About and returned to the homepage. The
 recorded run cost was $0.01. The completed browser was visible in Taskcore's
 Browser tab, and manual address-bar navigation and Back worked inside the iframe.
 Keep open renewed the idle countdown. The initial blank viewer recovered after a
@@ -245,10 +250,10 @@ creation API documents the same opt-in and notes its stealth tradeoff.
 
 Live test results, using the same browser and page throughout each test:
 
-| Browser configuration                            | Requested viewport        | Measured page viewport    | Result                                                                                |
-| ------------------------------------------------ | ------------------------- | ------------------------- | ------------------------------------------------------------------------------------- |
-| Agent run, default resizing policy               | 480 × 800, then 900 × 700 | Stayed 1280 × 588         | CDP commands succeeded but had no effect; native window resizing also had no effect   |
-| Standalone browser, `allowResizing: true`        | 480 × 800, then 900 × 700 | 480 × 800, then 900 × 700 | Responsive layout and screenshot dimensions changed                                   |
+| Browser configuration | Requested viewport | Measured page viewport | Result |
+| --- | --- | --- | --- |
+| Agent run, default resizing policy | 480 × 800, then 900 × 700 | Stayed 1280 × 588 | CDP commands succeeded but had no effect; native window resizing also had no effect |
+| Standalone browser, `allowResizing: true` | 480 × 800, then 900 × 700 | 480 × 800, then 900 × 700 | Responsive layout and screenshot dimensions changed |
 | Agent run, `browserSettings.allowResizing: true` | 480 × 800, then 900 × 700 | 480 × 800, then 900 × 700 | Both changes occurred while run status was `running`; live viewer followed the change |
 
 The successful command was server-side CDP `Emulation.setDeviceMetricsOverride`
@@ -339,7 +344,7 @@ browser** if another live session exists, without starting another paid run.
 On 2026-09-29 the same provider iframe rendered successfully in Chrome, while
 Codex's embedded browser left both the provider and a plain example.com iframe
 at about:blank. After reconnecting to the updated test-drive, the embedded viewer
-also loaded and displayed taskcore.ing. The new-session selection and automatic
+also loaded and displayed taskcore.khulnasoft.com. The new-session selection and automatic
 presence renewal were verified there with the same hosted session; no replacement
 paid run was needed.
 
@@ -350,7 +355,7 @@ renewed the deadline automatically. Closing/reopening the tab selected and rende
 that same session. Proof was captured in the isolated test-drive.
 
 Second hands-on pass reproduced a stale closed tab and a viewer that required
-manual reconnect. A fresh composer request then opened taskcore.ing automatically
+manual reconnect. A fresh composer request then opened taskcore.khulnasoft.com automatically
 and stayed visible after completion, switching tabs and reloading the task. The
 original stalled-navigation cause remains unproven; the bounded automatic retry
 and closed-tab recovery cover those observed failure paths. Recovery was exercised
