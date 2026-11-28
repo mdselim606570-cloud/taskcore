@@ -25,6 +25,8 @@ import type {
 } from "@taskcore/shared";
 import { pluginsApi, type PluginUiContribution } from "@/api/plugins";
 import { authApi } from "@/api/auth";
+import { describeError, isTransientError } from "@/api/errors";
+import { queryViewKind } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { useNavigate, useLocation } from "@/lib/router";
 import { queryKeys } from "@/lib/queryKeys";
@@ -68,9 +70,12 @@ type UsePluginLaunchersFilters = {
 };
 
 type UsePluginLaunchersResult = {
+  /** The last loaded launchers. Kept through a transient failure so chrome never disappears. */
   launchers: ResolvedPluginLauncher[];
   contributionsByPluginId: Map<string, PluginUiContribution>;
+  /** True while nothing has loaded yet, including while reconnecting after an outage. */
   isLoading: boolean;
+  /** Readable copy for a non-transient failure, or null. Never set for an outage. */
   errorMessage: string | null;
 };
 
@@ -125,13 +130,7 @@ const supportedLauncherBounds = new Set<PluginLauncherBounds>(
   PLUGIN_LAUNCHER_BOUNDS,
 );
 
-const PluginLauncherRuntimeContext =
-  createContext<PluginLauncherRuntimeContextValue | null>(null);
-
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return "Unknown error";
-}
+const PluginLauncherRuntimeContext = createContext<PluginLauncherRuntimeContextValue | null>(null);
 
 function buildLauncherHostContext(
   context: PluginLauncherContext,
@@ -141,9 +140,7 @@ function buildLauncherHostContext(
   return {
     companyId: context.companyId ?? null,
     companyPrefix: context.companyPrefix ?? null,
-    projectId:
-      context.projectId ??
-      (context.entityType === "project" ? (context.entityId ?? null) : null),
+    projectId: context.projectId ?? (context.entityType === "project" ? context.entityId ?? null : null),
     entityId: context.entityId ?? null,
     entityType: context.entityType ?? null,
     userId,
@@ -153,9 +150,7 @@ function buildLauncherHostContext(
 
 function focusFirstElement(container: HTMLElement | null): void {
   if (!container) return;
-  const firstFocusable = container.querySelector<HTMLElement>(
-    focusableElementSelector,
-  );
+  const firstFocusable = container.querySelector<HTMLElement>(focusableElementSelector);
   if (firstFocusable) {
     firstFocusable.focus();
     return;
@@ -163,17 +158,8 @@ function focusFirstElement(container: HTMLElement | null): void {
   container.focus();
 }
 
-function resolveLauncherNavigationTarget(
-  target: string,
-  hostContext: PluginLauncherContext,
-): string {
-  if (
-    /^https?:\/\//.test(target) ||
-    target.startsWith("/") ||
-    target.startsWith("#") ||
-    target.startsWith(".") ||
-    target.startsWith("?")
-  ) {
+function resolveLauncherNavigationTarget(target: string, hostContext: PluginLauncherContext): string {
+  if (/^https?:\/\//.test(target) || target.startsWith("/") || target.startsWith("#") || target.startsWith(".") || target.startsWith("?")) {
     return target;
   }
   const companyPrefix = hostContext.companyPrefix?.trim();
@@ -181,29 +167,19 @@ function resolveLauncherNavigationTarget(
 }
 
 function launcherRoutePath(launcher: ResolvedPluginLauncher): string | null {
-  if (
-    launcher.action.type !== "navigate" &&
-    launcher.action.type !== "deepLink"
-  )
-    return null;
+  if (launcher.action.type !== "navigate" && launcher.action.type !== "deepLink") return null;
   if (/^https?:\/\//.test(launcher.action.target)) return null;
   const [pathOnly] = launcher.action.target.split(/[?#]/, 1);
   const segment = pathOnly?.split("/").filter(Boolean).at(-1);
   return segment ? segment.toLowerCase() : null;
 }
 
-function launcherDisplayName(
-  launcher: ResolvedPluginLauncher,
-  contribution: PluginUiContribution | undefined,
-): string {
-  if (launcher.placementZone !== "sidebar" || !contribution)
-    return launcher.displayName;
+function launcherDisplayName(launcher: ResolvedPluginLauncher, contribution: PluginUiContribution | undefined): string {
+  if (launcher.placementZone !== "sidebar" || !contribution) return launcher.displayName;
   const routePath = launcherRoutePath(launcher);
   if (!routePath) return launcher.displayName;
-  const routeSidebar = contribution.slots.find(
-    (slot) =>
-      slot.type === "routeSidebar" &&
-      slot.routePath?.toLowerCase() === routePath,
+  const routeSidebar = contribution.slots.find((slot) =>
+    slot.type === "routeSidebar" && slot.routePath?.toLowerCase() === routePath
   );
   return routeSidebar?.displayName ?? launcher.displayName;
 }
@@ -236,9 +212,7 @@ function trapFocus(container: HTMLElement, event: KeyboardEvent): void {
   }
 }
 
-function launcherTriggerClassName(
-  placementZone: PluginLauncherPlacementZone,
-): string {
+function launcherTriggerClassName(placementZone: PluginLauncherPlacementZone): string {
   switch (placementZone) {
     case "projectSidebarItem":
       return "justify-start h-auto px-3 py-1 text-[12px] font-normal text-muted-foreground hover:text-foreground";
@@ -256,9 +230,7 @@ function launcherTriggerClassName(
   }
 }
 
-function launcherShellBoundsStyle(
-  bounds: PluginLauncherBounds | null,
-): CSSProperties {
+function launcherShellBoundsStyle(bounds: PluginLauncherBounds | null): CSSProperties {
   switch (bounds) {
     case "compact":
       return { width: "min(28rem, calc(100vw - 2rem))" };
@@ -276,9 +248,7 @@ function launcherShellBoundsStyle(
 
 function launcherPopoverStyle(instance: LauncherInstance): CSSProperties {
   const rect = instance.sourceRect;
-  const baseWidth =
-    launcherShellBoundsStyle(instance.bounds).width ??
-    "min(24rem, calc(100vw - 2rem))";
+  const baseWidth = launcherShellBoundsStyle(instance.bounds).width ?? "min(24rem, calc(100vw - 2rem))";
   if (!rect) {
     return {
       width: baseWidth,
@@ -304,10 +274,7 @@ function launcherPopoverStyle(instance: LauncherInstance): CSSProperties {
 }
 
 function isPluginLauncherBounds(value: unknown): value is PluginLauncherBounds {
-  return (
-    typeof value === "string" &&
-    supportedLauncherBounds.has(value as PluginLauncherBounds)
-  );
+  return typeof value === "string" && supportedLauncherBounds.has(value as PluginLauncherBounds);
 }
 
 /**
@@ -323,11 +290,14 @@ export function usePluginLaunchers(
   filters: UsePluginLaunchersFilters,
 ): UsePluginLaunchersResult {
   const queryEnabled = filters.enabled ?? true;
-  const { data, isLoading, error } = useQuery({
+  const query = useQuery({
     queryKey: queryKeys.plugins.uiContributions,
     queryFn: () => pluginsApi.listUiContributions(),
     enabled: queryEnabled,
   });
+  const { data, isLoading, error } = query;
+  // Shared with `usePluginSlots`: an outage is never reported as an error here.
+  const viewKind = queryViewKind(query);
 
   const placementZonesKey = useMemo(
     () => [...filters.placementZones].sort().join("|"),
@@ -344,9 +314,7 @@ export function usePluginLaunchers(
 
   const launchers = useMemo(() => {
     const placementZones = new Set(
-      placementZonesKey
-        .split("|")
-        .filter(Boolean) as PluginLauncherPlacementZone[],
+      placementZonesKey.split("|").filter(Boolean) as PluginLauncherPlacementZone[],
     );
     const rows: ResolvedPluginLauncher[] = [];
     for (const contribution of data ?? []) {
@@ -379,11 +347,14 @@ export function usePluginLaunchers(
     return rows;
   }, [data, filters.entityType, placementZonesKey]);
 
+  // Same as `usePluginSlots`: a transient failure never reports an error,
+  // even after the retry policy gives up while the server is reachable.
+  const transientFailure = viewKind === "error" && isTransientError(error);
   return {
     launchers,
     contributionsByPluginId,
-    isLoading: queryEnabled && isLoading,
-    errorMessage: error ? getErrorMessage(error) : null,
+    isLoading: queryEnabled && (isLoading || viewKind === "reconnecting" || transientFailure),
+    errorMessage: viewKind === "error" && !transientFailure ? describeError(error).body : null,
   };
 }
 
@@ -392,10 +363,7 @@ async function resolveLauncherComponent(
   launcher: ResolvedPluginLauncher,
 ): Promise<RegisteredPluginComponent | null> {
   const exportName = launcher.action.target;
-  const existing = resolveRegisteredPluginComponent(
-    launcher.pluginKey,
-    exportName,
-  );
+  const existing = resolveRegisteredPluginComponent(launcher.pluginKey, exportName);
   if (existing) return existing;
   await ensurePluginContributionLoaded(contribution);
   return resolveRegisteredPluginComponent(launcher.pluginKey, exportName);
@@ -417,10 +385,7 @@ function PluginLauncherBridgeScope({
   hostContext: PluginHostContext;
   children: ReactNode;
 }) {
-  const value = useMemo(
-    () => ({ pluginId, hostContext }),
-    [pluginId, hostContext],
-  );
+  const value = useMemo(() => ({ pluginId, hostContext }), [pluginId, hostContext]);
 
   return (
     <PluginBridgeContext.Provider value={value}>
@@ -438,10 +403,7 @@ type LauncherErrorBoundaryState = {
   hasError: boolean;
 };
 
-class LauncherErrorBoundary extends Component<
-  LauncherErrorBoundaryProps,
-  LauncherErrorBoundaryState
-> {
+class LauncherErrorBoundary extends Component<LauncherErrorBoundaryProps, LauncherErrorBoundaryState> {
   override state: LauncherErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): LauncherErrorBoundaryState {
@@ -483,8 +445,7 @@ function LauncherRenderContent({
   });
   const userId = session?.user?.id ?? session?.session?.userId ?? null;
   const hostContext = useMemo(
-    () =>
-      buildLauncherHostContext(instance.hostContext, renderEnvironment, userId),
+    () => buildLauncherHostContext(instance.hostContext, renderEnvironment, userId),
     [instance.hostContext, renderEnvironment, userId],
   );
 
@@ -501,8 +462,7 @@ function LauncherRenderContent({
 
     return (
       <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-        {instance.launcher.pluginDisplayName}: could not resolve launcher target
-        "{instance.launcher.action.target}".
+        {instance.launcher.pluginDisplayName}: could not resolve launcher target "{instance.launcher.action.target}".
       </div>
     );
   }
@@ -515,20 +475,14 @@ function LauncherRenderContent({
     });
   }
 
-  const node = createElement(
-    component.component as never,
-    {
-      launcher: instance.launcher,
-      context: hostContext,
-    } as never,
-  );
+  const node = createElement(component.component as never, {
+    launcher: instance.launcher,
+    context: hostContext,
+  } as never);
 
   return (
     <LauncherErrorBoundary launcher={instance.launcher}>
-      <PluginLauncherBridgeScope
-        pluginId={instance.launcher.pluginId}
-        hostContext={hostContext}
-      >
+      <PluginLauncherBridgeScope pluginId={instance.launcher.pluginId} hostContext={hostContext}>
         {node}
       </PluginLauncherBridgeScope>
     </LauncherErrorBoundary>
@@ -545,10 +499,7 @@ function LauncherModalShell({
   instance: LauncherInstance;
   stackIndex: number;
   isTopmost: boolean;
-  requestBounds: (
-    key: string,
-    request: PluginModalBoundsRequest,
-  ) => Promise<void>;
+  requestBounds: (key: string, request: PluginModalBoundsRequest) => Promise<void>;
   closeLauncher: (key: string, event: PluginRenderCloseEvent) => Promise<void>;
 }) {
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -568,10 +519,7 @@ function LauncherModalShell({
       if (!contentRef.current) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        void closeLauncher(instance.key, {
-          reason: "escapeKey",
-          nativeEvent: event,
-        });
+        void closeLauncher(instance.key, { reason: "escapeKey", nativeEvent: event });
         return;
       }
       trapFocus(contentRef.current, event);
@@ -580,41 +528,36 @@ function LauncherModalShell({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [closeLauncher, instance.key, isTopmost]);
 
-  const renderEnvironment = useMemo<PluginRenderEnvironmentContext>(
-    () => ({
-      environment: instance.launcher.render?.environment ?? "hostOverlay",
-      launcherId: instance.launcher.id,
-      bounds: instance.bounds,
-      requestModalBounds: (request) => requestBounds(instance.key, request),
-      closeLifecycle: {
-        onBeforeClose: (handler) => {
-          instance.beforeCloseHandlers.add(handler);
-          return () => instance.beforeCloseHandlers.delete(handler);
-        },
-        onClose: (handler) => {
-          instance.closeHandlers.add(handler);
-          return () => instance.closeHandlers.delete(handler);
-        },
+  const renderEnvironment = useMemo<PluginRenderEnvironmentContext>(() => ({
+    environment: instance.launcher.render?.environment ?? "hostOverlay",
+    launcherId: instance.launcher.id,
+    bounds: instance.bounds,
+    requestModalBounds: (request) => requestBounds(instance.key, request),
+    closeLifecycle: {
+      onBeforeClose: (handler) => {
+        instance.beforeCloseHandlers.add(handler);
+        return () => instance.beforeCloseHandlers.delete(handler);
       },
-    }),
-    [instance, requestBounds],
-  );
+      onClose: (handler) => {
+        instance.closeHandlers.add(handler);
+        return () => instance.closeHandlers.delete(handler);
+      },
+    },
+  }), [instance, requestBounds]);
 
   const baseZ = launcherOverlayBaseZIndex + stackIndex * 20;
   // Keep each launcher in a deterministic z-index band so every stacked modal,
   // drawer, or popover retains its own backdrop/panel pairing.
   const shellType = instance.launcher.action.type;
-  const containerStyle =
-    shellType === "openPopover"
-      ? launcherPopoverStyle(instance)
-      : launcherShellBoundsStyle(instance.bounds);
+  const containerStyle = shellType === "openPopover"
+    ? launcherPopoverStyle(instance)
+    : launcherShellBoundsStyle(instance.bounds);
 
-  const panelClassName =
-    shellType === "openDrawer"
-      ? "fixed right-0 top-0 h-full max-w-[min(44rem,100vw)] overflow-hidden border-l border-border bg-background shadow-2xl"
-      : shellType === "openPopover"
-        ? "fixed overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-        : "fixed left-1/2 top-1/2 max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border bg-background shadow-2xl";
+  const panelClassName = shellType === "openDrawer"
+    ? "fixed right-0 top-0 h-full max-w-[min(44rem,100vw)] overflow-hidden border-l border-border bg-background shadow-2xl"
+    : shellType === "openPopover"
+      ? "fixed overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+      : "fixed left-1/2 top-1/2 max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border bg-background shadow-2xl";
 
   return (
     <>
@@ -625,10 +568,7 @@ function LauncherModalShell({
         onMouseDown={(event) => {
           if (!isTopmost) return;
           if (event.target !== event.currentTarget) return;
-          void closeLauncher(instance.key, {
-            reason: "backdrop",
-            nativeEvent: event,
-          });
+          void closeLauncher(instance.key, { reason: "backdrop", nativeEvent: event });
         }}
       />
       <div
@@ -660,9 +600,7 @@ function LauncherModalShell({
             variant="ghost"
             size="sm"
             className="ml-auto"
-            onClick={() =>
-              void closeLauncher(instance.key, { reason: "programmatic" })
-            }
+            onClick={() => void closeLauncher(instance.key, { reason: "programmatic" })}
           >
             Close
           </Button>
@@ -670,15 +608,10 @@ function LauncherModalShell({
         <div
           className={cn(
             "overflow-auto p-4",
-            shellType === "openDrawer"
-              ? "h-[calc(100%-3.5rem)]"
-              : "max-h-[calc(100vh-7rem)]",
+            shellType === "openDrawer" ? "h-[calc(100%-3.5rem)]" : "max-h-[calc(100vh-7rem)]",
           )}
         >
-          <LauncherRenderContent
-            instance={instance}
-            renderEnvironment={renderEnvironment}
-          />
+          <LauncherRenderContent instance={instance} renderEnvironment={renderEnvironment} />
         </div>
       </div>
     </>
@@ -707,10 +640,7 @@ export function PluginLauncherProvider({ children }: { children: ReactNode }) {
         for (const handler of [...instance.closeHandlers]) {
           void handler(event);
         }
-        if (
-          instance.sourceElement &&
-          document.contains(instance.sourceElement)
-        ) {
+        if (instance.sourceElement && document.contains(instance.sourceElement)) {
           instance.sourceElement.focus();
         }
       });
@@ -721,9 +651,7 @@ export function PluginLauncherProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (stack.length === 0) return;
     void Promise.all(
-      stack.map((entry) =>
-        closeLauncher(entry.key, { reason: "hostNavigation" }),
-      ),
+      stack.map((entry) => closeLauncher(entry.key, { reason: "hostNavigation" })),
     );
     // Only react to navigation changes, not stack churn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -738,7 +666,9 @@ export function PluginLauncherProvider({ children }: { children: ReactNode }) {
       }
       setStack((current) =>
         current.map((entry) =>
-          entry.key === key ? { ...entry, bounds: request.bounds } : entry,
+          entry.key === key
+            ? { ...entry, bounds: request.bounds }
+            : entry,
         ),
       );
     },
@@ -754,27 +684,13 @@ export function PluginLauncherProvider({ children }: { children: ReactNode }) {
     ) => {
       switch (launcher.action.type) {
         case "navigate":
-          navigate(
-            resolveLauncherNavigationTarget(
-              launcher.action.target,
-              hostContext,
-            ),
-          );
+          navigate(resolveLauncherNavigationTarget(launcher.action.target, hostContext));
           return;
         case "deepLink":
           if (/^https?:\/\//.test(launcher.action.target)) {
-            window.open(
-              launcher.action.target,
-              "_blank",
-              "noopener,noreferrer",
-            );
+            window.open(launcher.action.target, "_blank", "noopener,noreferrer");
           } else {
-            navigate(
-              resolveLauncherNavigationTarget(
-                launcher.action.target,
-                hostContext,
-              ),
-            );
+            navigate(resolveLauncherNavigationTarget(launcher.action.target, hostContext));
           }
           return;
         case "performAction":
@@ -788,10 +704,7 @@ export function PluginLauncherProvider({ children }: { children: ReactNode }) {
         case "openModal":
         case "openDrawer":
         case "openPopover": {
-          const component = await resolveLauncherComponent(
-            contribution,
-            launcher,
-          );
+          const component = await resolveLauncherComponent(contribution, launcher);
           const sourceRect = sourceEl?.getBoundingClientRect() ?? null;
           const nextEntry: LauncherInstance = {
             key: `${launcher.pluginId}:${launcher.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
@@ -838,9 +751,7 @@ export function PluginLauncherProvider({ children }: { children: ReactNode }) {
 export function usePluginLauncherRuntime(): PluginLauncherRuntimeContextValue {
   const value = useContext(PluginLauncherRuntimeContext);
   if (!value) {
-    throw new Error(
-      "usePluginLauncherRuntime must be used within PluginLauncherProvider",
-    );
+    throw new Error("usePluginLauncherRuntime must be used within PluginLauncherProvider");
   }
   return value;
 }
@@ -859,12 +770,7 @@ function DefaultLauncherTrigger({
   return (
     <Button
       type="button"
-      variant={
-        placementZone === "toolbarButton" ||
-        placementZone === "globalToolbarButton"
-          ? "outline"
-          : "ghost"
-      }
+      variant={placementZone === "toolbarButton" || placementZone === "globalToolbarButton" ? "outline" : "ghost"}
       size="sm"
       className={launcherTriggerClassName(placementZone)}
       onClick={onClick}
@@ -880,73 +786,42 @@ type PluginLauncherOutletProps = {
   entityType?: PluginUiSlotEntityType | null;
   className?: string;
   itemClassName?: string;
-  errorClassName?: string;
-  /**
-   * `hidden` suppresses the inline error and keeps rendering the last loaded
-   * launchers, so ambient chrome (the sidebar) stays quiet while the server is
-   * unreachable.
-   */
-  errorBehavior?: "inline" | "hidden";
 };
 
+/**
+ * Renders the plugin launchers for a host placement. Like `PluginSlotOutlet`,
+ * an outlet never shows a fetch error: it renders the last loaded launchers,
+ * or nothing if none have loaded yet.
+ */
 export function PluginLauncherOutlet({
   placementZones,
   context,
   entityType,
   className,
   itemClassName,
-  errorClassName,
-  errorBehavior = "inline",
 }: PluginLauncherOutletProps) {
   const { activateLauncher } = usePluginLauncherRuntime();
-  const { launchers, contributionsByPluginId, errorMessage } =
-    usePluginLaunchers({
-      placementZones,
-      entityType,
-      companyId: context.companyId,
-      enabled: !!context.companyId,
-    });
-
-  if (errorMessage && errorBehavior === "inline") {
-    return (
-      <div
-        className={cn(
-          "rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive",
-          errorClassName,
-        )}
-      >
-        Plugin launchers unavailable: {errorMessage}
-      </div>
-    );
-  }
+  const { launchers, contributionsByPluginId } = usePluginLaunchers({
+    placementZones,
+    entityType,
+    companyId: context.companyId,
+    enabled: !!context.companyId,
+  });
 
   if (launchers.length === 0) return null;
 
   return (
     <div className={className}>
       {launchers.map((launcher) => (
-        <div
-          key={`${launcher.pluginKey}:${launcher.id}`}
-          className={itemClassName}
-        >
+        <div key={`${launcher.pluginKey}:${launcher.id}`} className={itemClassName}>
           <DefaultLauncherTrigger
-            displayName={launcherDisplayName(
-              launcher,
-              contributionsByPluginId.get(launcher.pluginId),
-            )}
+            displayName={launcherDisplayName(launcher, contributionsByPluginId.get(launcher.pluginId))}
             launcher={launcher}
             placementZone={launcher.placementZone}
             onClick={(event) => {
-              const contribution = contributionsByPluginId.get(
-                launcher.pluginId,
-              );
+              const contribution = contributionsByPluginId.get(launcher.pluginId);
               if (!contribution) return;
-              void activateLauncher(
-                launcher,
-                context,
-                contribution,
-                event.currentTarget,
-              );
+              void activateLauncher(launcher, context, contribution, event.currentTarget);
             }}
           />
         </div>
@@ -980,12 +855,7 @@ export function PluginLauncherButton({
         onClick={(event) => {
           event.preventDefault();
           onActivated?.();
-          void activateLauncher(
-            launcher,
-            context,
-            contribution,
-            event.currentTarget,
-          );
+          void activateLauncher(launcher, context, contribution, event.currentTarget);
         }}
       />
     </div>
