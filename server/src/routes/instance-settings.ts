@@ -1,5 +1,7 @@
+import type { IdleDeadlineOwners } from "../services/idle-deadline-types.js";
+import { verifiedCloudControlClaims, verifiedIdleCapabilities } from "../middleware/cloud-control.js";
 import { trackIdleWork } from "../services/task-admission.js";
-import { Router, type Request } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { companies, type Db } from "@taskcore/db";
 import {
   patchInstanceSettingsSchema,
@@ -8,6 +10,7 @@ import {
   startTaskDrainRequestSchema,
 } from "@taskcore/shared";
 import { conflict, forbidden } from "../errors.js";
+import { assertAgentsReadyForEnvironmentChange } from "../services/plugin-environment-driver.js";
 import {
   cloudTenantPrimaryCompanyId,
   getCloudStackContext,
@@ -29,37 +32,23 @@ import {
 } from "../services/index.js";
 import { environmentService } from "../services/environments.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
-import { assertBoardOrgAccess, getActorInfo } from "./authz.js";
+import { assertBoard, assertBoardOrgAccess, getActorInfo } from "./authz.js";
 
 function sameJsonValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (
-    typeof a !== "object" ||
-    typeof b !== "object" ||
-    a === null ||
-    b === null
-  )
-    return false;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((value, i) => sameJsonValue(value, b[i]))
+      Array.isArray(a)
+      && Array.isArray(b)
+      && a.length === b.length
+      && a.every((value, i) => sameJsonValue(value, b[i]))
     );
   }
   const aKeys = Object.keys(a);
   const bKeys = new Set(Object.keys(b));
-  return (
-    aKeys.length === bKeys.size &&
-    aKeys.every(
-      (key) =>
-        bKeys.has(key) &&
-        sameJsonValue(
-          (a as Record<string, unknown>)[key],
-          (b as Record<string, unknown>)[key],
-        ),
-    )
+  return aKeys.length === bKeys.size && aKeys.every((key) =>
+    bKeys.has(key) && sameJsonValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
   );
 }
 
@@ -78,12 +67,9 @@ async function assertNoHiddenSettingChanges(
   const current = (await getCurrent()) as Record<string, unknown>;
   for (const key of hiddenKeys) {
     if (sameJsonValue(body[key], current[key])) continue;
-    throw forbidden(
-      `${key} is managed by the hosting operator on this instance`,
-      {
-        code: "settings_operator_managed",
-      },
-    );
+    throw forbidden(`${key} is managed by the hosting operator on this instance`, {
+      code: "settings_operator_managed",
+    });
   }
 }
 
@@ -93,30 +79,33 @@ async function assertNoHiddenSettingChanges(
  * must not turn into a route error: that would report the mutation as
  * failed to the caller when it in fact succeeded. Log and swallow instead.
  */
-function publishActivitiesBestEffort(
-  publications: ActivityPublication[],
-  action: string,
-) {
+function publishActivitiesBestEffort(publications: ActivityPublication[], action: string) {
   for (const publication of publications) {
     try {
       publishActivity(publication);
     } catch (err) {
-      logger.error(
-        { err, action, companyId: publication.companyId },
-        "failed to publish activity event",
-      );
+      logger.error({ err, action, companyId: publication.companyId }, "failed to publish activity event");
     }
   }
 }
 
 function assertCanManageInstanceSettings(req: Request) {
-  if (req.actor.type !== "board") {
-    throw forbidden("Board access required");
-  }
+  assertBoard(req);
   if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) {
     return;
   }
   throw forbidden("Instance admin access required");
+}
+
+function assertCanManageExperimentalSettings(req: Request) {
+  if (
+    req.actor.type === "board"
+    && req.actor.source === "cloud_tenant"
+    && req.actor.canManageExperimentalSettings
+  ) {
+    return;
+  }
+  assertCanManageInstanceSettings(req);
 }
 
 // A task-drain start or stop reads the live drain state, writes an audit
@@ -148,11 +137,13 @@ export function instanceSettingsRoutes(
   db: Db,
   pluginWorkers?: PluginWorkerManager,
   prepareIdleDatabaseBackup?: () => Promise<boolean>,
+  deadlineOwners?: IdleDeadlineOwners,
+  prepareIdlePluginLifecycle?: (input: { canRetire: () => boolean }) => Promise<"none" | "present" | "unknown">,
 ) {
   const router = Router();
   const svc = instanceSettingsService(db);
   const environments = environmentService(db);
-  const heartbeat = heartbeatService(db);
+  const heartbeat = heartbeatService(db, { pluginWorkerManager: pluginWorkers });
 
   router.get("/instance/settings", async (req, res) => {
     assertBoardOrgAccess(req);
@@ -164,47 +155,21 @@ export function instanceSettingsRoutes(
     validate(patchInstanceSettingsSchema),
     async (req, res) => {
       assertCanManageInstanceSettings(req);
-      if (
-        Object.prototype.hasOwnProperty.call(req.body, "defaultEnvironmentId")
-      ) {
+      if (Object.prototype.hasOwnProperty.call(req.body, "defaultEnvironmentId")) {
         await assertEnvironmentSelectionForCompany(
           environments,
           "instance",
-          typeof req.body.defaultEnvironmentId === "string"
-            ? req.body.defaultEnvironmentId
-            : null,
+          typeof req.body.defaultEnvironmentId === "string" ? req.body.defaultEnvironmentId : null,
         );
+        const previousId = (await svc.get()).defaultEnvironmentId;
+        const environmentById = async (id: unknown) => typeof id === "string" ? environments.getById(id) : null;
+        await assertAgentsReadyForEnvironmentChange(db, await environmentById(previousId), await environmentById(req.body.defaultEnvironmentId),
+          { inheritsDefault: true });
       }
-      // An explicit tenant write of the instance default reclassifies its
-      // attribution: whatever the default becomes — including a deliberate
-      // re-selection of the managed sandbox row — it is tenant-chosen, so
-      // the reconciliation stamp marker must not survive to let a later
-      // managed-sandbox-only mode-off pass mistake the tenant's choice for a
-      // stamp and revert it. The marker clear and the settings write commit
-      // in ONE transaction, so no partial failure can desync attribution
-      // from the default (neither a stale stamp on a tenant choice, nor a
-      // reconciliation default that lost its marker and can never revert).
-      const writesDefault = Object.prototype.hasOwnProperty.call(
-        req.body,
-        "defaultEnvironmentId",
-      );
-      const managedSandbox = writesDefault
-        ? await environments.findManagedSandboxEnvironment(undefined, {
-            includeArchived: true,
-          })
-        : null;
-      const updated = await db.transaction(async (tx) => {
-        if (managedSandbox?.metadata?.managedDefaultStamped === true) {
-          const { managedDefaultStamped: _cleared, ...remainingMetadata } =
-            managedSandbox.metadata;
-          await environments.update(
-            managedSandbox.id,
-            { metadata: remainingMetadata },
-            { db: tx },
-          );
-        }
-        return svc.update(req.body, { db: tx });
-      });
+      // An explicit default write is an ordinary set value: boot only fills an
+      // unset, local or dangling default (`fillUnsetInstanceDefault`), and the
+      // lock it takes on this row means it never overwrites a concurrent write.
+      const updated = await svc.update(req.body);
       const actor = getActorInfo(req);
       const companyIds = await svc.listCompanyIds();
       await Promise.all(
@@ -254,15 +219,10 @@ export function instanceSettingsRoutes(
         Object.prototype.hasOwnProperty.call(req.body, "executionMode")
       ) {
         const current = await svc.getGeneral();
-        if (
-          (req.body.executionMode ?? "any") !== (current.executionMode ?? "any")
-        ) {
-          throw forbidden(
-            "executionMode is platform-managed on cloud-managed instances",
-            {
-              code: "execution_mode_platform_managed",
-            },
-          );
+        if ((req.body.executionMode ?? "any") !== (current.executionMode ?? "any")) {
+          throw forbidden("executionMode is platform-managed on cloud-managed instances", {
+            code: "execution_mode_platform_managed",
+          });
         }
       }
       const hidden = getHiddenSettings();
@@ -298,9 +258,6 @@ export function instanceSettingsRoutes(
   );
 
   router.get("/instance/settings/experimental", async (req, res) => {
-    // Experimental settings are readable by any authenticated org member
-    // or instance admin. Updating them remains instance-admin only because
-    // this payload includes instance-wide operational controls.
     assertBoardOrgAccess(req);
     res.json(await svc.getExperimental());
   });
@@ -309,7 +266,7 @@ export function instanceSettingsRoutes(
     "/instance/settings/experimental",
     validate(patchInstanceExperimentalSettingsSchema),
     async (req, res) => {
-      assertCanManageInstanceSettings(req);
+      assertCanManageExperimentalSettings(req);
       // Hiding the whole Experimental page floors every toggle; otherwise
       // only individually hidden keys are floored.
       const hidden = getHiddenSettings();
@@ -317,8 +274,7 @@ export function instanceSettingsRoutes(
         req.body,
         () => svc.getExperimental(),
         (field) =>
-          hidden.has("instance.experimental") ||
-          hidden.has(`instance.experimental.${field}`),
+          hidden.has("instance.experimental") || hidden.has(`instance.experimental.${field}`),
       );
       const updated = await svc.updateExperimental(req.body);
       const actor = getActorInfo(req);
@@ -346,43 +302,59 @@ export function instanceSettingsRoutes(
     },
   );
 
-  router.get("/instance/task-drain", async (req, res) => {
+  const readTaskDrainStatus: RequestHandler = async (req, res) => {
     assertBoardOrgAccess(req);
+    if (req.query.upgradeReadiness === "1") {
+      // This covers all companies and must not expose instance-wide work to a member.
+      assertCanManageInstanceSettings(req);
+      res.json({ ...heartbeat.getTaskDrainStatus(), upgradeReadiness: await heartbeat.readUpgradeReadiness() });
+      return;
+    }
     if (req.query.idleSleepSafety === "1") {
       // The report covers every company in this process. Ordinary company
       // members may read process counters, but not instance-wide work state.
       assertCanManageInstanceSettings(req);
+      const domainDeadlines = req.query.scheduledWake === "domain-deadlines-v1";
+      const capabilities = verifiedIdleCapabilities(req);
+      if (domainDeadlines && capabilities?.deadlineCatalog !== "domain_deadlines_v1") {
+        throw forbidden("Domain deadline reports require the signed Cloud deadline catalog");
+      }
+      const scheduledIssueMonitors = req.query.scheduledWake === "2" || domainDeadlines;
+      const scheduledRoutines = req.query.scheduledWake === "1" || scheduledIssueMonitors;
+      if (scheduledRoutines && req.actor.source !== "cloud_control") {
+        throw forbidden("Scheduled wake reports require Cloud control authority");
+      }
       // A checkpoint performs platform-owned backup work. Tenant owners can
       // have instance-admin elevation, but that must not grant the manual
       // backup authority which managed instances deliberately withhold.
-      if (
-        prepareIdleDatabaseBackup &&
-        isCloudManagedInstance() &&
-        req.actor.source !== "cloud_control"
-      ) {
-        throw forbidden(
-          "Backup checkpoints are platform-managed on cloud-managed instances",
-          {
-            code: "database_backups_platform_managed",
-          },
-        );
+      if (prepareIdleDatabaseBackup && isCloudManagedInstance() && req.actor.source !== "cloud_control") {
+        throw forbidden("Backup checkpoints are platform-managed on cloud-managed instances", {
+          code: "database_backups_platform_managed",
+        });
       }
-      const idleSleepSafety = await readIdleSleepSafety(
-        db,
-        () => heartbeat.getTaskDrainStatus(),
-        Date.now,
+      const idleSleepSafety = await readIdleSleepSafety(db, () => heartbeat.getTaskDrainStatus(), Date.now,
         typeof req.query.ownerId === "string" ? req.query.ownerId : undefined,
-        () =>
-          readIdleLocalWork({
-            backupCheckpoint: Boolean(prepareIdleDatabaseBackup),
-          }),
-        pluginWorkers?.inspectIdleSleep?.bind(pluginWorkers),
-        prepareIdleDatabaseBackup,
-      );
+        diagnostic => readIdleLocalWork({ backupCheckpoint: Boolean(prepareIdleDatabaseBackup), diagnostic,
+          deadlineCapability: domainDeadlines ? capabilities : undefined }),
+        pluginWorkers?.inspectIdleSleep?.bind(pluginWorkers), prepareIdleDatabaseBackup, scheduledRoutines, scheduledIssueMonitors,
+        { deadlineOwners, incomingWake: capabilities, deadlineCapability: domainDeadlines ? capabilities : undefined,
+          prepareLocalWork: async ({ canPrepare }) => {
+            const result = await heartbeat.prepareIdleWarmNativeSessionsForSleep({ canRetire: canPrepare });
+            if (result.busy || result.failed) return "present";
+            return prepareIdlePluginLifecycle ? prepareIdlePluginLifecycle({ canRetire: canPrepare }) : "none";
+          },
+          ...(req.query.idleSleepDiagnostics === "1" ? { collectDiagnostics: true } : {}) });
       res.json({ ...heartbeat.getTaskDrainStatus(), idleSleepSafety });
       return;
     }
     res.json(heartbeat.getTaskDrainStatus());
+  };
+  router.get("/instance/task-drain", readTaskDrainStatus);
+  router.post("/instance/task-drain/status", async (req, res, next) => {
+    if (req.actor.source !== "cloud_control" || verifiedCloudControlClaims(req)?.action !== "task-drain:read-body") {
+      throw forbidden("Cloud body-bound read authority is required");
+    }
+    await readTaskDrainStatus(req, res, next);
   });
 
   router.post(
@@ -401,16 +373,11 @@ export function instanceSettingsRoutes(
       // not the moment it arrived and was queued behind another transition.
       const drain = await withTaskDrainTransition(async () => {
         const prior = heartbeat.getTaskDrainStatus();
-        if (
-          prior?.ownerId ||
-          (req.body.purpose === "idle" && prior?.draining)
-        ) {
+        if (prior?.ownerId || (req.body.purpose === "idle" && prior?.draining)) {
           throw conflict("Another task drain is already active");
         }
-        const computed = heartbeat.computeTaskDrain({
-          ttlMs,
-          ...(req.body.purpose === "idle" ? { purpose: "idle" as const } : {}),
-        });
+        const computed = heartbeat.computeTaskDrain({ ttlMs,
+          ...(req.body.purpose === "idle" ? { purpose: "idle" as const } : {}) });
         // One transaction for every company's audit row, so a write that
         // succeeds for one company and fails for another never leaves a
         // partial activity history behind — either every company gets the
@@ -421,28 +388,22 @@ export function instanceSettingsRoutes(
         await db.transaction((tx) =>
           Promise.all(
             companyIds.map((companyId) =>
-              logActivity(
-                tx as unknown as Db,
-                {
-                  companyId,
-                  actorType: actor.actorType,
-                  actorId: actor.actorId,
-                  agentId: actor.agentId,
-                  runId: actor.runId,
-                  agentApiKeyId: actor.agentApiKeyId,
-                  action: "instance.task_drain.started",
-                  entityType: "instance_settings",
-                  entityId: "default",
-                  details: {
-                    startedAt: computed.startedAt,
-                    expiresAt: computed.expiresAt,
-                    ...(computed.ownerId
-                      ? { purpose: "idle", ownerId: computed.ownerId }
-                      : {}),
-                  },
+              logActivity(tx as unknown as Db, {
+                companyId,
+                actorType: actor.actorType,
+                actorId: actor.actorId,
+                agentId: actor.agentId,
+                runId: actor.runId,
+                agentApiKeyId: actor.agentApiKeyId,
+                action: "instance.task_drain.started",
+                entityType: "instance_settings",
+                entityId: "default",
+                details: {
+                  startedAt: computed.startedAt,
+                  expiresAt: computed.expiresAt,
+                  ...(computed.ownerId ? { purpose: "idle", ownerId: computed.ownerId } : {}),
                 },
-                postCommitActivityPublications,
-              ),
+              }, postCommitActivityPublications),
             ),
           ),
         );
@@ -452,10 +413,7 @@ export function instanceSettingsRoutes(
         // state at this point would desync it from the committed row.
         // Swallow a publish failure so it cannot turn a committed mutation
         // into a false 500.
-        publishActivitiesBestEffort(
-          postCommitActivityPublications,
-          "instance.task_drain.started",
-        );
+        publishActivitiesBestEffort(postCommitActivityPublications, "instance.task_drain.started");
         return computed;
       });
       res.json(drain);
@@ -474,11 +432,8 @@ export function instanceSettingsRoutes(
     // queued transition.
     const wasActive = await withTaskDrainTransition(async () => {
       const priorStatus = heartbeat.getTaskDrainStatus();
-      if (
-        (priorStatus.ownerId || req.query.ownerId !== undefined) &&
-        (typeof req.query.ownerId !== "string" ||
-          req.query.ownerId !== priorStatus.ownerId)
-      ) {
+      if ((priorStatus.ownerId || req.query.ownerId !== undefined) &&
+          (typeof req.query.ownerId !== "string" || req.query.ownerId !== priorStatus.ownerId)) {
         throw conflict("Task drain ownership changed");
       }
       // Read wasActive once, here, and use this same value for the audit
@@ -491,24 +446,20 @@ export function instanceSettingsRoutes(
       await db.transaction((tx) =>
         Promise.all(
           companyIds.map((companyId) =>
-            logActivity(
-              tx as unknown as Db,
-              {
-                companyId,
-                actorType: actor.actorType,
-                actorId: actor.actorId,
-                agentId: actor.agentId,
-                runId: actor.runId,
-                agentApiKeyId: actor.agentApiKeyId,
-                action: "instance.task_drain.stopped",
-                entityType: "instance_settings",
-                entityId: "default",
-                details: {
-                  wasActive,
-                },
+            logActivity(tx as unknown as Db, {
+              companyId,
+              actorType: actor.actorType,
+              actorId: actor.actorId,
+              agentId: actor.agentId,
+              runId: actor.runId,
+              agentApiKeyId: actor.agentApiKeyId,
+              action: "instance.task_drain.stopped",
+              entityType: "instance_settings",
+              entityId: "default",
+              details: {
+                wasActive,
               },
-              postCommitActivityPublications,
-            ),
+            }, postCommitActivityPublications),
           ),
         ),
       );
@@ -519,12 +470,14 @@ export function instanceSettingsRoutes(
       // committed, so a publish failure here must not undo a drain-stop
       // that is already correct in the database, and must not report the
       // stop as failed when it succeeded.
-      publishActivitiesBestEffort(
-        postCommitActivityPublications,
-        "instance.task_drain.stopped",
-      );
+      publishActivitiesBestEffort(postCommitActivityPublications, "instance.task_drain.stopped");
       return wasActive;
     });
+    if (wasActive) {
+      void heartbeat.resumeQueuedRunsAfterDrain().catch(err => {
+        logger.error({ err }, "failed to resume queued work after task drain; durable work remains queued");
+      });
+    }
     res.json({ wasActive });
   });
 
@@ -586,28 +539,18 @@ export function instanceSettingsRoutes(
     // as the Cloud system identity; a human instance admin calling this
     // endpoint is recorded as themselves, exactly like an in-product
     // unarchive.
-    const actor =
-      req.actor.source === "cloud_control"
-        ? {
-            actorType: "system" as const,
-            actorId: "taskcore-cloud",
-            agentId: null,
-            runId: null,
-          }
-        : (() => {
-            const info = getActorInfo(req);
-            return {
-              actorType: info.actorType,
-              actorId: info.actorId,
-              agentId: info.agentId,
-              runId: info.runId,
-            };
-          })();
-    const updated = await companySvc.update(
-      primaryCompanyId,
-      { status: "active" },
-      actor,
-    );
+    const actor = req.actor.source === "cloud_control"
+      ? { actorType: "system" as const, actorId: "taskcore-cloud", agentId: null, runId: null }
+      : (() => {
+          const info = getActorInfo(req);
+          return {
+            actorType: info.actorType,
+            actorId: info.actorId,
+            agentId: info.agentId,
+            runId: info.runId,
+          };
+        })();
+    const updated = await companySvc.update(primaryCompanyId, { status: "active" }, actor);
     res.json({ status: updated?.status ?? "active", changed: true });
   });
 
