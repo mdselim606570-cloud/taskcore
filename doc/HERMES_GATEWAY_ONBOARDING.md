@@ -88,9 +88,9 @@ The UI prompt points Hermes at the same machine-readable onboarding endpoints:
 For CLI-driven setup, create and inspect the invite directly:
 
 ```sh
-npx taskcore invite create --company-id <company-id> --payload-json '{"requestType":"agent"}'
-npx taskcore invite show <token>
-npx taskcore invite onboarding:text <token>
+npx khulnasoft invite create --company-id <company-id> --payload-json '{"requestType":"agent"}'
+npx khulnasoft invite show <token>
+npx khulnasoft invite onboarding:text <token>
 ```
 
 Hermes should submit a join request with `requestType: "agent"` and
@@ -128,14 +128,14 @@ After Hermes submits the join request:
 2. Approve it from the board UI, or use:
 
    ```sh
-   npx taskcore join list --company-id <company-id> --status pending_approval
-   npx taskcore join approve <request-id> --company-id <company-id>
+   npx khulnasoft join list --company-id <company-id> --status pending_approval
+   npx khulnasoft join approve <request-id> --company-id <company-id>
    ```
 
 3. Hermes claims the one-time agent API key:
 
    ```sh
-   npx taskcore join claim-key <request-id> --claim-secret <secret>
+   npx khulnasoft join claim-key <request-id> --claim-secret <secret>
    ```
 
 4. Store the claimed Taskcore key in Hermes runtime state or secrets. The claim
@@ -191,7 +191,7 @@ Use these entry points depending on who is driving setup:
   onboarding prompt.
 - Invite API: `GET /api/invites/:token/onboarding.txt` for the generated
   llm.txt-style setup instructions.
-- CLI invite flow: `npx taskcore invite create`, `invite show`,
+- CLI invite flow: `npx khulnasoft invite create`, `invite show`,
   `invite onboarding:text`, `join approve`, and `join claim-key`.
 - Smoke helpers: `pnpm smoke:hermes-gateway-e2e` for fresh-state Docker
   verification and `pnpm smoke:hermes-gateway-join` for an already-running
