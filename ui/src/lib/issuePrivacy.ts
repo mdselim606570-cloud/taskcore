@@ -16,29 +16,13 @@ import type {
 export function agentVisibilityFromPermissions(
   permissions: unknown,
 ): IssueAccessGrantAgentVisibility | null {
-  if (
-    !permissions ||
-    typeof permissions !== "object" ||
-    Array.isArray(permissions)
-  )
-    return null;
-  const authorizationPolicy = (permissions as Record<string, unknown>)
-    .authorizationPolicy;
-  if (
-    !authorizationPolicy ||
-    typeof authorizationPolicy !== "object" ||
-    Array.isArray(authorizationPolicy)
-  ) {
+  if (!permissions || typeof permissions !== "object" || Array.isArray(permissions)) return null;
+  const authorizationPolicy = (permissions as Record<string, unknown>).authorizationPolicy;
+  if (!authorizationPolicy || typeof authorizationPolicy !== "object" || Array.isArray(authorizationPolicy)) {
     return null;
   }
-  const agentVisibility = (authorizationPolicy as Record<string, unknown>)
-    .agentVisibility;
-  if (
-    !agentVisibility ||
-    typeof agentVisibility !== "object" ||
-    Array.isArray(agentVisibility)
-  )
-    return null;
+  const agentVisibility = (authorizationPolicy as Record<string, unknown>).agentVisibility;
+  if (!agentVisibility || typeof agentVisibility !== "object" || Array.isArray(agentVisibility)) return null;
   const mode = (agentVisibility as Record<string, unknown>).mode;
   return mode === "private" || mode === "discoverable" ? mode : null;
 }
@@ -57,10 +41,7 @@ export function isSharedAgentVisibility(
 }
 
 export function grantIsSharedAgent(grant: IssueAccessGrant): boolean {
-  return (
-    grant.subjectType === "agent" &&
-    isSharedAgentVisibility(grant.agentVisibility)
-  );
+  return grant.subjectType === "agent" && isSharedAgentVisibility(grant.agentVisibility);
 }
 
 /** Only explicit + assignment grants are revocable from the share sheet; project grants are managed on the project. */
@@ -70,52 +51,18 @@ export function grantIsRevocable(source: IssueAccessGrantSource): boolean {
 
 /** Keep this UI gate aligned with assertCanManageIssuePrivacy on the server. */
 export function canManageIssuePrivacy(
-  issue:
-    | Pick<
-        Issue,
-        "companyId" | "responsibleUserId" | "createdByUserId" | "assigneeUserId"
-      >
-    | undefined,
+  issue: Pick<Issue, "companyId" | "responsibleUserId" | "createdByUserId" | "assigneeUserId"> | undefined,
   userId: string | null,
   access: CurrentBoardAccess | undefined,
 ): boolean {
   if (!issue || !access) return false;
   if (access.source === "local_implicit" || access.isInstanceAdmin) return true;
-  if (
-    userId &&
-    [
-      issue.responsibleUserId,
-      issue.createdByUserId,
-      issue.assigneeUserId,
-    ].includes(userId)
-  )
-    return true;
-  return (
-    access.memberships?.some(
-      (member) =>
-        member.companyId === issue.companyId &&
-        member.status === "active" &&
-        ["owner", "admin"].includes(member.membershipRole ?? ""),
-    ) ?? false
-  );
+  if (userId && [issue.responsibleUserId, issue.createdByUserId, issue.assigneeUserId].includes(userId)) return true;
+  return access.memberships?.some(member => member.companyId === issue.companyId
+    && member.status === "active" && ["owner", "admin"].includes(member.membershipRole ?? "")) ?? false;
 }
 
-export function canManageProjectPrivacy(
-  project: Pick<
-    Project,
-    "companyId" | "privacyOwnerUserId" | "personalOwnerUserId"
-  >,
-  userId: string | null,
-  access: CurrentBoardAccess | undefined,
-): boolean {
-  return canManageIssuePrivacy(
-    {
-      companyId: project.companyId,
-      responsibleUserId: project.privacyOwnerUserId ?? null,
-      createdByUserId: project.personalOwnerUserId ?? null,
-      assigneeUserId: null,
-    },
-    userId,
-    access,
-  );
+export function canManageProjectPrivacy(project: Pick<Project, "companyId" | "privacyOwnerUserId" | "personalOwnerUserId">, userId: string | null, access: CurrentBoardAccess | undefined): boolean {
+  return canManageIssuePrivacy({ companyId: project.companyId, responsibleUserId: project.privacyOwnerUserId ?? null,
+    createdByUserId: project.personalOwnerUserId ?? null, assigneeUserId: null }, userId, access);
 }
