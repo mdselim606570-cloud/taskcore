@@ -14,13 +14,13 @@ set -euo pipefail
 # pointing at /run/user/<uid>; see the smoke_service job in
 # .github/workflows/release-smoke.yml.
 
-TASKCORE_VERSION="${TASKCORE_VERSION:-latest}"
+KHULNASOFT_VERSION="${KHULNASOFT_VERSION:-latest}"
 DATA_DIR="${DATA_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/taskcore-service-smoke.XXXXXX")}"
 ONBOARD_TIMEOUT_SECONDS="${ONBOARD_TIMEOUT_SECONDS:-600}"
 SMOKE_READY_TIMEOUT_SECONDS="${SMOKE_READY_TIMEOUT_SECONDS:-420}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/health}"
-SERVICE_NAME="taskcore.service"
-SHIM_PATH="${TASKCORE_SHIM_PATH:-$HOME/.local/bin/taskcore}"
+SERVICE_NAME="khulnasoft.service"
+SHIM_PATH="${TASKCORE_SHIM_PATH:-$HOME/.local/bin/khulnasoft}"
 # Cleanup defaults to on so a local run does not leave a service behind; CI
 # disables it so the diagnostics step can still inspect the unit.
 SMOKE_CLEANUP="${SMOKE_CLEANUP:-true}"
@@ -64,10 +64,10 @@ if [[ "$SMOKE_FORCE" != "true" ]]; then
   fi
 fi
 
-echo "==> Onboarding taskcore@$TASKCORE_VERSION with --install-service"
+echo "==> Onboarding khulnasoft@$KHULNASOFT_VERSION with --install-service"
 echo "    Data dir: $DATA_DIR"
 if ! timeout "$ONBOARD_TIMEOUT_SECONDS" \
-  npx --yes "taskcore@${TASKCORE_VERSION}" onboard --yes --install-service --data-dir "$DATA_DIR"; then
+  npx --yes "khulnasoft@${KHULNASOFT_VERSION}" onboard --yes --install-service --data-dir "$DATA_DIR"; then
   diagnostics
   fail "onboard exited non-zero"
 fi
