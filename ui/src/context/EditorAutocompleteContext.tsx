@@ -1,9 +1,6 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  buildRoutineMentionHref,
-  buildSkillMentionHref,
-} from "@taskcore/shared";
+import { buildRoutineMentionHref, buildSkillMentionHref } from "@taskcore/shared";
 import { companySkillsApi } from "../api/companySkills";
 import { routinesApi } from "../api/routines";
 import { useCompany } from "./CompanyContext";
@@ -42,70 +39,72 @@ export interface ActionCommandOption {
   disabledReason?: string | null;
 }
 
-export type SlashCommandOption =
-  SkillCommandOption | RoutineCommandOption | ActionCommandOption;
+export type SlashCommandOption = SkillCommandOption | RoutineCommandOption | ActionCommandOption;
 
 interface EditorAutocompleteContextValue {
   slashCommands: SlashCommandOption[];
+  /** Starts the skills and routines reads. Editors call it when they mount. */
+  requestSlashCommands: () => void;
 }
 
-const EditorAutocompleteContext = createContext<EditorAutocompleteContextValue>(
-  {
-    slashCommands: [],
-  },
-);
+const EditorAutocompleteContext = createContext<EditorAutocompleteContextValue>({
+  slashCommands: [],
+  requestSlashCommands: () => {},
+});
 
-export function EditorAutocompleteProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
+/**
+ * Slash-command options for Markdown editors. The company skills and routines
+ * lists are large, and most pages have no editor, so the provider reads them
+ * only after the first editor mounts. Once read they stay current through the
+ * live-update invalidations for skills and routines.
+ */
+export function EditorAutocompleteProvider({ children }: { children: ReactNode }) {
   const { selectedCompanyId } = useCompany();
+  const [requested, setRequested] = useState(false);
+  const requestSlashCommands = useCallback(() => setRequested(true), []);
   const { data: companySkills = [] } = useQuery({
     queryKey: selectedCompanyId
       ? queryKeys.companySkills.list(selectedCompanyId)
       : ["company-skills", "__none__"],
     queryFn: () => companySkillsApi.list(selectedCompanyId!),
-    enabled: Boolean(selectedCompanyId),
+    enabled: requested && Boolean(selectedCompanyId),
   });
   const { data: routines = [] } = useQuery({
     queryKey: selectedCompanyId
       ? queryKeys.routines.list(selectedCompanyId)
       : ["routines", "__none__", "__all-projects__"],
     queryFn: () => routinesApi.list(selectedCompanyId!),
-    enabled: Boolean(selectedCompanyId),
+    enabled: requested && Boolean(selectedCompanyId),
   });
 
-  const value = useMemo<EditorAutocompleteContextValue>(
-    () => ({
-      slashCommands: [
-        ...companySkills.map((skill) => ({
-          id: `skill:${skill.id}`,
-          kind: "skill" as const,
-          skillId: skill.id,
-          key: skill.key,
-          name: skill.name,
-          slug: skill.slug,
-          description: skill.description ?? null,
-          href: buildSkillMentionHref(skill.id, skill.slug),
-          aliases: [skill.slug, skill.name, skill.key],
+  const value = useMemo<EditorAutocompleteContextValue>(() => ({
+    slashCommands: [
+      ...companySkills.map((skill) => ({
+        id: `skill:${skill.id}`,
+        kind: "skill" as const,
+        skillId: skill.id,
+        key: skill.key,
+        name: skill.name,
+        slug: skill.slug,
+        description: skill.description ?? null,
+        href: buildSkillMentionHref(skill.id, skill.slug),
+        aliases: [skill.slug, skill.name, skill.key],
+      })),
+      ...routines
+        .filter((routine) => routine.status !== "archived")
+        .sort((left, right) => left.title.localeCompare(right.title))
+        .map((routine) => ({
+          id: `routine:${routine.id}`,
+          kind: "routine" as const,
+          routineId: routine.id,
+          name: routine.title,
+          status: routine.status,
+          href: buildRoutineMentionHref(routine.id),
+          aliases: [`routine:${routine.title}`, routine.title, routine.id],
         })),
-        ...routines
-          .filter((routine) => routine.status !== "archived")
-          .sort((left, right) => left.title.localeCompare(right.title))
-          .map((routine) => ({
-            id: `routine:${routine.id}`,
-            kind: "routine" as const,
-            routineId: routine.id,
-            name: routine.title,
-            status: routine.status,
-            href: buildRoutineMentionHref(routine.id),
-            aliases: [`routine:${routine.title}`, routine.title, routine.id],
-          })),
-      ],
-    }),
-    [companySkills, routines],
-  );
+    ],
+    requestSlashCommands,
+  }), [companySkills, requestSlashCommands, routines]);
 
   return (
     <EditorAutocompleteContext.Provider value={value}>
@@ -114,6 +113,12 @@ export function EditorAutocompleteProvider({
   );
 }
 
+/** Returns the slash commands and starts their reads on first use. */
 export function useEditorAutocomplete() {
-  return useContext(EditorAutocompleteContext);
+  const value = useContext(EditorAutocompleteContext);
+  const { requestSlashCommands } = value;
+  useEffect(() => {
+    requestSlashCommands();
+  }, [requestSlashCommands]);
+  return value;
 }
