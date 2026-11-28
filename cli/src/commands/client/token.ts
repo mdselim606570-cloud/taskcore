@@ -1,9 +1,5 @@
 import { Command } from "commander";
-import {
-  createAgentKeySchema,
-  createBoardApiKeySchema,
-  type Agent,
-} from "@taskcore/shared";
+import { createAgentKeySchema, createBoardApiKeySchema, type Agent } from "@taskcore/shared";
 import {
   addCommonClientOptions,
   apiPath,
@@ -63,9 +59,7 @@ interface BoardKeyRow {
 }
 
 export function registerTokenCommands(program: Command): void {
-  const token = program
-    .command("token")
-    .description("Manage Taskcore API tokens");
+  const token = program.command("token").description("Manage Taskcore API tokens");
   const agent = token.command("agent").description("Manage agent API keys");
 
   addCommonClientOptions(
@@ -73,24 +67,14 @@ export function registerTokenCommands(program: Command): void {
       .command("create")
       .description("Create an agent API key")
       .requiredOption("-C, --company-id <id>", "Company ID")
-      .requiredOption(
-        "--agent <agent>",
-        "Agent ID, shortname, or unambiguous name",
-      )
+      .requiredOption("--agent <agent>", "Agent ID, shortname, or unambiguous name")
       .option("--name <name>", "API key label", "cli-agent")
       .action(async (opts: AgentTokenOptions) => {
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
-          const agentRow = await resolveAgent(
-            ctx.api,
-            ctx.companyId ?? "",
-            opts.agent ?? "",
-          );
+          const agentRow = await resolveAgent(ctx.api, ctx.companyId ?? "", opts.agent ?? "");
           const payload = createAgentKeySchema.parse({ name: opts.name });
-          const key = await ctx.api.post<CreatedAgentKey>(
-            apiPath`/api/agents/${agentRow.id}/keys`,
-            payload,
-          );
+          const key = await ctx.api.post<CreatedAgentKey>(apiPath`/api/agents/${agentRow.id}/keys`, payload);
           if (!key) throw new Error("Failed to create agent API key");
           printOutput(
             {
@@ -113,38 +97,18 @@ export function registerTokenCommands(program: Command): void {
       .command("list")
       .description("List agent API keys")
       .requiredOption("-C, --company-id <id>", "Company ID")
-      .requiredOption(
-        "--agent <agent>",
-        "Agent ID, shortname, or unambiguous name",
-      )
+      .requiredOption("--agent <agent>", "Agent ID, shortname, or unambiguous name")
       .action(async (opts: AgentTokenOptions) => {
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
-          const agentRow = await resolveAgent(
-            ctx.api,
-            ctx.companyId ?? "",
-            opts.agent ?? "",
-          );
-          const keys =
-            (await ctx.api.get<AgentKeyRow[]>(
-              apiPath`/api/agents/${agentRow.id}/keys`,
-            )) ?? [];
+          const agentRow = await resolveAgent(ctx.api, ctx.companyId ?? "", opts.agent ?? "");
+          const keys = (await ctx.api.get<AgentKeyRow[]>(apiPath`/api/agents/${agentRow.id}/keys`)) ?? [];
           if (ctx.json) {
-            printOutput(
-              { agentId: agentRow.id, companyId: agentRow.companyId, keys },
-              { json: true },
-            );
+            printOutput({ agentId: agentRow.id, companyId: agentRow.companyId, keys }, { json: true });
             return;
           }
           for (const key of keys) {
-            console.log(
-              formatInlineRecord({
-                id: key.id,
-                name: key.name,
-                createdAt: key.createdAt,
-                revokedAt: key.revokedAt ?? null,
-              }),
-            );
+            console.log(formatInlineRecord({ id: key.id, name: key.name, createdAt: key.createdAt, revokedAt: key.revokedAt ?? null }));
           }
           if (keys.length === 0) printOutput([], { json: false });
         } catch (err) {
@@ -160,30 +124,13 @@ export function registerTokenCommands(program: Command): void {
       .description("Revoke an agent API key")
       .argument("<keyId>", "Agent API key ID")
       .requiredOption("-C, --company-id <id>", "Company ID")
-      .requiredOption(
-        "--agent <agent>",
-        "Agent ID, shortname, or unambiguous name",
-      )
+      .requiredOption("--agent <agent>", "Agent ID, shortname, or unambiguous name")
       .action(async (keyId: string, opts: AgentTokenOptions) => {
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
-          const agentRow = await resolveAgent(
-            ctx.api,
-            ctx.companyId ?? "",
-            opts.agent ?? "",
-          );
-          const result = await ctx.api.delete<{ ok: true; keyId?: string }>(
-            apiPath`/api/agents/${agentRow.id}/keys/${keyId}`,
-          );
-          printOutput(
-            {
-              ok: true,
-              agentId: agentRow.id,
-              companyId: agentRow.companyId,
-              ...(result ?? {}),
-            },
-            { json: ctx.json },
-          );
+          const agentRow = await resolveAgent(ctx.api, ctx.companyId ?? "", opts.agent ?? "");
+          const result = await ctx.api.delete<{ ok: true; keyId?: string }>(apiPath`/api/agents/${agentRow.id}/keys/${keyId}`);
+          printOutput({ ok: true, agentId: agentRow.id, companyId: agentRow.companyId, ...(result ?? {}) }, { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -211,10 +158,7 @@ export function registerTokenCommands(program: Command): void {
             requestedCompanyId: opts.companyId ?? ctx.companyId ?? null,
             expiresAt,
           });
-          const key = await ctx.api.post<CreatedBoardKey>(
-            "/api/board-api-keys",
-            payload,
-          );
+          const key = await ctx.api.post<CreatedBoardKey>("/api/board-api-keys", payload);
           if (!key) throw new Error("Failed to create board API key");
           printOutput({ key }, { json: ctx.json });
         } catch (err) {
@@ -231,23 +175,20 @@ export function registerTokenCommands(program: Command): void {
       .action(async (opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          const keys =
-            (await ctx.api.get<BoardKeyRow[]>("/api/board-api-keys")) ?? [];
+          const keys = (await ctx.api.get<BoardKeyRow[]>("/api/board-api-keys")) ?? [];
           if (ctx.json) {
             printOutput(keys, { json: true });
             return;
           }
           for (const key of keys) {
-            console.log(
-              formatInlineRecord({
-                id: key.id,
-                name: key.name,
-                createdAt: key.createdAt,
-                lastUsedAt: key.lastUsedAt,
-                expiresAt: key.expiresAt,
-                revokedAt: key.revokedAt,
-              }),
-            );
+            console.log(formatInlineRecord({
+              id: key.id,
+              name: key.name,
+              createdAt: key.createdAt,
+              lastUsedAt: key.lastUsedAt,
+              expiresAt: key.expiresAt,
+              revokedAt: key.revokedAt,
+            }));
           }
           if (keys.length === 0) printOutput([], { json: false });
         } catch (err) {
@@ -264,9 +205,7 @@ export function registerTokenCommands(program: Command): void {
       .action(async (keyId: string, opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          const result = await ctx.api.delete<{ ok: true; keyId: string }>(
-            apiPath`/api/board-api-keys/${keyId}`,
-          );
+          const result = await ctx.api.delete<{ ok: true; keyId: string }>(apiPath`/api/board-api-keys/${keyId}`);
           printOutput(result ?? { ok: true, keyId }, { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
@@ -275,46 +214,30 @@ export function registerTokenCommands(program: Command): void {
   );
 }
 
-async function resolveAgent(
-  api: { get<T>(path: string): Promise<T | null> },
-  companyId: string,
-  agentRef: string,
-): Promise<Agent> {
+async function resolveAgent(api: { get<T>(path: string): Promise<T | null> }, companyId: string, agentRef: string): Promise<Agent> {
   const trimmed = agentRef.trim();
   if (!trimmed) throw new Error("Agent reference is required");
-  if (
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      trimmed,
-    )
-  ) {
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(trimmed)) {
     const agent = await api.get<Agent>(apiPath`/api/agents/${trimmed}`);
-    if (!agent || agent.companyId !== companyId)
-      throw new Error(`Agent not found: ${agentRef}`);
+    if (!agent || agent.companyId !== companyId) throw new Error(`Agent not found: ${agentRef}`);
     return agent;
   }
   const query = new URLSearchParams({ companyId });
-  const agent = await api.get<Agent>(
-    `${apiPath`/api/agents/${trimmed}`}?${query.toString()}`,
-  );
-  if (!agent || agent.companyId !== companyId)
-    throw new Error(`Agent not found: ${agentRef}`);
+  const agent = await api.get<Agent>(`${apiPath`/api/agents/${trimmed}`}?${query.toString()}`);
+  if (!agent || agent.companyId !== companyId) throw new Error(`Agent not found: ${agentRef}`);
   return agent;
 }
 
-function resolveBoardKeyExpiresAt(
-  opts: BoardTokenOptions,
-): Date | null | undefined {
+function resolveBoardKeyExpiresAt(opts: BoardTokenOptions): Date | null | undefined {
   if (opts.neverExpires) return null;
   if (opts.expiresAt?.trim()) {
     const date = new Date(opts.expiresAt.trim());
-    if (!Number.isFinite(date.getTime()))
-      throw new Error(`Invalid --expires-at value: ${opts.expiresAt}`);
+    if (!Number.isFinite(date.getTime())) throw new Error(`Invalid --expires-at value: ${opts.expiresAt}`);
     return date;
   }
   if (opts.ttlDays?.trim()) {
     const days = Number(opts.ttlDays);
-    if (!Number.isFinite(days) || days <= 0)
-      throw new Error(`Invalid --ttl-days value: ${opts.ttlDays}`);
+    if (!Number.isFinite(days) || days <= 0) throw new Error(`Invalid --ttl-days value: ${opts.ttlDays}`);
     return new Date(Date.now() + Math.floor(days * 24 * 60 * 60 * 1000));
   }
   return undefined;
