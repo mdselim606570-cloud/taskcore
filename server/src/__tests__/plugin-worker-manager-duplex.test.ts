@@ -7,10 +7,7 @@ import {
   createPluginWorkerHandle,
 } from "../services/plugin-worker-manager.js";
 
-const FIXTURES_DIR = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "fixtures",
-);
+const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const DUPLEX_CHANNEL_WORKER_ENTRYPOINT = path.join(
   FIXTURES_DIR,
   "plugin-worker-duplex-channel.cjs",
@@ -49,7 +46,7 @@ function duplexOpenInput(directive: unknown, companyId = "company-1") {
     companyId,
     environmentId: "env-1",
     providerLeaseId: JSON.stringify(directive),
-    command: "bridge-callback",
+    command: ["bridge-callback"],
   };
 }
 
@@ -206,10 +203,7 @@ describe("plugin worker manager duplex channel route", () => {
       session.onData((chunk) => chunks.push(new TextDecoder().decode(chunk)));
       // The discriminator survives the worker exit notification, so the host wait
       // resolves with the transport-close mark and no exit code.
-      await expect(session.wait()).resolves.toEqual({
-        exitCode: null,
-        transportClosed: true,
-      });
+      await expect(session.wait()).resolves.toEqual({ exitCode: null, transportClosed: true });
       expect(chunks).toEqual(["one"]);
       await session.close();
     } finally {
@@ -289,9 +283,7 @@ describe("plugin worker manager duplex channel route", () => {
       ).rejects.toThrow("DUPLEX_CHANNEL_OPEN_FAILED");
       // The terminalize closed the route by the host route id and the worker
       // acknowledged the close, so a later open is admitted.
-      const session = await handle.openDuplexChannel(
-        duplexOpenInput({ mode: "normal" }),
-      );
+      const session = await handle.openDuplexChannel(duplexOpenInput({ mode: "normal" }));
       expect(session).toBeDefined();
       await session.close();
     } finally {
@@ -304,16 +296,10 @@ describe("plugin worker manager duplex channel route", () => {
     try {
       await handle.start();
       const routeA = await handle.openDuplexChannel(
-        duplexOpenInput(
-          { workerSessionId: "ws-A", data: [{ chunk: "a-1" }], exitCode: 0 },
-          "company-A",
-        ),
+        duplexOpenInput({ workerSessionId: "ws-A", data: [{ chunk: "a-1" }], exitCode: 0 }, "company-A"),
       );
       const routeB = await handle.openDuplexChannel(
-        duplexOpenInput(
-          { workerSessionId: "ws-B", data: [{ chunk: "b-1" }], exitCode: 0 },
-          "company-B",
-        ),
+        duplexOpenInput({ workerSessionId: "ws-B", data: [{ chunk: "b-1" }], exitCode: 0 }, "company-B"),
       );
       const aChunks: string[] = [];
       const bChunks: string[] = [];
@@ -335,14 +321,10 @@ describe("plugin worker manager duplex channel route", () => {
   it("reports an explicit route-busy result when the aggregate ceiling is full", async () => {
     // A process-scoped ceiling of one slot. The manager injects one shared
     // controller into every worker; the test injects a small one directly.
-    const handle = makeDuplexHandle({
-      duplexRouteSlots: createDuplexRouteSlotController(1),
-    });
+    const handle = makeDuplexHandle({ duplexRouteSlots: createDuplexRouteSlotController(1) });
     try {
       await handle.start();
-      const first = await handle.openDuplexChannel(
-        duplexOpenInput({ workerSessionId: "ws-A" }),
-      );
+      const first = await handle.openDuplexChannel(duplexOpenInput({ workerSessionId: "ws-A" }));
       // The ceiling is full, so the second open rejects with the fixed route-busy
       // error before it reaches the worker. An active channel never downgrades.
       await expect(
@@ -350,9 +332,7 @@ describe("plugin worker manager duplex channel route", () => {
       ).rejects.toThrow("DUPLEX_CHANNEL_ROUTE_BUSY");
       // Closing the first route releases its slot, so a later open is admitted.
       await first.close();
-      const third = await handle.openDuplexChannel(
-        duplexOpenInput({ workerSessionId: "ws-C" }),
-      );
+      const third = await handle.openDuplexChannel(duplexOpenInput({ workerSessionId: "ws-C" }));
       await third.close();
     } finally {
       await handle.stop().catch(() => undefined);
@@ -364,10 +344,7 @@ describe("plugin worker manager duplex channel route", () => {
     try {
       await handle.start();
       const first = await handle.openDuplexChannel(
-        duplexOpenInput({
-          workerSessionId: "ws-A",
-          emitAfterCloseChunk: "after-close",
-        }),
+        duplexOpenInput({ workerSessionId: "ws-A", emitAfterCloseChunk: "after-close" }),
       );
       const chunks: string[] = [];
       first.onData((chunk) => chunks.push(new TextDecoder().decode(chunk)));
@@ -381,16 +358,10 @@ describe("plugin worker manager duplex channel route", () => {
       // The worker is still alive: a new open on the same worker succeeds and
       // delivers its own data.
       const second = await handle.openDuplexChannel(
-        duplexOpenInput({
-          workerSessionId: "ws-B",
-          data: [{ chunk: "b-1" }],
-          exitCode: 0,
-        }),
+        duplexOpenInput({ workerSessionId: "ws-B", data: [{ chunk: "b-1" }], exitCode: 0 }),
       );
       const secondChunks: string[] = [];
-      second.onData((chunk) =>
-        secondChunks.push(new TextDecoder().decode(chunk)),
-      );
+      second.onData((chunk) => secondChunks.push(new TextDecoder().decode(chunk)));
       await expect(second.wait()).resolves.toEqual({ exitCode: 0 });
       expect(secondChunks).toEqual(["b-1"]);
       await second.close();
@@ -924,10 +895,7 @@ describe("plugin worker manager duplex channel route", () => {
       const session = await handle.openDuplexChannel(
         duplexOpenInput({ workerSessionId: "ws-A", echoInput: true }),
       );
-      const allByteValues = Uint8Array.from(
-        { length: 256 },
-        (_, value) => value,
-      );
+      const allByteValues = Uint8Array.from({ length: 256 }, (_, value) => value);
       const received: Uint8Array[] = [];
       session.onData((chunk) => received.push(chunk));
 
@@ -942,9 +910,7 @@ describe("plugin worker manager duplex channel route", () => {
       await vi.waitFor(() => expect(received.length).toBe(1));
       const echoPrefix = new TextEncoder().encode("echo:");
       const echoed = received[0]!;
-      expect(echoed.byteLength).toBe(
-        echoPrefix.byteLength + allByteValues.byteLength,
-      );
+      expect(echoed.byteLength).toBe(echoPrefix.byteLength + allByteValues.byteLength);
       expect(echoed.subarray(0, echoPrefix.byteLength)).toEqual(echoPrefix);
       expect(echoed.subarray(echoPrefix.byteLength)).toEqual(allByteValues);
       await session.close();
@@ -961,9 +927,7 @@ describe("plugin worker manager duplex channel route", () => {
     const handle = makeDuplexHandle();
     try {
       await handle.start();
-      const session = await handle.openDuplexChannel(
-        duplexOpenInput({ mode: "normal" }),
-      );
+      const session = await handle.openDuplexChannel(duplexOpenInput({ mode: "normal" }));
       const waitResult = session.wait();
       await handle.stop();
       // A worker exit closes the one route and resolves the wait with the fixed
@@ -993,6 +957,113 @@ describe("plugin worker manager duplex channel route", () => {
       await expect(
         handle.openDuplexChannel(duplexOpenInput({ mode: "normal" })),
       ).rejects.toThrow();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+});
+
+// A fail-closed retirement kills the worker process because the host cannot
+// prove a route is gone. The retired process, its routes, and its tombstones are
+// never reused, but the plugin itself must come back on a fresh process instead
+// of staying stopped until the server restarts.
+describe("plugin worker replacement after a fail-closed retirement", () => {
+  const fastRecovery = { crashRecovery: { minBackoffMs: 20 } };
+
+  async function retireOnce(handle: ReturnType<typeof makeDuplexHandle>) {
+    const exited = new Promise<void>((resolve) => {
+      const onExit = () => {
+        handle.off("exit", onExit);
+        resolve();
+      };
+      handle.on("exit", onExit);
+    });
+    const session = await handle.openDuplexChannel(
+      duplexOpenInput({ mode: "normal", closeMode: "bad-ack" }),
+    );
+    const waited = session.wait();
+    await session.close();
+    await exited;
+    return { session, waited };
+  }
+
+  it("replaces the retired worker with a fresh process", async () => {
+    const handle = makeDuplexHandle({
+      ...fastRecovery,
+      duplexChannelLimits: { closeTimeoutMs: 200 },
+    });
+    try {
+      await handle.start();
+      const retiredPid = handle.diagnostics().pid;
+      const sibling = await handle.openDuplexChannel(duplexOpenInput({ mode: "normal" }));
+      const siblingChunks: string[] = [];
+      sibling.onData((chunk) => siblingChunks.push(new TextDecoder().decode(chunk)));
+      const { session, waited } = await retireOnce(handle);
+      // Every route on the retired worker settles as failed.
+      await expect(waited).resolves.toEqual({ exitCode: null });
+      await expect(sibling.wait()).resolves.toEqual({ exitCode: null });
+
+      await vi.waitFor(() => expect(handle.status).toBe("running"), { timeout: 5_000 });
+      const freshPid = handle.diagnostics().pid;
+      expect(freshPid).not.toBeNull();
+      expect(freshPid).not.toBe(retiredPid);
+
+      // No retired route is revived on the fresh process.
+      session.write(new TextEncoder().encode("retired route stays closed"));
+      sibling.write(new TextEncoder().encode("retired route stays closed"));
+      await expect(session.wait()).resolves.toEqual({ exitCode: null });
+      expect(siblingChunks).toEqual([]);
+
+      // The fresh process serves new routes.
+      const next = await handle.openDuplexChannel(
+        duplexOpenInput({ workerSessionId: "ws-next", echoInput: true }),
+      );
+      const chunks: string[] = [];
+      next.onData((chunk) => chunks.push(new TextDecoder().decode(chunk)));
+      next.write(new TextEncoder().encode("fresh"));
+      await vi.waitFor(() => expect(chunks).toContain("echo:fresh"));
+      await next.close();
+      expect(handle.status).toBe("running");
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("keeps a deliberate stop stopped while a replacement is pending", async () => {
+    const handle = makeDuplexHandle({
+      crashRecovery: { minBackoffMs: 300 },
+      duplexChannelLimits: { closeTimeoutMs: 200 },
+    });
+    try {
+      await handle.start();
+      await retireOnce(handle);
+      await vi.waitFor(() => expect(handle.status).toBe("backoff"));
+      await handle.stop();
+      expect(handle.status).toBe("stopped");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(handle.status).toBe("stopped");
+      expect(handle.diagnostics().pid).toBeNull();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("bounds repeated retirements instead of restarting forever", async () => {
+    const handle = makeDuplexHandle({
+      crashRecovery: { minBackoffMs: 20, maxConsecutiveRetirements: 2 },
+      duplexChannelLimits: { closeTimeoutMs: 200 },
+    });
+    try {
+      await handle.start();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await retireOnce(handle);
+        await vi.waitFor(() => expect(handle.status).toBe("running"), { timeout: 5_000 });
+      }
+      await retireOnce(handle);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(handle.status).toBe("crashed");
+      expect(handle.diagnostics().pid).toBeNull();
+      await expect(handle.call("health", {} as never)).rejects.toThrow("is crashed");
     } finally {
       await handle.stop().catch(() => undefined);
     }
