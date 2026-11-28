@@ -19,6 +19,8 @@ export interface CodexAppServerDriverOptions {
   model?: string;
   /** Per-run reasoning effort sent with each Codex turn, including resumed turns. */
   reasoningEffort?: string;
+  /** Saved hosted-search restriction for the default process transport. */
+  disableWebSearch?: boolean;
   approvalPolicy?: "never" | "on-request" | "untrusted";
   /** Taskcore runtime instructions. Codex receives these as additive developer
    * instructions; the historical option name remains compatible with callers. */
@@ -57,10 +59,9 @@ export interface CodexAppServerDriverOptions {
     arguments: unknown;
   }) => Promise<unknown>;
   /** Current server constraints; does not commit task status before the turn ends. */
-  completionFeedback?: (
-    result: import("../../protocol/replay-contract.js").PrpStructuredRunResult,
-  ) => Promise<string>;
+  completionFeedback?: (result: import("../../protocol/replay-contract.js").PrpStructuredRunResult) => Promise<string>;
   environment?: NodeJS.ProcessEnv;
+  observability?: import("../agent-observability.js").ProviderObservabilityLaunch;
   /** Filesystem that authoritatively admits the workspace path. */
   workingDirectoryAuthority?: CodexWorkingDirectoryAuthority;
   now?: () => Date;
@@ -108,7 +109,9 @@ export type CodexCapabilities = Required<
 >;
 
 export type CodexGoalAvailability =
-  "available" | "unsupported" | "policy_disabled";
+  | "available"
+  | "unsupported"
+  | "policy_disabled";
 
 export type SemanticResultAdmission = "committed" | "identical" | "conflict";
 
