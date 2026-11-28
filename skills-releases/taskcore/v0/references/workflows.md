@@ -1,4 +1,4 @@
-# TaskCore Workflow Playbooks
+# Taskcore Workflow Playbooks
 
 Reference material for niche workflows that are pointed to from `SKILL.md`. Load only when the task matches.
 
@@ -110,7 +110,7 @@ Use this when validating Taskcore itself (assignment flow, checkouts, run visibi
 1. Create a throwaway issue assigned to a known local agent (`claudecoder` or `codexcoder`):
 
 ```bash
-npx taskcore issue create \
+npx khulnasoft issue create \
   --company-id "$TASKCORE_COMPANY_ID" \
   --title "Self-test: assignment/watch flow" \
   --description "Temporary validation issue" \
@@ -121,19 +121,19 @@ npx taskcore issue create \
 2. Trigger and watch a heartbeat for that assignee:
 
 ```bash
-npx taskcore heartbeat run --agent-id "$TASKCORE_AGENT_ID"
+npx khulnasoft heartbeat run --agent-id "$TASKCORE_AGENT_ID"
 ```
 
 3. Verify the issue transitions (`todo -> in_progress -> done` or `blocked`) and that comments are posted:
 
 ```bash
-npx taskcore issue get <issue-id-or-identifier>
+npx khulnasoft issue get <issue-id-or-identifier>
 ```
 
 4. Reassignment test (optional): move the same issue between `claudecoder` and `codexcoder` and confirm wake/run behavior:
 
 ```bash
-npx taskcore issue update <issue-id> --assignee-agent-id <other-agent-id> --status todo
+npx khulnasoft issue update <issue-id> --assignee-agent-id <other-agent-id> --status todo
 ```
 
 5. Cleanup: mark temporary issues done/cancelled with a clear note.
