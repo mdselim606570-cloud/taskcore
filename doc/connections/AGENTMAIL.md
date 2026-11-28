@@ -174,20 +174,20 @@ and immutable send intent in one transaction before contacting AgentMail.
 
 All paths below are relative to `/api`:
 
-| Operation                                                       | Path                                                                       |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Save credential and human/agent access                          | `POST /companies/:companyId/email/connections`                             |
-| Inspect a saved credential                                      | `POST /companies/:companyId/email/connections/:connectionId/inspect`       |
+| Operation | Path |
+| --- | --- |
+| Save credential and human/agent access | `POST /companies/:companyId/email/connections` |
+| Inspect a saved credential | `POST /companies/:companyId/email/connections/:connectionId/inspect` |
 | Check an address without creating an inbox (connection manager) | `POST /companies/:companyId/email/connections/:connectionId/check-address` |
-| List authorized inboxes                                         | `GET /companies/:companyId/email/inboxes`                                  |
-| Inspect setup credentials (connection manager)                  | `POST /companies/:companyId/email/inspect`                                 |
-| Create or attach an inbox (connection manager)                  | `POST /companies/:companyId/email/inboxes`                                 |
-| Pause, resume, disconnect                                       | `POST /email/inboxes/:endpointId/control`                                  |
-| Replace credentials / receiving mode                            | `POST /email/inboxes/:endpointId/reconnect`                                |
-| Start an email child task or reply                              | `POST /companies/:companyId/email/send`                                    |
-| Read the email context of a bound task                          | `GET /companies/:companyId/email/tasks/:issueId`                           |
-| Read delivery outcome                                           | `GET /companies/:companyId/email/deliveries/:publicationId`                |
-| Resolve an uncertain outcome (connection manager)               | `POST /companies/:companyId/email/deliveries/:publicationId/resolve`       |
+| List authorized inboxes | `GET /companies/:companyId/email/inboxes` |
+| Inspect setup credentials (connection manager) | `POST /companies/:companyId/email/inspect` |
+| Create or attach an inbox (connection manager) | `POST /companies/:companyId/email/inboxes` |
+| Pause, resume, disconnect | `POST /email/inboxes/:endpointId/control` |
+| Replace credentials / receiving mode | `POST /email/inboxes/:endpointId/reconnect` |
+| Start an email child task or reply | `POST /companies/:companyId/email/send` |
+| Read the email context of a bound task | `GET /companies/:companyId/email/tasks/:issueId` |
+| Read delivery outcome | `GET /companies/:companyId/email/deliveries/:publicationId` |
+| Resolve an uncertain outcome (connection manager) | `POST /companies/:companyId/email/deliveries/:publicationId/resolve` |
 
 A new send request:
 
@@ -228,11 +228,11 @@ also expose these operations. The CLI uses the same authenticated
 operations and inherits the agent run ID:
 
 ```sh
-taskcore email inboxes
-taskcore email thread "$TASKCORE_TASK_ID"
-taskcore email send --file email-request.json
-taskcore email reply --file email-reply.json
-taskcore email delivery '<publication-uuid>'
+khulnasoft email inboxes
+khulnasoft email thread "$TASKCORE_TASK_ID"
+khulnasoft email send --file email-request.json
+khulnasoft email reply --file email-reply.json
+khulnasoft email delivery '<publication-uuid>'
 ```
 
 A `202` response includes task, conversation, and publication IDs immediately.
