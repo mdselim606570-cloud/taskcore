@@ -1,8 +1,4 @@
-import {
-  checkMcpRemoteHeaderName,
-  checkMcpRemoteHeaderValue,
-  mcpRemoteHeaderRejectionMessage,
-} from "@taskcore/shared";
+import { checkMcpRemoteHeaderName, checkMcpRemoteHeaderValue, mcpRemoteHeaderRejectionMessage, taskcorePeerFromMcpUrl } from "@taskcore/shared";
 import type { GenericMcpAuthMode } from "@taskcore/shared";
 
 /**
@@ -48,12 +44,14 @@ export function endpointHost(url: string): string | null {
  */
 export function oauthCallbackUrlForBrowser(
   origin: string = window.location.origin,
+  serverCallbackUrl?: string,
 ): string {
+  if (serverCallbackUrl) return serverCallbackUrl;
   const callbackUrl = new URL("/api/tools/oauth/callback", origin);
   const hostname = callbackUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
-    callbackUrl.protocol === "http:" &&
-    (hostname === "127.0.0.1" || hostname === "::1")
+    callbackUrl.protocol === "http:"
+    && (hostname === "127.0.0.1" || hostname === "::1")
   ) {
     callbackUrl.hostname = "localhost";
   }
@@ -69,11 +67,12 @@ export function oauthCallbackUrlForBrowser(
  * excluded because remote MCP URLs can carry credentials there.
  */
 export function defaultGenericMcpName(url: string): string | null {
+  const peer = taskcorePeerFromMcpUrl(url);
+  if (peer) return peer.name;
   try {
     const parsed = new URL(url);
     const host = parsed.host.replace(/^www\./, "");
-    const path =
-      parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+    const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
     return `${host}${path}`.slice(0, 160) || null;
   } catch {
     return null;
@@ -104,9 +103,7 @@ export function genericConnectGuidance(
   code: string | null | undefined,
   message: string | null | undefined,
 ): GenericConnectGuidance {
-  const fallback =
-    message?.trim() ||
-    "Taskcore couldn't connect to that address. Check it and try again.";
+  const fallback = message?.trim() || "Taskcore couldn't connect to that address. Check it and try again.";
   switch (code) {
     case "mcp_remote_url_missing":
     case "mcp_remote_url_invalid":
@@ -142,14 +139,14 @@ export function genericConnectGuidance(
     case "oauth_challenge":
       return {
         title: "This server wants a credential",
-        body: "It asked us to authenticate but didn't offer a sign-in Taskcore can complete on its own. Add the key or headers its docs list under Advanced authentication.",
+        body: "It asked us to authenticate but didn't offer a sign-in Taskcore can complete on its own. Add the key or headers its docs list below.",
         focus: "credentials",
       };
     case "oauth_manual_client_required":
     case "oauth_manual_client_rebinding_required":
       return {
         title: "This server needs sign-in details you create yourself",
-        body: "Register Taskcore in the provider's settings, then add the client ID and secret it gives you under Advanced authentication.",
+        body: "Register Taskcore in the provider's settings, then add the client ID and secret it gives you below.",
         focus: "credentials",
       };
     case "oauth_redirect_origin_unsupported":
@@ -185,13 +182,10 @@ export function customHeaderError(rows: CustomHeaderRow[]): string | null {
     const name = row.name.trim();
     if (!name && !row.value.trim()) continue;
     const nameCheck = checkMcpRemoteHeaderName(name);
-    if (!nameCheck.ok)
-      return mcpRemoteHeaderRejectionMessage(name, nameCheck.reason!);
+    if (!nameCheck.ok) return mcpRemoteHeaderRejectionMessage(name, nameCheck.reason!);
     const valueCheck = checkMcpRemoteHeaderValue(row.value);
-    if (!valueCheck.ok)
-      return mcpRemoteHeaderRejectionMessage(name, valueCheck.reason!);
-    if (!row.value.trim())
-      return `Add a value for "${name}", or remove the row.`;
+    if (!valueCheck.ok) return mcpRemoteHeaderRejectionMessage(name, valueCheck.reason!);
+    if (!row.value.trim()) return `Add a value for "${name}", or remove the row.`;
     const lower = name.toLowerCase();
     if (seen.has(lower)) return `"${name}" is listed twice.`;
     seen.add(lower);
@@ -227,16 +221,11 @@ export interface GenericConnectPayload {
  * Header values become `headers.<Name>` credential paths, which the server turns
  * into Taskcore secrets — nothing here ever puts a value in the config.
  */
-export function genericConnectPayload(
-  draft: GenericConnectDraft,
-): GenericConnectPayload {
+export function genericConnectPayload(draft: GenericConnectDraft): GenericConnectPayload {
   const credentialValues: Record<string, string> = {};
   const bearerKey = draft.keyValue.trim();
-  const useBearer =
-    draft.authMode === "bearer" ||
-    (draft.authMode === "auto" && draft.needsKey);
-  if (useBearer && bearerKey)
-    credentialValues["credentials.authorization"] = bearerKey;
+  const useBearer = draft.authMode === "bearer" || (draft.authMode === "auto" && draft.needsKey);
+  if (useBearer && bearerKey) credentialValues["credentials.authorization"] = bearerKey;
   if (draft.authMode === "custom_headers") {
     for (const row of draft.headers) {
       const name = row.name.trim();
@@ -261,13 +250,10 @@ export function genericConnectPayload(
 /** Can "Check link" be pressed? */
 export function canSubmitGenericConnect(draft: GenericConnectDraft): boolean {
   if (!draft.link.trim()) return false;
-  if (draft.authMode === "auto")
-    return !draft.needsKey || draft.keyValue.trim().length > 0;
+  if (draft.authMode === "auto") return !draft.needsKey || draft.keyValue.trim().length > 0;
   if (draft.authMode === "bearer") return draft.keyValue.trim().length > 0;
   if (draft.authMode === "custom_headers") {
-    const filled = draft.headers.filter(
-      (row) => row.name.trim() && row.value.trim(),
-    );
+    const filled = draft.headers.filter((row) => row.name.trim() && row.value.trim());
     return filled.length > 0 && customHeaderError(draft.headers) === null;
   }
   // "oauth" here means the operator is supplying a preregistered client, and
