@@ -1,14 +1,7 @@
-import {
-  aiConnectionCatalogSlug,
-  aiConnectionMetadataSchema,
-  type AppDefinition,
-  type ToolApplication,
-  type ToolConnection,
-} from "@taskcore/shared";
-import {
-  aiConnectionRouterSlug,
-  aiConnectionRouterPluginKey,
-} from "@taskcore/shared";
+import { aiConnectionSourceSlug, type AppDefinition, type ToolApplication, type ToolConnection } from "@taskcore/shared";
+import { aiConnectionRouterSlug, aiConnectionRouterPluginKey } from "@taskcore/shared";
+
+export { aiConnectionSourceSlug };
 
 export type AppGalleryDisplayEntry = AppDefinition & {
   key?: string;
@@ -17,39 +10,27 @@ export type AppGalleryDisplayEntry = AppDefinition & {
   branding?: AppDefinition["branding"];
 };
 
-export function appDefinitionSlug(
-  entry: AppGalleryDisplayEntry | null | undefined,
-): string {
+export function appDefinitionSlug(entry: AppGalleryDisplayEntry | null | undefined): string {
   return entry?.slug ?? entry?.key ?? "";
 }
 
-export function appDefinitionName(
-  entry: AppGalleryDisplayEntry | null | undefined,
-): string {
+export function appDefinitionName(entry: AppGalleryDisplayEntry | null | undefined): string {
   return entry?.name ?? appDefinitionSlug(entry) ?? "App";
 }
 
-export function appDefinitionDescription(
-  entry: AppGalleryDisplayEntry | null | undefined,
-): string {
+export function appDefinitionDescription(entry: AppGalleryDisplayEntry | null | undefined): string {
   return entry?.description ?? entry?.tagline ?? "";
 }
 
-export function appDefinitionLogoUrl(
-  entry: AppGalleryDisplayEntry | null | undefined,
-): string | undefined {
+export function appDefinitionLogoUrl(entry: AppGalleryDisplayEntry | null | undefined): string | undefined {
   return entry?.branding?.logoUrl ?? entry?.logoUrl;
 }
 
-export function appDefinitionDarkLogoUrl(
-  entry: AppGalleryDisplayEntry | null | undefined,
-): string | undefined {
+export function appDefinitionDarkLogoUrl(entry: AppGalleryDisplayEntry | null | undefined): string | undefined {
   return entry?.branding?.darkLogoUrl;
 }
 
-export function appApplicationSourceSlug(
-  application: ToolApplication | null | undefined,
-): string | null {
+export function appApplicationSourceSlug(application: ToolApplication | null | undefined): string | null {
   if (!application) return null;
   const metadata = application.metadata;
   const source = metadata?.sourceTemplateKey ?? metadata?.galleryKey;
@@ -69,24 +50,29 @@ export function appApplicationSourceSlug(
   return key;
 }
 
-export function appConnectionSourceSlug(
-  connection: ToolConnection | null | undefined,
-): string | null {
+export function appConnectionSourceSlug(connection: ToolConnection | null | undefined): string | null {
   if (!connection) return null;
-  if (connection.connectionPurpose === "ai") {
-    const metadata = aiConnectionMetadataSchema.safeParse(
-      connection.config?.ai,
-    );
-    if (metadata.success)
-      return aiConnectionCatalogSlug(
-        metadata.data.provider,
-        metadata.data.routing,
-      );
-  }
+  const aiSource = aiConnectionSourceSlug(connection);
+  if (aiSource) return aiSource;
   const router = aiConnectionRouterPluginKey(connection);
   if (router) return aiConnectionRouterSlug(router);
-  const source =
-    connection.config?.sourceTemplateKey ??
-    connection.transportConfig?.sourceTemplateKey;
+  const source = connection.config?.sourceTemplateKey ?? connection.transportConfig?.sourceTemplateKey;
   return typeof source === "string" && source.trim() ? source.trim() : null;
+}
+
+export function galleryEntryFor(
+  apps: AppGalleryDisplayEntry[],
+  connection: ToolConnection | undefined,
+  application: ToolApplication | undefined,
+): AppGalleryDisplayEntry | null {
+  if (!connection) return null;
+  const sourceSlug = aiConnectionSourceSlug(connection) ?? appApplicationSourceSlug(application) ?? appConnectionSourceSlug(connection);
+  if (sourceSlug) {
+    const keyed = apps.find((app) => appDefinitionSlug(app) === sourceSlug);
+    if (keyed) return keyed;
+  }
+  const name = connection.name.toLowerCase();
+  return apps.find((app) => appDefinitionName(app).toLowerCase() === name) ??
+    apps.find((app) => appDefinitionSlug(app) === name) ??
+    null;
 }
