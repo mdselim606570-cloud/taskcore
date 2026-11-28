@@ -6,7 +6,7 @@ description: >
   draft a new agent prompt/config, and submit a hire request.
 ---
 
-# TaskCore Create Agent Skill
+# Taskcore Create Agent Skill
 
 Use this skill when you are asked to hire/create an agent.
 
@@ -176,7 +176,6 @@ curl -sS "$TASKCORE_API_URL/api/approvals/$TASKCORE_APPROVAL_ID/issues" \
 ```
 
 For each linked issue, either:
-
 - close it if the approval resolved the request, or
 - comment in markdown with links to the approval and next actions.
 
@@ -187,3 +186,28 @@ For each linked issue, either:
 - Short role drafting guide: `skills/taskcore-create-agent/references/baseline-role-guide.md`
 - Pre-submit draft-review checklist: `skills/taskcore-create-agent/references/draft-review-checklist.md`
 - Endpoint payload shapes and full examples: `skills/taskcore-create-agent/references/api-reference.md`
+
+## Harness and runner selection
+
+Choose the underlying harness in `adapterType`, such as `codex_local` or
+`claude_local`. New Codex agents use Taskcore Runner automatically on supported
+execution targets. New Claude Code agents use Taskcore Runner on Apple Silicon,
+Intel Mac, Linux x64 and Linux ARM64 with supported glibc. Unknown or unsupported
+targets retain Legacy. Darwin SSH also defaults to Legacy; native execution
+requires an explicit runner choice and matching remote assets. The native Claude profile is
+`provider: acpx`, `acpxAgent: claude`, with ordinary model `claude-opus-5-5`.
+Explicit models and existing saved runners remain intact. The saved response
+may therefore have `adapterType: taskcore_runner` and a resolved provider;
+use that returned configuration for later reads and edits.
+
+The optional creation field `runner` accepts `auto`, `taskcore`, or `legacy`.
+Use `legacy` when the user needs CLI settings the native runtime cannot honor.
+For Claude this includes Chrome, custom commands/state paths, warm-process
+controls, confinement and turn limits. Native Claude uses existing API-key and
+subscription connections. Its configured effort requires provider acknowledgment. Setup and authentication errors never silently change runners.
+Existing agents keep their saved execution after unrelated edits. An approved
+hire uses the configuration reviewed by the board. `inheritRuntimeFrom: caller`
+keeps its existing runtime inheritance and credential restrictions.
+
+CLI equivalents: `khulnasoft agent create --runner legacy --payload-json ...`
+and `khulnasoft agent hire --runner legacy --payload-json ...`.
