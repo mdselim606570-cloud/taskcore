@@ -3,7 +3,6 @@ export const AGENT_MENTION_SCHEME = "agent://";
 export const USER_MENTION_SCHEME = "user://";
 export const SKILL_MENTION_SCHEME = "skill://";
 export const ROUTINE_MENTION_SCHEME = "routine://";
-export const PIPELINE_MENTION_SCHEME = "pipeline://";
 
 const HEX_COLOR_RE = /^[0-9a-f]{6}$/i;
 const HEX_COLOR_SHORT_RE = /^[0-9a-f]{3}$/i;
@@ -14,7 +13,6 @@ const AGENT_MENTION_LINK_RE = /\[[^\]]*]\((agent:\/\/[^)\s]+)\)/gi;
 const USER_MENTION_LINK_RE = /\[[^\]]*]\((user:\/\/[^)\s]+)\)/gi;
 const SKILL_MENTION_LINK_RE = /\[[^\]]*]\((skill:\/\/[^)\s]+)\)/gi;
 const ROUTINE_MENTION_LINK_RE = /\[[^\]]*]\((routine:\/\/[^)\s]+)\)/gi;
-const PIPELINE_MENTION_LINK_RE = /\[[^\]]*]\((pipeline:\/\/[^)\s]+)\)/gi;
 const AGENT_ICON_NAME_RE = /^[a-z0-9-]+$/i;
 const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/i;
 
@@ -41,11 +39,6 @@ export interface ParsedRoutineMention {
   routineId: string;
 }
 
-export interface ParsedPipelineMention {
-  pipelineId: string;
-  stageKey: string | null;
-}
-
 function normalizeHexColor(input: string | null | undefined): string | null {
   if (!input) return null;
   const trimmed = input.trim();
@@ -68,10 +61,7 @@ function normalizeHexColor(input: string | null | undefined): string | null {
   return null;
 }
 
-export function buildProjectMentionHref(
-  projectId: string,
-  color?: string | null,
-): string {
+export function buildProjectMentionHref(projectId: string, color?: string | null): string {
   const trimmedProjectId = projectId.trim();
   const normalizedColor = normalizeHexColor(color ?? null);
   if (!normalizedColor) {
@@ -80,9 +70,7 @@ export function buildProjectMentionHref(
   return `${PROJECT_MENTION_SCHEME}${trimmedProjectId}?c=${encodeURIComponent(normalizedColor.slice(1))}`;
 }
 
-export function parseProjectMentionHref(
-  href: string,
-): ParsedProjectMention | null {
+export function parseProjectMentionHref(href: string): ParsedProjectMention | null {
   if (!href.startsWith(PROJECT_MENTION_SCHEME)) return null;
 
   let url: URL;
@@ -97,9 +85,7 @@ export function parseProjectMentionHref(
   const projectId = `${url.hostname}${url.pathname}`.replace(/^\/+/, "").trim();
   if (!projectId) return null;
 
-  const color = normalizeHexColor(
-    url.searchParams.get("c") ?? url.searchParams.get("color"),
-  );
+  const color = normalizeHexColor(url.searchParams.get("c") ?? url.searchParams.get("color"));
 
   return {
     projectId,
@@ -107,10 +93,7 @@ export function parseProjectMentionHref(
   };
 }
 
-export function buildAgentMentionHref(
-  agentId: string,
-  icon?: string | null,
-): string {
+export function buildAgentMentionHref(agentId: string, icon?: string | null): string {
   const trimmedAgentId = agentId.trim();
   const normalizedIcon = normalizeAgentIcon(icon ?? null);
   if (!normalizedIcon) {
@@ -136,9 +119,7 @@ export function parseAgentMentionHref(href: string): ParsedAgentMention | null {
 
   return {
     agentId,
-    icon: normalizeAgentIcon(
-      url.searchParams.get("i") ?? url.searchParams.get("icon"),
-    ),
+    icon: normalizeAgentIcon(url.searchParams.get("i") ?? url.searchParams.get("icon")),
   };
 }
 
@@ -164,10 +145,7 @@ export function parseUserMentionHref(href: string): ParsedUserMention | null {
   return { userId };
 }
 
-export function buildSkillMentionHref(
-  skillId: string,
-  slug?: string | null,
-): string {
+export function buildSkillMentionHref(skillId: string, slug?: string | null): string {
   const trimmedSkillId = skillId.trim();
   const normalizedSlug = normalizeSkillSlug(slug ?? null);
   if (!normalizedSlug) {
@@ -193,9 +171,7 @@ export function parseSkillMentionHref(href: string): ParsedSkillMention | null {
 
   return {
     skillId,
-    slug: normalizeSkillSlug(
-      url.searchParams.get("s") ?? url.searchParams.get("slug"),
-    ),
+    slug: normalizeSkillSlug(url.searchParams.get("s") ?? url.searchParams.get("slug")),
   };
 }
 
@@ -203,9 +179,7 @@ export function buildRoutineMentionHref(routineId: string): string {
   return `${ROUTINE_MENTION_SCHEME}${routineId.trim()}`;
 }
 
-export function parseRoutineMentionHref(
-  href: string,
-): ParsedRoutineMention | null {
+export function parseRoutineMentionHref(href: string): ParsedRoutineMention | null {
   if (!href.startsWith(ROUTINE_MENTION_SCHEME)) return null;
 
   let url: URL;
@@ -221,40 +195,6 @@ export function parseRoutineMentionHref(
   if (!routineId) return null;
 
   return { routineId };
-}
-
-export function buildPipelineMentionHref(
-  pipelineId: string,
-  stageKey?: string | null,
-): string {
-  const trimmedPipelineId = pipelineId.trim();
-  const normalizedStageKey = stageKey?.trim();
-  if (!normalizedStageKey)
-    return `${PIPELINE_MENTION_SCHEME}${trimmedPipelineId}`;
-  return `${PIPELINE_MENTION_SCHEME}${trimmedPipelineId}?stage=${encodeURIComponent(normalizedStageKey)}`;
-}
-
-export function parsePipelineMentionHref(
-  href: string,
-): ParsedPipelineMention | null {
-  if (!href.startsWith(PIPELINE_MENTION_SCHEME)) return null;
-
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return null;
-  }
-
-  if (url.protocol !== "pipeline:") return null;
-
-  const pipelineId = `${url.hostname}${url.pathname}`
-    .replace(/^\/+/, "")
-    .trim();
-  if (!pipelineId) return null;
-
-  const stageKey = url.searchParams.get("stage")?.trim() || null;
-  return { pipelineId, stageKey };
 }
 
 export function extractProjectMentionIds(markdown: string): string[] {
@@ -315,25 +255,6 @@ export function extractRoutineMentionIds(markdown: string): string[] {
     if (parsed) ids.add(parsed.routineId);
   }
   return [...ids];
-}
-
-export function extractPipelineMentions(
-  markdown: string,
-): ParsedPipelineMention[] {
-  if (!markdown) return [];
-  const seen = new Set<string>();
-  const mentions: ParsedPipelineMention[] = [];
-  const re = new RegExp(PIPELINE_MENTION_LINK_RE);
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(markdown)) !== null) {
-    const parsed = parsePipelineMentionHref(match[1]);
-    if (!parsed) continue;
-    const key = `${parsed.pipelineId}:${parsed.stageKey ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    mentions.push(parsed);
-  }
-  return mentions;
 }
 
 function normalizeAgentIcon(input: string | null | undefined): string | null {
