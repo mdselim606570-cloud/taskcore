@@ -9,7 +9,7 @@ write a wireframe, run QA acceptance, draft a release announcement. The Store is
 people (and agents) discover those skills, install them into a company, and manage them
 over time.
 
-If you want to _author_ a skill, read [Writing a Skill](writing-a-skill). This page is
+If you want to *author* a skill, read [Writing a Skill](writing-a-skill). This page is
 about the **store around** skills: where they come from, how they get into your company,
 and how you keep them current.
 
@@ -17,10 +17,10 @@ and how you keep them current.
 
 There are two distinct things people loosely call "the skills store":
 
-| Layer                    | What it is                                                            | Lives in                               |
-| ------------------------ | --------------------------------------------------------------------- | -------------------------------------- |
-| **The catalog**          | A curated, read-only set of skills that ships with Taskcore           | The `@taskcore/skills-catalog` package |
-| **Your company library** | The skills actually installed in _your_ company, which agents can run | The `company_skills` database table    |
+| Layer | What it is | Lives in |
+|---|---|---|
+| **The catalog** | A curated, read-only set of skills that ships with Taskcore | The `@taskcore/skills-catalog` package |
+| **Your company library** | The skills actually installed in *your* company, which agents can run | The `company_skills` database table |
 
 The catalog is the shelf you browse. Your company library is the cart you've checked
 out. Installing a catalog skill copies it into your company library, where you can edit,
@@ -37,7 +37,7 @@ The catalog splits skills into two **kinds**:
 
 - **`bundled`** — first-party Taskcore skills (e.g. `issue-triage`, `task-planning`,
   `qa-acceptance`, `wireframe`, `github-pr-workflow`, `doc-maintenance`). These carry the
-  reserved `taskcore/taskcore/...` key namespace.
+  reserved `khulnasoft/taskcore/...` key namespace.
 - **`optional`** — additional curated skills you opt into (e.g. `agent-browser`,
   `design-critique`, `release-announcement`, `last30days`, `ramp`).
 
@@ -57,11 +57,11 @@ Every catalog skill carries metadata used for discovery and safety:
 Because a skill can bundle more than prose, every skill is classified by how much trust
 its contents require. The level is **derived from the files**, not self-declared:
 
-| Trust level           | Contains                                     | Notes                      |
-| --------------------- | -------------------------------------------- | -------------------------- |
-| `markdown_only`       | Only `.md` files                             | Safest — pure instructions |
-| `assets`              | Markdown plus images/PDFs/other static files | No executable code         |
-| `scripts_executables` | Any script (`.sh`, `.js`, `.py`, `.ts`, …)   | Highest scrutiny           |
+| Trust level | Contains | Notes |
+|---|---|---|
+| `markdown_only` | Only `.md` files | Safest — pure instructions |
+| `assets` | Markdown plus images/PDFs/other static files | No executable code |
+| `scripts_executables` | Any script (`.sh`, `.js`, `.py`, `.ts`, …) | Highest scrutiny |
 
 GitHub sources support scripts after the existing content audit passes. Importing
 never executes scripts, hooks, dependency installers, or builds. Raw URL and
@@ -73,13 +73,13 @@ secrets, invalid paths, and oversized files are still rejected.
 A skill in your company library records where it originated. The Store shows this as a
 **source badge**:
 
-| Source type  | Badge              | Meaning                                                                       |
-| ------------ | ------------------ | ----------------------------------------------------------------------------- |
-| `catalog`    | Taskcore / catalog | Installed from the bundled catalog                                            |
-| `github`     | GitHub             | Imported from a GitHub repo (pinned to a commit)                              |
-| `skills_sh`  | skills.sh          | Imported via the [skills.sh](https://skills.sh) registry (resolves to GitHub) |
-| `url`        | URL                | Imported from a raw markdown URL                                              |
-| `local_path` | Local              | Created in-app or scanned from a project workspace on disk                    |
+| Source type | Badge | Meaning |
+|---|---|---|
+| `catalog` | Taskcore / catalog | Installed from the bundled catalog |
+| `github` | GitHub | Imported from a GitHub repo (pinned to a commit) |
+| `skills_sh` | skills.sh | Imported via the [skills.sh](https://skills.sh) registry (resolves to GitHub) |
+| `url` | URL | Imported from a raw markdown URL |
+| `local_path` | Local | Created in-app or scanned from a project workspace on disk |
 
 Git-backed sources **must resolve to a pinned 40-character commit SHA** before
 import. A moving branch cannot change what agents run until you refresh its source.
@@ -135,12 +135,13 @@ opens the standard setup in Apps. Completing or cancelling setup returns you to
 the importer with your draft retained; the repository list refreshes automatically.
 Use the refresh button beside the repository count to reload accessible repositories.
 
-The searchable tree starts with every discovered skill package checked, including
-hidden and deeply nested directories. Each package shows its name and file count;
-expand it to see the files included with it. Folder checkboxes select descendant
-packages. A package checkbox selects that whole directory, stopping at nested
-`SKILL.md` boundaries; nested skills remain independently selectable. Supporting
-files cannot be deselected individually.
+New imports keep repository files together. **View files** opens the included
+repository inventory. The skill tree stays open, with every discovered skill
+selected. Containing folders start expanded; individual package files start
+collapsed. Folder checkboxes select descendant skills. Uncheck skills that should
+not appear in the library; their files still accompany the selected skills as
+repository support content. Supporting files cannot be deselected individually.
+Existing sources retain their saved import mode.
 
 Use the inspection button or click an included file to open a read-only preview.
 The inspector shows the repository path, scanned commit, byte sizes, executable
@@ -150,22 +151,63 @@ download. Preview reads use the current caller's GitHub access and re-audit the
 package at that exact commit. Preview failures do not alter selection or installed
 content. Existing sources gain inspection metadata on their next successful refresh.
 
-**Check references** flags detectable Markdown links and inline-code relative
-resource paths that are missing or outside the package, including files belonging to
-nested skills. This is a best-effort check, not a complete dependency analysis;
-references do not cause external files to be imported automatically. Fix the source
-or leave the package unchecked if it needs those files. Declared requirements are
-shown separately from these warnings and from content-audit notices.
+Shared files present in the repository are included automatically. Missing
+references, omitted files, and setup problems appear in one expandable warnings
+list. The same warnings remain on the saved source after import and refresh.
+Reference detection is a best-effort check, not a complete dependency analysis.
+Declared runtime requirements appear in the file inspector.
 
-Validation errors appear beside affected skills; eligible selections import and
-skipped skills are reported. These skills become available in the current company's
-library and agent skill picker. Files are limited to 1 MiB each and a scan to 100 MiB
-of expanded skill content, counting repeated file copies. A scan supports up to
-1,000 skill packages and 10,000 package files. The repository path index includes
-directories and is limited to 100,000 paths, with paths up to 4,096 characters and
-64 levels deep. Discovery retains audited manifests without retaining every
-package's contents. Importing never runs scripts, hooks, dependency installation,
-or builds.
+Warnings do not require a repair choice or confirmation. Import saves available
+content and registers usable selected skills. A malformed entrypoint stays
+selected with a **Needs setup** warning; its supported original files remain
+repository content. Unsupported links, oversized files, and files rejected by
+execution or secret-disclosure checks are omitted with path-specific warnings.
+Importing never runs scripts, hooks, dependency installation, or builds.
+
+Scans support up to 1,000 skill packages and 10,000 package files, counting repeated
+file copies, with a 100 MiB scan budget. The repository path index supports up to
+100,000 paths, each at most 4,096 characters and 64 levels deep. Discovery returns
+manifests without retaining every package's content.
+
+### Keep repository files together
+
+This is the default for new imports, including skills that share agents, scripts,
+policies, or sibling skills.
+Taskcore saves supported repository files at the scanned commit. The skill checkboxes
+control which entrypoints appear in the company library; unselected helper skills
+remain available as supporting files. Add the imported skills to an agent to use
+that repository in its runtime. **View files** shows exactly what
+will be copied, including root license and credit files.
+
+Repository packages support regular files up to 1 MiB each, 9,990 files, and
+61 MiB of content. Omitted files produce warnings; they do not block the remaining
+repository. Source-access or download failures retain
+all previously installed versions. Changes to shared files create a new version
+for each selected entrypoint; pinned versions retain their original repository.
+
+Authors can optionally add `taskcore.skills.json` at the repository root:
+
+```json
+{
+  "version": 1,
+  "skills": ["skills/review/SKILL.md", "skills/research/SKILL.md"],
+  "requirements": "Requires Python 3.11, Git, and GitHub access for code reviews."
+}
+```
+
+The listed paths must identify existing skill entrypoints. They do not change the
+all-selected import default, remove other files, or prevent users from selecting
+other entrypoints. The manifest only supplies
+declarative metadata: it never runs setup commands. Dependencies, credentials,
+subagent tools, and scheduled jobs still need to be configured in the agent's environment.
+
+At runtime, each selected skill contains a generated discovery `SKILL.md` that
+points to the untouched original in `.taskcore-repository/`. Relative references
+resolve from that original directory. Original file bytes and executable flags
+are preserved; discovery policy in `agents/openai.yaml` is also copied beside the
+entrypoint. Existing adapters copy this self-contained package to their runtime.
+Multiple enabled entrypoints currently repeat the repository files in the runtime,
+while the company database stores each immutable repository snapshot once.
 
 Repeated scans resolve the branch's current commit and reuse the caller's cached
 snapshot when it is unchanged. Each server process allows one active scan per
@@ -229,16 +271,16 @@ Progress contains metadata only, never package file contents.
 
 Source APIs live beneath `/api/companies/:companyId/skill-sources`:
 
-| Method/path                  | Purpose                                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `GET /` and `GET /:sourceId` | List sources and entries                                                           |
-| `GET /repositories`          | Browse repositories through existing GitHub grants                                 |
-| `POST /discover`             | Discover and validate packages at one commit                                       |
-| `POST /preview`              | Preview an audited package file at an immutable commit using current caller access |
-| `POST /`                     | Import selected packages at the discovered commit                                  |
-| `PATCH /:sourceId`           | Save selection/exclusions and optional connection, with revision check             |
-| `POST /:sourceId/refresh`    | Refresh selected skills; discover new ones for review                              |
-| `DELETE /:sourceId`          | Disconnect while retaining installed skills                                        |
+| Method/path | Purpose |
+|---|---|
+| `GET /` and `GET /:sourceId` | List sources and entries |
+| `GET /repositories` | Browse repositories through existing GitHub grants |
+| `POST /discover` | Discover and validate packages at one commit |
+| `POST /preview` | Preview an audited package file at an immutable commit using current caller access |
+| `POST /` | Import selected packages at the discovered commit |
+| `PATCH /:sourceId` | Save selection/exclusions and optional connection, with revision check |
+| `POST /:sourceId/refresh` | Refresh selected skills; discover new ones for review |
+| `DELETE /:sourceId` | Disconnect while retaining installed skills |
 
 ### Import from an external source
 
@@ -289,7 +331,7 @@ roll back.
 
 For skills installed from the catalog or an external source, the Store tracks the origin.
 The **update status** endpoint compares your installed copy against the latest upstream
-and reports whether an update is available, whether _you_ have locally modified the skill
+and reports whether an update is available, whether *you* have locally modified the skill
 (drift), and any hold reason that should block an automatic update.
 
 - Check: `GET /companies/:companyId/skills/:skillId/update-status`
@@ -329,10 +371,10 @@ review.
 
 Every company skill has a **sharing scope** that controls who can see it:
 
-| Scope         | Visibility                                   |
-| ------------- | -------------------------------------------- |
-| `private`     | Only the author/owner                        |
-| `company`     | Everyone in the company                      |
+| Scope | Visibility |
+|---|---|
+| `private` | Only the author/owner |
+| `company` | Everyone in the company |
 | `public_link` | Anyone with the generated public share token |
 
 Scope is set when creating, updating, or forking a skill, and the Store's discovery view
@@ -343,7 +385,7 @@ can filter by it.
 Installing a skill is not the same as an agent running it. At runtime, a company's
 installed skills are materialized into the agent's workspace as `SKILL.md` directories,
 and the agent's harness loads the **frontmatter `name` + `description`** of each skill as
-routing logic. The agent reads those one-line descriptions to decide _whether_ a skill is
+routing logic. The agent reads those one-line descriptions to decide *whether* a skill is
 relevant to the current task, and only then loads the full body. (This is why a skill's
 `description` should read as "what this does and when to use it" — it is the index the
 agent searches.)
