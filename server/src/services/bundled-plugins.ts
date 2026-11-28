@@ -1,12 +1,10 @@
 import path from "node:path";
 import fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { isCloudManagedInstance } from "./cloud-instance.js";
+import { pluginManifestJson } from "./bundled-plugin-package.js";
 import type { TaskcorePluginManifestV1 } from "@taskcore/shared";
-import {
-  assertDistributionManifestCapabilities,
-  readDistributionPluginCatalog,
-  type DistributionPlugin,
-} from "./distribution-plugin-catalog.js";
+import { assertDistributionManifestCapabilities, readDistributionPluginCatalog, type DistributionPlugin } from "./distribution-plugin-catalog.js";
 
 /**
  * Bundled plugin auto-provisioning.
@@ -68,6 +66,11 @@ export interface BundledPluginCatalogEntry {
  */
 export const BUNDLED_PLUGIN_CATALOG: readonly BundledPluginCatalogEntry[] = [
   {
+    key: "boxd",
+    pluginKey: "taskcore.boxd-sandbox-provider",
+    relativePath: "sandbox-providers/boxd",
+  },
+  {
     key: "createos",
     pluginKey: "taskcore.createos-sandbox-provider",
     relativePath: "sandbox-providers/createos",
@@ -116,6 +119,13 @@ export const BUNDLED_PLUGIN_CATALOG: readonly BundledPluginCatalogEntry[] = [
  * auto-installed when its bundle is present, nothing else.
  */
 export const SELF_HOSTED_AUTO_INSTALL_KEYS: readonly string[] = ["kubernetes"];
+
+export function resolveManagedBundledPluginKeys(
+  keys: readonly string[] | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): readonly string[] | null {
+  return keys ?? (isCloudManagedInstance(env) ? [] : null);
+}
 
 export function resolveBundledCatalogRoot(
   env: Record<string, string | undefined>,
@@ -175,31 +185,18 @@ export function resolveBundledPluginInstalls(
   const resolved: ResolvedBundledPlugin[] = [];
   const seen = new Set<string>();
   const canonicalRoot = canonicalize(opts.catalogRoot);
-  const distributionPlugins =
-    opts.distributionPlugins ??
-    readDistributionPluginCatalog(opts.catalogRoot, BUNDLED_PLUGIN_CATALOG);
+  const distributionPlugins = opts.distributionPlugins ?? readDistributionPluginCatalog(opts.catalogRoot, BUNDLED_PLUGIN_CATALOG);
   for (const key of keys) {
     if (seen.has(key)) continue;
     seen.add(key);
-    const entry = BUNDLED_PLUGIN_CATALOG.find(
-      (candidate) => candidate.key === key,
-    );
+    const entry = BUNDLED_PLUGIN_CATALOG.find((candidate) => candidate.key === key);
     if (!entry) {
-      const distribution = distributionPlugins.find(
-        (candidate) => candidate.key === key,
-      );
+      const distribution = distributionPlugins.find((candidate) => candidate.key === key);
       if (distribution) {
-        resolved.push({
-          key,
-          pluginKey: distribution.pluginKey,
-          localPath: distribution.localPath,
-          distribution,
-        });
+        resolved.push({ key, pluginKey: distribution.pluginKey, localPath: distribution.localPath, distribution });
         continue;
       }
-      const known = BUNDLED_PLUGIN_CATALOG.map(
-        (candidate) => candidate.key,
-      ).join(", ");
+      const known = BUNDLED_PLUGIN_CATALOG.map((candidate) => candidate.key).join(", ");
       throw new Error(
         `bundled plugin auto-install key "${key}" is not in the bundled catalog (known keys: ${known}); refusing to start`,
       );
@@ -210,15 +207,12 @@ export function resolveBundledPluginInstalls(
     const localPath = override
       ? path.resolve(override)
       : path.resolve(opts.catalogRoot, entry.relativePath);
-    if (
-      opts.enforceCatalogRoot &&
-      !isInsideRoot(canonicalize(localPath), canonicalRoot)
-    ) {
+    if (opts.enforceCatalogRoot && !isInsideRoot(canonicalize(localPath), canonicalRoot)) {
       throw new Error(
         `bundled plugin "${key}" resolves to "${localPath}", outside the bundled catalog root "${opts.catalogRoot}"; refusing to start`,
       );
     }
-    resolved.push({ key: entry.key, pluginKey: entry.pluginKey, localPath });
+    resolved.push({ key: entry.key, pluginKey: entry.pluginKey, localPath: opts.enforceCatalogRoot ? canonicalize(localPath) : localPath });
   }
   return resolved;
 }
@@ -238,17 +232,9 @@ export interface BundledPluginProvisionerDeps {
     getByKey(pluginKey: string): Promise<RegistryPluginRow | null>;
     update(
       id: string,
-      data: {
-        version?: string;
-        manifest?: TaskcorePluginManifestV1;
-        packagePath?: string;
-        status?: "upgrade_pending";
-      },
+      data: { version?: string; manifest?: TaskcorePluginManifestV1; packagePath?: string; status?: "upgrade_pending" },
     ): Promise<unknown>;
-    updateStatus(
-      id: string,
-      input: { status: "ready"; lastError: string | null },
-    ): Promise<unknown>;
+    updateStatus(id: string, input: { status: "ready"; lastError: string | null }): Promise<unknown>;
   };
   loader: {
     installPlugin(options: { localPath: string }): Promise<{
@@ -272,6 +258,26 @@ function defaultBundleManifestExists(localPath: string): boolean {
   return fs.existsSync(path.join(localPath, "dist", "manifest.js"));
 }
 
+function withoutDisplayDescriptions(manifest: TaskcorePluginManifestV1): unknown {
+  const copy = pluginManifestJson(manifest) as unknown as Record<string, unknown>;
+  const removeDescription = (value: unknown) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const object = value as Record<string, unknown>;
+      if (typeof object.description === "string") delete object.description;
+    }
+  };
+  removeDescription(copy);
+  if (Array.isArray(copy.environmentDrivers)) for (const driver of copy.environmentDrivers) {
+    removeDescription(driver);
+    const schema = driver?.configSchema;
+    removeDescription(schema);
+    if (schema?.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)) {
+      for (const property of Object.values(schema.properties)) removeDescription(property);
+    }
+  }
+  return copy;
+}
+
 /**
  * Reconcile a present bundled plugin's persisted manifest with the shipped
  * bundle. The bundle is part of the release image, so its manifest is the
@@ -292,37 +298,27 @@ async function reconcileBundledPluginManifest(
   deps: BundledPluginProvisionerDeps,
   bundleManifestExists: (localPath: string) => boolean,
   verifiedManifest?: TaskcorePluginManifestV1,
+  preservePackagePath = false,
 ): Promise<"upgrade_pending" | undefined> {
   try {
     // Managed reinstalls take the install path instead; this branch means the
     // operator's uninstall must be retained, including its status.
     if (install.distribution && existing.status === "uninstalled") return;
     if (!verifiedManifest && !bundleManifestExists(install.localPath)) return;
-    const bundleManifest =
-      verifiedManifest ?? (await deps.loader.loadManifest(install.localPath));
+    const bundleManifest = verifiedManifest ?? await deps.loader.loadManifest(install.localPath);
     if (!bundleManifest) return;
     let requiresApproval = false;
     if (install.distribution) {
       assertDistributionManifestCapabilities(bundleManifest);
       const approved = new Set(existing.manifestJson.capabilities ?? []);
-      requiresApproval = bundleManifest.capabilities.some(
-        (capability) => !approved.has(capability),
-      );
+      requiresApproval = bundleManifest.capabilities.some((capability) => !approved.has(capability));
     }
-    const rebindPackage =
-      install.distribution &&
-      existing.packagePath !== install.localPath &&
-      existing.status !== "uninstalled";
-    const refreshDistribution =
-      install.distribution &&
-      !isDeepStrictEqual(bundleManifest, existing.manifestJson);
-    if (
-      bundleManifest.version === existing.version &&
-      !rebindPackage &&
-      !requiresApproval &&
-      !refreshDistribution
-    )
-      return;
+    const rebindPackage = !preservePackagePath && install.distribution && existing.packagePath !== install.localPath && existing.status !== "uninstalled";
+    const refreshDistribution = install.distribution && !isDeepStrictEqual(bundleManifest, existing.manifestJson);
+    const refreshDescriptions = !install.distribution && !["uninstalled", "upgrade_pending"].includes(existing.status) &&
+      !isDeepStrictEqual(pluginManifestJson(bundleManifest), pluginManifestJson(existing.manifestJson)) &&
+      isDeepStrictEqual(withoutDisplayDescriptions(bundleManifest), withoutDisplayDescriptions(existing.manifestJson));
+    if (bundleManifest.version === existing.version && !rebindPackage && !requiresApproval && !refreshDistribution && !refreshDescriptions) return;
     await deps.registry.update(existing.id, {
       version: bundleManifest.version,
       manifest: bundleManifest,
@@ -388,10 +384,7 @@ async function reenableErroredBundledPlugin(
     "bundled plugin is in error status from a previous activation; re-enabling it for this boot",
   );
   try {
-    await deps.registry.updateStatus(existing.id, {
-      status: "ready",
-      lastError: null,
-    });
+    await deps.registry.updateStatus(existing.id, { status: "ready", lastError: null });
     deps.logger.info(
       { pluginId: existing.id, pluginKey: install.pluginKey },
       "bundled plugin reset to ready; the startup loader will activate it",
@@ -429,30 +422,21 @@ async function reenableErroredBundledPlugin(
 export async function ensureBundledPlugins(
   installs: readonly ResolvedBundledPlugin[],
   deps: BundledPluginProvisionerDeps,
-  opts: { reinstallUninstalled: boolean },
+  opts: { reinstallUninstalled: boolean; preservePackagePath?: boolean },
 ): Promise<void> {
-  const bundleManifestExists =
-    deps.bundleManifestExists ?? defaultBundleManifestExists;
+  const bundleManifestExists = deps.bundleManifestExists ?? defaultBundleManifestExists;
   for (const install of installs) {
     try {
       let verifiedManifest: TaskcorePluginManifestV1 | undefined;
       if (install.distribution) {
         const manifest = await deps.loader.loadManifest(install.localPath);
-        if (
-          manifest?.id !== install.pluginKey ||
-          manifest.version !== install.distribution.version
-        ) {
-          throw new Error(
-            "Distribution manifest does not match its catalog identity/version",
-          );
+        if (manifest?.id !== install.pluginKey || manifest.version !== install.distribution.version) {
+          throw new Error("Distribution manifest does not match its catalog identity/version");
         }
         verifiedManifest = manifest;
       }
       const existing = await deps.registry.getByKey(install.pluginKey);
-      if (
-        existing &&
-        (existing.status !== "uninstalled" || !opts.reinstallUninstalled)
-      ) {
+      if (existing && (existing.status !== "uninstalled" || !opts.reinstallUninstalled)) {
         // The bundle ships with the release image, so its manifest is the
         // source of truth for a present plugin. Reconcile the persisted
         // manifest when the shipped bundle declares a different version. Without
@@ -460,13 +444,7 @@ export async function ensureBundledPlugins(
         // existing install, because the auto-install below skips a present
         // plugin. Distribution entries also replace a legacy/npm package path
         // before loadAll resolves the worker. Configuration and status stay put.
-        const reconciledStatus = await reconcileBundledPluginManifest(
-          existing,
-          install,
-          deps,
-          bundleManifestExists,
-          verifiedManifest,
-        );
+        const reconciledStatus = await reconcileBundledPluginManifest(existing, install, deps, bundleManifestExists, verifiedManifest, opts.preservePackagePath);
         if (reconciledStatus === "upgrade_pending") continue;
         if (existing.status === "error") {
           await reenableErroredBundledPlugin(existing, install, deps);
@@ -491,9 +469,7 @@ export async function ensureBundledPlugins(
         { pluginKey: install.pluginKey, pluginPath: install.localPath },
         "auto-installing bundled plugin",
       );
-      const discovered = await deps.loader.installPlugin({
-        localPath: install.localPath,
-      });
+      const discovered = await deps.loader.installPlugin({ localPath: install.localPath });
       if (!discovered.manifest) {
         deps.logger.error(
           { pluginKey: install.pluginKey },
