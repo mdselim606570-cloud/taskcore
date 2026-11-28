@@ -6,24 +6,24 @@ The approved plan for this package lives at [PAP-10206 plan document](/PAP/issue
 
 ## Status
 
-| Source                                                               | Status                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/src/onboarding-assets/ceo/`                                  | **Keep compatibility assets.** New default CEO hires receive only the short `AGENTS.md`. The legacy `HEARTBEAT.md`, `SOUL.md`, and `TOOLS.md` remain on disk but are not selected into new default bundles. Existing managed/custom bundles are not rewritten. The directory can be removed when onboarding switches to the teams-catalog service (post-Phase E/G). |
-| `server/src/onboarding-assets/default/`                              | **Keep as-is.** Generic `AGENTS.md` fallback used outside the catalog path.                                                                                                                                                                                                                                                                                         |
-| `skills/taskcore-create-agent/references/agents/coder.md`            | **Short role description mirrored** in `bundled/software-development/product-engineering/agents/senior-coder/AGENTS.md` (runtime procedures come from the harness, repository instructions, and installed skills). Keep the template as a reference for ad-hoc hiring until onboarding switches.                                                                    |
-| `skills/taskcore-create-agent/references/agents/qa.md`               | **Short role description mirrored** in both `bundled/company-defaults/core-exec-team/agents/qa/AGENTS.md` and `bundled/software-development/product-engineering/agents/qa/AGENTS.md`. Keep the template.                                                                                                                                                            |
-| `skills/taskcore-create-agent/references/agents/uxdesigner.md`       | **Short role description mirrored** in `bundled/product/product-design/agents/ux-designer/AGENTS.md`. Both copies describe role responsibility without a default lens dictionary.                                                                                                                                                                                   |
-| `skills/taskcore-create-agent/references/agents/securityengineer.md` | **Not migrated.** No `SecurityEngineer` team ships in Phase H — see deferred entries below.                                                                                                                                                                                                                                                                         |
+| Source | Status |
+| --- | --- |
+| `server/src/onboarding-assets/ceo/` | **Keep compatibility assets.** New default CEO hires receive only the short `AGENTS.md`. The legacy `HEARTBEAT.md`, `SOUL.md`, and `TOOLS.md` remain on disk but are not selected into new default bundles. Existing managed/custom bundles are not rewritten. The directory can be removed when onboarding switches to the teams-catalog service (post-Phase E/G). |
+| `server/src/onboarding-assets/default/` | **Keep as-is.** Generic `AGENTS.md` fallback used outside the catalog path. |
+| `skills/taskcore-create-agent/references/agents/coder.md` | **Short role description mirrored** in `bundled/software-development/product-engineering/agents/senior-coder/AGENTS.md` (runtime procedures come from the harness, repository instructions, and installed skills). Keep the template as a reference for ad-hoc hiring until onboarding switches. |
+| `skills/taskcore-create-agent/references/agents/qa.md` | **Short role description mirrored** in both `bundled/company-defaults/core-exec-team/agents/qa/AGENTS.md` and `bundled/software-development/product-engineering/agents/qa/AGENTS.md`. Keep the template. |
+| `skills/taskcore-create-agent/references/agents/uxdesigner.md` | **Short role description mirrored** in `bundled/product/product-design/agents/ux-designer/AGENTS.md`. Both copies describe role responsibility without a default lens dictionary. |
+| `skills/taskcore-create-agent/references/agents/securityengineer.md` | **Not migrated.** No `SecurityEngineer` team ships in Phase H — see deferred entries below. |
 
 ## Bundled entries shipped in Phase H
 
-- `taskcore/bundled/company-defaults/core-exec-team` — defaults: CEO, CTO, QA, starter project, recurring CEO heartbeat task. `defaultInstall: true`. This is the smallest team that mirrors the historical CEO onboarding flow while staying inside catalog rules.
-- `taskcore/bundled/software-development/product-engineering` — optional engineering pod: CTO, Senior Coder, QA, weekly engineering sync routine.
-- `taskcore/bundled/product/product-design` — single-designer product design team with `wireframe`, `design-critique`, and weekly design review routine.
+- `khulnasoft/bundled/company-defaults/core-exec-team` — defaults: CEO, CTO, QA, starter project, recurring CEO heartbeat task. `defaultInstall: true`. This is the smallest team that mirrors the historical CEO onboarding flow while staying inside catalog rules.
+- `khulnasoft/bundled/software-development/product-engineering` — optional engineering pod: CTO, Senior Coder, QA, weekly engineering sync routine.
+- `khulnasoft/bundled/product/product-design` — single-designer product design team with `wireframe`, `design-critique`, and weekly design review routine.
 
 ## Optional entries shipped in Phase H
 
-- `taskcore/optional/content/content-machine` — vendored local `content-calendar` skill, single content lead, recurring weekly content review. Kept from Phase B as the canonical fixture for local-skill resolution.
+- `khulnasoft/optional/content/content-machine` — vendored local `content-calendar` skill, single content lead, recurring weekly content review. Kept from Phase B as the canonical fixture for local-skill resolution.
 
 ## Intentionally deferred
 
@@ -40,7 +40,7 @@ The plan in [PAP-10206](/PAP/issues/PAP-10206#document-plan) lists additional re
 
 Before removing `server/src/onboarding-assets/ceo/` or the `skills/taskcore-create-agent/references/agents/*.md` templates, the following tests should be in place. None are written yet — they are tracked here so a future remove-legacy issue does not skip them:
 
-1. **Onboarding parity test** — a server-level integration test that runs the current onboarding flow on a fresh company and verifies the resulting agent/project/task tree is byte-equivalent (modulo timestamps and ids) to a `taskcore/bundled/company-defaults/core-exec-team` install via the catalog service.
+1. **Onboarding parity test** — a server-level integration test that runs the current onboarding flow on a fresh company and verifies the resulting agent/project/task tree is byte-equivalent (modulo timestamps and ids) to a `khulnasoft/bundled/company-defaults/core-exec-team` install via the catalog service.
 2. **Slug stability test** — covers that the agent slugs `ceo`, `cto`, `qa` keep stable values when reparenting under an existing target manager, so downstream UI links don't churn.
 3. **Skill resolution drift test** — fails if a bundled team's `requiredSkills` references a catalog skill key that no longer exists in the latest `@taskcore/skills-catalog` manifest.
 4. **Adapter default fallback test** — confirms that imported agents with no explicit `adapterType` pick up the same adapter the legacy onboarding path used.
