@@ -1,17 +1,11 @@
-import type {
-  SecretProvider,
-  SecretProviderDescriptor,
-} from "@taskcore/shared";
+import type { SecretProvider, SecretProviderDescriptor } from "@taskcore/shared";
 import { awsSecretsManagerProvider } from "./aws-secrets-manager-provider.js";
 import { localEncryptedProvider } from "./local-encrypted-provider.js";
 import {
   gcpSecretManagerProvider,
   vaultProvider,
 } from "./external-stub-providers.js";
-import type {
-  SecretProviderHealthCheck,
-  SecretProviderModule,
-} from "./types.js";
+import type { SecretProviderHealthCheck, SecretProviderModule } from "./types.js";
 import { unprocessable } from "../errors.js";
 
 const providers: SecretProviderModule[] = [
@@ -35,8 +29,6 @@ export function listSecretProviders(): SecretProviderDescriptor[] {
   return providers.map((provider) => provider.descriptor());
 }
 
-export async function checkSecretProviders(): Promise<
-  SecretProviderHealthCheck[]
-> {
+export async function checkSecretProviders(): Promise<SecretProviderHealthCheck[]> {
   return Promise.all(providers.map((provider) => provider.healthCheck()));
 }
