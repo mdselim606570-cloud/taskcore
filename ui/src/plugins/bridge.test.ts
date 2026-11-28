@@ -68,20 +68,15 @@ describe("plugin host navigation", () => {
     expect(resolveHostNavigationHref("/instance/settings/plugins", "PAP")).toBe(
       "/PAP/company/settings/instance/plugins",
     );
-    expect(
-      resolveHostNavigationHref("/settings/experimental?x=1#auto", "pap"),
-    ).toBe("/PAP/company/settings/instance/experimental?x=1#auto");
+    expect(resolveHostNavigationHref("/settings/experimental?x=1#auto", "pap")).toBe(
+      "/PAP/company/settings/instance/experimental?x=1#auto",
+    );
   });
 
   it("intercepts only same-origin plain left-click navigation", () => {
-    expect(shouldHandleHostNavigationClick(clickEvent(), "/PAP/wiki")).toBe(
-      true,
-    );
+    expect(shouldHandleHostNavigationClick(clickEvent(), "/PAP/wiki")).toBe(true);
     expect(
-      shouldHandleHostNavigationClick(
-        clickEvent({ ctrlKey: true }),
-        "/PAP/wiki",
-      ),
+      shouldHandleHostNavigationClick(clickEvent({ ctrlKey: true }), "/PAP/wiki"),
     ).toBe(false);
     expect(
       shouldHandleHostNavigationClick(clickEvent(), "/PAP/wiki", "_blank"),
@@ -94,9 +89,7 @@ describe("plugin host navigation", () => {
 
 describe("useHostNavigation mobile drawer behavior", () => {
   // React 19's `act` requires the env flag and React DOM client.
-  (
-    globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-  ).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
   function makeBridgeValue(): PluginBridgeContextValue {
     return {
@@ -299,63 +292,30 @@ describe("plugin SDK markdown component bridge", () => {
       reactJsxRuntime: ReactJsxRuntime,
       reactDom: ReactDOM,
       sdkUi: {
-        MarkdownBlock: ({
-          content,
-          enableWikiLinks,
-          wikiLinkRoot,
-        }: {
-          content: string;
-          enableWikiLinks?: boolean;
-          wikiLinkRoot?: string;
-        }) =>
-          React.createElement(
-            "article",
-            {
-              "data-wiki-links": enableWikiLinks ? "true" : "false",
-              "data-wiki-root": wikiLinkRoot,
-            },
-            content,
-          ),
+        MarkdownBlock: ({ content, enableWikiLinks, wikiLinkRoot }: { content: string; enableWikiLinks?: boolean; wikiLinkRoot?: string }) =>
+          React.createElement("article", {
+            "data-wiki-links": enableWikiLinks ? "true" : "false",
+            "data-wiki-root": wikiLinkRoot,
+          }, content),
         MarkdownEditor: ({ value }: { value: string }) =>
           React.createElement("textarea", { value, readOnly: true }),
-        ManagedRoutinesList: ({
-          routines,
-        }: {
-          routines: Array<{ title: string }>;
-        }) =>
-          React.createElement(
-            "section",
-            null,
-            routines.map((routine) => routine.title).join(", "),
-          ),
+        ManagedRoutinesList: ({ routines }: { routines: Array<{ title: string }> }) =>
+          React.createElement("section", null, routines.map((routine) => routine.title).join(", ")),
       },
     };
 
-    const markdownHtml = renderToStaticMarkup(
-      React.createElement(SdkMarkdownBlock, {
-        content: "# Wiki",
-        enableWikiLinks: true,
-        wikiLinkRoot: "/wiki/page",
-      }),
-    );
+    const markdownHtml = renderToStaticMarkup(React.createElement(SdkMarkdownBlock, {
+      content: "# Wiki",
+      enableWikiLinks: true,
+      wikiLinkRoot: "/wiki/page",
+    }));
     expect(markdownHtml).toContain("# Wiki");
     expect(markdownHtml).toContain('data-wiki-links="true"');
     expect(markdownHtml).toContain('data-wiki-root="/wiki/page"');
-    expect(
-      renderToStaticMarkup(
-        React.createElement(SdkMarkdownEditor, {
-          value: "# Wiki",
-          onChange: () => undefined,
-        }),
-      ),
-    ).toContain("# Wiki");
-    expect(
-      renderToStaticMarkup(
-        React.createElement(SdkManagedRoutinesList, {
-          routines: [{ key: "lint", title: "Run lint", status: "active" }],
-        }),
-      ),
-    ).toContain("Run lint");
+    expect(renderToStaticMarkup(React.createElement(SdkMarkdownEditor, { value: "# Wiki", onChange: () => undefined }))).toContain("# Wiki");
+    expect(renderToStaticMarkup(React.createElement(SdkManagedRoutinesList, {
+      routines: [{ key: "lint", title: "Run lint", status: "active" }],
+    }))).toContain("Run lint");
   });
 });
 
@@ -370,16 +330,10 @@ describe("plugin React shim", () => {
     }
 
     expect(source).toContain("export default R;");
-    expect(source).toContain(
-      "export const useInsertionEffect = R.useInsertionEffect;",
-    );
+    expect(source).toContain("export const useInsertionEffect = R.useInsertionEffect;");
     expect(source).toContain("export const useId = R.useId;");
-    expect(source).toContain(
-      "export const useSyncExternalStore = R.useSyncExternalStore;",
-    );
-    expect(source).toContain(
-      "export const startTransition = R.startTransition;",
-    );
+    expect(source).toContain("export const useSyncExternalStore = R.useSyncExternalStore;");
+    expect(source).toContain("export const startTransition = R.startTransition;");
   });
 });
 
@@ -387,8 +341,7 @@ describe("plugin jsx runtime bridge", () => {
   it("exposes the host jsx runtime on the bridge registry", () => {
     initPluginBridge(React, ReactDOM);
 
-    const runtime = globalThis.__taskcorePluginBridge__
-      ?.reactJsxRuntime as typeof ReactJsxRuntime;
+    const runtime = globalThis.__taskcorePluginBridge__?.reactJsxRuntime as typeof ReactJsxRuntime;
     expect(runtime.jsx).toBeTypeOf("function");
     expect(runtime.jsxs).toBeTypeOf("function");
     expect(runtime.Fragment).toBe(ReactJsxRuntime.Fragment);
@@ -396,19 +349,16 @@ describe("plugin jsx runtime bridge", () => {
 
   it("renders unkeyed static children through the bridged runtime without key warnings", () => {
     initPluginBridge(React, ReactDOM);
-    const runtime = globalThis.__taskcorePluginBridge__
-      ?.reactJsxRuntime as typeof ReactJsxRuntime;
+    const runtime = globalThis.__taskcorePluginBridge__?.reactJsxRuntime as typeof ReactJsxRuntime;
 
     // Mirror what a compiled plugin bundle emits for static multi-child JSX:
     // jsxs() with an unkeyed children array. The previous shim rebuilt this
     // via createElement(type, { children }), which made dev React demand a
     // key on every static child (LOOA-1547 Panel/ProjectKnowledgeTab noise).
     const warnings: string[] = [];
-    const spy = vi
-      .spyOn(console, "error")
-      .mockImplementation((...args: unknown[]) => {
-        warnings.push(args.map(String).join(" "));
-      });
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    });
     try {
       renderToStaticMarkup(
         runtime.jsxs("section", {
