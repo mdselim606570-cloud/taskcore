@@ -3,14 +3,12 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import type { Issue } from "@taskcore/shared";
+import { describeError } from "../api/errors";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
-import {
-  applyIssueFilters,
-  type IssueFilterState,
-  type IssueFilterWorkspaceContext,
-} from "../lib/issue-filters";
+import { applyIssueFilters, type IssueFilterState, type IssueFilterWorkspaceContext } from "../lib/issue-filters";
+import { useIssueUpdatedFilterNow } from "../hooks/useIssueUpdatedFilterNow";
 import { resolveInboxIssueBlockerAttention } from "../lib/inbox-live-descendants";
 import {
   blockedRowMatchesSearch,
@@ -23,12 +21,16 @@ import {
   type BlockedInboxSort,
 } from "../lib/blockedInbox";
 import { BlockedReasonChip } from "./BlockedReasonChip";
+import { useQueryView } from "./QueryView";
 import { IssueGroupHeader } from "./IssueGroupHeader";
 import { IssueRow, type IssueRowPresentation } from "./IssueRow";
 import { Identity } from "./Identity";
 import { StatusIcon } from "./StatusIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { taskStatusIconProps } from "@/lib/task-status-presentation";
+
+const EMPTY_BLOCKED_ISSUES: Issue[] = [];
 
 interface BlockedInboxViewProps {
   companyId: string;
@@ -71,59 +73,50 @@ export function BlockedInboxView({
   showUpdatedColumn,
   presentation = "legacy",
 }: BlockedInboxViewProps) {
-  const [collapsedVariants, setCollapsedVariants] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [collapsedVariants, setCollapsedVariants] = useState<Set<string>>(() => new Set());
 
-  const {
-    data: issues = [] as Issue[],
-    isLoading,
-    isFetching,
-    error,
-    refetch,
-  } = useQuery({
-    queryKey: [
-      ...queryKeys.issues.listBlockedAttention(companyId),
-      "live-descendant-summary",
-    ],
+  const blockedQuery = useQuery({
+    queryKey: [...queryKeys.issues.listBlockedAttention(companyId), "live-descendant-summary", issueFilters.showAgentCreatedTasks],
     queryFn: () =>
       issuesApi.list(companyId, {
         attention: "blocked",
+        includeRoutineExecutions: true,
+        includeAgentCreatedTasks: issueFilters.showAgentCreatedTasks,
+        includeParticipatedTasks: true,
         includeBlockedInboxAttention: true,
         includeBlockedBy: true,
         includeLiveDescendantSummary: true,
         limit: BLOCKED_LIST_LIMIT,
       }),
   });
+  const {
+    data: issues,
+    isLoading,
+  } = blockedQuery;
+  const blockedIssues = issues ?? EMPTY_BLOCKED_ISSUES;
+  const blockedView = useQueryView(blockedQuery);
 
-  const allRows = useMemo(() => buildBlockedInboxRows(issues), [issues]);
+  const allRows = useMemo(() => buildBlockedInboxRows(blockedIssues), [blockedIssues]);
   const filteredRows = useMemo(
     () => allRows.filter((row) => blockedRowMatchesSearch(row, searchQuery)),
     [allRows, searchQuery],
   );
+  const updatedFilterNow = useIssueUpdatedFilterNow(blockedIssues, issueFilters.updatedWithin);
   const issueFilteredRows = useMemo(() => {
     const visibleIssueIds = new Set(
       applyIssueFilters(
         filteredRows.map((row) => row.issue),
         issueFilters,
         currentUserId,
-        true,
+        false,
         liveIssueIds,
         workspaceFilterContext,
+        updatedFilterNow,
       ).map((issue) => issue.id),
     );
     return filteredRows.filter((row) => visibleIssueIds.has(row.issue.id));
-  }, [
-    currentUserId,
-    filteredRows,
-    issueFilters,
-    liveIssueIds,
-    workspaceFilterContext,
-  ]);
-  const sortedRows = useMemo(
-    () => sortBlockedInboxRows(issueFilteredRows, sortBy),
-    [issueFilteredRows, sortBy],
-  );
+  }, [currentUserId, filteredRows, issueFilters, liveIssueIds, workspaceFilterContext, updatedFilterNow]);
+  const sortedRows = useMemo(() => sortBlockedInboxRows(issueFilteredRows, sortBy), [issueFilteredRows, sortBy]);
   const groups = useMemo(
     () => groupBlockedInboxRows(issueFilteredRows, sortBy),
     [issueFilteredRows, sortBy],
@@ -138,13 +131,11 @@ export function BlockedInboxView({
     });
   };
 
-  if (isLoading) {
+  // A loaded list stays on screen through a failed refetch; an outage before
+  // the first load shows the skeleton, and only a real failure shows copy.
+  if (isLoading || blockedView.kind === "reconnecting") {
     return (
-      <div
-        data-testid="blocked-inbox-loading"
-        className="space-y-3"
-        aria-busy="true"
-      >
+      <div data-testid="blocked-inbox-loading" className="space-y-3" aria-busy="true">
         {Array.from({ length: 3 }).map((_, groupIdx) => (
           <div key={groupIdx} className="space-y-1">
             <div className="h-4 w-40 animate-pulse rounded bg-muted/70" />
@@ -169,9 +160,7 @@ export function BlockedInboxView({
     );
   }
 
-  if (error) {
-    const message =
-      error instanceof Error ? error.message : "Couldn't load the Blocked tab.";
+  if (blockedView.kind === "error") {
     return (
       <div
         data-testid="blocked-inbox-error"
@@ -179,16 +168,11 @@ export function BlockedInboxView({
         className="flex flex-col gap-2 rounded-md border border-amber-300/70 bg-amber-50/90 p-4 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
       >
         <div className="flex items-start gap-2">
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0"
-            aria-hidden="true"
-          />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div className="flex-1 space-y-1">
-            <p className="text-sm font-medium">
-              Couldn't load the Blocked tab.
-            </p>
+            <p className="text-sm font-medium">Couldn't load the Blocked tab.</p>
             <p className="text-xs opacity-80">
-              Other Inbox tabs still work. {message}
+              Other Inbox tabs still work. {describeError(blockedView.error, { action: "load the Blocked tab" }).body}
             </p>
           </div>
           <Button
@@ -196,10 +180,10 @@ export function BlockedInboxView({
             variant="outline"
             size="sm"
             className="h-7 shrink-0 border-amber-400/70 bg-white/40 text-amber-900 hover:bg-white/70 dark:bg-amber-500/20 dark:text-amber-100"
-            onClick={() => void refetch()}
-            disabled={isFetching}
+            onClick={blockedView.retry}
+            disabled={blockedView.isFetching}
           >
-            {isFetching ? "Trying…" : "Try again"}
+            {blockedView.isFetching ? "Trying…" : "Try again"}
           </Button>
         </div>
       </div>
@@ -216,12 +200,9 @@ export function BlockedInboxView({
           <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
         </span>
         <div className="space-y-1">
-          <p className="text-sm font-medium text-foreground">
-            No work is stopped.
-          </p>
+          <p className="text-sm font-medium text-foreground">No work is stopped.</p>
           <p className="text-xs text-muted-foreground">
-            Tasks that need a decision, recovery, or external action will appear
-            here.
+            Tasks that need a decision, recovery, or external action will appear here.
           </p>
         </div>
       </Card>
@@ -244,67 +225,58 @@ export function BlockedInboxView({
   return (
     <div data-testid="blocked-inbox" className="space-y-3">
       <div className="overflow-hidden rounded-xl">
-        {groupBy === "none"
-          ? sortedRows.map((row) => (
-              <BlockedInboxRow
-                key={row.issue.id}
-                row={row}
-                issueLinkState={issueLinkState}
-                agentNameById={agentNameById}
-                agents={agents}
-                userLabelById={userLabelById}
-                liveIssueIds={liveIssueIds}
-                subtreeLiveCounts={subtreeLiveCounts}
-                showStatusColumn={showStatusColumn}
-                showIdentifierColumn={showIdentifierColumn}
-                showUpdatedColumn={showUpdatedColumn}
-                presentation={presentation}
-              />
-            ))
-          : groups.map((group) => {
-              const isCollapsed = collapsedVariants.has(group.variant);
-              return (
-                <div
-                  key={group.variant}
-                  data-testid={`blocked-inbox-group-${group.variant}`}
-                >
-                  <div
-                    className={
-                      presentation === "task"
-                        ? "rounded-lg px-3 sm:pl-0 sm:pr-4"
-                        : "px-3 sm:px-4"
-                    }
-                  >
-                    <IssueGroupHeader
-                      label={`${group.label} · ${group.rows.length}`}
-                      collapsible
-                      collapsed={isCollapsed}
-                      onToggle={() => toggleVariant(group.variant)}
-                    />
-                  </div>
-                  {!isCollapsed && (
-                    <div>
-                      {group.rows.map((row) => (
-                        <BlockedInboxRow
-                          key={row.issue.id}
-                          row={row}
-                          issueLinkState={issueLinkState}
-                          agentNameById={agentNameById}
-                          agents={agents}
-                          userLabelById={userLabelById}
-                          liveIssueIds={liveIssueIds}
-                          subtreeLiveCounts={subtreeLiveCounts}
-                          showStatusColumn={showStatusColumn}
-                          showIdentifierColumn={showIdentifierColumn}
-                          showUpdatedColumn={showUpdatedColumn}
-                          presentation={presentation}
-                        />
-                      ))}
-                    </div>
-                  )}
+        {groupBy === "none" ? (
+          sortedRows.map((row) => (
+            <BlockedInboxRow
+              key={row.issue.id}
+              row={row}
+              issueLinkState={issueLinkState}
+              agentNameById={agentNameById} agents={agents}
+              userLabelById={userLabelById}
+              liveIssueIds={liveIssueIds}
+              subtreeLiveCounts={subtreeLiveCounts}
+              showStatusColumn={showStatusColumn}
+              showIdentifierColumn={showIdentifierColumn}
+              showUpdatedColumn={showUpdatedColumn}
+              presentation={presentation}
+            />
+          ))
+        ) : (
+          groups.map((group) => {
+            const isCollapsed = collapsedVariants.has(group.variant);
+            return (
+              <div key={group.variant} data-testid={`blocked-inbox-group-${group.variant}`}>
+                <div className={presentation === "task" ? "rounded-lg px-3 sm:pl-0 sm:pr-4" : "px-3 sm:px-4"}>
+                  <IssueGroupHeader
+                    label={`${group.label} · ${group.rows.length}`}
+                    collapsible
+                    collapsed={isCollapsed}
+                    onToggle={() => toggleVariant(group.variant)}
+                  />
                 </div>
-              );
-            })}
+                {!isCollapsed && (
+                  <div>
+                    {group.rows.map((row) => (
+                      <BlockedInboxRow
+                        key={row.issue.id}
+                        row={row}
+                        issueLinkState={issueLinkState}
+                        agentNameById={agentNameById} agents={agents}
+                        userLabelById={userLabelById}
+                        liveIssueIds={liveIssueIds}
+                        subtreeLiveCounts={subtreeLiveCounts}
+                        showStatusColumn={showStatusColumn}
+                        showIdentifierColumn={showIdentifierColumn}
+                        showUpdatedColumn={showUpdatedColumn}
+                        presentation={presentation}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );
@@ -330,8 +302,7 @@ function resolveOwnerName(
   userLabelById?: ReadonlyMap<string, string>,
 ): { label: string | null; isAgent: boolean } {
   const owner = row.attention.owner;
-  if (owner.label)
-    return { label: owner.label, isAgent: owner.type === "agent" };
+  if (owner.label) return { label: owner.label, isAgent: owner.type === "agent" };
   if (owner.agentId) {
     return { label: agentNameById.get(owner.agentId) ?? null, isAgent: true };
   }
@@ -354,11 +325,7 @@ function BlockedInboxRow({
   showUpdatedColumn,
   presentation,
 }: BlockedInboxRowProps) {
-  const { label: ownerName, isAgent } = resolveOwnerName(
-    row,
-    agentNameById,
-    userLabelById,
-  );
+  const { label: ownerName, isAgent } = resolveOwnerName(row, agentNameById, userLabelById);
   const stoppedAge = formatStoppedAge(row.attention.stoppedSinceAt);
   const blockerAttention = resolveInboxIssueBlockerAttention(row.issue, {
     isLive: liveIssueIds.has(row.issue.id),
@@ -379,34 +346,13 @@ function BlockedInboxRow({
       </span>
       {ownerName ? (
         <span className="hidden w-(--sz-150px) min-w-0 items-center text-muted-foreground sm:inline-flex">
-          {isAgent ? (
-            <AgentIdentity
-              agent={
-                agents?.find(
-                  (agent) => agent.id === row.attention.owner.agentId,
-                ) ?? {
-                  id: row.attention.owner.agentId ?? undefined,
-                  name: ownerName,
-                }
-              }
-              size="xs"
-              className="max-w-full"
-            />
-          ) : (
-            <Identity name={ownerName} size="xs" className="max-w-full" />
-          )}
+          {isAgent ? <AgentIdentity agent={agents?.find((agent) => agent.id === row.attention.owner.agentId) ?? { id: row.attention.owner.agentId ?? undefined, name: ownerName }} size="xs" className="max-w-full" /> : <Identity name={ownerName} size="xs" className="max-w-full" />}
         </span>
       ) : (
-        <span
-          className="hidden w-(--sz-150px) shrink-0 sm:inline-flex"
-          aria-hidden="true"
-        />
+        <span className="hidden w-(--sz-150px) shrink-0 sm:inline-flex" aria-hidden="true" />
       )}
       {presentation === "legacy" && showUpdatedColumn ? (
-        <span
-          className="hidden w-(--sz-5_75rem) text-right text-muted-foreground sm:inline"
-          data-testid="blocked-row-age"
-        >
+        <span className="hidden w-(--sz-5_75rem) text-right text-muted-foreground sm:inline" data-testid="blocked-row-age">
           {stoppedAge}
         </span>
       ) : null}
@@ -415,9 +361,7 @@ function BlockedInboxRow({
 
   const mobileMeta = (
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-      {presentation === "legacy" && (
-        <span data-testid="blocked-row-age-mobile">{stoppedAge}</span>
-      )}
+      {presentation === "legacy" && <span data-testid="blocked-row-age-mobile">{stoppedAge}</span>}
       {ownerName ? (
         <>
           {presentation === "legacy" && <span aria-hidden="true">·</span>}
@@ -438,37 +382,23 @@ function BlockedInboxRow({
       issueLinkState={issueLinkState}
       presentation={presentation}
       showDivider={presentation === "legacy"}
-      statusSlot={
-        presentation === "task" ? (
-          showStatusColumn ? (
-            <StatusIcon
-              status={row.issue.status}
-              blockerAttention={blockerAttention}
-            />
-          ) : (
-            <span className="inline-flex size-4" aria-hidden="true" />
-          )
-        ) : undefined
-      }
-      showIdentifier={
-        presentation === "task" ? showIdentifierColumn : undefined
-      }
-      desktopMetaLeading={
-        presentation === "legacy" ? (
-          <BlockedRowDesktopMeta
-            row={row}
-            blockerAttention={blockerAttention}
-            showStatusColumn={showStatusColumn}
-            showIdentifierColumn={showIdentifierColumn}
-          />
-        ) : undefined
-      }
+      statusSlot={presentation === "task"
+        ? showStatusColumn
+          ? <StatusIcon {...taskStatusIconProps(row.issue)} blockerAttention={blockerAttention} />
+          : <span className="inline-flex size-4" aria-hidden="true" />
+        : undefined}
+      showIdentifier={presentation === "task" ? showIdentifierColumn : undefined}
+      desktopMetaLeading={presentation === "legacy" ? (
+        <BlockedRowDesktopMeta
+          row={row}
+          blockerAttention={blockerAttention}
+          showStatusColumn={showStatusColumn}
+          showIdentifierColumn={showIdentifierColumn}
+        />
+      ) : undefined}
       mobileLeading={
         <span className="flex shrink-0 items-center gap-1.5 pt-px">
-          <StatusIcon
-            status={row.issue.status}
-            blockerAttention={blockerAttention}
-          />
+          <StatusIcon {...taskStatusIconProps(row.issue)} blockerAttention={blockerAttention} />
         </span>
       }
       titleSuffix={
@@ -479,15 +409,9 @@ function BlockedInboxRow({
         />
       }
       mobileMeta={mobileMeta}
-      mobileTitleMeta={
-        presentation === "task" ? (
-          <span data-testid="blocked-row-age-mobile">{stoppedAge}</span>
-        ) : undefined
-      }
+      mobileTitleMeta={presentation === "task" ? <span data-testid="blocked-row-age-mobile">{stoppedAge}</span> : undefined}
       desktopTrailing={desktopTrailing}
-      trailingMeta={
-        presentation === "task" && showUpdatedColumn ? stoppedAge : null
-      }
+      trailingMeta={presentation === "task" && showUpdatedColumn ? stoppedAge : null}
     />
   );
 }
@@ -506,17 +430,8 @@ function BlockedRowDesktopMeta({
   const identifier = row.issue.identifier ?? row.issue.id.slice(0, 8);
   return (
     <span className="hidden shrink-0 items-center gap-2 sm:inline-flex">
-      {showStatusColumn ? (
-        <StatusIcon
-          status={row.issue.status}
-          blockerAttention={blockerAttention}
-        />
-      ) : null}
-      {showIdentifierColumn ? (
-        <span className="font-mono text-xs text-muted-foreground">
-          {identifier}
-        </span>
-      ) : null}
+      {showStatusColumn ? <StatusIcon {...taskStatusIconProps(row.issue)} blockerAttention={blockerAttention} /> : null}
+      {showIdentifierColumn ? <span className="font-mono text-xs text-muted-foreground">{identifier}</span> : null}
     </span>
   );
 }
