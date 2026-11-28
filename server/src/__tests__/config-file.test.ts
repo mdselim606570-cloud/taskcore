@@ -36,9 +36,7 @@ describe("readConfigFile", () => {
   let configPath: string;
 
   beforeEach(() => {
-    tempDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "taskcore-config-file-test-"),
-    );
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-config-file-test-"));
     configPath = path.join(tempDir, "config.json");
     process.env.TASKCORE_CONFIG = configPath;
   });
@@ -62,9 +60,7 @@ describe("readConfigFile", () => {
     fs.writeFileSync(configPath, "{");
 
     expect(() => readConfigFile()).toThrow(
-      new RegExp(
-        `Invalid Taskcore config at ${escapeRegExp(configPath)}: failed to read or parse JSON`,
-      ),
+      new RegExp(`Invalid Taskcore config at ${escapeRegExp(configPath)}: failed to read or parse JSON`),
     );
   });
 
@@ -76,9 +72,7 @@ describe("readConfigFile", () => {
 
     writeConfig(configPath, config);
 
-    expect(() => readConfigFile()).toThrow(
-      /Invalid Taskcore config .* \$meta\.source:/,
-    );
+    expect(() => readConfigFile()).toThrow(/Invalid Taskcore config .* \$meta\.source:/);
   });
 
   it("parses a valid config file", () => {
@@ -95,6 +89,20 @@ describe("readConfigFile", () => {
         mode: "file",
       },
     });
+  });
+
+  it("preserves explicit bucket provenance without changing defaults for existing readers", () => {
+    for (const bucket of [undefined, "taskcore"]) {
+      writeConfig(configPath, {
+        ...minimalConfig() as object,
+        storage: { provider: "s3", s3: bucket === undefined ? {} : { bucket } },
+      });
+      expect(readConfigFile()?.storage.s3.bucket).toBe("taskcore");
+      expect(readConfigFile({ includeProvenance: true })).toMatchObject({
+        config: { storage: { s3: { bucket: "taskcore" } } },
+        explicitStorageS3Bucket: bucket !== undefined,
+      });
+    }
   });
 
   it("warns about likely misspellings without stripping them", () => {
