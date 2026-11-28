@@ -4,8 +4,7 @@ const RECENT_LOG_SUMMARY_LINES = 8;
 function toError(error: unknown, fallbackMessage: string): Error {
   if (error instanceof Error) return error;
   if (error === undefined) return new Error(fallbackMessage);
-  if (typeof error === "string")
-    return new Error(`${fallbackMessage}: ${error}`);
+  if (typeof error === "string") return new Error(`${fallbackMessage}: ${error}`);
 
   try {
     return new Error(`${fallbackMessage}: ${JSON.stringify(error)}`);
@@ -25,6 +24,11 @@ function summarizeRecentLogs(recentLogs: string[]): string | null {
 
 function detectEmbeddedPostgresHint(recentLogs: string[]): string | null {
   const haystack = recentLogs.join("\n").toLowerCase();
+  if (haystack.includes("could not create semaphores") || haystack.includes("semget(")) {
+    return "Embedded PostgreSQL could not allocate operating-system semaphores. " +
+      "Check for stale PostgreSQL IPC resources and unfinished test servers. " +
+      "This is not disk exhaustion or a SQL lock limit; integration tests must not be skipped.";
+  }
   if (!haystack.includes("could not create shared memory segment")) {
     return null;
   }
@@ -36,9 +40,7 @@ function detectEmbeddedPostgresHint(recentLogs: string[]): string | null {
   );
 }
 
-export function createEmbeddedPostgresLogBuffer(
-  limit = DEFAULT_RECENT_LOG_LIMIT,
-): {
+export function createEmbeddedPostgresLogBuffer(limit = DEFAULT_RECENT_LOG_LIMIT): {
   append(message: unknown): void;
   getRecentLogs(): string[];
 } {
@@ -78,7 +80,7 @@ export function formatEmbeddedPostgresError(
   const baseError = toError(error, input.fallbackMessage);
   const recentLogs = input.recentLogs ?? [];
   const parts = [baseError.message];
-  const hint = detectEmbeddedPostgresHint(recentLogs);
+  const hint = detectEmbeddedPostgresHint([baseError.message, ...recentLogs]);
   const recentSummary = summarizeRecentLogs(recentLogs);
 
   if (hint) {
