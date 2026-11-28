@@ -1,12 +1,6 @@
 export interface TaskcoreChatFilePreparationDelivery {
   readonly provider:
-    | "slack"
-    | "github"
-    | "discord"
-    | "microsoft-teams"
-    | "telegram"
-    | "imessage-photon"
-    | null;
+    "slack" | "github" | "discord" | "microsoft-teams" | "telegram" | "imessage-photon" | "speko" | null;
   readonly mode: "provider_attachment" | "taskcore_task_only" | "unknown";
   readonly preparationState: "prepared";
   readonly providerDeliveryConfirmed: false;
@@ -23,14 +17,15 @@ export function taskcoreChatFilePreparationDelivery(
   };
   if (
     authenticatedProvider === "github" ||
-    authenticatedProvider === "microsoft-teams"
+    authenticatedProvider === "microsoft-teams" ||
+    authenticatedProvider === "speko"
   ) {
     const providerName =
-      authenticatedProvider === "github" ? "GitHub App" : "Microsoft Teams";
+      authenticatedProvider === "github" ? "GitHub App" : authenticatedProvider === "speko" ? "Speko voice" : "Microsoft Teams";
     const surface =
       authenticatedProvider === "github"
         ? "comments or review threads"
-        : "chats";
+        : authenticatedProvider === "speko" ? "voice conversations" : "chats";
     return {
       ...common,
       provider: authenticatedProvider,
