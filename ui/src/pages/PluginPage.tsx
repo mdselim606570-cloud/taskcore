@@ -29,20 +29,14 @@ export function PluginPage() {
     pluginRoutePath?: string;
     "*": string | undefined;
   }>();
-  const {
-    companyPrefix: routeCompanyPrefix,
-    pluginId,
-    pluginRoutePath,
-  } = params;
+  const { companyPrefix: routeCompanyPrefix, pluginId, pluginRoutePath } = params;
   const pluginRouteSplat = params["*"];
   const { companies, selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
   const routeCompany = useMemo(() => {
     if (!routeCompanyPrefix) return null;
     const requested = routeCompanyPrefix.toUpperCase();
-    return (
-      companies.find((c) => c.issuePrefix.toUpperCase() === requested) ?? null
-    );
+    return companies.find((c) => c.issuePrefix.toUpperCase() === requested) ?? null;
   }, [companies, routeCompanyPrefix]);
   const hasInvalidCompanyPrefix = Boolean(routeCompanyPrefix) && !routeCompany;
 
@@ -53,11 +47,7 @@ export function PluginPage() {
   }, [routeCompany, routeCompanyPrefix, selectedCompanyId]);
 
   const companyPrefix = useMemo(
-    () =>
-      resolvedCompanyId
-        ? (companies.find((c) => c.id === resolvedCompanyId)?.issuePrefix ??
-          null)
-        : null,
+    () => (resolvedCompanyId ? companies.find((c) => c.id === resolvedCompanyId)?.issuePrefix ?? null : null),
     [companies, resolvedCompanyId],
   );
 
@@ -84,19 +74,15 @@ export function PluginPage() {
     }
     if (!pluginRoutePath) return null;
     const matches = contributions.flatMap((contribution) => {
-      const slot = contribution.slots.find(
-        (entry) => entry.type === "page" && entry.routePath === pluginRoutePath,
-      );
+      const slot = contribution.slots.find((entry) => entry.type === "page" && entry.routePath === pluginRoutePath);
       if (!slot) return [];
-      return [
-        {
-          ...slot,
-          pluginId: contribution.pluginId,
-          pluginKey: contribution.pluginKey,
-          pluginDisplayName: contribution.displayName,
-          pluginVersion: contribution.version,
-        },
-      ];
+      return [{
+        ...slot,
+        pluginId: contribution.pluginId,
+        pluginKey: contribution.pluginKey,
+        pluginDisplayName: contribution.displayName,
+        pluginVersion: contribution.version,
+      }];
     });
     if (matches.length !== 1) return null;
     return matches[0] ?? null;
@@ -114,15 +100,14 @@ export function PluginPage() {
   // back affordance, but the top bar still needs a route-specific title.
   const routeSidebarActive = useMemo(() => {
     if (!pluginRoutePath || !contributions) return false;
-    const flattened: ResolvedPluginSlot[] = contributions.flatMap(
-      (contribution) =>
-        contribution.slots.map((slot) => ({
-          ...slot,
-          pluginId: contribution.pluginId,
-          pluginKey: contribution.pluginKey,
-          pluginDisplayName: contribution.displayName,
-          pluginVersion: contribution.version,
-        })),
+    const flattened: ResolvedPluginSlot[] = contributions.flatMap((contribution) =>
+      contribution.slots.map((slot) => ({
+        ...slot,
+        pluginId: contribution.pluginId,
+        pluginKey: contribution.pluginKey,
+        pluginDisplayName: contribution.displayName,
+        pluginVersion: contribution.version,
+      })),
     );
     return resolveRouteSidebarSlot(flattened, pluginRoutePath) !== null;
   }, [contributions, pluginRoutePath]);
@@ -130,31 +115,22 @@ export function PluginPage() {
   useEffect(() => {
     if (!pageSlot) return;
     if (routeSidebarActive) {
-      setBreadcrumbs([
-        { label: resolveRouteSidebarPageTitle(pageSlot, pluginRouteSplat) },
-      ]);
+      setBreadcrumbs([{ label: resolveRouteSidebarPageTitle(pageSlot, pluginRouteSplat) }]);
       return;
     }
     setBreadcrumbs([
-      { label: "Plugins", href: "/company/settings/instance/plugins" },
+      { label: "System plugins", href: "/company/settings/instance/plugins" },
       { label: pageSlot.pluginDisplayName },
     ]);
   }, [pageSlot, pluginRouteSplat, setBreadcrumbs, routeSidebarActive]);
 
   if (!resolvedCompanyId) {
     if (hasInvalidCompanyPrefix) {
-      return (
-        <NotFoundPage
-          scope="invalid_company_prefix"
-          requestedPrefix={routeCompanyPrefix}
-        />
-      );
+      return <NotFoundPage scope="invalid_company_prefix" requestedPrefix={routeCompanyPrefix} />;
     }
     return (
       <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Select an organization to view this page.
-        </p>
+        <p className="text-sm text-muted-foreground">Select an organization to view this page.</p>
       </div>
     );
   }
@@ -165,15 +141,12 @@ export function PluginPage() {
 
   if (!pluginId && pluginRoutePath) {
     const duplicateMatches = contributions.filter((contribution) =>
-      contribution.slots.some(
-        (slot) => slot.type === "page" && slot.routePath === pluginRoutePath,
-      ),
+      contribution.slots.some((slot) => slot.type === "page" && slot.routePath === pluginRoutePath),
     );
     if (duplicateMatches.length > 1) {
       return (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          Multiple plugins declare the route <code>{pluginRoutePath}</code>. Use
-          the plugin-id route until the conflict is resolved.
+          Multiple plugins declare the route <code>{pluginRoutePath}</code>. Use the plugin-id route until the conflict is resolved.
         </div>
       );
     }
@@ -195,9 +168,7 @@ export function PluginPage() {
       {!routeSidebarActive && (
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" asChild>
-            <Link
-              to={companyPrefix ? `/${companyPrefix}/dashboard` : "/dashboard"}
-            >
+            <Link to={companyPrefix ? `/${companyPrefix}/dashboard` : "/dashboard"}>
               <ArrowLeft className="h-4 w-4 mr-1" />
               Back
             </Link>
@@ -214,10 +185,7 @@ export function PluginPage() {
   );
 }
 
-function resolveRouteSidebarPageTitle(
-  pageSlot: ResolvedPluginSlot,
-  routeSplat: string | undefined,
-): string {
+function resolveRouteSidebarPageTitle(pageSlot: ResolvedPluginSlot, routeSplat: string | undefined): string {
   const title = titleFromRouteSplat(routeSplat);
   return title ?? pageSlot.displayName ?? pageSlot.pluginDisplayName;
 }
@@ -236,10 +204,7 @@ function titleFromRouteSplat(routeSplat: string | undefined): string | null {
   return titleFromPath(segments[0] ?? null);
 }
 
-function titleFromPath(
-  path: string | null | undefined,
-  options: { preserveCase?: boolean } = {},
-): string | null {
+function titleFromPath(path: string | null | undefined, options: { preserveCase?: boolean } = {}): string | null {
   const trimmed = path?.trim();
   if (!trimmed) return null;
   const basename = trimmed.split("/").filter(Boolean).at(-1) ?? trimmed;
