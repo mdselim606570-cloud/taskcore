@@ -1,9 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { S3Client } from "@aws-sdk/client-s3";
-import type {
-  DeploymentMode,
-  SecretProviderConfigDiscoveryPreviewResult,
-} from "@taskcore/shared";
+import type { DeploymentMode, SecretProviderConfigDiscoveryPreviewResult } from "@taskcore/shared";
 import { unprocessable } from "../errors.js";
 import type {
   PreparedSecretVersion,
@@ -84,10 +81,7 @@ interface CachedAwsCredentialProvider {
   pending: Promise<AwsCredentialIdentity> | null;
 }
 
-type ManagedSecretNamespaceContext = Pick<
-  SecretProviderWriteContext,
-  "companyId" | "secretKey"
->;
+type ManagedSecretNamespaceContext = Pick<SecretProviderWriteContext, "companyId" | "secretKey">;
 
 const awsCredentialProviders = new Map<string, CachedAwsCredentialProvider>();
 
@@ -136,14 +130,7 @@ interface AwsSecretsManagerGateway {
     MaxResults?: number;
     NextToken?: string;
     Filters?: Array<{
-      Key:
-        | "all"
-        | "name"
-        | "description"
-        | "tag-key"
-        | "tag-value"
-        | "primary-region"
-        | "owning-service";
+      Key: "all" | "name" | "description" | "tag-key" | "tag-value" | "primary-region" | "owning-service";
       Values: string[];
     }>;
     IncludePlannedDeletion?: boolean;
@@ -217,9 +204,7 @@ function signAwsSecretsManagerRequest(input: {
   const regionKey = hmac(dateKey, input.region);
   const serviceKey = hmac(regionKey, "secretsmanager");
   const signingKey = hmac(serviceKey, "aws4_request");
-  const signature = createHmac("sha256", signingKey)
-    .update(stringToSign)
-    .digest("hex");
+  const signature = createHmac("sha256", signingKey).update(stringToSign).digest("hex");
 
   return {
     ...headers,
@@ -229,9 +214,7 @@ function signAwsSecretsManagerRequest(input: {
   };
 }
 
-async function loadAwsCredentials(
-  region: string,
-): Promise<AwsCredentialIdentity> {
+async function loadAwsCredentials(region: string): Promise<AwsCredentialIdentity> {
   const now = Date.now();
   let cached = awsCredentialProviders.get(region);
   if (!cached) {
@@ -251,29 +234,22 @@ async function loadAwsCredentials(
 
   cached.pending = (async () => {
     const credentialSource = cached.client.config.credentials;
-    const credentials =
-      typeof credentialSource === "function"
-        ? await credentialSource()
-        : await credentialSource;
+    const credentials = typeof credentialSource === "function"
+      ? await credentialSource()
+      : await credentialSource;
     if (!credentials?.accessKeyId || !credentials.secretAccessKey) {
-      throw new Error(
-        "AWS SDK default credential provider chain did not return credentials",
-      );
+      throw new Error("AWS SDK default credential provider chain did not return credentials");
     }
     const resolved = {
       accessKeyId: credentials.accessKeyId,
       secretAccessKey: credentials.secretAccessKey,
       sessionToken: credentials.sessionToken,
     };
-    const expiration = (
-      credentials as { expiration?: Date }
-    ).expiration?.getTime();
+    const expiration = (credentials as { expiration?: Date }).expiration?.getTime();
     cached.credentials = resolved;
     cached.expiresAt = Math.min(
       now + AWS_CREDENTIAL_CACHE_TTL_MS,
-      expiration
-        ? expiration - AWS_CREDENTIAL_EXPIRATION_SKEW_MS
-        : Number.POSITIVE_INFINITY,
+      expiration ? expiration - AWS_CREDENTIAL_EXPIRATION_SKEW_MS : Number.POSITIVE_INFINITY,
     );
     return resolved;
   })().finally(() => {
@@ -300,43 +276,26 @@ function canLoadAwsSecretsManagerConfig() {
 }
 
 function asOptionalNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-function readProviderVaultConfig(
-  input: SecretProviderVaultRuntimeConfig,
-): AwsSecretsManagerConfig {
+function readProviderVaultConfig(input: SecretProviderVaultRuntimeConfig): AwsSecretsManagerConfig {
   if (input.provider !== "aws_secrets_manager") {
-    throw unprocessable(
-      "AWS Secrets Manager provider received a mismatched provider vault",
-    );
+    throw unprocessable("AWS Secrets Manager provider received a mismatched provider vault");
   }
   if (input.status === "disabled") {
     throw unprocessable("AWS Secrets Manager provider vault is disabled");
   }
   if (input.status === "coming_soon") {
-    throw unprocessable(
-      "AWS Secrets Manager provider vault runtime is locked while coming soon",
-    );
+    throw unprocessable("AWS Secrets Manager provider vault runtime is locked while coming soon");
   }
   const region = asOptionalNonEmptyString(input.config.region);
   if (!region) {
-    throw unprocessable(
-      "AWS Secrets Manager provider vault requires non-secret config: region",
-    );
+    throw unprocessable("AWS Secrets Manager provider vault requires non-secret config: region");
   }
-  const recoveryWindowRaw =
-    process.env.TASKCORE_SECRETS_AWS_DELETE_RECOVERY_DAYS?.trim();
-  const recoveryWindow = recoveryWindowRaw
-    ? Number(recoveryWindowRaw)
-    : DEFAULT_DELETE_RECOVERY_WINDOW_DAYS;
-  if (
-    !Number.isFinite(recoveryWindow) ||
-    recoveryWindow < 7 ||
-    recoveryWindow > 30
-  ) {
+  const recoveryWindowRaw = process.env.TASKCORE_SECRETS_AWS_DELETE_RECOVERY_DAYS?.trim();
+  const recoveryWindow = recoveryWindowRaw ? Number(recoveryWindowRaw) : DEFAULT_DELETE_RECOVERY_WINDOW_DAYS;
+  if (!Number.isFinite(recoveryWindow) || recoveryWindow < 7 || recoveryWindow > 30) {
     throw unprocessable(
       "TASKCORE_SECRETS_AWS_DELETE_RECOVERY_DAYS must be an integer between 7 and 30",
     );
@@ -375,9 +334,7 @@ function getAwsConfigReadiness() {
   const missingConfig: string[] = [];
 
   if (!region) {
-    missingConfig.push(
-      "TASKCORE_SECRETS_AWS_REGION or AWS_REGION/AWS_DEFAULT_REGION",
-    );
+    missingConfig.push("TASKCORE_SECRETS_AWS_REGION or AWS_REGION/AWS_DEFAULT_REGION");
   }
   if (!deploymentId) {
     missingConfig.push("TASKCORE_SECRETS_AWS_DEPLOYMENT_ID");
@@ -397,20 +354,11 @@ function getAwsConfigReadiness() {
 
 function describeDetectedAwsCredentialSources() {
   const sources: string[] = [];
-  if (process.env.AWS_PROFILE?.trim())
-    sources.push("AWS_PROFILE/shared config");
-  if (
-    process.env.AWS_ACCESS_KEY_ID?.trim() &&
-    process.env.AWS_SECRET_ACCESS_KEY?.trim()
-  ) {
-    sources.push(
-      "temporary AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY environment credentials",
-    );
+  if (process.env.AWS_PROFILE?.trim()) sources.push("AWS_PROFILE/shared config");
+  if (process.env.AWS_ACCESS_KEY_ID?.trim() && process.env.AWS_SECRET_ACCESS_KEY?.trim()) {
+    sources.push("temporary AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY environment credentials");
   }
-  if (
-    process.env.AWS_WEB_IDENTITY_TOKEN_FILE?.trim() &&
-    process.env.AWS_ROLE_ARN?.trim()
-  ) {
+  if (process.env.AWS_WEB_IDENTITY_TOKEN_FILE?.trim() && process.env.AWS_ROLE_ARN?.trim()) {
     sources.push("AWS web identity token");
   }
   if (
@@ -419,10 +367,7 @@ function describeDetectedAwsCredentialSources() {
   ) {
     sources.push("AWS container credentials endpoint");
   }
-  if (
-    process.env.AWS_SHARED_CREDENTIALS_FILE?.trim() ||
-    process.env.AWS_CONFIG_FILE?.trim()
-  ) {
+  if (process.env.AWS_SHARED_CREDENTIALS_FILE?.trim() || process.env.AWS_CONFIG_FILE?.trim()) {
     sources.push("custom AWS shared credentials/config file");
   }
   return sources;
@@ -458,16 +403,9 @@ function loadAwsSecretsManagerConfig(): AwsSecretsManagerConfig {
     );
   }
 
-  const recoveryWindowRaw =
-    process.env.TASKCORE_SECRETS_AWS_DELETE_RECOVERY_DAYS?.trim();
-  const recoveryWindow = recoveryWindowRaw
-    ? Number(recoveryWindowRaw)
-    : DEFAULT_DELETE_RECOVERY_WINDOW_DAYS;
-  if (
-    !Number.isFinite(recoveryWindow) ||
-    recoveryWindow < 7 ||
-    recoveryWindow > 30
-  ) {
+  const recoveryWindowRaw = process.env.TASKCORE_SECRETS_AWS_DELETE_RECOVERY_DAYS?.trim();
+  const recoveryWindow = recoveryWindowRaw ? Number(recoveryWindowRaw) : DEFAULT_DELETE_RECOVERY_WINDOW_DAYS;
+  if (!Number.isFinite(recoveryWindow) || recoveryWindow < 7 || recoveryWindow > 30) {
     throw unprocessable(
       "TASKCORE_SECRETS_AWS_DELETE_RECOVERY_DAYS must be an integer between 7 and 30",
     );
@@ -479,17 +417,14 @@ function loadAwsSecretsManagerConfig(): AwsSecretsManagerConfig {
       process.env.TASKCORE_SECRETS_AWS_ENDPOINT?.trim() ||
       `https://secretsmanager.${region}.amazonaws.com`,
     deploymentId,
-    prefix: sanitizePathSegment(
-      process.env.TASKCORE_SECRETS_AWS_PREFIX?.trim() || DEFAULT_PREFIX,
-    ),
+    prefix: sanitizePathSegment(process.env.TASKCORE_SECRETS_AWS_PREFIX?.trim() || DEFAULT_PREFIX),
     kmsKeyId,
     environmentTag:
       process.env.TASKCORE_SECRETS_AWS_ENVIRONMENT?.trim() ||
       process.env.NODE_ENV?.trim() ||
       "unknown",
     providerOwnerTag:
-      process.env.TASKCORE_SECRETS_AWS_PROVIDER_OWNER?.trim() ||
-      DEFAULT_OWNER_TAG,
+      process.env.TASKCORE_SECRETS_AWS_PROVIDER_OWNER?.trim() || DEFAULT_OWNER_TAG,
     deleteRecoveryWindowDays: recoveryWindow,
   };
 }
@@ -507,9 +442,7 @@ function buildManagedSecretName(
   context: ManagedSecretNamespaceContext | undefined,
 ) {
   if (!context) {
-    throw unprocessable(
-      "AWS Secrets Manager provider requires secret context for managed values",
-    );
+    throw unprocessable("AWS Secrets Manager provider requires secret context for managed values");
   }
   return [
     sanitizePathSegment(config.prefix),
@@ -534,9 +467,7 @@ function escapeRegExp(value: string) {
 
 function extractAwsSecretName(externalRef: string) {
   const trimmed = externalRef.trim();
-  const arnMatch = /^arn:[^:]+:secretsmanager:[^:]*:[^:]*:secret:(.+)$/i.exec(
-    trimmed,
-  );
+  const arnMatch = /^arn:[^:]+:secretsmanager:[^:]*:[^:]*:secret:(.+)$/i.exec(trimmed);
   return arnMatch?.[1] ?? trimmed;
 }
 
@@ -548,9 +479,7 @@ function isManagedSecretRefForContext(
   if (!externalRef?.trim()) return false;
   const expectedName = buildManagedSecretName(config, context);
   const actualName = extractAwsSecretName(externalRef);
-  return new RegExp(`^${escapeRegExp(expectedName)}(?:-[A-Za-z0-9]{6})?$`).test(
-    actualName,
-  );
+  return new RegExp(`^${escapeRegExp(expectedName)}(?:-[A-Za-z0-9]{6})?$`).test(actualName);
 }
 
 function isManagedSecretNamespaceRef(
@@ -566,10 +495,7 @@ function isManagedSecretNamespaceRef(
     .join("/");
   if (!namespacePrefix) return false;
   const actualName = extractAwsSecretName(externalRef);
-  return (
-    actualName === namespacePrefix ||
-    actualName.startsWith(`${namespacePrefix}/`)
-  );
+  return actualName === namespacePrefix || actualName.startsWith(`${namespacePrefix}/`);
 }
 
 function assertNotManagedNamespaceExternalRef(
@@ -592,10 +518,7 @@ function resolveManagedSecretRef(input: {
     if (externalRef?.trim()) {
       sawNonEmptyExternalRef = true;
     }
-    if (
-      externalRef?.trim() &&
-      isManagedSecretRefForContext(input.config, input.context, externalRef)
-    ) {
+    if (externalRef?.trim() && isManagedSecretRefForContext(input.config, input.context, externalRef)) {
       return externalRef.trim();
     }
   }
@@ -645,10 +568,7 @@ function createExternalReferenceMaterial(
   };
 }
 
-function createManagedMaterial(
-  secretId: string,
-  versionId: string | null,
-): AwsSecretsManagerMaterial {
+function createManagedMaterial(secretId: string, versionId: string | null): AwsSecretsManagerMaterial {
   return {
     scheme: AWS_SECRETS_MANAGER_SCHEME,
     secretId,
@@ -657,17 +577,13 @@ function createManagedMaterial(
   };
 }
 
-function serializeAwsDate(
-  value: string | number | Date | undefined,
-): string | null {
+function serializeAwsDate(value: string | number | Date | undefined): string | null {
   if (value === undefined) return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function createRemoteSecretMetadata(
-  entry: AwsSecretsManagerListSecretEntry,
-): Record<string, unknown> {
+function createRemoteSecretMetadata(entry: AwsSecretsManagerListSecretEntry): Record<string, unknown> {
   return {
     createdDate: serializeAwsDate(entry.CreatedDate),
     lastAccessedDate: serializeAwsDate(entry.LastAccessedDate),
@@ -698,38 +614,25 @@ function normalizeAwsTags(tags: AwsSecretsManagerTag[] | undefined) {
 }
 
 function commonValue(values: Array<string | null | undefined>) {
-  const nonEmpty = values.filter((value): value is string =>
-    Boolean(value?.trim()),
-  );
+  const nonEmpty = values.filter((value): value is string => Boolean(value?.trim()));
   if (nonEmpty.length === 0) return null;
   const first = nonEmpty[0];
   return nonEmpty.every((value) => value === first) ? first : null;
 }
 
 function uniqueValues(values: Array<string | null | undefined>) {
-  return [
-    ...new Set(
-      values.filter((value): value is string => Boolean(value?.trim())),
-    ),
-  ];
+  return [...new Set(values.filter((value): value is string => Boolean(value?.trim())))];
 }
 
 function pathSegments(name: string) {
-  return name
-    .split("/")
-    .map((segment) => segment.trim())
-    .filter(Boolean);
+  return name.split("/").map((segment) => segment.trim()).filter(Boolean);
 }
 
-function inferPathSignals(
-  entry: AwsSecretsManagerListSecretEntry,
-  tags: Map<string, string>,
-) {
+function inferPathSignals(entry: AwsSecretsManagerListSecretEntry, tags: Map<string, string>) {
   const name = entry.Name?.trim() || entry.ARN?.trim() || "";
   const segments = pathSegments(name);
   const taskcoreDeploymentId = tagValue(tags, ["taskcore:deployment-id"]);
-  const taskcoreManaged =
-    tagValue(tags, ["taskcore:managed-by"])?.toLowerCase() === "taskcore";
+  const taskcoreManaged = tagValue(tags, ["taskcore:managed-by"])?.toLowerCase() === "taskcore";
 
   if (taskcoreDeploymentId || taskcoreManaged) {
     return {
@@ -794,8 +697,7 @@ function discoverAwsProviderConfigCandidates(input: {
     const name = entry.Name?.trim() || entry.ARN?.trim();
     if (!name) continue;
     const tags = normalizeAwsTags(entry.Tags);
-    const taskcoreManaged =
-      tagValue(tags, ["taskcore:managed-by"])?.toLowerCase() === "taskcore";
+    const taskcoreManaged = tagValue(tags, ["taskcore:managed-by"])?.toLowerCase() === "taskcore";
     const taskcoreCompanyId = tagValue(tags, ["taskcore:company-id"]);
     if (taskcoreManaged && taskcoreCompanyId !== input.companyId) {
       skippedForeignTaskcoreSampleCount += 1;
@@ -808,19 +710,8 @@ function discoverAwsProviderConfigCandidates(input: {
       tags,
       prefix: path.prefix,
       namespace: path.namespace,
-      environmentTag: tagValue(tags, [
-        "taskcore:environment",
-        "environment",
-        "env",
-        "stage",
-      ]),
-      ownerTag: tagValue(tags, [
-        "taskcore:provider-owner",
-        "owner",
-        "team",
-        "service",
-        "application",
-      ]),
+      environmentTag: tagValue(tags, ["taskcore:environment", "environment", "env", "stage"]),
+      ownerTag: tagValue(tags, ["taskcore:provider-owner", "owner", "team", "service", "application"]),
       kmsKeyId: asOptionalNonEmptyString(entry.KmsKeyId),
       taskcoreManaged,
       taskcoreCompanyId,
@@ -834,13 +725,9 @@ function discoverAwsProviderConfigCandidates(input: {
   }
 
   const draftNamespace = asOptionalNonEmptyString(input.draftConfig.namespace);
-  const draftPrefix = asOptionalNonEmptyString(
-    input.draftConfig.secretNamePrefix,
-  );
+  const draftPrefix = asOptionalNonEmptyString(input.draftConfig.secretNamePrefix);
   const draftKmsKeyId = asOptionalNonEmptyString(input.draftConfig.kmsKeyId);
-  const draftEnvironmentTag = asOptionalNonEmptyString(
-    input.draftConfig.environmentTag,
-  );
+  const draftEnvironmentTag = asOptionalNonEmptyString(input.draftConfig.environmentTag);
   const draftOwnerTag = asOptionalNonEmptyString(input.draftConfig.ownerTag);
   const groups = new Map<string, DiscoverySample[]>();
 
@@ -856,54 +743,29 @@ function discoverAwsProviderConfigCandidates(input: {
     .sort((a, b) => b.length - a.length)
     .slice(0, PROVIDER_CONFIG_DISCOVERY_CANDIDATE_LIMIT)
     .map((group) => {
-      const prefix =
-        draftPrefix ??
-        commonValue(group.map((sample) => sample.prefix)) ??
-        input.config.prefix;
-      const namespace =
-        draftNamespace ??
-        commonValue(group.map((sample) => sample.namespace)) ??
-        null;
-      const environmentTag =
-        draftEnvironmentTag ??
-        commonValue(group.map((sample) => sample.environmentTag));
-      const ownerTag =
-        draftOwnerTag ?? commonValue(group.map((sample) => sample.ownerTag));
+      const prefix = draftPrefix ?? commonValue(group.map((sample) => sample.prefix)) ?? input.config.prefix;
+      const namespace = draftNamespace ?? commonValue(group.map((sample) => sample.namespace)) ?? null;
+      const environmentTag = draftEnvironmentTag ?? commonValue(group.map((sample) => sample.environmentTag));
+      const ownerTag = draftOwnerTag ?? commonValue(group.map((sample) => sample.ownerTag));
       const kmsKeys = uniqueValues(group.map((sample) => sample.kmsKeyId));
       const commonKmsKey = commonValue(group.map((sample) => sample.kmsKeyId));
       const kmsKeyId = draftKmsKeyId ?? commonKmsKey;
       const candidateWarnings: string[] = [];
 
       if (!namespace) {
-        candidateWarnings.push(
-          "No stable namespace signal was found in the sampled AWS secret names or tags.",
-        );
+        candidateWarnings.push("No stable namespace signal was found in the sampled AWS secret names or tags.");
       }
       if (!environmentTag) {
-        candidateWarnings.push(
-          "No common environment tag was found in the sampled AWS secrets.",
-        );
+        candidateWarnings.push("No common environment tag was found in the sampled AWS secrets.");
       }
       if (!ownerTag) {
-        candidateWarnings.push(
-          "No common owner/team tag was found in the sampled AWS secrets.",
-        );
+        candidateWarnings.push("No common owner/team tag was found in the sampled AWS secrets.");
       }
       if (kmsKeys.length > 1 && !draftKmsKeyId) {
-        candidateWarnings.push(
-          "Sampled AWS secrets use multiple KMS keys; choose the intended KMS key before saving.",
-        );
+        candidateWarnings.push("Sampled AWS secrets use multiple KMS keys; choose the intended KMS key before saving.");
       }
-      if (
-        group.some(
-          (sample) =>
-            sample.taskcoreManaged &&
-            sample.taskcoreCompanyId === input.companyId,
-        )
-      ) {
-        candidateWarnings.push(
-          "Sample includes Taskcore-managed secrets for this company; do not import them as external references.",
-        );
+      if (group.some((sample) => sample.taskcoreManaged && sample.taskcoreCompanyId === input.companyId)) {
+        candidateWarnings.push("Sample includes Taskcore-managed secrets for this company; do not import them as external references.");
       }
 
       return {
@@ -923,13 +785,11 @@ function discoverAwsProviderConfigCandidates(input: {
           environmentTag,
         },
         sampleCount: group.length,
-        samples: group
-          .slice(0, PROVIDER_CONFIG_DISCOVERY_SAMPLE_LIMIT)
-          .map((sample) => ({
-            name: sample.name,
-            hasKmsKey: Boolean(sample.kmsKeyId),
-            tagKeys: [...sample.tags.keys()].sort(),
-          })),
+        samples: group.slice(0, PROVIDER_CONFIG_DISCOVERY_SAMPLE_LIMIT).map((sample) => ({
+          name: sample.name,
+          hasKmsKey: Boolean(sample.kmsKeyId),
+          tagKeys: [...sample.tags.keys()].sort(),
+        })),
         signals: {
           namespace,
           secretNamePrefix: prefix,
@@ -938,9 +798,7 @@ function discoverAwsProviderConfigCandidates(input: {
           kmsKeyId: kmsKeyId ?? null,
           hasKmsKey: kmsKeys.length > 0,
           sampleCount: group.length,
-          taskcoreManagedSampleCount: group.filter(
-            (sample) => sample.taskcoreManaged,
-          ).length,
+          taskcoreManagedSampleCount: group.filter((sample) => sample.taskcoreManaged).length,
           skippedForeignTaskcoreSampleCount,
         },
         warnings: candidateWarnings,
@@ -949,14 +807,10 @@ function discoverAwsProviderConfigCandidates(input: {
 
   const warnings = [...skippedWarnings];
   if (samples.length === 0) {
-    warnings.push(
-      "AWS Secrets Manager returned no metadata samples for this draft provider vault config.",
-    );
+    warnings.push("AWS Secrets Manager returned no metadata samples for this draft provider vault config.");
   }
   if (groups.size > PROVIDER_CONFIG_DISCOVERY_CANDIDATE_LIMIT) {
-    warnings.push(
-      "Additional AWS secret name groups were omitted from this preview; refine the query to inspect them.",
-    );
+    warnings.push("Additional AWS secret name groups were omitted from this preview; refine the query to inspect them.");
   }
 
   return {
@@ -969,9 +823,7 @@ function discoverAwsProviderConfigCandidates(input: {
   };
 }
 
-function asAwsSecretsManagerMaterial(
-  value: StoredSecretVersionMaterial,
-): AwsSecretsManagerMaterial {
+function asAwsSecretsManagerMaterial(value: StoredSecretVersionMaterial): AwsSecretsManagerMaterial {
   if (
     value &&
     typeof value === "object" &&
@@ -985,26 +837,19 @@ function asAwsSecretsManagerMaterial(
   throw unprocessable("Invalid AWS Secrets Manager material");
 }
 
-function classifyAwsProviderError(
-  message: string,
-): SecretProviderClientErrorCode {
+function classifyAwsProviderError(message: string): SecretProviderClientErrorCode {
   if (/ResourceExistsException|AlreadyExists/i.test(message)) return "conflict";
   if (/ResourceNotFoundException|NotFound/i.test(message)) return "not_found";
   if (
-    /AccessDeniedException|AccessDenied|UnrecognizedClientException|InvalidClientTokenId|not authorized/i.test(
+    /AccessDeniedException|AccessDenied|CredentialsProviderError|Could not load credentials|credential provider chain|UnrecognizedClientException|InvalidClientTokenId|ExpiredTokenException|InvalidSignatureException|SignatureDoesNotMatch|not authorized/i.test(
       message,
     )
   ) {
     return "access_denied";
   }
-  if (
-    /Throttl|TooManyRequests|RequestLimitExceeded|Rate exceeded/i.test(message)
-  )
-    return "throttled";
-  if (/ValidationException|InvalidParameter|InvalidRequest/i.test(message))
-    return "invalid_request";
-  if (/fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|network|timeout/i.test(message))
-    return "provider_unavailable";
+  if (/Throttl|TooManyRequests|RequestLimitExceeded|Rate exceeded/i.test(message)) return "throttled";
+  if (/ValidationException|InvalidParameter|InvalidRequest/i.test(message)) return "invalid_request";
+  if (/fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|network|timeout/i.test(message)) return "provider_unavailable";
   return "provider_error";
 }
 
@@ -1029,6 +874,9 @@ function awsProviderSafeMessage(code: SecretProviderClientErrorCode): string {
 }
 
 function normalizeAwsError(operation: string, error: unknown): never {
+  if (error instanceof SecretProviderClientError) {
+    throw error;
+  }
   const rawMessage = error instanceof Error ? error.message : String(error);
   const code = classifyAwsProviderError(rawMessage);
   throw new SecretProviderClientError({
@@ -1087,7 +935,10 @@ class AwsSecretsManagerJsonGateway implements AwsSecretsManagerGateway {
     }>("GetSecretValue", input);
   }
 
-  deleteSecret(input: { SecretId: string; RecoveryWindowInDays: number }) {
+  deleteSecret(input: {
+    SecretId: string;
+    RecoveryWindowInDays: number;
+  }) {
     return this.call("DeleteSecret", input);
   }
 
@@ -1104,14 +955,7 @@ class AwsSecretsManagerJsonGateway implements AwsSecretsManagerGateway {
     MaxResults?: number;
     NextToken?: string;
     Filters?: Array<{
-      Key:
-        | "all"
-        | "name"
-        | "description"
-        | "tag-key"
-        | "tag-value"
-        | "primary-region"
-        | "owning-service";
+      Key: "all" | "name" | "description" | "tag-key" | "tag-value" | "primary-region" | "owning-service";
       Values: string[];
     }>;
     IncludePlannedDeletion?: boolean;
@@ -1122,10 +966,7 @@ class AwsSecretsManagerJsonGateway implements AwsSecretsManagerGateway {
     }>("ListSecrets", input);
   }
 
-  private async call<T>(
-    operation: string,
-    payload: Record<string, unknown>,
-  ): Promise<T> {
+  private async call<T>(operation: string, payload: Record<string, unknown>): Promise<T> {
     const body = JSON.stringify(payload);
     const credentials = await loadAwsCredentials(this.config.region);
     const headers = signAwsSecretsManagerRequest({
@@ -1145,13 +986,7 @@ class AwsSecretsManagerJsonGateway implements AwsSecretsManagerGateway {
     const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
 
     if (!response.ok) {
-      const code = String(
-        parsed.__type ??
-          parsed.code ??
-          parsed.Code ??
-          response.statusText ??
-          "UnknownError",
-      );
+      const code = String(parsed.__type ?? parsed.code ?? parsed.Code ?? response.statusText ?? "UnknownError");
       const message = String(parsed.message ?? parsed.Message ?? code);
       const rawMessage = `${code}: ${message}`;
       const clientCode = classifyAwsProviderError(rawMessage);
@@ -1168,13 +1003,13 @@ class AwsSecretsManagerJsonGateway implements AwsSecretsManagerGateway {
   }
 }
 
-export function createAwsSecretsManagerProvider(options?: {
-  config?: AwsSecretsManagerConfig;
-  gateway?: AwsSecretsManagerGateway;
-}): SecretProviderModule {
-  function resolveConfig(
-    providerConfig?: SecretProviderVaultRuntimeConfig | null,
-  ) {
+export function createAwsSecretsManagerProvider(
+  options?: {
+    config?: AwsSecretsManagerConfig;
+    gateway?: AwsSecretsManagerGateway;
+  },
+): SecretProviderModule {
+  function resolveConfig(providerConfig?: SecretProviderVaultRuntimeConfig | null) {
     if (providerConfig) return readProviderVaultConfig(providerConfig);
     return options?.config ?? loadAwsSecretsManagerConfig();
   }
@@ -1183,34 +1018,31 @@ export function createAwsSecretsManagerProvider(options?: {
     return options?.gateway ?? new AwsSecretsManagerJsonGateway(config);
   }
 
-  async function validateConfig(input?: {
-    deploymentMode?: DeploymentMode;
-    strictMode?: boolean;
-    providerConfig?: SecretProviderVaultRuntimeConfig | null;
-  }): Promise<SecretProviderValidationResult> {
+  async function validateConfig(
+    input?: {
+      deploymentMode?: DeploymentMode;
+      strictMode?: boolean;
+      providerConfig?: SecretProviderVaultRuntimeConfig | null;
+    },
+  ): Promise<SecretProviderValidationResult> {
     const warnings: string[] = [];
-    if (
-      input?.deploymentMode === "authenticated" &&
-      input.strictMode !== true
-    ) {
-      warnings.push(
-        "Strict secret mode should be enabled for authenticated deployments",
-      );
+    if (input?.deploymentMode === "authenticated" && input.strictMode !== true) {
+      warnings.push("Strict secret mode should be enabled for authenticated deployments");
     }
     const config = resolveConfig(input?.providerConfig);
     if (!config.prefix) {
-      warnings.push(
-        "TASKCORE_SECRETS_AWS_PREFIX should be set to a deployment-scoped prefix",
-      );
+      warnings.push("TASKCORE_SECRETS_AWS_PREFIX should be set to a deployment-scoped prefix");
     }
     return { ok: true, warnings };
   }
 
-  async function healthCheck(input?: {
-    deploymentMode?: DeploymentMode;
-    strictMode?: boolean;
-    providerConfig?: SecretProviderVaultRuntimeConfig | null;
-  }): Promise<SecretProviderHealthCheck> {
+  async function healthCheck(
+    input?: {
+      deploymentMode?: DeploymentMode;
+      strictMode?: boolean;
+      providerConfig?: SecretProviderVaultRuntimeConfig | null;
+    },
+  ): Promise<SecretProviderHealthCheck> {
     try {
       const validation = await validateConfig(input);
       const config = resolveConfig(input?.providerConfig);
@@ -1245,14 +1077,10 @@ export function createAwsSecretsManagerProvider(options?: {
       };
     } catch (error) {
       const readiness = getAwsConfigReadiness();
-      const providerConfigMissing =
-        input?.providerConfig &&
-        !asOptionalNonEmptyString(input.providerConfig.config.region)
-          ? ["region"]
-          : [];
-      const missingConfig = input?.providerConfig
-        ? providerConfigMissing
-        : readiness.missingConfig;
+      const providerConfigMissing = input?.providerConfig && !asOptionalNonEmptyString(input.providerConfig.config.region)
+        ? ["region"]
+        : [];
+      const missingConfig = input?.providerConfig ? providerConfigMissing : readiness.missingConfig;
       return {
         provider: "aws_secrets_manager",
         status: "warn",
@@ -1264,9 +1092,7 @@ export function createAwsSecretsManagerProvider(options?: {
               : String(error),
         warnings: [
           ...(missingConfig.length > 0
-            ? [
-                `Missing required non-secret AWS provider config: ${missingConfig.join(", ")}.`,
-              ]
+            ? [`Missing required non-secret AWS provider config: ${missingConfig.join(", ")}.`]
             : []),
           AWS_RUNTIME_CREDENTIAL_WARNING,
           AWS_CREDENTIAL_CUSTODY_WARNING,
@@ -1312,9 +1138,7 @@ export function createAwsSecretsManagerProvider(options?: {
           Name: secretId,
           SecretString: input.value,
           ...(config.kmsKeyId ? { KmsKeyId: config.kmsKeyId } : {}),
-          Description: input.context
-            ? `Taskcore secret ${input.context.secretName}`
-            : undefined,
+          Description: input.context ? `Taskcore secret ${input.context.secretName}` : undefined,
           Tags: buildManagedSecretTags(config, input.context),
         };
         const created = await gateway.createSecret({
@@ -1322,10 +1146,7 @@ export function createAwsSecretsManagerProvider(options?: {
         });
         const normalizedSecretId = created.ARN ?? created.Name ?? secretId;
         return {
-          material: createManagedMaterial(
-            normalizedSecretId,
-            created.VersionId ?? null,
-          ),
+          material: createManagedMaterial(normalizedSecretId, created.VersionId ?? null),
           valueSha256,
           fingerprintSha256: valueSha256,
           externalRef: normalizedSecretId,
@@ -1353,10 +1174,7 @@ export function createAwsSecretsManagerProvider(options?: {
         });
         const normalizedSecretId = created.ARN ?? created.Name ?? secretId;
         return {
-          material: createManagedMaterial(
-            normalizedSecretId,
-            created.VersionId ?? null,
-          ),
+          material: createManagedMaterial(normalizedSecretId, created.VersionId ?? null),
           valueSha256,
           fingerprintSha256: valueSha256,
           externalRef: normalizedSecretId,
@@ -1369,10 +1187,7 @@ export function createAwsSecretsManagerProvider(options?: {
     async linkExternalSecret(input) {
       const config = resolveConfig(input.providerConfig);
       assertNotManagedNamespaceExternalRef(config, input.externalRef);
-      return createExternalReferenceMaterial(
-        input.externalRef,
-        input.providerVersionRef ?? null,
-      );
+      return createExternalReferenceMaterial(input.externalRef, input.providerVersionRef ?? null);
     },
     async updateExternalSecretValue(input) {
       const config = resolveConfig(input.providerConfig);
@@ -1394,10 +1209,7 @@ export function createAwsSecretsManagerProvider(options?: {
         const normalizedSecretId = created.ARN ?? created.Name ?? secretId;
         // Material keeps versionId null so resolution keeps tracking AWSCURRENT and
         // out-of-band rotations done directly in AWS still flow through.
-        const prepared = createExternalReferenceMaterial(
-          normalizedSecretId,
-          null,
-        );
+        const prepared = createExternalReferenceMaterial(normalizedSecretId, null);
         const valueSha256 = sha256Hex(input.value);
         return {
           ...prepared,
@@ -1447,9 +1259,7 @@ export function createAwsSecretsManagerProvider(options?: {
         normalizeAwsError("listSecrets", error);
       }
     },
-    async discoverProviderConfigs(
-      input,
-    ): Promise<SecretProviderConfigDiscoveryPreviewResult> {
+    async discoverProviderConfigs(input): Promise<SecretProviderConfigDiscoveryPreviewResult> {
       const config = resolveConfig(input.providerConfig);
       const gateway = resolveGateway(config);
       const query = input.query?.trim();
@@ -1495,12 +1305,9 @@ export function createAwsSecretsManagerProvider(options?: {
       try {
         const resolved = await gateway.getSecretValue({
           SecretId: secretId,
-          VersionId:
-            input.providerVersionRef ?? material.versionId ?? undefined,
+          VersionId: input.providerVersionRef ?? material.versionId ?? undefined,
           VersionStage:
-            input.providerVersionRef || material.versionId
-              ? undefined
-              : DEFAULT_VERSION_STAGE,
+            input.providerVersionRef || material.versionId ? undefined : DEFAULT_VERSION_STAGE,
         });
         if (typeof resolved.SecretString !== "string") {
           throw new Error("SecretString was empty");
@@ -1563,12 +1370,7 @@ export function createAwsSecretsManagerProvider(options?: {
           RecoveryWindowInDays: config.deleteRecoveryWindowDays,
         });
       } catch (error) {
-        normalizeAwsError(
-          input.mode === "archive"
-            ? "updateSecretVersionStage"
-            : "deleteSecret",
-          error,
-        );
+        normalizeAwsError(input.mode === "archive" ? "updateSecretVersionStage" : "deleteSecret", error);
       }
     },
     healthCheck,
