@@ -42,7 +42,7 @@ use a separate clean operator workspace rather than bypassing that guard.
 pnpm --filter @taskcore/taskcore-runner typecheck:typescript
 pnpm --filter @taskcore/taskcore-runner exec vitest run \
   src/drivers/codex/app-server-transport.test.ts \
-  src/drivers/codex/codex-app-server-driver.test.ts
+  src/drivers/codex/codex-app-server-driver
 pnpm --filter @taskcore/taskcore-runner check:forbidden-imports
 ```
 
