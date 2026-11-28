@@ -7,7 +7,7 @@ interface EntityRowProps {
   identifier?: string;
   title: string;
   titleAccessory?: ReactNode;
-  subtitle?: string;
+  subtitle?: ReactNode;
   /**
    * Optional metadata columns rendered immediately after the title. When set,
    * the title stops flex-growing and a spacer is inserted between `meta` and
@@ -23,7 +23,6 @@ interface EntityRowProps {
   titleClassName?: string;
   titleTextClassName?: string;
   subtitleClassName?: string;
-  reserveSubtitleSpace?: boolean;
   /**
    * Make the title (the row's primary identifier) win the flex fight: it keeps a
    * usable min-width floor and ellipsizes, while the `meta` cluster is the item
@@ -39,6 +38,8 @@ interface EntityRowProps {
    * behind `hidden xl:flex` so wide layouts are unchanged.
    */
   secondaryRow?: ReactNode;
+  /** Override the secondary line's default spacing or indentation. */
+  secondaryRowClassName?: string;
 }
 
 export function EntityRow({
@@ -57,9 +58,9 @@ export function EntityRow({
   titleClassName,
   titleTextClassName,
   subtitleClassName,
-  reserveSubtitleSpace,
   titlePriority,
   secondaryRow,
+  secondaryRowClassName,
 }: EntityRowProps) {
   const isClickable = !!(to || onClick);
   const shellClasses = cn(
@@ -69,14 +70,12 @@ export function EntityRow({
     "px-4 py-2 text-sm border-b border-border last:border-b-0 transition-colors",
     isClickable && "cursor-pointer hover:bg-accent/50",
     selected && "bg-accent/30",
-    className,
+    className
   );
 
   const content = (
     <>
-      {leading && (
-        <div className="flex items-center gap-2 shrink-0">{leading}</div>
-      )}
+      {leading && <div className="flex items-center gap-2 shrink-0">{leading}</div>}
       <div
         className={cn(
           // `titlePriority` gives the name a floor so it ellipsizes instead of
@@ -92,26 +91,18 @@ export function EntityRow({
               {identifier}
             </span>
           )}
-          <span
-            className={cn(
-              !titleTextClassName && "truncate",
-              titleTextClassName,
-            )}
-            title={title}
-          >
+          <span className={cn(!titleTextClassName && "truncate", titleTextClassName)} title={title}>
             {title}
           </span>
           {titleAccessory}
         </div>
-        {(subtitle || reserveSubtitleSpace) && (
+        {Boolean(subtitle) && (
           <p
             className={cn(
               "text-xs text-muted-foreground mt-0.5 min-h-4",
               !subtitleClassName && "truncate",
               subtitleClassName,
-              !subtitle && "invisible",
             )}
-            aria-hidden={!subtitle}
           >
             {subtitle}
           </p>
@@ -130,9 +121,7 @@ export function EntityRow({
         </div>
       )}
       {meta && <div className={cn("flex-1", metaSpacerClassName)} />}
-      {trailing && (
-        <div className="flex items-center gap-2 shrink-0">{trailing}</div>
-      )}
+      {trailing && <div className="flex items-center gap-2 shrink-0">{trailing}</div>}
     </>
   );
 
@@ -142,7 +131,7 @@ export function EntityRow({
   const body = secondaryRow ? (
     <>
       <div className="flex items-center gap-3">{content}</div>
-      <div className="mt-1 pl-5">{secondaryRow}</div>
+      <div className={cn("mt-1 pl-5", secondaryRowClassName)}>{secondaryRow}</div>
     </>
   ) : (
     content
@@ -150,11 +139,7 @@ export function EntityRow({
 
   if (to) {
     return (
-      <Link
-        to={to}
-        className={cn("no-underline text-inherit", shellClasses)}
-        onClick={onClick}
-      >
+      <Link to={to} className={cn("no-underline text-inherit", shellClasses)} onClick={onClick}>
         {body}
       </Link>
     );
