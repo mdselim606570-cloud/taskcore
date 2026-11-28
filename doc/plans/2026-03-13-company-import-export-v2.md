@@ -4,7 +4,6 @@ Status: Proposed implementation plan
 Date: 2026-03-13
 Audience: Product and engineering
 Supersedes for package-format direction:
-
 - `doc/plans/2026-02-16-module-system.md` sections that describe company templates as JSON-only
 - `docs/specs/cliphub-plan.md` assumptions about blueprint bundle shape where they conflict with the markdown-first package model
 
@@ -153,7 +152,6 @@ Resolution model:
 - if the skill is external or referenced, the skill package owns that complexity
 - exporters should prefer shortname-based associations in `AGENTS.md`
 - importers should resolve the shortname against local package skills first, then referenced or installed company skills
-
 ### 5.4 Base Package Vs Taskcore Extension
 
 The repo format should have two layers:
@@ -485,9 +483,9 @@ The CLI should continue to support direct import/export without a registry.
 
 Target commands:
 
-- `taskcore company export <company-id> --out <path>`
-- `taskcore company import <path-or-url> --dry-run`
-- `taskcore company import <path-or-url> --target existing -C <company-id>`
+- `khulnasoft company export <company-id> --out <path>`
+- `khulnasoft company import <path-or-url> --dry-run`
+- `khulnasoft company import <path-or-url> --target existing -C <company-id>`
 
 Planned additions:
 
