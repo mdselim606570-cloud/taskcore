@@ -23,6 +23,10 @@ const INTERACTION_KIND_LABELS: Record<IssueThreadInteractionKind, string> = {
   request_checkbox_confirmation: "Checkbox confirmations",
   request_item_verdicts: "Item verdicts",
   connection_intent: "Connection requests",
+  suggest_routine: "Routine offers",
+  propose_responsibility_bar: "Proposed bars",
+  propose_automation: "Proposed automations",
+  propose_dashboard_changes: "Proposed dashboard changes",
 };
 
 /**
@@ -32,8 +36,7 @@ const INTERACTION_KIND_LABELS: Record<IssueThreadInteractionKind, string> = {
  * deliberately narrows a kind.
  */
 export const GOVERNANCE_UNSET = "default";
-export type GovernanceSelectValue =
-  typeof GOVERNANCE_UNSET | IssueThreadInteractionResolverPolicy;
+export type GovernanceSelectValue = typeof GOVERNANCE_UNSET | IssueThreadInteractionResolverPolicy;
 
 export type GovernanceField = "defaultPolicy" | "cap";
 
@@ -43,8 +46,10 @@ export type GovernanceField = "defaultPolicy" | "cap";
  * narrow anything — both collapse into the unset sentinel, which is presented as
  * the visible default.
  */
-const NARROWING_POLICIES: readonly IssueThreadInteractionCanonicalResolverPolicy[] =
-  ["not_creator", "human_only"];
+const NARROWING_POLICIES: readonly IssueThreadInteractionCanonicalResolverPolicy[] = [
+  "not_creator",
+  "human_only",
+];
 
 const UNSET_LABELS: Record<GovernanceField, string> = {
   defaultPolicy: "Anyone (default)",
@@ -52,31 +57,20 @@ const UNSET_LABELS: Record<GovernanceField, string> = {
 };
 
 const UNSET_EFFECTS: Record<GovernanceField, string> = {
-  defaultPolicy:
-    "New cards are open — the board or any agent can respond, including the one that asked.",
+  defaultPolicy: "New cards are open — the board or any agent can respond, including the one that asked.",
   cap: "A request keeps whatever audience it asks for.",
 };
 
-const DEFAULT_POLICY_EFFECTS: Record<
-  IssueThreadInteractionCanonicalResolverPolicy,
-  string
-> = {
+const DEFAULT_POLICY_EFFECTS: Record<IssueThreadInteractionCanonicalResolverPolicy, string> = {
   anyone: UNSET_EFFECTS.defaultPolicy,
-  not_creator:
-    "New cards exclude the agent that created them, so the answer comes from someone else.",
-  human_only:
-    "New cards wait for a person on the board. Agents are turned away.",
+  not_creator: "New cards exclude the agent that created them, so the answer comes from someone else.",
+  human_only: "New cards wait for a person on the board. Agents are turned away.",
 };
 
-const CAP_EFFECTS: Record<
-  IssueThreadInteractionCanonicalResolverPolicy,
-  string
-> = {
+const CAP_EFFECTS: Record<IssueThreadInteractionCanonicalResolverPolicy, string> = {
   anyone: UNSET_EFFECTS.cap,
-  not_creator:
-    "Even a card that asks for Anyone is narrowed to exclude its creator.",
-  human_only:
-    "Every card of this kind waits for a person, whatever it asked for.",
+  not_creator: "Even a card that asks for Anyone is narrowed to exclude its creator.",
+  human_only: "Every card of this kind waits for a person, whatever it asked for.",
 };
 
 function governanceOptions(field: GovernanceField): {
@@ -86,11 +80,7 @@ function governanceOptions(field: GovernanceField): {
 }[] {
   const effects = field === "cap" ? CAP_EFFECTS : DEFAULT_POLICY_EFFECTS;
   return [
-    {
-      value: GOVERNANCE_UNSET,
-      label: UNSET_LABELS[field],
-      effect: UNSET_EFFECTS[field],
-    },
+    { value: GOVERNANCE_UNSET, label: UNSET_LABELS[field], effect: UNSET_EFFECTS[field] },
     ...NARROWING_POLICIES.map((policy) => ({
       value: policy as GovernanceSelectValue,
       label: resolverPolicyLabel(policy),
@@ -104,13 +94,8 @@ function governanceOptions(field: GovernanceField): {
  * looked up in the option list so an out-of-list value (a raw `anyone`, say)
  * still renders a complete, truthful label instead of falling back to a lie.
  */
-export function governanceValueLabel(
-  field: GovernanceField,
-  value: GovernanceSelectValue,
-): string {
-  return value === GOVERNANCE_UNSET
-    ? UNSET_LABELS[field]
-    : resolverPolicyLabel(value);
+export function governanceValueLabel(field: GovernanceField, value: GovernanceSelectValue): string {
+  return value === GOVERNANCE_UNSET ? UNSET_LABELS[field] : resolverPolicyLabel(value);
 }
 
 /**
@@ -181,11 +166,7 @@ function GovernanceSelect({
       <span className="mb-1 block text-xs font-medium text-muted-foreground uppercase tracking-wide sm:hidden">
         {mobileLabel}
       </span>
-      <Select
-        value={value}
-        onValueChange={(v) => onChange(v as GovernanceSelectValue)}
-        disabled={disabled}
-      >
+      <Select value={value} onValueChange={(v) => onChange(v as GovernanceSelectValue)} disabled={disabled}>
         <SelectTrigger
           size="sm"
           aria-label={ariaLabel}
@@ -245,8 +226,7 @@ function GovernanceSelect({
  *
  * The open default is the headline — interactions are resolvable by anyone in
  * the company unless a row here narrows them — so the panel only offers
- * narrowing choices and never presents an unrestricted card as board-required
- * (PAP-17280, contract in `doc/SPEC-implementation.md` §9.8.1).
+ * narrowing choices and never presents an unrestricted card as board-required.
  */
 export function InteractionGovernancePanel({
   governance,
@@ -255,33 +235,25 @@ export function InteractionGovernancePanel({
   errorMessage,
 }: {
   governance: InteractionResolverGovernance;
-  onChange: (
-    kind: IssueThreadInteractionKind,
-    field: GovernanceField,
-    value: GovernanceSelectValue,
-  ) => void;
+  onChange: (kind: IssueThreadInteractionKind, field: GovernanceField, value: GovernanceSelectValue) => void;
   isPending?: boolean;
   errorMessage?: string | null;
 }) {
   return (
-    <div
-      className="space-y-4"
-      data-testid="company-settings-interaction-governance-section"
-    >
+    <div className="space-y-4" data-testid="company-settings-interaction-governance-section">
       <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
         Interaction governance
       </div>
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
           Thread interactions are open by default:{" "}
-          <span className="font-medium text-foreground">Anyone</span> in the
-          organization — the board or any agent, including the one that asked —
-          can respond. Narrow a kind only when you need to.{" "}
-          <span className="font-medium text-foreground">Default policy</span> is
-          the audience new cards get when the requester does not ask for one;{" "}
-          <span className="font-medium text-foreground">Cap</span> narrows every
-          request of that kind and can never widen one. Tool-approval
-          confirmations always stay{" "}
+          <span className="font-medium text-foreground">Anyone</span> in the organization — the
+          board or any agent, including the one that asked — can respond. Narrow a kind
+          only when you need to.{" "}
+          <span className="font-medium text-foreground">Default policy</span> is the
+          audience new cards get when the requester does not ask for one;{" "}
+          <span className="font-medium text-foreground">Cap</span> narrows every request of
+          that kind and can never widen one. Tool-approval confirmations always stay{" "}
           <span className="font-medium text-foreground">Human only</span>.
         </p>
         {/*
@@ -301,14 +273,13 @@ export function InteractionGovernancePanel({
           <div className="hidden text-xs font-medium text-muted-foreground uppercase tracking-wide sm:block">
             Cap
           </div>
-          {ISSUE_THREAD_INTERACTION_KINDS.map((kind) => {
+          {ISSUE_THREAD_INTERACTION_KINDS.filter((kind) => kind !== "suggest_routine" && kind !== "propose_responsibility_bar" && kind !== "propose_automation" && kind !== "propose_dashboard_changes").map((kind) => {
+            // Routine offers and proposed bars are always answered by a person; there is no audience to govern.
             const entry = governance[kind] ?? {};
             const kindLabel = INTERACTION_KIND_LABELS[kind];
             return (
               <Fragment key={kind}>
-                <div className="text-sm font-medium sm:font-normal">
-                  {kindLabel}
-                </div>
+                <div className="text-sm font-medium sm:font-normal">{kindLabel}</div>
                 <GovernanceSelect
                   field="defaultPolicy"
                   testId={`governance-${kind}-default`}
