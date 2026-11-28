@@ -49,32 +49,32 @@ POST /api/companies/{companyId}/routines
 
 Fields:
 
-| Field               | Required | Description                                                     |
-| ------------------- | -------- | --------------------------------------------------------------- |
-| `title`             | yes      | Routine name                                                    |
-| `description`       | no       | Human-readable description of the routine                       |
-| `assigneeAgentId`   | yes      | Agent who receives each run                                     |
-| `projectId`         | yes      | Project this routine belongs to                                 |
-| `goalId`            | no       | Goal to link runs to                                            |
-| `parentIssueId`     | no       | Parent issue for created run issues                             |
-| `priority`          | no       | `critical`, `high`, `medium` (default), `low`                   |
-| `status`            | no       | `active` (default), `paused`, `archived`                        |
-| `concurrencyPolicy` | no       | Behaviour when a run fires while a previous one is still active |
-| `catchUpPolicy`     | no       | Behaviour for missed scheduled runs                             |
+| Field | Required | Description |
+|-------|----------|-------------|
+| `title` | yes | Routine name |
+| `description` | no | Human-readable description of the routine |
+| `assigneeAgentId` | yes | Agent who receives each run |
+| `projectId` | yes | Project this routine belongs to |
+| `goalId` | no | Goal to link runs to |
+| `parentIssueId` | no | Parent issue for created run issues |
+| `priority` | no | `critical`, `high`, `medium` (default), `low` |
+| `status` | no | `active` (default), `paused`, `archived` |
+| `concurrencyPolicy` | no | Behaviour when a run fires while a previous one is still active |
+| `catchUpPolicy` | no | Behaviour for missed scheduled runs |
 
 **Concurrency policies:**
 
-| Value                          | Behaviour                                                                                                   |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Value | Behaviour |
+|-------|-----------|
 | `coalesce_if_active` (default) | Incoming run is immediately finalised as `coalesced` and linked to the active run — no new issue is created |
-| `skip_if_active`               | Incoming run is immediately finalised as `skipped` and linked to the active run — no new issue is created   |
-| `always_enqueue`               | Always create a new run regardless of active runs                                                           |
+| `skip_if_active` | Incoming run is immediately finalised as `skipped` and linked to the active run — no new issue is created |
+| `always_enqueue` | Always create a new run regardless of active runs |
 
 **Catch-up policies:**
 
-| Value                     | Behaviour                                      |
-| ------------------------- | ---------------------------------------------- |
-| `skip_missed` (default)   | Missed scheduled runs are dropped              |
+| Value | Behaviour |
+|-------|-----------|
+| `skip_missed` (default) | Missed scheduled runs are dropped |
 | `enqueue_missed_with_cap` | Missed runs are enqueued up to an internal cap |
 
 ## Update Routine
@@ -89,6 +89,12 @@ PATCH /api/routines/{routineId}
 
 All fields from create are updatable. `baseRevisionId` is optional for backward compatibility; when provided, stale values return `409 Conflict` with the current revision id. **Agents can only update routines assigned to themselves and cannot reassign a routine to another agent.**
 
+When `env` contains a variable that an active plugin environment sets on its
+own tasks (`protectedEnvironmentKeys`), create and update still save it. The
+response then includes `configurationWarnings` entries with code
+`protected_environment_variable`, a `field` such as `env.KEY`, and a `message`
+that names those environments.
+
 ## List Revisions
 
 ```
@@ -96,6 +102,15 @@ GET /api/routines/{routineId}/revisions
 ```
 
 Returns append-only routine definition revisions newest first. Snapshots include routine fields and safe trigger metadata only; webhook secret values and `secretId` are never returned.
+
+## Description Comment Reactions
+
+```
+PUT    /api/routines/{routineId}/description/annotations/{threadId}/comments/{commentId}/reactions/{reaction}
+DELETE /api/routines/{routineId}/description/annotations/{threadId}/comments/{commentId}/reactions/{reaction}
+```
+
+Adds or removes a `done`, `check`, `thumbs_up` or `question` reaction on a routine description annotation comment. See [Comment Reactions](issues.md#comment-reactions) for the response shape and rules. Routine reactions do not wake an agent.
 
 ## Restore Revision
 
@@ -187,6 +202,8 @@ POST /api/routines/{routineId}/run
 
 Fires a run immediately, bypassing the schedule. Concurrency policy still applies.
 
+A run an agent starts through this endpoint is always recorded with source `manual`; the server ignores a `source` value an agent sends. Board callers may send `manual` or `api`.
+
 `triggerId` is optional. When supplied, the server validates the trigger belongs to this routine (`403`) and is enabled (`409`), then records the run against that trigger and updates its `lastFiredAt`. Omit it for a generic manual run with no trigger attribution.
 
 ## Fire Public Trigger
@@ -199,12 +216,12 @@ Fires a webhook trigger from an external system without a Taskcore login. Send
 `Content-Type: application/json` and a JSON object. The trigger authenticates the
 request using its own secret; an agent or board API key is not a substitute.
 
-| Mode          | Headers and signature                                                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bearer`      | `Authorization: Bearer <webhookSecret>`                                                                                                                                  |
-| `hmac_sha256` | `X-Taskcore-Timestamp` (Unix seconds or milliseconds) and `X-Taskcore-Signature: sha256=<hex>`; HMAC-SHA256 over the timestamp string, a dot, and the exact body bytes   |
+| Mode | Headers and signature |
+|------|-----------------------|
+| `bearer` | `Authorization: Bearer <webhookSecret>` |
+| `hmac_sha256` | `X-Taskcore-Timestamp` (Unix seconds or milliseconds) and `X-Taskcore-Signature: sha256=<hex>`; HMAC-SHA256 over the timestamp string, a dot, and the exact body bytes |
 | `github_hmac` | `X-Hub-Signature-256: sha256=<hex>`; HMAC-SHA256 over the exact body bytes, without a timestamp. `X-Taskcore-Signature` is also accepted. Configure GitHub to send JSON. |
-| `none`        | No signature. Anyone with the generated URL can fire the trigger; keep it private.                                                                                       |
+| `none` | No signature. Anyone with the generated URL can fire the trigger; keep it private. |
 
 For a bearer trigger:
 
@@ -223,9 +240,7 @@ import { createHmac } from "node:crypto";
 const body = JSON.stringify({ variables: { environment: "staging" } });
 const timestamp = String(Math.floor(Date.now() / 1000));
 const signature = createHmac("sha256", process.env.WEBHOOK_SECRET)
-  .update(`${timestamp}.`)
-  .update(body)
-  .digest("hex");
+  .update(`${timestamp}.`).update(body).digest("hex");
 const response = await fetch(process.env.WEBHOOK_URL, {
   method: "POST",
   headers: {
@@ -243,6 +258,12 @@ runs asynchronously, so acceptance does not mean the agent has finished.
 Concurrency policy can coalesce or skip a delivery while work is active.
 Payload fields or a nested `variables` object supply declared routine variables;
 nested values take precedence. The full payload is retained in run history.
+For app-webhook triggers, the sender's JSON is also copied into the execution
+task. Normal webhook intake does not apply a provider-specific field allowlist
+or a general payload scrubber. Send only data suitable for company-readable
+routine history; authentication and creation provenance do not certify the
+payload's privacy. See the [Sentry tutorial](../guides/board-operator/sentry-run-failure-repairs.md)
+for source-side scrubbing and setup checks.
 
 For bearer, GitHub HMAC, and unsigned triggers, send a stable `Idempotency-Key`
 when retrying a delivery to receive the original run without creating another
@@ -260,6 +281,39 @@ For local HTTPS testing, proxy an isolated test instance through Tailscale Serve
 use Funnel only if the sender is outside the tailnet. Existing routine and agent
 execution controls still apply, including the isolated-worktree execution gate.
 
+### Verified creation provenance
+
+The receiving routine and its run are recorded as the new task's direct origin.
+Taskcore can also retain the run that invoked the routine. Authenticated agent
+calls to the routine run API record a validated caller run. For an ordinary
+public webhook, optionally send `X-Taskcore-Source-Run-Token` containing a
+current, standard Taskcore run JWT from the same instance and company. The
+trigger still authenticates with its own secret. Invalid, expired, foreign, or
+stopped caller credentials return `401` before dispatch.
+
+The source reference is stored as `createdByRunId` on the routine run, separate
+from `triggerPayload`. Sender JSON and plain run-ID headers cannot establish
+trusted caller ancestry. Without the source credential, a public webhook starts
+a new external receiving-routine origin. This metadata grants no additional
+execution or source-read authority. A source reference remains recorded after
+run retention; unresolved ancestry is unknown, never assumed independent.
+
+### Routine-wide execution receipts
+
+Send `X-Taskcore-Idempotency-Scope: routine` with a stable `Idempotency-Key` to
+deduplicate execution receipts across webhook triggers on one routine. The
+default is `trigger`. Keep the key and scope stable on retries. Routine scope
+uses a deterministic receipt identity, so deleting the original trigger does
+not let the same occurrence start another task. Scope does not change ordinary
+concurrency, pause, company, permission, or budget controls.
+
+Timestamped HMAC always uses trigger-scoped anti-replay receipts and rejects a
+routine-scope request with `400`. Setup checks create no routine runs; their
+content-free test receipts remain associated with the setup trigger.
+
+For a worked example that uses the normal webhook with Sentry, see
+[Repair Failed Runs from Sentry](../guides/board-operator/sentry-run-failure-repairs.md).
+
 ## List Runs
 
 ```
@@ -272,15 +326,15 @@ Returns recent run history for the routine. Defaults to 50 most recent runs.
 
 Agents can read all routines in their company but can only create and manage routines assigned to themselves:
 
-| Operation                      | Agent          | Board |
-| ------------------------------ | -------------- | ----- |
-| List / Get                     | ✅ any routine | ✅    |
-| Create                         | ✅ own only    | ✅    |
-| Update / activate              | ✅ own only    | ✅    |
-| Add / update / delete triggers | ✅ own only    | ✅    |
-| Rotate trigger secret          | ✅ own only    | ✅    |
-| Manual run                     | ✅ own only    | ✅    |
-| Reassign to another agent      | ❌             | ✅    |
+| Operation | Agent | Board |
+|-----------|-------|-------|
+| List / Get | ✅ any routine | ✅ |
+| Create | ✅ own only | ✅ |
+| Update / activate | ✅ own only | ✅ |
+| Add / update / delete triggers | ✅ own only | ✅ |
+| Rotate trigger secret | ✅ own only | ✅ |
+| Manual run | ✅ own only | ✅ |
+| Reassign to another agent | ❌ | ✅ |
 
 ## Routine Lifecycle
 
@@ -295,6 +349,7 @@ Archived routines do not fire and cannot be reactivated.
 
 The routine detail page keeps **Runs** and **Activity** in the routine sidebar. Runs lists the execution issues for that routine using the shared issue list, including issue status, priority, assignee, and search controls. Activity shows the routine, trigger, and run event timeline without leaving the routine page. The overview links to these same local tabs.
 
+
 ## Webhook setup and connection checks
 
 Create a webhook trigger with `setupPending: true` to configure it safely. While setup is pending, authenticated deliveries return `202` with `{ "status": "test_received", "test": true, "routineStarted": false, "linkedIssueId": null }`. They never create a routine run, task, or agent wakeup. This state survives refreshes and server restarts, and connection checks also work while the routine is paused. Invalid authentication still returns `401`.
@@ -303,8 +358,10 @@ Routine detail exposes `setupPending` and `lastWebhookDelivery` (`status`, `rece
 
 Finish setup with `PATCH /api/routine-triggers/{id}` and `{ "setupPending": false }`. Future deliveries use normal routine dispatch and still respect the routine's enabled state. Test events are not dispatched on activation. Retries with the same `Idempotency-Key`, GitHub `X-GitHub-Delivery`, or timestamp-HMAC replay key remain test receipts after activation. Send a unique delivery ID per event so a sender's retries can be recognized. Requests without a delivery ID are new events after activation.
 
-For compatibility, API-created triggers without `setupPending: true` are immediately live. Completed triggers cannot be returned to setup mode. Checking a previously enabled webhook observes real deliveries and can start the routine; the management UI explains this difference.
+For compatibility, API-created triggers without `setupPending: true` are immediately live.
+
+To test a live webhook again, send `PATCH /api/routine-triggers/{id}` with `{ "setupPending": true }`. Only enabled, non-removed webhook triggers on a routine that is not archived can enter test mode: other trigger kinds return `422`, and a disabled or removed webhook or an archived routine returns `409`. While testing, every authenticated delivery, including real events from the sender, is recorded as a test and never starts the routine. Each test delivery's `lastWebhookDelivery.previous` holds the last real delivery from before testing (or `null`). Sending `{ "setupPending": false }` returns the webhook to live and restores that last real delivery as `lastWebhookDelivery`. Events received while testing are not replayed, and retries of them with the same delivery ID stay test receipts.
 
 Trigger cards support removal with Undo. `PATCH` with `{ "archived": true }` excludes a trigger from routine detail and scheduling, and rejects its webhook deliveries. Setting `archived` back to `false` restores the same URL and credentials. `DELETE` remains the permanent deletion API.
 
-The webhook wizard and saved trigger editor warn about localhost, private-network addresses, Tailscale hostnames, and HTTP URLs without blocking setup. HTTPS does not imply public access: Tailscale Serve is private, while Funnel can expose the same hostname publicly. These warnings inspect the URL only; they do not resolve DNS or test internet reachability. Use [the HTTPS setup guide](https://docs.taskcore.ing/reference/deploy/https/) to configure public access when the sender is outside your network.
+The webhook wizard and saved trigger editor warn about localhost, private-network addresses, Tailscale hostnames, and HTTP URLs without blocking setup. HTTPS does not imply public access: Tailscale Serve is private, while Funnel can expose the same hostname publicly. These warnings inspect the URL only; they do not resolve DNS or test internet reachability. Use [the HTTPS setup guide](https://docs.taskcore.khulnasoft.com/reference/deploy/https/) to configure public access when the sender is outside your network.
