@@ -68,18 +68,12 @@ function registerRouteMocks() {
     }),
     companySkillService: () => ({}),
     companyService: () => mockCompanyService,
-    documentAnnotationService: () => ({
-      remapOpenThreadsForDocument: async () => [],
-    }),
+    documentAnnotationService: () => ({ remapOpenThreadsForDocument: async () => [] }),
     documentService: () => ({}),
     executionWorkspaceService: () => ({}),
     feedbackService: () => ({
       listIssueVotesForUser: vi.fn(async () => []),
-      saveIssueVote: vi.fn(async () => ({
-        vote: null,
-        consentEnabledNow: false,
-        sharingEnabled: false,
-      })),
+      saveIssueVote: vi.fn(async () => ({ vote: null, consentEnabledNow: false, sharingEnabled: false })),
     }),
     goalService: () => ({}),
     heartbeatService: () => ({
@@ -87,6 +81,7 @@ function registerRouteMocks() {
       reportRunActivity: vi.fn(async () => undefined),
       getRun: vi.fn(async () => null),
       getActiveRunForAgent: vi.fn(async () => null),
+      getQueuedAssignmentRunForIssue: vi.fn(async () => null),
       cancelRun: vi.fn(async () => null),
     }),
     instanceSettingsService: () => ({
@@ -143,14 +138,10 @@ function createStorageService(): StorageService {
 }
 
 async function createApp(options?: { companyIds?: string[] }) {
-  const [{ errorHandler }, { issueRoutes }] = await Promise.all([
-    vi.importActual<typeof import("../middleware/index.js")>(
-      "../middleware/index.js",
-    ),
-    vi.importActual<typeof import("../routes/issues.js")>(
-      "../routes/issues.js",
-    ),
-  ]);
+  // Both modules traverse the reset/mocked service graph; concurrent imports
+  // can wait on each other's partially evaluated modules.
+  const { errorHandler } = await vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js");
+  const { issueRoutes } = await vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js");
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -306,8 +297,7 @@ describe("work product review-document route", () => {
   });
 
   it("passes typed materialization errors through to the response", async () => {
-    const { HttpError } =
-      await vi.importActual<typeof import("../errors.js")>("../errors.js");
+    const { HttpError } = await vi.importActual<typeof import("../errors.js")>("../errors.js");
     mockEnsureForWorkProduct.mockRejectedValue(
       new HttpError(415, "Work product attachment is not Markdown"),
     );
@@ -325,10 +315,7 @@ describe("work product review-document route", () => {
     const renamed = makeWorkProduct({ title: "Renamed verification report" });
     mockWorkProductService.update.mockResolvedValue(renamed);
     mockEnsureForWorkProduct.mockResolvedValue({
-      document: makeDocument({
-        title: "Renamed verification report",
-        latestRevisionNumber: 2,
-      }),
+      document: makeDocument({ title: "Renamed verification report", latestRevisionNumber: 2 }),
       created: false,
       revisionChanged: true,
       remappedAnnotations: [],
