@@ -1,5 +1,10 @@
 # First-task onboarding assets
 
+The company wizard now opens a standing chat and starts a live welcome after the
+thread is visible. It creates no task or project; see
+[`doc/onboarding-chat.md`](../../../../doc/onboarding-chat.md).
+These assets remain for existing onboarding tasks and explicit legacy fixtures.
+
 Everything the very first agent is told during onboarding lives here as plain
 markdown so the board can edit the wording without touching TypeScript. The
 server loads these files (see `server/src/services/onboarding-first-task-assets.ts`
@@ -10,14 +15,14 @@ inventory and agent skill assignment flow.
 
 ## Files
 
-| File                         | Layer        | What it is                                                                                                                                                                                                                                                                                                                                                          |
-| ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `greeting.md`                | C            | The deterministic greeting the server posts as the agent on the first task, before anything runs. No LLM.                                                                                                                                                                                                                                                           |
-| `opening-question.json`      | C            | The deterministic `ask_user_questions` card the server posts as the agent right after the greeting: "Interview me and propose a plan and an agent team to execute it." or "I have a task in mind" (free text). The option ids `interview` and `task` are fixed because the `first-task` skill refers to them; the `task` option must keep `freeText: true`. No LLM. |
-| `brief.md`                   | A            | The first task's hidden description: a short `/first-task` invocation and the `{{proposalMode}}` selected at creation.                                                                                                                                                                                                                                              |
-| `skills/first-task/SKILL.md` | A (workflow) | The full first-task policy: opening-answer handling, interview, proposals, approval, and execution. Includes both single-task proposal modes.                                                                                                                                                                                                                       |
-| `chief-of-staff/AGENTS.md`   | B            | The chief-of-staff persona seeded over the first agent's entry instruction file at hire time.                                                                                                                                                                                                                                                                       |
-| `README.md`                  | —            | This file.                                                                                                                                                                                                                                                                                                                                                          |
+| File | Layer | What it is |
+| --- | --- | --- |
+| `greeting.md` | C | The deterministic greeting the server posts as the agent on the first task, before anything runs. No LLM. |
+| `opening-question.json` | C | The deterministic `ask_user_questions` card the server posts as the agent right after the greeting: "Interview me and propose a plan and an agent team to execute it." or "I have a task in mind" (free text). The option ids `interview` and `task` are fixed because the `first-task` skill refers to them; the `task` option must keep `freeText: true`. No LLM. |
+| `brief.md` | A | The first task's hidden description: a short `/first-task` invocation and the `{{proposalMode}}` selected at creation. |
+| `skills/first-task/SKILL.md` | A (workflow) | The full first-task policy: opening-answer handling, interview, proposals, approval, and execution. Includes both single-task proposal modes. |
+| `chief-of-staff/AGENTS.md` | B | The chief-of-staff persona seeded over the first agent's entry instruction file at hire time. |
+| `README.md` | — | This file. |
 
 ## The opening card
 
@@ -32,6 +37,14 @@ changes or the `task` option loses `freeText: true`. When the user answers, the
 answer reaches the agent in its wake payload and the `first-task` skill tells it
 which path to take; when the user types a message instead, the card expires
 and the message wakes the agent as before.
+
+With the coordinator chat enabled, the agent's chat with the user mirrors the
+onboarding task's pending questions. If the agent asks a question in that chat
+(for example, the user moved onboarding there), the onboarding task's pending
+question cards expire as superseded, so only one card stays answerable. When
+that leaves the onboarding task in review with no other pending card, it is
+marked done with a comment linking to the chat, so the user is never asked to
+decide how an internal task continues.
 
 ## Placeholders
 
@@ -57,7 +70,7 @@ change an existing first task.
 ## Skill assignment and invocation
 
 The company skill service imports `skills/first-task/SKILL.md` with canonical
-key `taskcore/taskcore/first-task` and runtime name `first-task`. The agent
+key `khulnasoft/taskcore/first-task` and runtime name `first-task`. The agent
 create and hire routes add it alongside the five core skills for board-created
 `onboardingFirstAgent` agents on skills-capable adapters, including Codex and
 Claude. Ordinary CEOs and other agents do not receive it automatically.
