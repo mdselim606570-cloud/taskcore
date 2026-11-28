@@ -36,8 +36,12 @@ export type AcpxAgentProcessIdentity = { pid: number; startedAt: string };
  */
 export type AcpxProcessIdentitySink = {
   current: AdapterExecutionContext["onSpawn"];
+  /** Counts physical spawns on the current run, including respawns on a cached runtime. */
+  onLaunch?: () => void;
   latest: AcpxAgentProcessIdentity | null;
   localProcess?: ChildProcess;
+  /** The current run's agent environment; a warm runtime respawns with this run's values. */
+  launchEnvironment?: Readonly<Record<string, string>>;
 };
 
 /** The live-line buffer and log path a warm runtime's child stderr carries. */
@@ -52,6 +56,7 @@ export interface ChildStderrState {
  * time and its own optional idle timer, which the store reads and writes.
  */
 export interface RuntimeCacheEntry {
+  observabilityCompatibilityKey?: string;
   runtime: AcpRuntime;
   handle: AcpRuntimeHandle;
   childStderrState: ChildStderrState;
@@ -137,9 +142,7 @@ export function createHostRunSite(options: HostRunSiteOptions): HostRunSite {
     reuseCandidate(resources: ReadyRunResources): HostReuseCandidate {
       const runtime = resources.get("acp_runtime");
       if (!runtime) {
-        throw new Error(
-          "host run site cannot name a reuse candidate without an acp_runtime resource",
-        );
+        throw new Error("host run site cannot name a reuse candidate without an acp_runtime resource");
       }
       return { runtime: runtime.runtime, sessionHandle: runtime.sessionHandle };
     },
