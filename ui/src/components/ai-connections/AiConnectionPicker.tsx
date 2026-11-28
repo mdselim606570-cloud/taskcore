@@ -1,3 +1,4 @@
+import { aiConnectionCatalogSlug } from "@taskcore/shared";
 import { AppLogo } from "@/pages/apps/AppLogo";
 import { ConnectionChoiceList } from "@/features/connections/ConnectionChoiceList";
 import { Button } from "@/components/ui/button";
@@ -9,10 +10,12 @@ import {
   bindingProblem,
   matchesAiRequirement,
   personalAiDefault,
+  isAiConnectionCompatibleForSelection,
   type AiConnectionBinding,
   type AiConnectionRequirement,
   type AiConnectionSummary,
 } from "./model";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 
 export interface AiConnectionPickerProps {
   requirement: AiConnectionRequirement;
@@ -21,6 +24,8 @@ export interface AiConnectionPickerProps {
   currentUserId: string;
   agentId: string;
   agentName: string;
+  adapterType?: string;
+  model?: string;
   loading?: boolean;
   error?: string;
   readOnly?: boolean;
@@ -43,19 +48,32 @@ export function AiConnectionPicker({
   onConnect,
   onReconnect,
   onRetry,
+  adapterType,
+  model,
 }: AiConnectionPickerProps) {
   const compatible = connections.filter((connection) =>
-    matchesAiRequirement(connection, requirement),
+    matchesAiRequirement(connection, requirement)
+      && (!adapterType || isAiConnectionCompatibleForSelection(connection, adapterType, model)),
   );
   const personalDefault = personalAiDefault(
     connections,
     requirement,
     currentUserId,
   );
-  const problem = value
-    ? bindingProblem(value, requirement, connections, currentUserId, agentId)
-    : undefined;
-  const select = (mode: "shared", connection: AiConnectionSummary) =>
+  const defaultCompatible = !adapterType || isAiConnectionCompatibleForSelection(personalDefault ?? {
+    provider: requirement.provider, method: requirement.method ?? "api_key", mode: "responsible_user",
+  }, adapterType, model);
+  const problem = value ? bindingProblem(
+    value,
+    requirement,
+    connections,
+    currentUserId,
+    agentId,
+  ) : undefined;
+  const select = (
+    mode: "shared",
+    connection: AiConnectionSummary,
+  ) =>
     onChange({
       provider: requirement.provider,
       method: connection.method,
@@ -68,23 +86,17 @@ export function AiConnectionPicker({
       <div className="flex items-center gap-3">
         <AppLogo
           name={AI_PROVIDERS[requirement.provider].name}
-          brandKey={requirement.provider}
+          brandKey={aiConnectionCatalogSlug(requirement.provider)}
           logoUrl={AI_PROVIDERS[requirement.provider].logo}
-          darkLogoUrl={
-            requirement.provider === "xai"
-              ? "/brands/adapters/grok-dark.svg"
-              : undefined
-          }
+          darkLogoUrl={requirement.provider === "xai" ? "/brands/adapters/grok-dark.svg" : undefined}
           size={32}
         />
         <div className="flex min-w-0 flex-col gap-1">
-          <h3 className="text-sm font-semibold">AI connection</h3>
-          <p className="text-xs text-muted-foreground">
-            {AI_PROVIDERS[requirement.provider].name}
-            {value &&
-              value.mode !== "responsible_user" &&
-              ` · ${aiMethodLabel(value.provider, value.method)}`}
-          </p>
+        <h3 className="text-sm font-semibold">AI connection</h3>
+        <p className="text-xs text-muted-foreground">
+          {AI_PROVIDERS[requirement.provider].name}
+          {value && value.mode !== "responsible_user" && ` · ${aiMethodLabel(value.provider, value.method)}`}
+        </p>
         </div>
       </div>
       {loading ? (
@@ -106,63 +118,22 @@ export function AiConnectionPicker({
         <>
           <ConnectionChoiceList
             disabled={readOnly}
-            selectedId={
-              value?.mode === "responsible_user"
-                ? "responsible_user"
-                : value?.connectionId
-            }
+            selectedId={value?.mode === "responsible_user" ? "responsible_user" : value?.connectionId}
             choices={[
-              {
-                id: "responsible_user",
-                name: "Responsible user’s connection",
-                description: (
-                  <>
-                    <span className="block">
-                      For you: {personalDefault?.name ?? "Not connected"}
-                    </span>
-                    <span className="block">
-                      Other users’ tasks use their own{" "}
-                      {AI_PROVIDERS[requirement.provider].name} connection.
-                    </span>
-                  </>
-                ),
-              },
-              ...compatible
-                .filter((connection) => connection.ownership === "shared")
-                .map((connection) => ({
-                  id: connection.id,
-                  name: connection.name,
-                  disabled: Boolean(aiConnectionProblem(connection)),
-                  description: (
-                    <>
-                      Company shared ·{" "}
-                      {aiMethodLabel(connection.provider, connection.method)}
-                      {connection.accountLabel
-                        ? ` · ${connection.accountLabel}`
-                        : ""}
-                      {aiConnectionProblem(connection)
-                        ? ` · ${aiConnectionProblem(connection)}`
-                        : ""}
-                    </>
-                  ),
-                })),
+              { id: "responsible_user", name: "Responsible user’s connection", disabled: !defaultCompatible, description: <>
+                <span className="block">For you: <span className={ANALYTICS_MASK_CLASS}>{personalDefault?.name ?? "Not connected"}</span></span>
+                <span className="block">Other users’ tasks use their own {AI_PROVIDERS[requirement.provider].name} connection.</span>
+                {!defaultCompatible && <span className="block">Incompatible with this harness and model.</span>}
+              </> },
+              ...compatible.filter((connection) => connection.ownership === "shared").map((connection) => ({
+                id: connection.id, name: connection.name,
+                disabled: Boolean(aiConnectionProblem(connection)),
+                description: <>Company shared · {aiMethodLabel(connection.provider, connection.method)}{connection.accountLabel ? <span className={ANALYTICS_MASK_CLASS}>{` · ${connection.accountLabel}`}</span> : ""}{aiConnectionProblem(connection) ? ` · ${aiConnectionProblem(connection)}` : ""}</>,
+              })),
             ]}
             onSelect={(id) => {
-              if (id === "responsible_user")
-                onChange({
-                  provider: requirement.provider,
-                  method:
-                    personalDefault?.method ??
-                    requirement.method ??
-                    (requirement.provider === "openrouter"
-                      ? "api_key"
-                      : "subscription"),
-                  mode: "responsible_user",
-                });
-              else {
-                const connection = compatible.find((item) => item.id === id)!;
-                select("shared", connection);
-              }
+              if (id === "responsible_user") { if (defaultCompatible) onChange({provider: requirement.provider, method: personalDefault?.method ?? requirement.method ?? ((requirement.provider === "openrouter" || requirement.provider === "github") ? "api_key" : "subscription"), mode: "responsible_user"}); }
+              else { const connection = compatible.find((item) => item.id === id); if (connection && !aiConnectionProblem(connection)) select("shared", connection); }
             }}
           />
           {problem && (
@@ -172,12 +143,12 @@ export function AiConnectionPicker({
           )}
           {!readOnly && (
             <div className="flex justify-end gap-2">
-              {onReconnect && (
-                <Button type="button" variant="outline" onClick={onReconnect}>
-                  Reconnect account
-                </Button>
-              )}
-              <Button type="button" variant="outline" onClick={onConnect}>
+              {onReconnect && <Button type="button" variant="outline" onClick={onReconnect}>Reconnect account</Button>}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onConnect}
+              >
                 Connect another account
               </Button>
             </div>
