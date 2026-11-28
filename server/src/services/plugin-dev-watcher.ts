@@ -14,7 +14,7 @@
  * @see PLUGIN_SPEC.md §27.2 — Local Development Workflow
  */
 import chokidar, { type FSWatcher } from "chokidar";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { logger } from "../middleware/logger.js";
 import type { PluginLifecycleManager } from "./plugin-lifecycle.js";
@@ -74,10 +74,7 @@ function shouldIgnorePath(filename: string | null | undefined): boolean {
 
 export function resolvePluginWatchTargets(
   packagePath: string,
-  fsDeps?: Pick<
-    PluginDevWatcherFsDeps,
-    "existsSync" | "readFileSync" | "readdirSync" | "statSync"
-  >,
+  fsDeps?: Pick<PluginDevWatcherFsDeps, "existsSync" | "readFileSync" | "readdirSync" | "statSync">,
 ): PluginWatchTarget[] {
   const fileExists = fsDeps?.existsSync ?? existsSync;
   const readFile = fsDeps?.readFileSync ?? readFileSync;
@@ -86,15 +83,10 @@ export function resolvePluginWatchTargets(
   const absPath = path.resolve(packagePath);
   const targets = new Map<string, PluginWatchTarget>();
 
-  function addWatchTarget(
-    targetPath: string,
-    recursive: boolean,
-    kind?: "file" | "dir",
-  ): void {
+  function addWatchTarget(targetPath: string, recursive: boolean, kind?: "file" | "dir"): void {
     const resolved = path.resolve(targetPath);
     if (!fileExists(resolved)) return;
-    const inferredKind =
-      kind ?? (statFile(resolved).isDirectory() ? "dir" : "file");
+    const inferredKind = kind ?? (statFile(resolved).isDirectory() ? "dir" : "file");
 
     const existing = targets.get(resolved);
     if (existing) {
@@ -129,9 +121,7 @@ export function resolvePluginWatchTargets(
 
   let packageJson: PluginPackageJson | null = null;
   try {
-    packageJson = JSON.parse(
-      readFile(packageJsonPath, "utf8"),
-    ) as PluginPackageJson;
+    packageJson = JSON.parse(readFile(packageJsonPath, "utf8")) as PluginPackageJson;
   } catch {
     packageJson = null;
   }
@@ -140,9 +130,7 @@ export function resolvePluginWatchTargets(
     packageJson?.taskcorePlugin?.manifest,
     packageJson?.taskcorePlugin?.worker,
     packageJson?.taskcorePlugin?.ui,
-  ].filter(
-    (value): value is string => typeof value === "string" && value.length > 0,
-  );
+  ].filter((value): value is string => typeof value === "string" && value.length > 0);
 
   if (entrypointPaths.length === 0) {
     addRuntimeFilesFromDir(path.join(absPath, "dist"));
@@ -172,20 +160,44 @@ export function createPluginDevWatcher(
   lifecycle: PluginLifecycleManager,
   resolvePluginPackagePath?: ResolvePluginPackagePath,
   fsDeps?: PluginDevWatcherFsDeps,
+  options: { unwatchedRoots?: readonly string[] } = {},
 ): PluginDevWatcher {
-  const watchers = new Map<string, FSWatcher>();
+  const watchers = new Map<string, { watcher: FSWatcher; packagePath: string }>();
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const pendingRegistrations = new Map<string, number>();
+  // Never reuse an identity after unwatching: an older lookup may still finish.
+  let registrationGeneration = 0;
   const fileExists = fsDeps?.existsSync ?? existsSync;
+  const pathForms = (target: string) => {
+    const resolved = path.resolve(target);
+    try {
+      return [resolved, realpathSync(resolved)];
+    } catch {
+      return [resolved];
+    }
+  };
+  const unwatchedRoots = (options.unwatchedRoots ?? []).flatMap(pathForms);
+  const isUnwatched = (absPath: string) => pathForms(absPath).some((candidate) => unwatchedRoots.some((root) => {
+    const relative = path.relative(root, candidate);
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  }));
   log.info(
     { resolvesInstalledPlugins: Boolean(resolvePluginPackagePath) },
     "plugin-dev-watcher: initialized",
   );
 
   function watchPlugin(pluginId: string, packagePath: string): void {
-    // Don't double-watch
-    if (watchers.has(pluginId)) return;
-
+    pendingRegistrations.delete(pluginId);
     const absPath = path.resolve(packagePath);
+    // A reinstall can move a plugin to another directory. Keep an existing
+    // watcher only while it still targets the installed package path.
+    if (watchers.get(pluginId)?.packagePath === absPath) return;
+    unwatchPlugin(pluginId);
+    if (isUnwatched(absPath)) {
+      log.debug({ pluginId, packagePath: absPath }, "plugin-dev-watcher: plugin path is not watched");
+      return;
+    }
+
     if (!fileExists(absPath)) {
       log.warn(
         { pluginId, packagePath: absPath },
@@ -220,6 +232,7 @@ export function createPluginDevWatcher(
       );
 
       watcher.on("all", (_eventName, changedPath) => {
+        if (watchers.get(pluginId)?.watcher !== watcher) return;
         const relativePath = path.relative(absPath, changedPath);
         if (shouldIgnorePath(relativePath)) return;
 
@@ -229,12 +242,10 @@ export function createPluginDevWatcher(
         debounceTimers.set(
           pluginId,
           setTimeout(() => {
+            if (watchers.get(pluginId)?.watcher !== watcher) return;
             debounceTimers.delete(pluginId);
             log.info(
-              {
-                pluginId,
-                changedFile: relativePath || path.basename(changedPath),
-              },
+              { pluginId, changedFile: relativePath || path.basename(changedPath) },
               "plugin-dev-watcher: file change detected, restarting worker",
             );
 
@@ -252,6 +263,7 @@ export function createPluginDevWatcher(
       });
 
       watcher.on("error", (err) => {
+        if (watchers.get(pluginId)?.watcher !== watcher) return;
         log.warn(
           {
             pluginId,
@@ -260,10 +272,11 @@ export function createPluginDevWatcher(
           },
           "plugin-dev-watcher: watcher error, stopping watch for this plugin",
         );
-        unwatchPlugin(pluginId);
+        // Stop this failed watcher without cancelling a pending replacement.
+        stopWatchingPlugin(pluginId);
       });
 
-      watchers.set(pluginId, watcher);
+      watchers.set(pluginId, { watcher, packagePath: absPath });
       log.info(
         {
           pluginId,
@@ -287,10 +300,10 @@ export function createPluginDevWatcher(
     }
   }
 
-  function unwatchPlugin(pluginId: string): void {
+  function stopWatchingPlugin(pluginId: string): void {
     const pluginWatcher = watchers.get(pluginId);
     if (pluginWatcher) {
-      void pluginWatcher.close();
+      void pluginWatcher.watcher.close();
       watchers.delete(pluginId);
     }
     const timer = debounceTimers.get(pluginId);
@@ -300,7 +313,13 @@ export function createPluginDevWatcher(
     }
   }
 
+  function unwatchPlugin(pluginId: string): void {
+    pendingRegistrations.delete(pluginId);
+    stopWatchingPlugin(pluginId);
+  }
+
   function close(): void {
+    pendingRegistrations.clear();
     lifecycle.off("plugin.loaded", handlePluginLoaded);
     lifecycle.off("plugin.enabled", handlePluginEnabled);
     lifecycle.off("plugin.disabled", handlePluginDisabled);
@@ -320,9 +339,13 @@ export function createPluginDevWatcher(
       return;
     }
 
+    const generation = ++registrationGeneration;
+    pendingRegistrations.set(pluginId, generation);
     try {
       const packagePath = await resolvePluginPackagePath(pluginId);
+      if (pendingRegistrations.get(pluginId) !== generation) return;
       if (!packagePath) {
+        unwatchPlugin(pluginId);
         log.debug(
           { pluginId },
           "plugin-dev-watcher: plugin is not a local-path install, skipping watch",
@@ -331,6 +354,7 @@ export function createPluginDevWatcher(
       }
       watchPlugin(pluginId, packagePath);
     } catch (err) {
+      if (pendingRegistrations.get(pluginId) !== generation) return;
       log.warn(
         {
           pluginId,
@@ -338,6 +362,10 @@ export function createPluginDevWatcher(
         },
         "plugin-dev-watcher: failed to resolve plugin package path",
       );
+    } finally {
+      if (pendingRegistrations.get(pluginId) === generation) {
+        pendingRegistrations.delete(pluginId);
+      }
     }
   }
 
