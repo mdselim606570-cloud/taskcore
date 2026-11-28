@@ -16,9 +16,7 @@ interface AdapterOptions extends BaseClientOptions {
 }
 
 export function registerAdapterCommands(program: Command): void {
-  const adapter = program
-    .command("adapter")
-    .description("Adapter management operations");
+  const adapter = program.command("adapter").description("Adapter management operations");
 
   addCommonClientOptions(
     adapter
@@ -34,12 +32,7 @@ export function registerAdapterCommands(program: Command): void {
       }),
   );
 
-  addJsonPost(
-    adapter,
-    "install",
-    "Install an external adapter",
-    "/api/adapters/install",
-  );
+  addJsonPost(adapter, "install", "Install an external adapter", "/api/adapters/install");
 
   addCommonClientOptions(
     adapter
@@ -49,9 +42,7 @@ export function registerAdapterCommands(program: Command): void {
       .action(async (type: string, opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(await ctx.api.get(apiPath`/api/adapters/${type}`), {
-            json: ctx.json,
-          });
+          printOutput(await ctx.api.get(apiPath`/api/adapters/${type}`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -59,12 +50,7 @@ export function registerAdapterCommands(program: Command): void {
   );
 
   addAdapterPatch(adapter, "update", "Update adapter settings", "");
-  addAdapterPatch(
-    adapter,
-    "override",
-    "Pause or resume a built-in adapter override",
-    "/override",
-  );
+  addAdapterPatch(adapter, "override", "Pause or resume a built-in adapter override", "/override");
   addAdapterPost(adapter, "reload", "Reload an adapter", "/reload");
   addAdapterPost(adapter, "reinstall", "Reinstall an adapter", "/reinstall");
 
@@ -76,9 +62,7 @@ export function registerAdapterCommands(program: Command): void {
       .action(async (type: string, opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(await ctx.api.delete(apiPath`/api/adapters/${type}`), {
-            json: ctx.json,
-          });
+          printOutput(await ctx.api.delete(apiPath`/api/adapters/${type}`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -93,10 +77,7 @@ export function registerAdapterCommands(program: Command): void {
       .action(async (type: string, opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(
-            await ctx.api.get(apiPath`/api/adapters/${type}/config-schema`),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.get(apiPath`/api/adapters/${type}/config-schema`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -111,10 +92,7 @@ export function registerAdapterCommands(program: Command): void {
       .action(async (type: string, opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(
-            await ctx.api.get(apiPath`/api/adapters/${type}/ui-parser.js`),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.get(apiPath`/api/adapters/${type}/ui-parser.js`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -128,24 +106,15 @@ export function registerAdapterCommands(program: Command): void {
       .argument("<type>", "Adapter type")
       .option("-C, --company-id <id>", "Company ID")
       .option("--refresh", "Refresh provider model list", false)
-      .option(
-        "--environment-id <id>",
-        "Environment ID for environment-aware adapters",
-      )
+      .option("--environment-id <id>", "Environment ID for environment-aware adapters")
       .action(async (type: string, opts: AdapterOptions) => {
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
           const query = new URLSearchParams();
           if (opts.refresh) query.set("refresh", "true");
-          if (opts.environmentId?.trim())
-            query.set("environmentId", opts.environmentId.trim());
+          if (opts.environmentId?.trim()) query.set("environmentId", opts.environmentId.trim());
           const suffix = query.size > 0 ? `?${query.toString()}` : "";
-          printOutput(
-            await ctx.api.get(
-              `${apiPath`/api/companies/${ctx.companyId}/adapters/${type}/models`}${suffix}`,
-            ),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.get(`${apiPath`/api/companies/${ctx.companyId}/adapters/${type}/models`}${suffix}`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -153,51 +122,24 @@ export function registerAdapterCommands(program: Command): void {
     { includeCompany: false },
   );
 
-  addCompanyAdapterGet(
-    adapter,
-    "detect-model",
-    "Detect adapter model",
-    "detect-model",
-  );
-  addCompanyAdapterPost(
-    adapter,
-    "test-environment",
-    "Test adapter environment configuration",
-    "test-environment",
-  );
+  addCompanyAdapterGet(adapter, "detect-model", "Detect adapter model", "detect-model");
+  addCompanyAdapterPost(adapter, "test-environment", "Test adapter environment configuration", "test-environment");
 }
 
-function addJsonPost(
-  parent: Command,
-  name: string,
-  description: string,
-  path: string,
-): void {
+function addJsonPost(parent: Command, name: string, description: string, path: string): void {
   addCommonClientOptions(
-    parent
-      .command(name)
-      .description(description)
-      .requiredOption("--payload-json <json>", "JSON payload")
-      .action(async (opts: AdapterOptions) => {
-        try {
-          const ctx = resolveCommandContext(opts);
-          printOutput(
-            await ctx.api.post(path, parseJson(opts.payloadJson ?? "{}")),
-            { json: ctx.json },
-          );
-        } catch (err) {
-          handleCommandError(err);
-        }
-      }),
+    parent.command(name).description(description).requiredOption("--payload-json <json>", "JSON payload").action(async (opts: AdapterOptions) => {
+      try {
+        const ctx = resolveCommandContext(opts);
+        printOutput(await ctx.api.post(path, parseJson(opts.payloadJson ?? "{}")), { json: ctx.json });
+      } catch (err) {
+        handleCommandError(err);
+      }
+    }),
   );
 }
 
-function addAdapterPatch(
-  parent: Command,
-  name: string,
-  description: string,
-  suffix: string,
-): void {
+function addAdapterPatch(parent: Command, name: string, description: string, suffix: string): void {
   addCommonClientOptions(
     parent
       .command(name)
@@ -207,13 +149,7 @@ function addAdapterPatch(
       .action(async (type: string, opts: AdapterOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(
-            await ctx.api.patch(
-              `${apiPath`/api/adapters/${type}`}${suffix}`,
-              parseJson(opts.payloadJson ?? "{}"),
-            ),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.patch(`${apiPath`/api/adapters/${type}`}${suffix}`, parseJson(opts.payloadJson ?? "{}")), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -221,12 +157,7 @@ function addAdapterPatch(
   );
 }
 
-function addAdapterPost(
-  parent: Command,
-  name: string,
-  description: string,
-  suffix: string,
-): void {
+function addAdapterPost(parent: Command, name: string, description: string, suffix: string): void {
   addCommonClientOptions(
     parent
       .command(name)
@@ -236,13 +167,7 @@ function addAdapterPost(
       .action(async (type: string, opts: AdapterOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(
-            await ctx.api.post(
-              `${apiPath`/api/adapters/${type}`}${suffix}`,
-              parseJson(opts.payloadJson ?? "{}"),
-            ),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.post(`${apiPath`/api/adapters/${type}`}${suffix}`, parseJson(opts.payloadJson ?? "{}")), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -250,12 +175,7 @@ function addAdapterPost(
   );
 }
 
-function addCompanyAdapterGet(
-  parent: Command,
-  name: string,
-  description: string,
-  suffix: string,
-): void {
+function addCompanyAdapterGet(parent: Command, name: string, description: string, suffix: string): void {
   addCommonClientOptions(
     parent
       .command(name)
@@ -265,12 +185,7 @@ function addCompanyAdapterGet(
       .action(async (type: string, opts: AdapterOptions) => {
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
-          printOutput(
-            await ctx.api.get(
-              `${apiPath`/api/companies/${ctx.companyId}/adapters/${type}`}/${suffix}`,
-            ),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.get(`${apiPath`/api/companies/${ctx.companyId}/adapters/${type}`}/${suffix}`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -279,12 +194,7 @@ function addCompanyAdapterGet(
   );
 }
 
-function addCompanyAdapterPost(
-  parent: Command,
-  name: string,
-  description: string,
-  suffix: string,
-): void {
+function addCompanyAdapterPost(parent: Command, name: string, description: string, suffix: string): void {
   addCommonClientOptions(
     parent
       .command(name)
@@ -296,10 +206,7 @@ function addCompanyAdapterPost(
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
           printOutput(
-            await ctx.api.post(
-              `${apiPath`/api/companies/${ctx.companyId}/adapters/${type}`}/${suffix}`,
-              parseJson(opts.payloadJson ?? "{}"),
-            ),
+            await ctx.api.post(`${apiPath`/api/companies/${ctx.companyId}/adapters/${type}`}/${suffix}`, parseJson(opts.payloadJson ?? "{}")),
             { json: ctx.json },
           );
         } catch (err) {
