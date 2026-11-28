@@ -5,13 +5,7 @@
 import type { ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SystemNotice } from "@/components/SystemNotice";
 import { systemNoticeFixtures } from "@/fixtures/systemNoticeFixtures";
 import { cn } from "@/lib/utils";
@@ -52,9 +46,7 @@ function LabSection({
             {eyebrow}
           </div>
           <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
-          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            {description}
-          </p>
+          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{description}</p>
         </div>
       </div>
       {children}
@@ -62,13 +54,7 @@ function LabSection({
   );
 }
 
-function FixtureFrame({
-  caption,
-  children,
-}: {
-  caption: string;
-  children: ReactNode;
-}) {
+function FixtureFrame({ caption, children }: { caption: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-(length:--text-micro) font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
@@ -93,17 +79,10 @@ function MockUserBubble({
     <div className={cn("flex items-start gap-2.5", alignEnd && "justify-end")}>
       {!alignEnd ? (
         <Avatar size="sm" className="shrink-0">
-          <AvatarFallback>
-            {authorName.slice(0, 2).toUpperCase()}
-          </AvatarFallback>
+          <AvatarFallback>{authorName.slice(0, 2).toUpperCase()}</AvatarFallback>
         </Avatar>
       ) : null}
-      <div
-        className={cn(
-          "flex min-w-0 max-w-(--pct-85) flex-col",
-          alignEnd && "items-end",
-        )}
-      >
+      <div className={cn("flex min-w-0 max-w-(--pct-85) flex-col", alignEnd && "items-end")}>
         <div
           className={cn(
             "mb-1 px-1 text-sm font-medium text-foreground",
@@ -118,31 +97,21 @@ function MockUserBubble({
       </div>
       {alignEnd ? (
         <Avatar size="sm" className="shrink-0">
-          <AvatarFallback>
-            {authorName.slice(0, 2).toUpperCase()}
-          </AvatarFallback>
+          <AvatarFallback>{authorName.slice(0, 2).toUpperCase()}</AvatarFallback>
         </Avatar>
       ) : null}
     </div>
   );
 }
 
-function MockAgentBubble({
-  agentName,
-  body,
-}: {
-  agentName: string;
-  body: string;
-}) {
+function MockAgentBubble({ agentName, body }: { agentName: string; body: string }) {
   return (
     <div className="flex items-start gap-2.5">
       <Avatar size="sm" className="shrink-0">
         <AvatarFallback>{agentName.slice(0, 2).toUpperCase()}</AvatarFallback>
       </Avatar>
       <div className="flex min-w-0 max-w-(--pct-85) flex-col">
-        <div className="mb-1 px-1 text-sm font-medium text-foreground">
-          {agentName}
-        </div>
+        <div className="mb-1 px-1 text-sm font-medium text-foreground">{agentName}</div>
         <div className="min-w-0 max-w-full rounded-2xl border border-border/70 bg-background px-4 py-2.5 text-sm leading-6 text-foreground">
           {body}
         </div>
@@ -160,9 +129,7 @@ const checklist = [
 ];
 
 export function SystemNoticeUxLab() {
-  const fixtureById = new Map(
-    systemNoticeFixtures.map((f) => [f.id, f] as const),
-  );
+  const fixtureById = new Map(systemNoticeFixtures.map((f) => [f.id, f] as const));
 
   const warningCollapsed = fixtureById.get("warning-collapsed")!;
   const warningExpanded = fixtureById.get("warning-expanded")!;
@@ -185,30 +152,19 @@ export function SystemNoticeUxLab() {
               First-class system notice treatment
             </h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-              Replaces the current pattern where a Taskcore-authored warning
-              renders inside a user-style chat bubble. The notice is one
-              container, system-styled, with hidden-by-default operational
-              metadata. Tone is conveyed by icon, label, and color together so
-              it stays accessible.
+              Replaces the current pattern where a Taskcore-authored warning renders inside a user-style
+              chat bubble. The notice is one container, system-styled, with hidden-by-default operational
+              metadata. Tone is conveyed by icon, label, and color together so it stays accessible.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 PAP-3525 plan
               </Badge>
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 phase 1 — UX
               </Badge>
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 tones: warning · danger · neutral
               </Badge>
             </div>
@@ -342,29 +298,19 @@ export function SystemNoticeUxLab() {
                 <AvatarFallback>YO</AvatarFallback>
               </Avatar>
               <div className="flex min-w-0 max-w-(--pct-85) flex-col">
-                <div className="mb-1 px-1 text-sm font-medium text-foreground">
-                  You
-                </div>
+                <div className="mb-1 px-1 text-sm font-medium text-foreground">You</div>
                 <div className="min-w-0 max-w-full rounded-2xl bg-muted px-4 py-2.5 text-sm leading-6 text-foreground">
                   <div className="rounded-md border border-red-500/35 bg-red-500/10 px-3 py-2.5 text-sm text-red-950 dark:text-red-100">
                     <div className="flex items-start gap-2">
                       <Sparkles className="mt-1 h-4 w-4 shrink-0 text-red-600 dark:text-red-300" />
                       <div className="min-w-0">
-                        <p className="m-0 font-semibold">
-                          Successful run handoff missing
-                        </p>
+                        <p className="m-0 font-semibold">Successful run handoff missing</p>
                         <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-(length:--text-compact) leading-5">
                           <li>Source issue: PAP-3440</li>
-                          <li>
-                            Source run: 9cdba892-c7ca-4d93-8604-4843873b127c
-                          </li>
-                          <li>
-                            Recovery run: 61fdb79b-8012-4676-ac71-2971830e126a
-                          </li>
+                          <li>Source run: 9cdba892-c7ca-4d93-8604-4843873b127c</li>
+                          <li>Recovery run: 61fdb79b-8012-4676-ac71-2971830e126a</li>
                           <li>Status before: in_progress</li>
-                          <li>
-                            Normalized cause: Run completed without disposition
-                          </li>
+                          <li>Normalized cause: Run completed without disposition</li>
                           <li>Recovery owner: CTO</li>
                           <li>Suggested action: Reassign to recovery agent</li>
                         </ul>
@@ -375,11 +321,9 @@ export function SystemNoticeUxLab() {
               </div>
             </div>
             <p className="px-1 text-xs text-muted-foreground">
-              Author reads as{" "}
-              <span className="font-medium text-foreground">You</span> even
-              though the author is the Taskcore system. Two containers stack the
-              warning inside a user-style bubble, and operational evidence is
-              always visible.
+              Author reads as <span className="font-medium text-foreground">You</span> even though the
+              author is the Taskcore system. Two containers stack the warning inside a user-style
+              bubble, and operational evidence is always visible.
             </p>
           </div>
         </LabSection>
@@ -393,11 +337,10 @@ export function SystemNoticeUxLab() {
           <div className="space-y-3 rounded-2xl border border-border/70 bg-background/70 p-4">
             <SystemNotice {...dangerCollapsed} />
             <p className="px-1 text-xs text-muted-foreground">
-              Same content. The visible body is one short system sentence;
-              reviewers expand{" "}
-              <span className="font-medium text-foreground">Details</span> only
-              when they need run evidence. Tone is reinforced by the octagon
-              icon and the &quot;System alert&quot; label, not just red.
+              Same content. The visible body is one short system sentence; reviewers expand{" "}
+              <span className="font-medium text-foreground">Details</span> only when they need run
+              evidence. Tone is reinforced by the octagon icon and the &quot;System alert&quot; label,
+              not just red.
             </p>
           </div>
         </LabSection>
@@ -417,90 +360,43 @@ export function SystemNoticeUxLab() {
         <CardContent className="space-y-3 px-5 pb-5 pt-0 text-sm text-muted-foreground">
           <div className="rounded-2xl border border-border/70 bg-background/80 px-4 py-3">
             <div className="mb-1 font-medium text-foreground">Component</div>
-            Use{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{`<SystemNotice />`}</code>{" "}
-            from{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              @/components/SystemNotice
-            </code>
-            . It accepts{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              tone
-            </code>
-            ,{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              label
-            </code>
-            ,{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              body
-            </code>
-            ,{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              metadata
-            </code>
-            , and{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              detailsDefaultOpen
-            </code>
-            .
+            Use <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{`<SystemNotice />`}</code>{" "}
+            from <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">@/components/SystemNotice</code>.
+            It accepts <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">tone</code>,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">label</code>,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">body</code>,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">metadata</code>, and{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">detailsDefaultOpen</code>.
           </div>
           <div className="rounded-2xl border border-border/70 bg-background/80 px-4 py-3">
-            <div className="mb-1 font-medium text-foreground">
-              Routing in IssueChatThread
-            </div>
+            <div className="mb-1 font-medium text-foreground">Routing in IssueChatThread</div>
             Comments where{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              authorType === &quot;system&quot;
-            </code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">authorType === &quot;system&quot;</code>{" "}
             or{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              presentation.kind === &quot;system_notice&quot;
-            </code>{" "}
-            should render as a SystemNotice row at full content width — never
-            inside an{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              IssueChatUserMessage
-            </code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">presentation.kind === &quot;system_notice&quot;</code>{" "}
+            should render as a SystemNotice row at full content width — never inside an{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">IssueChatUserMessage</code>{" "}
             or assistant bubble.
           </div>
           <div className="rounded-2xl border border-border/70 bg-background/80 px-4 py-3">
-            <div className="mb-1 font-medium text-foreground">
-              Accessibility
-            </div>
+            <div className="mb-1 font-medium text-foreground">Accessibility</div>
             The Details button has{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              aria-expanded
-            </code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">aria-expanded</code>{" "}
             and{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              aria-controls
-            </code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">aria-controls</code>{" "}
             wired to the panel id. The container exposes{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              role=&quot;status&quot;
-            </code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">role=&quot;status&quot;</code>{" "}
             and an{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              aria-label
-            </code>{" "}
-            equal to the visible tone label so screen readers announce tone with
-            text.
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">aria-label</code>{" "}
+            equal to the visible tone label so screen readers announce tone with text.
           </div>
           <div className="rounded-2xl border border-border/70 bg-background/80 px-4 py-3">
-            <div className="mb-1 font-medium text-foreground">
-              Legacy fallback
-            </div>
+            <div className="mb-1 font-medium text-foreground">Legacy fallback</div>
             Existing comments without{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              presentation
-            </code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">presentation</code>{" "}
             keep rendering through the current{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              SuccessfulRunHandoffCommentCallout
-            </code>{" "}
-            string-detector. The new contract is opt-in for the system
-            generators in Phase 5.
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">SuccessfulRunHandoffCommentCallout</code>{" "}
+            string-detector. The new contract is opt-in for the system generators in Phase 5.
           </div>
         </CardContent>
       </Card>
