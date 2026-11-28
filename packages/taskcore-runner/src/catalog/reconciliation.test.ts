@@ -14,39 +14,61 @@ import {
   capabilityCatalogReconciliation,
 } from "./reconciliation.js";
 
-const packageRoot = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-);
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 describe("canonical semantic-catalog reconciliation authority", () => {
   it("pins the reconciled op-set relationship between the two catalogs", () => {
     const summary = capabilityCatalogReconciliation();
     expect(summary.scenarioCount).toBe(40);
-    expect(summary.liveCount).toBe(45);
-    expect(summary.sharedCount).toBe(28);
-    expect(summary.unionCount).toBe(57);
+    expect(summary.liveCount).toBe(72);
+    expect(summary.sharedCount).toBe(29);
+    expect(summary.unionCount).toBe(83);
     // Any operation added to or removed from either catalog without a
     // reconciliation decision changes these exact sets and fails the gate.
     expect(summary.liveOnly).toEqual([
       "call_api",
+      "create_area",
+      "create_case",
       "create_project",
+      "create_responsibility",
+      "create_workflow",
+      "delete_area",
+      "delete_responsibility",
+      "file_under_responsibility",
+      "find_responsibilities_for",
       "get_agent",
       "get_agent_instruction_history",
       "get_approval",
       "get_approval_context",
+      "get_responsibility",
+      "get_workspace",
+      "handoff_case",
       "hire_agent",
       "list_project_repositories",
+      "list_responsibilities",
+      "list_workflows",
+      "list_workspaces",
+      "prepare_repository",
       "read_agent_instructions",
+      "read_case",
+      "read_workflow",
+      "remove_from_responsibility",
       "restore_agent_instructions",
       "schedule_wake",
       "search_api",
+      "select_workspace",
+      "send_chat_message",
       "set_task_monitor",
       "set_task_title",
       "submit_complaint",
       "submit_suggestion",
       "update_agent_instructions",
+      "update_area",
+      "update_case",
+      "update_responsibility",
+      "update_routine",
+      "update_skill_details",
+      "update_workflow",
     ]);
     expect(summary.scenarioOnly).toEqual([
       "administer_company",
@@ -55,7 +77,6 @@ describe("canonical semantic-catalog reconciliation authority", () => {
       "list_cases",
       "list_company_skills",
       "list_goals",
-      "list_routines",
       "list_secret_metadata",
       "manage_routine",
       "read_secret_value",
@@ -65,79 +86,49 @@ describe("canonical semantic-catalog reconciliation authority", () => {
   });
 
   it("is the single source both catalogs derive their operation set from", () => {
-    expect(CAPABILITY_CANONICAL_OPERATIONS).toHaveLength(57);
-    const canonicalIds = new Set(
-      CAPABILITY_CANONICAL_OPERATIONS.map((operation) => operation.operationId),
-    );
+    expect(CAPABILITY_CANONICAL_OPERATIONS).toHaveLength(83);
+    const canonicalIds = new Set(CAPABILITY_CANONICAL_OPERATIONS.map((operation) => operation.operationId));
     // Neither catalog may contain an operation absent from the canonical source.
-    for (const tool of SCENARIO_CATALOG)
-      expect(canonicalIds.has(tool.operationId)).toBe(true);
-    for (const tool of LIVE_CATALOG)
-      expect(canonicalIds.has(tool.operationId)).toBe(true);
+    for (const tool of SCENARIO_CATALOG) expect(canonicalIds.has(tool.operationId)).toBe(true);
+    for (const tool of LIVE_CATALOG) expect(canonicalIds.has(tool.operationId)).toBe(true);
     // Every canonical operation is projected onto the surface(s) it names.
     for (const operation of CAPABILITY_CANONICAL_OPERATIONS) {
       if (operation.surfaces.includes("scenario")) {
-        expect(
-          SCENARIO_CATALOG.some(
-            (tool) => tool.operationId === operation.operationId,
-          ),
-        ).toBe(true);
+        expect(SCENARIO_CATALOG.some((tool) => tool.operationId === operation.operationId)).toBe(true);
       }
       if (operation.surfaces.includes("live")) {
-        expect(
-          LIVE_CATALOG.some(
-            (tool) => tool.operationId === operation.operationId,
-          ),
-        ).toBe(true);
+        expect(LIVE_CATALOG.some((tool) => tool.operationId === operation.operationId)).toBe(true);
       }
     }
   });
 
   it("single-sources claims and task modes so the two catalogs cannot diverge", () => {
     for (const operation of CAPABILITY_CANONICAL_OPERATIONS) {
-      const scenario = SCENARIO_CATALOG.find(
-        (tool) => tool.operationId === operation.operationId,
-      );
-      const live = LIVE_CATALOG.find(
-        (tool) => tool.operationId === operation.operationId,
-      );
+      const scenario = SCENARIO_CATALOG.find((tool) => tool.operationId === operation.operationId);
+      const live = LIVE_CATALOG.find((tool) => tool.operationId === operation.operationId);
       if (scenario !== undefined) {
-        expect([...scenario.requiredClaims].sort()).toEqual(
-          [...operation.requiredClaims].sort(),
-        );
-        expect([...scenario.taskModes].sort()).toEqual(
-          [...operation.taskModes].sort(),
-        );
+        expect([...scenario.requiredClaims].sort()).toEqual([...operation.requiredClaims].sort());
+        expect([...scenario.taskModes].sort()).toEqual([...operation.taskModes].sort());
         expect(scenario.disposition).toBe(operation.placement);
       }
       if (live !== undefined) {
-        expect([...live.requiredClaims].sort()).toEqual(
-          [...operation.requiredClaims].sort(),
-        );
-        expect([...live.allowedModes].sort()).toEqual(
-          [...operation.taskModes].sort(),
-        );
-        expect(live.exposure).toBe(
-          operation.placement === "always_agent_tool" ? "always" : "optional",
-        );
+        expect([...live.requiredClaims].sort()).toEqual([...operation.requiredClaims].sort());
+        expect([...live.allowedModes].sort()).toEqual([...operation.taskModes].sort());
+        expect(live.exposure).toBe(operation.placement === "always_agent_tool" ? "always" : "optional");
       }
     }
   });
 
   it("names placement, claims, task modes, side-effect class, idempotency, redaction, mock mapping, real binding status, and PRP evidence for every operation", () => {
-    expect(CAPABILITY_CANONICAL_CATALOG).toHaveLength(57);
+    expect(CAPABILITY_CANONICAL_CATALOG).toHaveLength(83);
     for (const operation of CAPABILITY_CANONICAL_CATALOG) {
       expect(operation.placement).toMatch(/^(always|optional)_agent_tool$/);
       expect(Array.isArray(operation.requiredClaims)).toBe(true);
       expect(operation.taskModes.length).toBeGreaterThan(0);
       expect(operation.sideEffectClass.length).toBeGreaterThan(0);
-      expect(["none", "required", "recommended"]).toContain(
-        operation.idempotency,
-      );
+      expect(["none", "required", "recommended"]).toContain(operation.idempotency);
       expect(typeof operation.redacts).toBe("boolean");
-      expect(["live_codex", "scenario_mock", "test_only"]).toContain(
-        operation.realBindingStatus,
-      );
+      expect(["live_codex", "scenario_mock", "test_only"]).toContain(operation.realBindingStatus);
       if (operation.prpBindingStatus === "bound") {
         expect(operation.realServiceBinding).not.toBe("unbound");
       } else {
@@ -155,24 +146,18 @@ describe("canonical semantic-catalog reconciliation authority", () => {
   it("classifies real binding status so generic_api_request is never product coverage", () => {
     const summary = capabilityCatalogReconciliation();
     expect(summary.byRealBindingStatus).toEqual({
-      live_codex: 44,
-      scenario_mock: 12,
+      live_codex: 71,
+      scenario_mock: 11,
       test_only: 1,
     });
-    expect(
-      capabilityCanonicalOperation("generic_api_request")?.realBindingStatus,
-    ).toBe("test_only");
+    expect(capabilityCanonicalOperation("generic_api_request")?.realBindingStatus).toBe("test_only");
   });
 
   it("unifies the generic_api_request claim to a single test-only grant", () => {
     const canonical = capabilityCanonicalOperation("generic_api_request");
     expect(canonical?.requiredClaims).toEqual(["test:generic_api_request"]);
-    const scenario = SCENARIO_CATALOG.find(
-      (tool) => tool.operationId === "generic_api_request",
-    );
-    const live = LIVE_CATALOG.find(
-      (tool) => tool.operationId === "generic_api_request",
-    );
+    const scenario = SCENARIO_CATALOG.find((tool) => tool.operationId === "generic_api_request");
+    const live = LIVE_CATALOG.find((tool) => tool.operationId === "generic_api_request");
     expect(scenario?.requiredClaims).toEqual(["test:generic_api_request"]);
     expect(live?.requiredClaims).toEqual(["test:generic_api_request"]);
   });
@@ -197,9 +182,7 @@ describe("canonical semantic-catalog reconciliation authority", () => {
     // Input schemas remain a single contract projected two ways (idempotency
     // in-band for the provider, out-of-band for the observable runtime); every
     // entry carries the reviewed projection disposition.
-    const inputSchema = divergences.filter(
-      (entry) => entry.field === "inputSchemaShape",
-    );
+    const inputSchema = divergences.filter((entry) => entry.field === "inputSchemaShape");
     expect(inputSchema.length).toBeGreaterThan(0);
     for (const divergence of inputSchema) {
       expect(divergence.disposition).toMatch(/Reviewed intentional projection/);
@@ -214,15 +197,11 @@ describe("canonical semantic-catalog reconciliation authority", () => {
     const inventory = JSON.parse(raw.replace(/^#.*$/m, ""));
     expect(inventory.inventoryRole).toBe("legacy_alias_index");
     expect(inventory.rows.length).toBeGreaterThan(0);
-    const aliasIds = new Set<string>(
-      inventory.rows.map((row: { id: string }) => row.id),
-    );
+    const aliasIds = new Set<string>(inventory.rows.map((row: { id: string }) => row.id));
     for (const row of inventory.rows) {
       // Every alias is either folded into a native eval/operation or explicitly
       // dispositioned; a bare alias without a disposition fails the gate.
-      expect(
-        typeof row.foldedInto === "string" && row.foldedInto.length > 0,
-      ).toBe(true);
+      expect(typeof row.foldedInto === "string" && row.foldedInto.length > 0).toBe(true);
     }
     // Every legacy alias named by the canonical authority must be a real
     // inventory row, so a native-mapping note cannot reference a phantom alias.
