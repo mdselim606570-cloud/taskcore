@@ -1,8 +1,5 @@
 import path from "node:path";
-import {
-  GIT_ARCHIVE_EXCLUDES,
-  PROJECT_REPOSITORIES_DIR,
-} from "./git-workspace-sync.js";
+import { GIT_ARCHIVE_EXCLUDES, PROJECT_REPOSITORIES_DIR } from "./git-workspace-sync.js";
 import {
   type SshRemoteExecutionSpec,
   prepareWorkspaceForSshExecution,
@@ -16,10 +13,7 @@ import {
   type SandboxAdditionalSource,
   type SandboxManagedRuntimeAssetRestoreContext,
 } from "./sandbox-managed-runtime.js";
-import {
-  captureDirectorySnapshot,
-  type DirectorySnapshot,
-} from "./workspace-restore-merge.js";
+import { captureDirectorySnapshot, type DirectorySnapshot } from "./workspace-restore-merge.js";
 import type { RuntimeProgressSink } from "./runtime-progress.js";
 
 // The fixed heavy-directory excludes every referenced project drops,
@@ -59,6 +53,7 @@ export interface PreparedRemoteManagedRuntime {
    * absent (per-project failure isolation).
    */
   additionalSourceDirs: Record<string, string>;
+  disposeRuntime(): Promise<void>;
   restoreWorkspace(onProgress?: RuntimeProgressSink): Promise<void>;
 }
 
@@ -80,26 +75,31 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
-async function readRemoteFile(
-  spec: SshRemoteExecutionSpec,
-  remotePath: string,
-): Promise<Buffer> {
-  const result = await runSshCommand(
-    spec,
-    `base64 < ${shellQuote(remotePath)}`,
-    {
-      maxBuffer: 1024 * 1024,
-    },
-  );
-  return Buffer.from(result.stdout.replace(/\s+/g, ""), "base64");
+async function readRemoteFile(spec: SshRemoteExecutionSpec, remotePath: string): Promise<Buffer> {
+  const missingMarker = "taskcore:remote-file-missing";
+  const missingExitCode = 44;
+  const file = shellQuote(remotePath);
+  const parent = shellQuote(path.posix.dirname(remotePath));
+  /* Confirm the parent is searchable so a permission error cannot masquerade as absence. */
+  const command = `if [ -d ${parent} ] && [ -x ${parent} ] && [ ! -e ${file} ]; then printf '%s\\n' '${missingMarker}'; exit ${missingExitCode}; fi; base64 < ${file}`;
+  try {
+    const result = await runSshCommand(spec, command, { maxBuffer: 1024 * 1024 });
+    return Buffer.from(result.stdout.replace(/\s+/g, ""), "base64");
+  } catch (error) {
+    const failure = error as { code?: unknown; stdout?: unknown } | null;
+    if (failure?.code === missingExitCode && typeof failure.stdout === "string" && failure.stdout.trim() === missingMarker) {
+      throw Object.assign(new Error("Remote runtime file does not exist"), { code: "ENOENT" });
+    }
+    throw error;
+  }
 }
 
-export function buildRemoteExecutionSessionIdentity(
-  spec: SshRemoteExecutionSpec | null,
-) {
+export function buildRemoteExecutionSessionIdentity(spec: SshRemoteExecutionSpec | null) {
   if (!spec) return null;
   return {
     transport: "ssh",
+    ...(typeof spec.useHostAuth === "boolean" ? { useHostAuth: spec.useHostAuth } : {}),
+    ...(spec.tailscaleIdentity ? { tailscaleIdentity: spec.tailscaleIdentity } : {}),
     host: spec.host,
     port: spec.port,
     username: spec.username,
@@ -107,16 +107,15 @@ export function buildRemoteExecutionSessionIdentity(
   } as const;
 }
 
-export function remoteExecutionSessionMatches(
-  saved: unknown,
-  current: SshRemoteExecutionSpec | null,
-): boolean {
+export function remoteExecutionSessionMatches(saved: unknown, current: SshRemoteExecutionSpec | null): boolean {
   const currentIdentity = buildRemoteExecutionSessionIdentity(current);
   if (!currentIdentity) return false;
 
   const parsedSaved = asObject(saved);
   return (
     asString(parsedSaved.transport) === currentIdentity.transport &&
+    parsedSaved.useHostAuth === currentIdentity.useHostAuth &&
+    asString(parsedSaved.tailscaleIdentity) === asString(currentIdentity.tailscaleIdentity) &&
     asString(parsedSaved.host) === currentIdentity.host &&
     asNumber(parsedSaved.port) === currentIdentity.port &&
     asString(parsedSaved.username) === currentIdentity.username &&
@@ -131,6 +130,8 @@ export async function prepareRemoteManagedRuntime(input: {
   workspaceLocalDir: string;
   workspaceRemoteDir?: string;
   syncWorkspace?: boolean;
+  privateRuntime?: boolean;
+  retainRuntime?: boolean;
   workspaceFileMode?: "all";
   workspaceExclude?: string[];
   assets?: RemoteManagedRuntimeAsset[];
@@ -140,8 +141,7 @@ export async function prepareRemoteManagedRuntime(input: {
   // child task wires it into the workspace/asset transfers.
   onProgress?: RuntimeProgressSink;
 }): Promise<PreparedRemoteManagedRuntime> {
-  const baseWorkspaceRemoteDir =
-    input.workspaceRemoteDir ?? input.spec.remoteCwd;
+  const baseWorkspaceRemoteDir = input.workspaceRemoteDir ?? input.spec.remoteCwd;
   const syncWorkspace = input.syncWorkspace !== false;
   const workspaceRemoteDir = syncWorkspace
     ? path.posix.join(
@@ -152,11 +152,13 @@ export async function prepareRemoteManagedRuntime(input: {
         "workspace",
       )
     : baseWorkspaceRemoteDir;
-  const runtimeRootDir = path.posix.join(
-    workspaceRemoteDir,
-    ".taskcore-runtime",
-    input.adapterKey,
-  );
+  let runtimeRootDir = path.posix.join(workspaceRemoteDir, ".taskcore-runtime", input.adapterKey);
+  let privateRuntimeDir: string | null = null;
+  const cleanupPrivateRuntime = async () => {
+    if (!privateRuntimeDir) return;
+    await runSshCommand(input.spec, `rm -rf -- ${shellQuote(privateRuntimeDir)}`, { timeoutMs: 15_000 });
+    privateRuntimeDir = null;
+  };
 
   const preparedWorkspace = syncWorkspace
     ? await prepareWorkspaceForSshExecution({
@@ -175,37 +177,31 @@ export async function prepareRemoteManagedRuntime(input: {
           ? [
               ...GIT_ARCHIVE_EXCLUDES,
               ".taskcore-runtime",
-              ...(projectRepositories.length > 0
-                ? [PROJECT_REPOSITORIES_DIR]
-                : []),
+              ...(projectRepositories.length > 0 ? [PROJECT_REPOSITORIES_DIR] : preparedWorkspace.excludedPaths ?? []),
             ]
-          : [
-              ".taskcore-runtime",
-              ...(input.workspaceFileMode === "all"
-                ? (input.workspaceExclude ?? [])
-                : []),
-            ],
+          : [".taskcore-runtime", ...(preparedWorkspace.excludedPaths ?? []), ...(input.workspaceFileMode === "all" ? input.workspaceExclude ?? [] : [])],
       })
     : null;
-  const repositoryBaselines: Array<{
-    path: string;
-    baselineSnapshot: DirectorySnapshot;
-  }> = [];
+  const repositoryBaselines: Array<{ path: string; baselineSnapshot: DirectorySnapshot }> = [];
   for (const repository of projectRepositories) {
     repositoryBaselines.push({
       path: repository,
-      baselineSnapshot: await captureDirectorySnapshot(
-        path.join(input.workspaceLocalDir, repository),
-        {
-          exclude: [...GIT_ARCHIVE_EXCLUDES, ".taskcore-runtime"],
-        },
-      ),
+      baselineSnapshot: await captureDirectorySnapshot(path.join(input.workspaceLocalDir, repository), {
+        exclude: [...GIT_ARCHIVE_EXCLUDES, ".taskcore-runtime"],
+      }),
     });
   }
 
   const assetDirs: Record<string, string> = {};
   try {
+    if (input.privateRuntime) {
+      const result = await runSshCommand(input.spec, "umask 077; mktemp -d /tmp/taskcore-ssh-runtime.XXXXXXXXXX", { timeoutMs: 15_000 });
+      const directory = result.stdout.trim();
+      if (!/^\/tmp\/taskcore-ssh-runtime\.[A-Za-z0-9]+$/.test(directory)) throw new Error("SSH private runtime directory unavailable");
+      runtimeRootDir = privateRuntimeDir = directory;
+    }
     for (const asset of input.assets ?? []) {
+      if (input.privateRuntime && !/^[A-Za-z0-9_-]+$/.test(asset.key)) throw new Error("Invalid SSH runtime asset key");
       const remoteDir = path.posix.join(runtimeRootDir, asset.key);
       assetDirs[asset.key] = remoteDir;
       await syncDirectoryToSsh({
@@ -219,8 +215,8 @@ export async function prepareRemoteManagedRuntime(input: {
       });
     }
   } catch (error) {
-    if (preparedWorkspace && baselineSnapshot) {
-      await restoreWorkspaceFromSshExecution({
+    try {
+      if (preparedWorkspace && baselineSnapshot) await restoreWorkspaceFromSshExecution({
         spec: input.spec,
         localDir: input.workspaceLocalDir,
         remoteDir: workspaceRemoteDir,
@@ -229,7 +225,7 @@ export async function prepareRemoteManagedRuntime(input: {
         onProgress: input.onProgress,
         repositories: repositoryBaselines,
       });
-    }
+    } finally { await cleanupPrivateRuntime(); }
     throw error;
   }
 
@@ -243,9 +239,7 @@ export async function prepareRemoteManagedRuntime(input: {
     const { localPath, projectId, ignoreResolution } = source;
     try {
       if (!path.posix.isAbsolute(localPath)) {
-        throw new Error(
-          `additional source localPath is not an absolute path: ${localPath}`,
-        );
+        throw new Error(`additional source localPath is not an absolute path: ${localPath}`);
       }
       if (
         projectId.length === 0 ||
@@ -253,16 +247,12 @@ export async function prepareRemoteManagedRuntime(input: {
         projectId.includes("\\") ||
         projectId.includes("..")
       ) {
-        throw new Error(
-          `additional source projectId is not a simple path segment: ${projectId}`,
-        );
+        throw new Error(`additional source projectId is not a simple path segment: ${projectId}`);
       }
       // Fail closed: a project whose ignore resolution failed is not staged at
       // all — the existing per-project skip-and-warn path below handles it.
       if (ignoreResolution.kind === "failed") {
-        throw new Error(
-          `referenced project ignore resolution failed: ${ignoreResolution.reason}`,
-        );
+        throw new Error(`referenced project ignore resolution failed: ${ignoreResolution.reason}`);
       }
       const remoteDir = path.posix.join(runtimeRootDir, `project-${projectId}`);
       const exclude = mergeExcludes(
@@ -285,6 +275,33 @@ export async function prepareRemoteManagedRuntime(input: {
     }
   }
 
+  const restore = async (onProgress?: RuntimeProgressSink) => {
+    let failure: unknown;
+    try {
+      if (preparedWorkspace && baselineSnapshot) await restoreWorkspaceFromSshExecution({
+        spec: input.spec,
+        localDir: input.workspaceLocalDir,
+        remoteDir: workspaceRemoteDir,
+        baselineSnapshot,
+        restoreGitHistory: preparedWorkspace.gitBacked,
+        onProgress,
+        repositories: repositoryBaselines,
+      });
+    } catch (error) { failure = error; }
+    for (const asset of input.assets ?? []) {
+      if (!asset.restore) continue;
+      try { await asset.restore({
+        assetDir: path.posix.join(runtimeRootDir, asset.key),
+        readFile: (remotePath) => readRemoteFile(input.spec, remotePath),
+      }); } catch (error) { failure ??= error; }
+    }
+    if (!input.retainRuntime) {
+      try { await cleanupPrivateRuntime(); } catch (error) { failure ??= error; }
+    }
+    if (failure) throw failure;
+  };
+  let privateRestore: Promise<void> | undefined;
+
   return {
     spec: input.spec,
     workspaceLocalDir: input.workspaceLocalDir,
@@ -292,25 +309,10 @@ export async function prepareRemoteManagedRuntime(input: {
     runtimeRootDir,
     assetDirs,
     additionalSourceDirs,
-    restoreWorkspace: async (onProgress?: RuntimeProgressSink) => {
-      if (preparedWorkspace && baselineSnapshot) {
-        await restoreWorkspaceFromSshExecution({
-          spec: input.spec,
-          localDir: input.workspaceLocalDir,
-          remoteDir: workspaceRemoteDir,
-          baselineSnapshot,
-          restoreGitHistory: preparedWorkspace.gitBacked,
-          onProgress,
-          repositories: repositoryBaselines,
-        });
-      }
-      for (const asset of input.assets ?? []) {
-        if (!asset.restore) continue;
-        await asset.restore({
-          assetDir: path.posix.join(runtimeRootDir, asset.key),
-          readFile: (remotePath) => readRemoteFile(input.spec, remotePath),
-        });
-      }
+    disposeRuntime: cleanupPrivateRuntime,
+    restoreWorkspace: (onProgress?: RuntimeProgressSink) => {
+      if (!input.privateRuntime || input.retainRuntime) return restore(onProgress);
+      return privateRestore ??= restore(onProgress);
     },
   };
 }
