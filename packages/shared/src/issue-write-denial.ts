@@ -2,7 +2,8 @@
  * Copy contract for denied issue writes (open cross-task writes: failure UX).
  *
  * Cross-issue issue writes are default-open for standard-trust agents on issues
- * they can already read (see SPEC-implementation §9.3). The remaining walls are
+ * they can already read (see `doc/agent-permission-defaults.md`, "Shared
+ * default-open issue writes"). The remaining walls are
  * rare — but a real incident burned a full detour discovering a workaround
  * behind an opaque 403, so every one of them must say three things:
  *
@@ -29,6 +30,7 @@ export const ISSUE_WRITE_DENIAL_CODES = [
   "issue_write_responsible_user_ceiling",
   "issue_write_responsible_user_unavailable",
   "issue_write_assignee_run_lock",
+  "issue_status_change_live_run",
   "cross_issue_influence_cap_exceeded",
   "cross_issue_influence_run_context_required",
   "issue_write_attribution_spoof_rejected",
@@ -69,6 +71,8 @@ export interface IssueWriteDenialContext {
   assigneeLabel?: string | null;
   /** Target issue identifier, e.g. `TASK-482`. */
   issueIdentifier?: string | null;
+  /** Board path of the target issue, e.g. `/TASK/issues/TASK-482`. */
+  issuePath?: string | null;
   /** Per-run cross-issue influence cap. */
   cap?: number | null;
   /** Attempt count that tripped the cap. */
@@ -114,15 +118,6 @@ function actorLabel(name: string | null | undefined): string {
   return trimmed && trimmed.length > 0 ? trimmed : "this agent";
 }
 
-/**
- * The escape hatch an earlier incident had to discover by trial and error. Naming it in
- * every boundary denial is the point of plan §6 — an agent that reads the error
- * should not need a detour to find the supported path.
- */
-const CHILD_ISSUE_PATH =
-  "create a child issue with the request in its description (issue creation is a " +
-  "separate, open write path) and let its assignee act";
-
 export function describeIssueWriteDenial(
   code: IssueWriteDenialCode,
   context: IssueWriteDenialContext = {},
@@ -144,8 +139,10 @@ export function describeIssueWriteDenial(
           `Issue writes are open by default, but only for tasks the actor can already ` +
           `read. ${issue} is not visible to ${actor}, so its comment, update, child, and ` +
           `assignment channels are all closed — the wall is visibility, not the write itself.`,
-        whoCanAct: `${assignee}, and any agent or board member the task is visible to.`,
-        sanctionedPath: `Ask the board to widen visibility for ${actor}, or ${CHILD_ISSUE_PATH}.`,
+        whoCanAct:
+          `${assignee}, and any agent or board member the task is visible to.`,
+        sanctionedPath:
+          `Ask the board to widen visibility for ${actor}.`,
       };
 
     case "issue_write_actor_class_excluded":
@@ -159,19 +156,17 @@ export function describeIssueWriteDenial(
           `Default-open issue writes are a standard-trust privilege. Low-trust, ` +
           `skill-test, and task-bridge scopes keep their existing tight walls, so ` +
           `${actor} cannot write to ${issue} no matter who it acts for.`,
-        whoCanAct: `A standard-trust agent in this company, or a board member.`,
+        whoCanAct:
+          `A standard-trust agent in this company, or a board member.`,
         sanctionedPath:
           `Report the request upward and let a standard-trust agent make the write — ` +
           `actor-class scope cannot be widened per task.`,
       };
 
     case "issue_write_responsible_user_ceiling": {
-      const ceiling = describeResponsibleUserDenial(
-        "RESPONSIBLE_USER_UNAUTHORIZED",
-        {
-          userName: context.responsibleUserName,
-        },
-      );
+      const ceiling = describeResponsibleUserDenial("RESPONSIBLE_USER_UNAUTHORIZED", {
+        userName: context.responsibleUserName,
+      });
       return {
         code,
         status: 403,
@@ -179,18 +174,16 @@ export function describeIssueWriteDenial(
         boundary: "Responsible-user ceiling",
         title: ceiling.title,
         description: `${ceiling.description} The write to ${issue} was refused for that reason.`,
-        whoCanAct: `${responsible} once authorized, or anyone already permitted to write to ${issue}.`,
+        whoCanAct:
+          `${responsible} once authorized, or anyone already permitted to write to ${issue}.`,
         sanctionedPath: ceiling.recommendedAction,
       };
     }
 
     case "issue_write_responsible_user_unavailable": {
-      const unavailable = describeResponsibleUserDenial(
-        "RESPONSIBLE_USER_UNAVAILABLE",
-        {
-          userName: context.responsibleUserName,
-        },
-      );
+      const unavailable = describeResponsibleUserDenial("RESPONSIBLE_USER_UNAVAILABLE", {
+        userName: context.responsibleUserName,
+      });
       return {
         code,
         status: 403,
@@ -216,11 +209,38 @@ export function describeIssueWriteDenial(
           `${assignee} has ${issue} checked out and a run is live. Checkout and run ` +
           `ownership stay assignee-scoped even though writes are open, so field edits ` +
           `belong to the run that holds the lock until it finishes.`,
-        whoCanAct: `${assignee}'s live run, or an agent holding the manage-active-checkouts permission.`,
+        whoCanAct:
+          `${assignee}'s live run, or an agent holding the manage-active-checkouts permission.`,
         sanctionedPath:
           `Comment instead of patching — comments stay open and wake ${assignee} — or ` +
           `wait for the run to release the lock and retry.`,
       };
+
+    case "issue_status_change_live_run": {
+      const identifier = context.issueIdentifier?.trim();
+      const path = context.issuePath?.trim();
+      const taskLink = identifier && path ? `[${identifier}](${path})` : issue;
+      return {
+        code,
+        status: 409,
+        tone: "boundary",
+        boundary: "Live run execution lock",
+        title: "Another run is executing this task",
+        description:
+          `A run is live on ${issue} and holds its execution lock. Changing the status ` +
+          `would release that lock without stopping the run, so the run would keep ` +
+          `going with no task bound to it. Agents cannot stop or interrupt another ` +
+          `agent's run, so this status change is refused.`,
+        whoCanAct:
+          `A board user, or the run of ${assignee} that holds the lock.`,
+        sanctionedPath:
+          `This refusal is final: do not retry with another status, assignee or route. ` +
+          `Reply now and send the person to ${taskLink}. To stop the live run they use its ` +
+          `Stop or Interrupt control there; to hold this task and the tasks under it, they ` +
+          `open the parent task and choose More task actions, then Pause subtree. To pass ` +
+          `a request to the running agent, comment on the task instead.`,
+      };
+    }
 
     case "cross_issue_influence_cap_exceeded": {
       const cap = context.cap ?? 20;
@@ -237,7 +257,8 @@ export function describeIssueWriteDenial(
           `updates combined${attempt !== null ? `; this was attempt ${attempt}` : ""}. The cap ` +
           `bounds runaway comment sprays and loops — it is a rate backstop, not a ` +
           `permission decision, so ${actor} is still allowed to write to ${issue}.`,
-        whoCanAct: `${actor} on its next heartbeat run, or ${assignee} on ${issue} directly.`,
+        whoCanAct:
+          `${actor} on its next heartbeat run, or ${assignee} on ${issue} directly.`,
         sanctionedPath:
           `Consolidate what is left into one comment on your own task, or end the run and ` +
           `continue on the next heartbeat — the budget resets per run.`,
@@ -259,6 +280,7 @@ export function describeIssueWriteDenial(
         sanctionedPath:
           `Send the \`X-Taskcore-Run-Id\` header with your current run (\`$TASKCORE_RUN_ID\`) ` +
           `and retry.`,
+
       };
 
     case "issue_write_attribution_spoof_rejected":
@@ -272,7 +294,8 @@ export function describeIssueWriteDenial(
           `\`onBehalfOfUserId\` is derived from the authenticated actor, never from the ` +
           `request body — an agent cannot pick the human whose authority it rides. The ` +
           `attempt was recorded in the audit log.`,
-        whoCanAct: `${actor} itself: the write is allowed, only the chosen attribution is not.`,
+        whoCanAct:
+          `${actor} itself: the write is allowed, only the chosen attribution is not.`,
         sanctionedPath:
           `Remove \`onBehalfOfUserId\` from the request and retry; the server fills in ` +
           `${responsible} from your run.`,
