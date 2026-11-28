@@ -8,20 +8,11 @@ import {
 
 describe("ACPX driver profile", () => {
   it("enables only negotiated Pi controls and keeps the static profile conservative", () => {
-    expect(acpxCapabilities("pi")).toMatchObject({
-      steering: false,
-      queuedFollowUp: false,
-    });
-    expect(
-      acpxCapabilities("pi", { steering: true, queuedFollowUp: false }),
-    ).toMatchObject({ steering: true, queuedFollowUp: false });
-    expect(
-      acpxCapabilities("pi", { steering: false, queuedFollowUp: true }),
-    ).toMatchObject({ steering: false, queuedFollowUp: true });
+    expect(acpxCapabilities("pi")).toMatchObject({ steering: false, queuedFollowUp: false });
+    expect(acpxCapabilities("pi", { steering: true, queuedFollowUp: false })).toMatchObject({ steering: true, queuedFollowUp: false });
+    expect(acpxCapabilities("pi", { steering: false, queuedFollowUp: true })).toMatchObject({ steering: false, queuedFollowUp: true });
     for (const agent of ["cursor", "copilot", "codex", "claude"] as const) {
-      expect(
-        acpxCapabilities(agent, { steering: true, queuedFollowUp: true }),
-      ).toMatchObject({ steering: false, queuedFollowUp: false });
+      expect(acpxCapabilities(agent, { steering: true, queuedFollowUp: true })).toMatchObject({ steering: false, queuedFollowUp: false });
     }
   });
   it.each([
@@ -46,7 +37,7 @@ describe("ACPX driver profile", () => {
     expect(acpxDriverDescriptor("claude")).toMatchObject({
       kind: "acpx_runtime",
       displayName: "Claude via ACPX",
-      version: "0.13.1",
+      version: "0.22.0",
       protocolVersion: "acp/v1",
       runtimeContextCapabilities: {
         instructions: "native",
@@ -63,17 +54,14 @@ describe("ACPX driver profile", () => {
     });
   });
 
-  it.each(["claude", "codex", "grok", "cursor"] as const)(
-    "accepts an unlisted %s model for native verification",
-    (agent) => {
-      const model = "custom/model[reasoning=medium]";
-      expect(validateAcpxDriverConfig({ agent, model })).toEqual({
-        ok: true,
-        config: { agent, model, permissionMode: "approve-all" },
-        issues: [],
-      });
-    },
-  );
+  it.each(["claude", "codex", "grok", "cursor"] as const)("accepts an unlisted %s model for native verification", agent => {
+    const model = "custom/model[reasoning=medium]";
+    expect(validateAcpxDriverConfig({ agent, model })).toEqual({
+      ok: true,
+      config: { agent, model, permissionMode: "approve-all" },
+      issues: [],
+    });
+  });
 
   it("fails closed for unknown fields and unqualified settings", () => {
     expect(validateAcpxDriverConfig(null)).toMatchObject({
@@ -99,12 +87,19 @@ describe("ACPX driver profile", () => {
     expect(
       validateAcpxDriverConfig({
         agent: "pi",
+        piThinkingLevel: "low",
         model: "openrouter/deepseek/deepseek-v4-flash-0731",
       }),
     ).toMatchObject({
-      ok: false,
-      issues: [{ path: "agent", code: "qualification_pending" }],
+      ok: true,
+      config: { agent: "pi", permissionMode: "approve-all" },
     });
+    for (const agent of ["copilot"]) {
+      expect(validateAcpxDriverConfig({ agent, model: "explicit-model" }))
+        .toMatchObject({ ok: false, issues: [{ path: "agent", code: "qualification_pending" }] });
+    }
+    expect(validateAcpxDriverConfig({ agent: "pi", piThinkingLevel: "low", model: "another-model" }))
+      .toMatchObject({ ok: true, config: { model: "another-model" } });
     expect(
       validateAcpxDriverConfig({
         agent: "claude",
