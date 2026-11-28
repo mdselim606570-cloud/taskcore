@@ -3,20 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VALID_TEMPLATES = [
-  "default",
-  "connector",
-  "workspace",
-  "environment",
-] as const;
+const VALID_TEMPLATES = ["default", "connector", "workspace", "environment"] as const;
 type PluginTemplate = (typeof VALID_TEMPLATES)[number];
-const VALID_CATEGORIES = new Set([
-  "connector",
-  "workspace",
-  "automation",
-  "ui",
-  "environment",
-] as const);
+const VALID_CATEGORIES = new Set(["connector", "workspace", "automation", "ui", "environment"] as const);
 
 export interface ScaffoldPluginOptions {
   pluginName: string;
@@ -52,9 +41,7 @@ function packageToManifestId(pluginName: string): string {
 
 /** Build a human-readable display name from package name tokens. */
 function makeDisplayName(pluginName: string): string {
-  const raw = packageToDirName(pluginName)
-    .replace(/[._-]+/g, " ")
-    .trim();
+  const raw = packageToDirName(pluginName).replace(/[._-]+/g, " ").trim();
   return raw
     .split(/\s+/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
@@ -84,12 +71,7 @@ function formatFileDependency(absPath: string): string {
 }
 
 function getLocalSdkPackagePath(): string {
-  return path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "..",
-    "sdk",
-  );
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "sdk");
 }
 
 function getRepoRootFromSdkPath(sdkPath: string): string {
@@ -102,10 +84,7 @@ function getLocalSharedPackagePath(sdkPath: string): string {
 
 function isInsideDir(targetPath: string, parentPath: string): boolean {
   const relative = path.relative(parentPath, targetPath);
-  return (
-    relative === "" ||
-    (!relative.startsWith("..") && !path.isAbsolute(relative))
-  );
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 function packLocalPackage(packagePath: string, outputDir: string): string {
@@ -125,10 +104,7 @@ function packLocalPackage(packagePath: string, outputDir: string): string {
 
   fs.mkdirSync(sdkBundleDir, { recursive: true });
   execFileSync("pnpm", ["build"], { cwd: packagePath, stdio: "pipe" });
-  execFileSync("pnpm", ["pack", "--pack-destination", sdkBundleDir], {
-    cwd: packagePath,
-    stdio: "pipe",
-  });
+  execFileSync("pnpm", ["pack", "--pack-destination", sdkBundleDir], { cwd: packagePath, stdio: "pipe" });
 
   const tarballPath = path.join(sdkBundleDir, tarballFileName);
   if (!fs.existsSync(tarballPath)) {
@@ -147,21 +123,15 @@ function packLocalPackage(packagePath: string, outputDir: string): string {
 export function scaffoldPluginProject(options: ScaffoldPluginOptions): string {
   const template = options.template ?? "default";
   if (!VALID_TEMPLATES.includes(template)) {
-    throw new Error(
-      `Invalid template '${template}'. Expected one of: ${VALID_TEMPLATES.join(", ")}`,
-    );
+    throw new Error(`Invalid template '${template}'. Expected one of: ${VALID_TEMPLATES.join(", ")}`);
   }
 
   if (!isValidPluginName(options.pluginName)) {
-    throw new Error(
-      "Invalid plugin name. Must be lowercase and may include scope, dots, underscores, or hyphens.",
-    );
+    throw new Error("Invalid plugin name. Must be lowercase and may include scope, dots, underscores, or hyphens.");
   }
 
   if (options.category && !VALID_CATEGORIES.has(options.category)) {
-    throw new Error(
-      `Invalid category '${options.category}'. Expected one of: ${[...VALID_CATEGORIES].join(", ")}`,
-    );
+    throw new Error(`Invalid category '${options.category}'. Expected one of: ${[...VALID_CATEGORIES].join(", ")}`);
   }
 
   const outputDir = path.resolve(options.outputDir);
@@ -169,30 +139,19 @@ export function scaffoldPluginProject(options: ScaffoldPluginOptions): string {
     throw new Error(`Directory already exists: ${outputDir}`);
   }
 
-  const displayName =
-    options.displayName ?? makeDisplayName(options.pluginName);
+  const displayName = options.displayName ?? makeDisplayName(options.pluginName);
   const description = options.description ?? "A Taskcore plugin";
   const author = options.author ?? "Plugin Author";
-  const category =
-    options.category ??
-    (template === "workspace"
-      ? "workspace"
-      : template === "environment"
-        ? "environment"
-        : "connector");
+  const category = options.category ?? (template === "workspace" ? "workspace" : template === "environment" ? "environment" : "connector");
   const manifestId = packageToManifestId(options.pluginName);
-  const localSdkPath = path.resolve(
-    options.sdkPath ?? getLocalSdkPackagePath(),
-  );
+  const localSdkPath = path.resolve(options.sdkPath ?? getLocalSdkPackagePath());
   const localSharedPath = getLocalSharedPackagePath(localSdkPath);
   const repoRoot = getRepoRootFromSdkPath(localSdkPath);
   const useWorkspaceSdk = isInsideDir(outputDir, repoRoot);
 
   fs.mkdirSync(outputDir, { recursive: true });
 
-  const packedSharedTarball = useWorkspaceSdk
-    ? null
-    : packLocalPackage(localSharedPath, outputDir);
+  const packedSharedTarball = useWorkspaceSdk ? null : packLocalPackage(localSharedPath, outputDir);
   const sdkDependency = useWorkspaceSdk
     ? "workspace:*"
     : `file:${toPosixPath(path.relative(outputDir, packLocalPackage(localSdkPath, outputDir)))}`;
@@ -207,33 +166,32 @@ export function scaffoldPluginProject(options: ScaffoldPluginOptions): string {
       build: "node ./esbuild.config.mjs",
       "build:rollup": "rollup -c",
       dev: "node ./esbuild.config.mjs --watch",
-      "dev:ui":
-        "taskcore-plugin-dev-server --root . --ui-dir dist/ui --port 4177",
+      "dev:ui": "taskcore-plugin-dev-server --root . --ui-dir dist/ui --port 4177",
       test: "vitest run --config ./vitest.config.ts",
-      typecheck: "tsc --noEmit",
+      typecheck: "tsc --noEmit"
     },
     taskcorePlugin: {
       manifest: "./dist/manifest.js",
       worker: "./dist/worker.js",
-      ui: "./dist/ui/",
+      ui: "./dist/ui/"
     },
     keywords: ["taskcore", "plugin", category],
     author,
     license: "MIT",
     ...(packedSharedTarball
       ? {
-          pnpm: {
-            overrides: {
-              "@taskcore/shared": `file:${toPosixPath(path.relative(outputDir, packedSharedTarball))}`,
-            },
+        pnpm: {
+          overrides: {
+            "@taskcore/shared": `file:${toPosixPath(path.relative(outputDir, packedSharedTarball))}`,
           },
-        }
+        },
+      }
       : {}),
     devDependencies: {
       ...(packedSharedTarball
         ? {
-            "@taskcore/shared": `file:${toPosixPath(path.relative(outputDir, packedSharedTarball))}`,
-          }
+          "@taskcore/shared": `file:${toPosixPath(path.relative(outputDir, packedSharedTarball))}`,
+        }
         : {}),
       "@taskcore/plugin-sdk": sdkDependency,
       "@rollup/plugin-node-resolve": "^16.0.1",
@@ -244,17 +202,14 @@ export function scaffoldPluginProject(options: ScaffoldPluginOptions): string {
       rollup: "^4.38.0",
       tslib: "^2.8.1",
       typescript: "^5.7.3",
-      vitest: "^3.0.5",
+      vitest: "^3.0.5"
     },
     peerDependencies: {
-      react: ">=18",
-    },
+      react: ">=18"
+    }
   };
 
-  writeFile(
-    path.join(outputDir, "package.json"),
-    `${JSON.stringify(packageJson, null, 2)}\n`,
-  );
+  writeFile(path.join(outputDir, "package.json"), `${JSON.stringify(packageJson, null, 2)}\n`);
 
   const tsconfig = {
     compilerOptions: {
@@ -269,16 +224,13 @@ export function scaffoldPluginProject(options: ScaffoldPluginOptions): string {
       declarationMap: true,
       sourceMap: true,
       outDir: "dist",
-      rootDir: ".",
+      rootDir: "."
     },
     include: ["src", "tests"],
-    exclude: ["dist", "node_modules"],
+    exclude: ["dist", "node_modules"]
   };
 
-  writeFile(
-    path.join(outputDir, "tsconfig.json"),
-    `${JSON.stringify(tsconfig, null, 2)}\n`,
-  );
+  writeFile(path.join(outputDir, "tsconfig.json"), `${JSON.stringify(tsconfig, null, 2)}\n`);
 
   writeFile(
     path.join(outputDir, "esbuild.config.mjs"),
@@ -592,12 +544,60 @@ const manifest: TaskcorePluginManifestV1 = {
     "events.subscribe",
     "plugin.state.read",
     "plugin.state.write",
-    "ui.dashboardWidget.register"
+    "ui.dashboardWidget.register"${template === "connector" ? `,
+    "connectors.provide"` : ""}
   ],
   entrypoints: {
     worker: "./dist/worker.js",
     ui: "./dist/ui"
-  },
+  },${template === "connector" ? `
+  // A connector type for the Connectors catalog. It grants no tools by itself:
+  // an operator connects it and chooses which agents (or the whole company)
+  // can use its tools, exactly like a built-in connector.
+  apps: [
+    {
+      schemaVersion: 1,
+      slug: "records",
+      name: ${quote(displayName)},
+      description: "Look up records.",
+      categories: ["data"],
+      branding: { logoUrl: "/brands/apps/api-key-generic.svg" },
+      urlPatterns: [],
+      methods: [
+        {
+          key: "default",
+          label: "Connect",
+          transport: "plugin",
+          auth: "none",
+          ownershipModes: ["customer"],
+          whenToUse: "Look up records from this plugin.",
+          guidanceMd: "No sign-in is needed.",
+          riskTier: "S1",
+          settingsSchema: {
+            type: "object",
+            properties: { region: { type: "string", enum: ["us", "eu"] } },
+            additionalProperties: false
+          },
+          tools: {
+            kind: "static",
+            list: [
+              {
+                name: "lookup_record",
+                displayName: "Look up a record",
+                description: "Return one record by id.",
+                risk: "read",
+                parametersSchema: {
+                  type: "object",
+                  properties: { id: { type: "string" } },
+                  required: ["id"]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],` : ""}
   ui: {
     slots: [
       {
@@ -633,7 +633,15 @@ const plugin = definePlugin({
     ctx.actions.register("ping", async () => {
       ctx.logger.info("Ping action invoked");
       return { pong: true, at: new Date().toISOString() };
-    });
+    });${template === "connector" ? `
+
+    // Each call runs on one connection. The host passes its settings (and,
+    // for authenticated methods, a credential for this call only).
+    ctx.connectors.register("records", "lookup_record", async (params, runCtx) => {
+      const { id } = params as { id: string };
+      const region = String(runCtx.connection.settings.region ?? "us");
+      return { content: \`Record \${id} (\${region})\`, data: { id, region } };
+    });` : ""}
   },
 
   async onHealth() {
@@ -699,7 +707,16 @@ describe("plugin scaffold", () => {
 
     const action = await harness.performAction<{ pong: boolean }>("ping");
     expect(action.pong).toBe(true);
-  });
+  });${template === "connector" ? `
+
+  it("serves its connector tool on a connection", async () => {
+    const harness = createTestHarness({ manifest });
+    await plugin.definition.setup(harness.ctx);
+    const result = await harness.executeConnectorTool<{ data: { region: string } }>(
+      "records", "lookup_record", { id: "r1" }, { settings: { region: "eu" } },
+    );
+    expect(result.data.region).toBe("eu");
+  });` : ""}
 });
 `,
     );
@@ -725,16 +742,14 @@ When this package is installed from a local path, Taskcore watches that rebuilt
 output and reloads the plugin worker. Local installs run trusted code from this
 folder on your machine.
 
-${
-  sdkDependency.startsWith("file:")
-    ? `This scaffold snapshots \`@taskcore/plugin-sdk\` and \`@taskcore/shared\` from a local Taskcore checkout at:\n\n\`${toPosixPath(localSdkPath)}\`\n\nThe packed tarballs live in \`.taskcore-sdk/\` for local development. Before publishing this plugin, switch those dependencies to published package versions once they are available on npm.\n\n`
-    : ""
-}
+${sdkDependency.startsWith("file:")
+  ? `This scaffold snapshots \`@taskcore/plugin-sdk\` and \`@taskcore/shared\` from a local Taskcore checkout at:\n\n\`${toPosixPath(localSdkPath)}\`\n\nThe packed tarballs live in \`.taskcore-sdk/\` for local development. Before publishing this plugin, switch those dependencies to published package versions once they are available on npm.\n\n`
+  : ""}
 
 ## Install Into Taskcore
 
 \`\`\`bash
-taskcore plugin install ${shellQuote(toPosixPath(outputDir))}
+khulnasoft plugin install ${shellQuote(toPosixPath(outputDir))}
 \`\`\`
 
 ## Build Options
@@ -744,10 +759,7 @@ taskcore plugin install ${shellQuote(toPosixPath(outputDir))}
 `,
   );
 
-  writeFile(
-    path.join(outputDir, ".gitignore"),
-    "dist\nnode_modules\n.taskcore-sdk\n",
-  );
+  writeFile(path.join(outputDir, ".gitignore"), "dist\nnode_modules\n.taskcore-sdk\n");
 
   return outputDir;
 }
