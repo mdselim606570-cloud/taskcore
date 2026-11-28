@@ -55,8 +55,8 @@ OPENAI_API_KEY=... ANTHROPIC_API_KEY=... docker compose -f docker/docker-compose
 Inside the container:
 
 ```sh
-review-checkout-pr taskcore/taskcore 432
-cd /work/checkouts/taskcore-taskcore/pr-432
+review-checkout-pr khulnasoft/taskcore 432
+cd /work/checkouts/khulnasoft-taskcore/pr-432
 ```
 
 What this does:
