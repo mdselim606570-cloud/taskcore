@@ -4,12 +4,12 @@ Taskcore ships on four channels. Pick the one that matches your appetite for
 freshness versus stability — switching is just a matter of which version you
 install.
 
-| Channel   | What it is                                 | Updates           | npm                | Docker                                |
-| --------- | ------------------------------------------ | ----------------- | ------------------ | ------------------------------------- |
-| `stable`  | The recommended release                    | every week or two | `taskcore@latest`  | `ghcr.io/khulnasoft/taskcore:latest`  |
-| `beta`    | Release candidates soaking before stable   | when promoted     | `taskcore@beta`    | `ghcr.io/khulnasoft/taskcore:beta`    |
-| `nightly` | Yesterday's merges, smoke-tested as a unit | once a night      | `taskcore@nightly` | `ghcr.io/khulnasoft/taskcore:nightly` |
-| `canary`  | Every merge to `master`, as it happens     | many times a day  | `taskcore@canary`  | `ghcr.io/khulnasoft/taskcore:canary`  |
+| Channel | What it is | Updates | npm | Docker |
+| --- | --- | --- | --- | --- |
+| `stable` | The recommended release | every week or two | `khulnasoft@latest` | `ghcr.io/khulnasoft/taskcore:latest` |
+| `beta` | Release candidates soaking before stable | when promoted | `khulnasoft@beta` | `ghcr.io/khulnasoft/taskcore:beta` |
+| `nightly` | Yesterday's merges, smoke-tested as a unit | once a night | `khulnasoft@nightly` | `ghcr.io/khulnasoft/taskcore:nightly` |
+| `canary` | Every merge to `master`, as it happens | many times a day | `khulnasoft@canary` | `ghcr.io/khulnasoft/taskcore:canary` |
 
 ## Choosing a channel
 
@@ -38,10 +38,10 @@ but it's available to anyone who wants the newest bits and accepts the risk.
 npm / npx:
 
 ```bash
-npx taskcore@latest onboard    # stable
-npx taskcore@beta onboard
-npx taskcore@nightly onboard
-npx taskcore@canary onboard
+npx khulnasoft@latest onboard    # stable
+npx khulnasoft@beta onboard
+npx khulnasoft@nightly onboard
+npx khulnasoft@canary onboard
 ```
 
 Docker:
@@ -59,7 +59,7 @@ stable images additionally get `:YYYY.MDD.P` version tags.
 ## Seeing where you are
 
 ```bash
-npx taskcore channels
+npx khulnasoft channels
 ```
 
 prints every channel with the version it currently resolves to, the install
