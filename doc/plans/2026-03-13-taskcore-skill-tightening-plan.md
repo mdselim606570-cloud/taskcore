@@ -1,4 +1,4 @@
-# TaskCore Skill Tightening Plan
+# Taskcore Skill Tightening Plan
 
 ## Status
 
