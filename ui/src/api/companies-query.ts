@@ -1,9 +1,11 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
-import type { Company } from "@taskcore/shared";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { BoardBootstrap, Company } from "@taskcore/shared";
 import { authApi } from "./auth";
 import { companiesApi } from "./companies";
 import { ApiError } from "./client";
 import { queryKeys } from "../lib/queryKeys";
+import { useBootstrapQuery } from "./bootstrap-query";
+import { hasUnverifiedSession } from "../lib/cached-session";
 
 export type CompanyListResult = { companies: Company[]; unauthorized: boolean };
 
@@ -30,16 +32,12 @@ export function companyListQueryOptions(userId: string | null) {
       try {
         return { companies: await companiesApi.list(), unauthorized: false };
       } catch (err) {
-        if (
-          err instanceof ApiError &&
-          (err.status === 401 || err.status === 403)
-        ) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           return { companies: [], unauthorized: true };
         }
         throw err;
       }
     },
-    retry: false,
   } as const;
 }
 
@@ -51,15 +49,18 @@ export function companyDirectoryQueryOptions(userId: string | null) {
       companiesApi.detachInflightDirectory();
       return companiesApi.directory();
     },
-    retry: false,
   } as const;
 }
 
 const sessionQueryOptions = {
   queryKey: queryKeys.auth.session,
   queryFn: () => authApi.getSession(),
-  retry: false,
 } as const;
+
+/** Observe the shared session read when a surface needs error and retry state. */
+export function useAccountSessionQuery() {
+  return useQuery(sessionQueryOptions);
+}
 
 /**
  * The signed-in account, as the cache currently understands it.
@@ -79,13 +80,26 @@ const sessionQueryOptions = {
 export function useAccountIdentity(): {
   userId: string | null;
   settled: boolean;
+  /**
+   * Settled, and still this account's answer: false while an invalidated session
+   * (for example right after an in-place sign-in) still holds the previous user.
+   * Use it before reading anything this tab saved for the account, the same rule
+   * `resolveAccountUserId` applies.
+   */
+  current: boolean;
   failed: boolean;
+  bootstrap: BoardBootstrap | undefined;
+  updatedAt: number;
 } {
-  const { data: session, isSuccess, isError } = useQuery(sessionQueryOptions);
+  const queryClient = useQueryClient();
+  const { data: session, isSuccess, isError, isFetching, dataUpdatedAt } = useAccountSessionQuery();
+  const userId = session?.user.id ?? null;
+  // Reading `isFetching` subscribes to it, so the invalidation's refetch re-renders and `current` is recomputed.
+  const invalidated = isFetching !== undefined && Boolean(queryClient.getQueryState(queryKeys.auth.session)?.isInvalidated);
+  const current = isSuccess && !invalidated && !hasUnverifiedSession(queryClient);
   return {
-    userId: session?.user.id ?? null,
-    settled: isSuccess,
-    failed: isError,
+    userId, settled: isSuccess, current, failed: isError, updatedAt: dataUpdatedAt,
+    bootstrap: isSuccess && session?.boardBootstrap?.userId === userId ? session.boardBootstrap : undefined,
   };
 }
 
@@ -96,18 +110,14 @@ export function useAccountIdentity(): {
  * applied on top of it either way.
  */
 export function useCompanyListQuery(
-  options: {
-    enabled?: boolean;
-    staleTime?: number;
-    retry?: number | boolean;
-  } = {},
+  options: { enabled?: boolean; staleTime?: number; retry?: number | boolean } = {},
 ) {
-  const { userId, settled } = useAccountIdentity();
-  const query = useQuery<CompanyListResult>({
+  const { userId, settled, bootstrap, updatedAt } = useAccountIdentity();
+  const query = useBootstrapQuery<CompanyListResult>({
     ...companyListQueryOptions(userId),
     ...options,
     enabled: settled && (options.enabled ?? true),
-  });
+  }, bootstrap ? { identity: bootstrap, data: { companies: bootstrap.companies, unauthorized: false }, updatedAt } : undefined);
 
   // While the account is unknown this query is disabled, and a disabled query
   // reports `isLoading: false` with `data: undefined` — which consumers default
@@ -137,25 +147,20 @@ export function useCompanyListQuery(
  * must be obtained, and if it cannot be obtained the caller must fail rather
  * than guess.
  */
-export async function resolveAccountUserId(
-  queryClient: QueryClient,
-): Promise<string | null> {
-  const state = queryClient.getQueryState<
-    Awaited<ReturnType<typeof authApi.getSession>>
-  >(queryKeys.auth.session);
+export async function resolveAccountUserId(queryClient: QueryClient): Promise<string | null> {
+  const state = queryClient.getQueryState<Awaited<ReturnType<typeof authApi.getSession>>>(
+    queryKeys.auth.session,
+  );
   // `isInvalidated` matters as much as `status` here. Invalidation is how the
   // app says "this is the previous account's answer" — InviteLanding invalidates
   // the session immediately after a sign-in and resolves an identity in the next
   // breath. The entry is still `success`, still holding the *old* user, until a
   // refetch lands; trusting it would key the new account's list to the old
   // account's id, which is the misattribution this whole file exists to prevent.
-  if (state?.status === "success" && !state.isInvalidated) {
+  if (state?.status === "success" && !state.isInvalidated && !hasUnverifiedSession(queryClient)) {
     return state.data?.user.id ?? null;
   }
-  const session = await queryClient.fetchQuery({
-    ...sessionQueryOptions,
-    staleTime: 0,
-  });
+  const session = await queryClient.fetchQuery({ ...sessionQueryOptions, staleTime: 0 });
   return session?.user.id ?? null;
 }
 
