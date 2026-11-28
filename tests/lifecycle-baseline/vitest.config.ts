@@ -11,7 +11,7 @@ export default defineConfig({
   resolve: {
     alias: [
       {
-        find: /^@taskcore\/taskcore-runner$/,
+        find: /^@khulnasoft\/taskcore-runner$/,
         replacement: resolve(root, "packages/taskcore-runner/src/index.ts"),
       },
     ],
