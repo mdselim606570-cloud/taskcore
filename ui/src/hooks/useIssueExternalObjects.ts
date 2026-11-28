@@ -1,5 +1,6 @@
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useQueryView } from "../components/QueryView";
 import type {
   ExternalObjectMention,
   ExternalObjectMentionGroup,
@@ -19,19 +20,9 @@ export async function fetchIssueExternalObjectSummariesInBatches(
   issueIds: readonly string[],
 ) {
   const summaries: Record<string, ExternalObjectSummary> = {};
-  for (
-    let index = 0;
-    index < issueIds.length;
-    index += EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE
-  ) {
-    const batch = issueIds.slice(
-      index,
-      index + EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE,
-    );
-    const response = await externalObjectsApi.getIssueSummaries(
-      companyId,
-      batch,
-    );
+  for (let index = 0; index < issueIds.length; index += EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE) {
+    const batch = issueIds.slice(index, index + EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE);
+    const response = await externalObjectsApi.getIssueSummaries(companyId, batch);
     Object.assign(summaries, response.summaries);
   }
   return { summaries };
@@ -50,13 +41,9 @@ function formatMentionSourceLabel(mention: ExternalObjectMention): string {
     case "comment":
       return "Comment";
     case "document":
-      return mention.documentKey
-        ? `Document: ${mention.documentKey}`
-        : "Document";
+      return mention.documentKey ? `Document: ${mention.documentKey}` : "Document";
     case "property":
-      return mention.propertyKey
-        ? `Property: ${mention.propertyKey}`
-        : "Property";
+      return mention.propertyKey ? `Property: ${mention.propertyKey}` : "Property";
     case "plugin":
       return "Plugin";
     default:
@@ -85,11 +72,13 @@ function useExternalObjectsFeature() {
   const query = useQuery({
     queryKey: queryKeys.instance.experimentalSettings,
     queryFn: () => instanceSettingsApi.getExperimental(),
-    retry: false,
   });
+  const view = useQueryView(query);
   return {
     isEnabled: query.data?.enableExternalObjects === true,
-    isLoaded: query.data !== undefined || query.isError,
+    isLoaded: query.data !== undefined,
+    error: query.error,
+    view,
   };
 }
 
@@ -99,9 +88,7 @@ function useExternalObjectsFeature() {
  * lookup map (used by inline decoration). Single source of truth so every
  * surface reads from the same query result.
  */
-export function useIssueExternalObjects(
-  issueId: string | null | undefined,
-): IssueExternalObjectsResult {
+export function useIssueExternalObjects(issueId: string | null | undefined): IssueExternalObjectsResult {
   const externalObjectsFeature = useExternalObjectsFeature();
   const enabled = externalObjectsFeature.isEnabled && Boolean(issueId);
   const query = useQuery({
@@ -114,15 +101,12 @@ export function useIssueExternalObjects(
   const groups = useMemo<IssueExternalObjectGroup[]>(() => {
     const data = query.data ?? [];
     return data
-      .filter((entry): entry is ExternalObjectMentionGroup =>
-        Boolean(entry.object),
-      )
+      .filter((entry): entry is ExternalObjectMentionGroup => Boolean(entry.object))
       .map((entry) => {
         const object = entry.object!;
-        const sourceLabels =
-          entry.sourceLabels && entry.sourceLabels.length > 0
-            ? entry.sourceLabels
-            : Array.from(new Set(entry.mentions.map(formatMentionSourceLabel)));
+        const sourceLabels = entry.sourceLabels && entry.sourceLabels.length > 0
+          ? entry.sourceLabels
+          : Array.from(new Set(entry.mentions.map(formatMentionSourceLabel)));
         return {
           group: entry,
           mentionCount: entry.mentionCount ?? entry.mentions.length,
@@ -149,9 +133,7 @@ export function useIssueExternalObjects(
       const object = group.object;
       if (!object) continue;
       // Index by the object's canonical URL.
-      const canonical = normalizeExternalObjectHref(
-        object.sanitizedCanonicalUrl ?? null,
-      );
+      const canonical = normalizeExternalObjectHref(object.sanitizedCanonicalUrl ?? null);
       if (canonical) {
         result[canonical] = {
           providerKey: object.providerKey,
@@ -189,23 +171,22 @@ export function useIssueExternalObjects(
     return result;
   }, [groups]);
 
-  const refetch = useCallback(() => {
-    void query.refetch();
-  }, [query.refetch]);
+  const view = useQueryView(query);
 
+  // Loaded objects stay on screen through an outage; only a real failure is
+  // reported as an error, and an outage before the first load counts as loading.
+  const viewKind = view.kind;
   return {
     isEnabled: externalObjectsFeature.isEnabled,
     groups,
     markdownReferences,
-    isLoading: enabled && query.isLoading,
-    isError: query.isError,
-    refetch,
+    isLoading: enabled && (query.isLoading || viewKind === "reconnecting"),
+    isError: viewKind === "error",
+    refetch: view.retry,
   };
 }
 
-export function useIssueExternalObjectSummary(
-  issueId: string | null | undefined,
-): {
+export function useIssueExternalObjectSummary(issueId: string | null | undefined): {
   summary: ExternalObjectSummary | null;
   isLoading: boolean;
 } {
@@ -230,43 +211,37 @@ export function useIssueExternalObjectSummaries(
   summaries: Map<string, ExternalObjectSummary>;
   isLoading: boolean;
   isReady: boolean;
+  error: Error | null;
+  refetch: () => void;
 } {
   const externalObjectsFeature = useExternalObjectsFeature();
   const normalizedIssueIds = useMemo(
     () => [...new Set(issueIds.filter((issueId) => issueId.length > 0))].sort(),
     [issueIds],
   );
-  const enabled =
-    externalObjectsFeature.isEnabled &&
-    Boolean(companyId) &&
-    normalizedIssueIds.length > 0;
+  const enabled = externalObjectsFeature.isEnabled && Boolean(companyId) && normalizedIssueIds.length > 0;
   const query = useQuery({
-    queryKey: queryKeys.externalObjects.issueSummaries(
-      companyId ?? "__none__",
-      normalizedIssueIds,
-    ),
-    queryFn: () =>
-      fetchIssueExternalObjectSummariesInBatches(
-        companyId!,
-        normalizedIssueIds,
-      ),
+    queryKey: queryKeys.externalObjects.issueSummaries(companyId ?? "__none__", normalizedIssueIds),
+    queryFn: () => fetchIssueExternalObjectSummariesInBatches(companyId!, normalizedIssueIds),
     enabled,
     staleTime: 60_000,
   });
+  const view = useQueryView(query);
   const summaries = useMemo(
     () => new Map(Object.entries(query.data?.summaries ?? {})),
     [query.data?.summaries],
   );
   return {
     summaries,
-    isLoading: enabled && query.isLoading,
-    isReady: externalObjectsFeature.isLoaded && (!enabled || query.isSuccess),
+    isLoading: (!externalObjectsFeature.isLoaded && externalObjectsFeature.view.kind !== "error")
+      || (enabled && (query.isLoading || view.kind === "reconnecting")),
+    isReady: externalObjectsFeature.isLoaded && (!enabled || query.data !== undefined),
+    error: externalObjectsFeature.view.kind === "error" ? externalObjectsFeature.error : view.kind === "error" ? query.error : null,
+    refetch: externalObjectsFeature.view.kind === "error" ? externalObjectsFeature.view.retry : view.retry,
   };
 }
 
-export function useProjectExternalObjectSummary(
-  projectId: string | null | undefined,
-): {
+export function useProjectExternalObjectSummary(projectId: string | null | undefined): {
   summary: ExternalObjectSummary | null;
   isLoading: boolean;
 } {
