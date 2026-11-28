@@ -4,13 +4,7 @@ import {
   createHash,
   createHmac,
 } from "node:crypto";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,8 +16,8 @@ import { NativeSessionProtocolIntegrityError } from "../../contracts/native-sess
 import {
   DurablePrpControlPlane,
   durableRecoveryInternals,
-  type DurableRecoveryIdentity,
 } from "../../control-plane/durable-prp-control-plane.js";
+import type { DurableRecoveryIdentity } from "../../control-plane/prp-transport-types.js";
 import { createCapabilityRunnerdCodexTransport } from "../../live/runnerd-codex-transport.js";
 import { executeNativeSession } from "../../native-session-runtime.js";
 import { CodexAppServerDriver } from "./codex-app-server-driver.js";
@@ -50,7 +44,7 @@ async function authenticatedRunner(
   runnerBinary: string,
 ) {
   const framed = (domain: string, parts: Buffer[]) => {
-    const values = [Buffer.from(domain), Buffer.from([0])];
+    const values: Buffer[] = [Buffer.from(domain), Buffer.from([0])];
     for (const part of parts) {
       const length = Buffer.alloc(8);
       length.writeBigUInt64BE(BigInt(part.length));
@@ -186,15 +180,10 @@ describe("Codex protocol integrity propagation", () => {
   it("blocks goal operations after an integrity fault without blocking cleanup", async () => {
     const transport = new FakeCodexTransport();
     const session = await makeDriver([transport]).openSession({
-      runId: "run-goal-integrity",
-      normalizedSessionId: "session-goal-integrity",
-      workingDirectory: WORKSPACE,
+      runId: "run-goal-integrity", normalizedSessionId: "session-goal-integrity", workingDirectory: WORKSPACE,
     });
-    if (!(session instanceof CodexSessionState))
-      throw new Error("Expected Codex state");
-    const fault = new NativeSessionProtocolIntegrityError(
-      "semantic_input_digest_mismatch",
-    );
+    if (!(session instanceof CodexSessionState)) throw new Error("Expected Codex state");
+    const fault = new NativeSessionProtocolIntegrityError("semantic_input_digest_mismatch");
     session.failProtocolIntegrity(fault);
     const before = transport.calls.length;
     for (const action of ["get", "clear", "resume"] as const) {
@@ -207,26 +196,17 @@ describe("Codex protocol integrity propagation", () => {
   it("preserves a fault that arrives while a goal read is in flight", async () => {
     const transport = new FakeCodexTransport();
     const session = await makeDriver([transport]).openSession({
-      runId: "run-goal-race",
-      normalizedSessionId: "session-goal-race",
-      workingDirectory: WORKSPACE,
+      runId: "run-goal-race", normalizedSessionId: "session-goal-race", workingDirectory: WORKSPACE,
     });
-    if (!(session instanceof CodexSessionState))
-      throw new Error("Expected Codex state");
+    if (!(session instanceof CodexSessionState)) throw new Error("Expected Codex state");
     let release!: (value: Record<string, unknown>) => void;
-    const held = new Promise<Record<string, unknown>>((resolve) => {
-      release = resolve;
-    });
+    const held = new Promise<Record<string, unknown>>((resolve) => { release = resolve; });
     const request = transport.request.bind(transport);
-    const spy = vi
-      .spyOn(transport, "request")
-      .mockImplementation((method, params) =>
-        method === "thread/goal/get" ? held : request(method, params),
-      );
-    const pending = session.goal!({ action: "get" });
-    const fault = new NativeSessionProtocolIntegrityError(
-      "semantic_input_digest_mismatch",
+    const spy = vi.spyOn(transport, "request").mockImplementation((method, params) =>
+      method === "thread/goal/get" ? held : request(method, params),
     );
+    const pending = session.goal!({ action: "get" });
+    const fault = new NativeSessionProtocolIntegrityError("semantic_input_digest_mismatch");
     session.failProtocolIntegrity(fault);
     release({ goal: null });
     await expect(pending).rejects.toBe(fault);
@@ -451,9 +431,7 @@ describe("Codex protocol integrity propagation", () => {
       // Only the process launcher is synthetic; hash a small fixture instead
       // of cold-reading the host Node executable during the protocol deadline.
       const runnerBinary = join(directory, "synthetic-runner");
-      writeFileSync(runnerBinary, "synthetic runner artifact\n", {
-        mode: 0o600,
-      });
+      writeFileSync(runnerBinary, "synthetic runner artifact\n", { mode: 0o600 });
       const identity: DurableRecoveryIdentity = {
         runnerInstanceId: `composed-runner-${scenario}`,
         environmentLeaseId: `composed-lease-${scenario}`,
@@ -498,6 +476,7 @@ describe("Codex protocol integrity propagation", () => {
           normalizedSessionId: identity.normalizedSessionId,
           driverKind: "codex_app_server",
           protocolVersion: 1,
+          lifecyclePolicy: { mode: "per_turn", idleTimeoutMs: null },
         },
         provider: { kind: "codex", model: null },
         completionContract: {
@@ -630,9 +609,7 @@ describe("Codex protocol integrity propagation", () => {
             },
           });
           await vi.waitFor(() =>
-            expect(core.getCommand(command.commandId)?.status).toBe(
-              "completed",
-            ),
+            expect(core.getCommand(command.commandId)?.status).toBe("completed"),
           );
         };
         const event = (
@@ -884,9 +861,7 @@ describe("Codex protocol integrity propagation", () => {
                 status: "completed",
               }),
             );
-            await commandResult("runner.drain", {
-              retainedEventsDrained: true,
-            });
+            await commandResult("runner.drain", { retainedEventsDrained: true });
             await commandResult("runner.suspend");
             kill();
             expect(await execution).toMatchObject({
@@ -1130,28 +1105,49 @@ describe("Codex protocol integrity propagation", () => {
 
   it("preserves a protocol failure received before turn start as a typed terminal", async () => {
     const transport = new FakeCodexTransport();
-    const session = await makeDriver([transport]).openSession({
-      runId: "prestart",
-      normalizedSessionId: "prestart-session",
-      workingDirectory: WORKSPACE,
-    });
-    transport.queue.push({
-      method: "turn/completed",
-      params: {
-        threadId: "unrelated",
-        turn: { id: "wrong", status: "completed" },
-      },
-    });
+    const session = await makeDriver([transport]).openSession({ runId: "prestart", normalizedSessionId: "prestart-session", workingDirectory: WORKSPACE });
+    transport.queue.push({ method: "turn/completed", params: { threadId: "unrelated", turn: { id: "wrong", status: "completed" } } });
     const events: PrpEvent[] = [];
     for await (const event of session.events()) events.push(event);
-    await expect(
-      session.startTurn({ message: { role: "user", text: "Work" } }),
-    ).rejects.toMatchObject({
-      code: "native_provider_terminal_failed",
-      providerCode: "thread_binding_mismatch",
-      recoverable: false,
-    });
+    await expect(session.startTurn({ message: { role: "user", text: "Work" } })).rejects.toMatchObject({ code: "native_provider_terminal_failed", providerCode: "thread_binding_mismatch", recoverable: false });
     await session.close({ reason: "test complete" });
+  });
+  it("keeps the redacted, bounded transport cause on the terminal failure", async () => {
+    // A host-side supervision loss (here, a stopped sandbox plugin worker)
+    // closed the notification stream. The run's terminal error must explain
+    // it instead of a bare "failed closed" that reads like a provider fault.
+    const transport = new FakeCodexTransport();
+    const session = await makeDriver([transport]).openSession({
+      runId: "run-cause",
+      normalizedSessionId: "session-cause",
+      workingDirectory: WORKSPACE,
+    });
+    const events: PrpEvent[] = [];
+    const consumed = (async () => {
+      for await (const event of session.events()) events.push(event);
+    })();
+    try {
+      await session.startTurn({ message: { role: "user", text: "Work." } });
+      transport.queue.fail(new Error(
+        `runner_process_termination_unconfirmed: runnerd process supervision failed: Cannot call "environmentExecute" — worker for "plugin-1" is stopped token=sandbox-secret ${"x".repeat(4_000)}`,
+      ));
+      await consumed;
+      const failed = events.filter((event) => event.eventType === "session.failed");
+      expect(failed).toHaveLength(1);
+      const message = String(failed[0]!.payload.message);
+      expect(failed[0]!.payload).toMatchObject({ code: "notification_transport_failed", recoverable: false });
+      expect(message).toMatch(/^Notification transport failed closed: /);
+      expect(message).toContain("runner_process_termination_unconfirmed");
+      expect(message).toContain('worker for "plugin-1" is stopped');
+      expect(message).not.toContain("Error: ");
+      expect(message).not.toContain("sandbox-secret");
+      expect(message.length).toBeLessThanOrEqual(1_200);
+      const turnFailed = events.find((event) => event.eventType === "turn.failed");
+      expect((turnFailed?.payload.error as { message?: string } | undefined)?.message).toBe(message);
+    } finally {
+      await session.close({ reason: "test cleanup" });
+      await consumed;
+    }
   });
   it("does not promote a message-and-field lookalike transport error", async () => {
     const transport = new FakeCodexTransport();
