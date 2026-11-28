@@ -19,8 +19,7 @@ export function folderRoutes(db: Db) {
 
   function parseKind(value: unknown) {
     const result = folderKindSchema.safeParse(value);
-    if (!result.success)
-      throw badRequest("Folder kind query parameter is required");
+    if (!result.success) throw badRequest("Folder kind query parameter is required");
     return result.data;
   }
 
@@ -30,35 +29,25 @@ export function folderRoutes(db: Db) {
     res.json(await svc.list(companyId, parseKind(req.query.kind)));
   });
 
-  router.post(
-    "/companies/:companyId/folders",
-    validate(createFolderSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      assertCompanyAccess(req, companyId);
-      const created = await svc.create(companyId, req.body);
-      const actor = getActorInfo(req);
-      await logActivity(db, {
-        companyId,
-        actorType: actor.actorType,
-        actorId: actor.actorId,
-        agentId: actor.agentId,
-        runId: actor.runId,
-        agentApiKeyId: actor.agentApiKeyId,
-        action: "folder.created",
-        entityType: "folder",
-        entityId: created.id,
-        details: {
-          kind: created.kind,
-          name: created.name,
-          path: created.path,
-          parentId: created.parentId,
-          position: created.position,
-        },
-      });
-      res.status(201).json(created);
-    },
-  );
+  router.post("/companies/:companyId/folders", validate(createFolderSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const created = await svc.create(companyId, req.body);
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      agentId: actor.agentId,
+      runId: actor.runId,
+      agentApiKeyId: actor.agentApiKeyId,
+      action: "folder.created",
+      entityType: "folder",
+      entityId: created.id,
+      details: { kind: created.kind, name: created.name, path: created.path, parentId: created.parentId, position: created.position },
+    });
+    res.status(201).json(created);
+  });
 
   router.post(
     "/companies/:companyId/folders/ensure-my",
@@ -67,16 +56,9 @@ export function folderRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       assertCompanyAccess(req, companyId);
       if (req.actor.type !== "board" || !req.actor.userId) {
-        throw forbidden(
-          "A signed-in board user is required to create a personal skill folder",
-        );
+        throw forbidden("A signed-in board user is required to create a personal skill folder");
       }
-      const folder = await svc.ensureMyFolder(
-        companyId,
-        req.actor.userId,
-        req.actor.userName ?? null,
-        req.body.slug,
-      );
+      const folder = await svc.ensureMyFolder(companyId, req.actor.userId, req.actor.userName ?? null, req.body.slug);
       const actor = getActorInfo(req);
       await logActivity(db, {
         companyId,
@@ -94,97 +76,75 @@ export function folderRoutes(db: Db) {
     },
   );
 
-  router.patch(
-    "/companies/:companyId/folders/:folderId",
-    validate(updateFolderSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const folderId = req.params.folderId as string;
-      assertCompanyAccess(req, companyId);
-      const updated = await svc.update(companyId, folderId, req.body);
-      if (!updated) {
-        res.status(404).json({ error: "Folder not found" });
-        return;
-      }
-      const actor = getActorInfo(req);
-      await logActivity(db, {
-        companyId,
-        actorType: actor.actorType,
-        actorId: actor.actorId,
-        agentId: actor.agentId,
-        runId: actor.runId,
-        agentApiKeyId: actor.agentApiKeyId,
-        action: "folder.updated",
-        entityType: "folder",
-        entityId: updated.id,
-        details: {
-          kind: updated.kind,
-          name: updated.name,
-          path: updated.path,
-          position: updated.position,
-        },
-      });
-      res.json(updated);
-    },
-  );
+  router.patch("/companies/:companyId/folders/:folderId", validate(updateFolderSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const folderId = req.params.folderId as string;
+    assertCompanyAccess(req, companyId);
+    const updated = await svc.update(companyId, folderId, req.body);
+    if (!updated) {
+      res.status(404).json({ error: "Folder not found" });
+      return;
+    }
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      agentId: actor.agentId,
+      runId: actor.runId,
+      agentApiKeyId: actor.agentApiKeyId,
+      action: "folder.updated",
+      entityType: "folder",
+      entityId: updated.id,
+      details: { kind: updated.kind, name: updated.name, path: updated.path, position: updated.position },
+    });
+    res.json(updated);
+  });
 
-  router.post(
-    "/companies/:companyId/folders/items/move",
-    validate(moveFolderItemSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      assertCompanyAccess(req, companyId);
-      const moved = await svc.moveItem(companyId, req.body);
-      const actor = getActorInfo(req);
-      await logActivity(db, {
-        companyId,
-        actorType: actor.actorType,
-        actorId: actor.actorId,
-        agentId: actor.agentId,
-        runId: actor.runId,
-        agentApiKeyId: actor.agentApiKeyId,
-        action: "folder.item_moved",
-        entityType: req.body.kind === "routine" ? "routine" : "company_skill",
-        entityId: moved.itemId,
-        details: { kind: moved.kind, folderId: moved.folderId },
-      });
-      res.json(moved);
-    },
-  );
+  router.post("/companies/:companyId/folders/items/move", validate(moveFolderItemSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const moved = await svc.moveItem(companyId, req.body);
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      agentId: actor.agentId,
+      runId: actor.runId,
+      agentApiKeyId: actor.agentApiKeyId,
+      action: "folder.item_moved",
+      entityType: req.body.kind === "routine" ? "routine" : "company_skill",
+      entityId: moved.itemId,
+      details: { kind: moved.kind, folderId: moved.folderId },
+    });
+    res.json(moved);
+  });
 
-  router.post(
-    "/companies/:companyId/folders/:folderId/move",
-    validate(moveFolderSchema),
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const folderId = req.params.folderId as string;
-      assertCompanyAccess(req, companyId);
-      const updated = await svc.moveFolder(companyId, folderId, req.body);
-      if (!updated) {
-        res.status(404).json({ error: "Folder not found" });
-        return;
-      }
-      const actor = getActorInfo(req);
-      await logActivity(db, {
-        companyId,
-        actorType: actor.actorType,
-        actorId: actor.actorId,
-        agentId: actor.agentId,
-        runId: actor.runId,
-        agentApiKeyId: actor.agentApiKeyId,
-        action: "folder.moved",
-        entityType: "folder",
-        entityId: updated.id,
-        details: {
-          kind: updated.kind,
-          parentId: updated.parentId,
-          path: updated.path,
-          position: updated.position,
-        },
-      });
-      res.json(updated);
-    },
-  );
+  router.post("/companies/:companyId/folders/:folderId/move", validate(moveFolderSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const folderId = req.params.folderId as string;
+    assertCompanyAccess(req, companyId);
+    const updated = await svc.moveFolder(companyId, folderId, req.body);
+    if (!updated) {
+      res.status(404).json({ error: "Folder not found" });
+      return;
+    }
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      agentId: actor.agentId,
+      runId: actor.runId,
+      agentApiKeyId: actor.agentApiKeyId,
+      action: "folder.moved",
+      entityType: "folder",
+      entityId: updated.id,
+      details: { kind: updated.kind, parentId: updated.parentId, path: updated.path, position: updated.position },
+    });
+    res.json(updated);
+  });
 
   router.delete("/companies/:companyId/folders/:folderId", async (req, res) => {
     const companyId = req.params.companyId as string;
