@@ -19,26 +19,19 @@ import {
   ensureAdapterExecutionTargetCommandResolvable,
   maybeRunSandboxInstallCommand,
   ensureAdapterExecutionTargetDirectory,
+  isAdapterExecutionTargetUnavailableError,
   runAdapterExecutionTargetProcess,
   describeAdapterExecutionTarget,
   resolveAdapterExecutionTargetCwd,
   prepareAdapterExecutionTargetRuntime,
   overrideAdapterExecutionTargetRemoteCwd,
 } from "@taskcore/adapter-utils/execution-target";
-import {
-  discoverOpenCodeModels,
-  ensureOpenCodeModelConfiguredAndAvailable,
-} from "./models.js";
-import { parseOpenCodeJsonl } from "./parse.js";
+import { discoverOpenCodeModels, ensureOpenCodeModelConfiguredAndAvailable, requireOpenCodeModelId } from "./models.js";
+import { openCodeErrorStatusCodes, parseOpenCodeJsonl } from "./parse.js";
 import { SANDBOX_INSTALL_COMMAND } from "../index.js";
-import {
-  prepareOpenCodeRuntimeConfig,
-  prepareManagedOpenCodeRemoteHomes,
-} from "./runtime-config.js";
+import { prepareOpenCodeRuntimeConfig, prepareManagedOpenCodeRemoteHomes } from "./runtime-config.js";
 
-function summarizeStatus(
-  checks: AdapterEnvironmentCheck[],
-): AdapterEnvironmentTestResult["status"] {
+function summarizeStatus(checks: AdapterEnvironmentCheck[]): AdapterEnvironmentTestResult["status"] {
   if (checks.some((check) => check.level === "error")) return "fail";
   if (checks.some((check) => check.level === "warn")) return "warn";
   return "pass";
@@ -53,15 +46,8 @@ function firstNonEmptyLine(text: string): string {
   );
 }
 
-function summarizeProbeDetail(
-  stdout: string,
-  stderr: string,
-  parsedError: string | null,
-): string | null {
-  const raw =
-    parsedError?.trim() ||
-    firstNonEmptyLine(stderr) ||
-    firstNonEmptyLine(stdout);
+function summarizeProbeDetail(stdout: string, stderr: string, parsedError: string | null): string | null {
+  const raw = parsedError?.trim() || firstNonEmptyLine(stderr) || firstNonEmptyLine(stdout);
   if (!raw) return null;
   const clean = raw.replace(/\s+/g, " ").trim();
   const max = 240;
@@ -69,8 +55,7 @@ function summarizeProbeDetail(
 }
 
 function normalizeEnv(input: unknown): Record<string, string> {
-  if (typeof input !== "object" || input === null || Array.isArray(input))
-    return {};
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return {};
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
     if (typeof value === "string") env[key] = value;
@@ -89,15 +74,10 @@ export async function testEnvironment(
   const command = asString(config.command, "opencode");
   const target = ctx.executionTarget ?? null;
   const targetIsRemote = target?.kind === "remote";
-  const targetIsSandbox =
-    target?.kind === "remote" && target.transport === "sandbox";
-  const cwd = resolveAdapterExecutionTargetCwd(
-    target,
-    asString(config.cwd, ""),
-    process.cwd(),
-  );
+  const targetIsSandbox = target?.kind === "remote" && target.transport === "sandbox";
+  const cwd = resolveAdapterExecutionTargetCwd(target, asString(config.cwd, ""), process.cwd());
   const targetLabel = targetIsRemote
-    ? (ctx.environmentName ?? describeAdapterExecutionTarget(target))
+    ? ctx.environmentName ?? describeAdapterExecutionTarget(target)
     : null;
   const runId = `opencode-envtest-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
@@ -123,6 +103,7 @@ export async function testEnvironment(
   } catch (err) {
     checks.push({
       code: "opencode_cwd_invalid",
+      ...(isAdapterExecutionTargetUnavailableError(err) ? { retryable: true } : {}),
       level: "error",
       message: err instanceof Error ? err.message : "Invalid working directory",
       detail: cwd,
@@ -135,15 +116,8 @@ export async function testEnvironment(
     if (typeof value === "string") env[key] = value;
   }
 
-  const openaiKeyOverride =
-    "OPENAI_API_KEY" in envConfig
-      ? asString(envConfig.OPENAI_API_KEY, "")
-      : null;
-  if (
-    !config.managedAiConnection &&
-    openaiKeyOverride !== null &&
-    openaiKeyOverride.trim() === ""
-  ) {
+  const openaiKeyOverride = "OPENAI_API_KEY" in envConfig ? asString(envConfig.OPENAI_API_KEY, "") : null;
+  if (!config.managedAiConnection && openaiKeyOverride !== null && openaiKeyOverride.trim() === "") {
     checks.push({
       code: "opencode_openai_api_key_missing",
       level: "warn",
@@ -154,20 +128,14 @@ export async function testEnvironment(
 
   // Prevent OpenCode from writing an opencode.json into the working directory.
   env.OPENCODE_DISABLE_PROJECT_CONFIG = "true";
-  const preparedRuntimeConfig = await prepareOpenCodeRuntimeConfig({
-    env,
-    config,
-  });
+  const preparedRuntimeConfig = await prepareOpenCodeRuntimeConfig({ env, config });
   const localRuntimeConfigHome =
-    preparedRuntimeConfig.notes.length > 0
-      ? preparedRuntimeConfig.env.XDG_CONFIG_HOME
-      : "";
+    preparedRuntimeConfig.notes.length > 0 ? preparedRuntimeConfig.env.XDG_CONFIG_HOME : "";
   if (asBoolean(config.dangerouslySkipPermissions, true)) {
     checks.push({
       code: "opencode_headless_permissions_enabled",
       level: "info",
-      message:
-        "Headless OpenCode permissions are auto-approved for all tools and connections.",
+      message: "Headless OpenCode permissions are auto-approved for all tools and connections.",
     });
   }
   let restoreWorkspace: (() => Promise<void>) | null = null;
@@ -175,53 +143,63 @@ export async function testEnvironment(
   // still has the path available for cleanup in `finally` — otherwise the
   // `fs.mkdtemp` directory leaks on the early-throw path.
   let preparedRuntimeWorkspaceLocalDir: string | null = null;
+  let nativeProbeWorkspaceLocalDir: string | null = null;
+  let nativeProbeHomeLocalDir: string | null = null;
   try {
     let runtimeTarget: AdapterExecutionTarget | null = target ?? null;
     let runtimeCwd = cwd;
+    // Native workspaces are assigned at execution time. A configuration probe
+    // without an explicit workspace must not run in the server's checkout.
+    if (!targetIsRemote && ctx.adapterType === "taskcore_runner" && !asString(config.cwd, "").trim()) {
+      nativeProbeWorkspaceLocalDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-opencode-native-probe-"));
+      runtimeCwd = nativeProbeWorkspaceLocalDir;
+    }
+    // The native runner gives every OpenCode process its own home and data
+    // directory. The probe must too: OpenCode keeps one SQLite database per
+    // data directory, and concurrent processes sharing the host user's
+    // database fail with "database is locked".
+    if (!targetIsRemote && ctx.adapterType === "taskcore_runner") {
+      nativeProbeHomeLocalDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-opencode-native-probe-home-"));
+      Object.assign(preparedRuntimeConfig.env, {
+        HOME: nativeProbeHomeLocalDir,
+        XDG_DATA_HOME: path.join(nativeProbeHomeLocalDir, "data"),
+        XDG_CACHE_HOME: path.join(nativeProbeHomeLocalDir, "cache"),
+        XDG_STATE_HOME: path.join(nativeProbeHomeLocalDir, "state"),
+        // Match the native driver: a fresh cache must not fetch a catalog or
+        // install default plugins before the pinned model answers.
+        OPENCODE_DISABLE_MODELS_FETCH: "true",
+        OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+      });
+    }
     if (targetIsRemote) {
-      preparedRuntimeWorkspaceLocalDir = await fs.mkdtemp(
-        path.join(os.tmpdir(), `taskcore-opencode-envtest-${runId}-`),
-      );
-      const preparedExecutionTargetRuntime =
-        await prepareAdapterExecutionTargetRuntime({
-          runId,
-          target,
-          adapterKey: "opencode",
-          workspaceLocalDir: preparedRuntimeWorkspaceLocalDir,
-          workspaceRemoteDir: cwd,
-          installCommand: SANDBOX_INSTALL_COMMAND,
-          detectCommand: command,
-          assets: localRuntimeConfigHome
-            ? [
-                {
-                  key: "xdgConfig",
-                  localDir: localRuntimeConfigHome,
-                },
-              ]
-            : [],
-        });
+      preparedRuntimeWorkspaceLocalDir = await fs.mkdtemp(path.join(os.tmpdir(), `taskcore-opencode-envtest-${runId}-`));
+      const preparedExecutionTargetRuntime = await prepareAdapterExecutionTargetRuntime({
+        runId,
+        target,
+        adapterKey: "opencode",
+        workspaceLocalDir: preparedRuntimeWorkspaceLocalDir,
+        workspaceRemoteDir: cwd,
+        installCommand: SANDBOX_INSTALL_COMMAND,
+        detectCommand: command,
+        // The probe workspace is a throwaway temp dir; never wait on copy-back retries.
+        workspaceRestoreRetryDelaysMs: [],
+        assets: localRuntimeConfigHome
+          ? [{
+            key: "xdgConfig",
+            localDir: localRuntimeConfigHome,
+          }]
+          : [],
+      });
       restoreWorkspace = async () => {
         await preparedExecutionTargetRuntime.restoreWorkspace().catch(() => {});
         if (preparedRuntimeWorkspaceLocalDir) {
-          await fs
-            .rm(preparedRuntimeWorkspaceLocalDir, {
-              recursive: true,
-              force: true,
-            })
-            .catch(() => {});
+          await fs.rm(preparedRuntimeWorkspaceLocalDir, { recursive: true, force: true }).catch(() => {});
         }
       };
-      runtimeCwd =
-        preparedExecutionTargetRuntime.workspaceRemoteDir ?? runtimeCwd;
-      runtimeTarget =
-        overrideAdapterExecutionTargetRemoteCwd(target ?? null, runtimeCwd) ??
-        null;
-      if (
-        localRuntimeConfigHome &&
-        preparedExecutionTargetRuntime.assetDirs.xdgConfig
-      ) {
-        preparedRuntimeConfig.env.XDG_CONFIG_HOME =
-          preparedExecutionTargetRuntime.assetDirs.xdgConfig;
+      runtimeCwd = preparedExecutionTargetRuntime.workspaceRemoteDir ?? runtimeCwd;
+      runtimeTarget = overrideAdapterExecutionTargetRemoteCwd(target ?? null, runtimeCwd) ?? null;
+      if (localRuntimeConfigHome && preparedExecutionTargetRuntime.assetDirs.xdgConfig) {
+        preparedRuntimeConfig.env.XDG_CONFIG_HOME = preparedExecutionTargetRuntime.assetDirs.xdgConfig;
       }
       prepareManagedOpenCodeRemoteHomes({
         env: preparedRuntimeConfig.env,
@@ -231,19 +209,14 @@ export async function testEnvironment(
         configDir: preparedExecutionTargetRuntime.assetDirs.xdgConfig,
       });
     }
-    const runtimeEnv = normalizeEnv(
-      ensurePathInEnv({ ...process.env, ...preparedRuntimeConfig.env }),
-    );
+    const runtimeEnv = normalizeEnv(ensurePathInEnv({ ...process.env, ...preparedRuntimeConfig.env }));
 
-    const cwdInvalid = checks.some(
-      (check) => check.code === "opencode_cwd_invalid",
-    );
+    const cwdInvalid = checks.some((check) => check.code === "opencode_cwd_invalid");
     if (cwdInvalid) {
       checks.push({
         code: "opencode_command_skipped",
         level: "warn",
-        message:
-          "Skipped command check because working directory validation failed.",
+        message: "Skipped command check because working directory validation failed.",
         detail: command,
       });
     } else {
@@ -257,12 +230,7 @@ export async function testEnvironment(
       });
       if (installCheck) checks.push(installCheck);
       try {
-        await ensureAdapterExecutionTargetCommandResolvable(
-          command,
-          runtimeTarget,
-          runtimeCwd,
-          runtimeEnv,
-        );
+        await ensureAdapterExecutionTargetCommandResolvable(command, runtimeTarget, runtimeCwd, runtimeEnv);
         checks.push({
           code: "opencode_command_resolvable",
           level: "info",
@@ -271,29 +239,44 @@ export async function testEnvironment(
       } catch (err) {
         checks.push({
           code: "opencode_command_unresolvable",
+          ...(isAdapterExecutionTargetUnavailableError(err) ? { retryable: true } : {}),
           level: "error",
-          message:
-            err instanceof Error ? err.message : "Command is not executable",
+          message: err instanceof Error ? err.message : "Command is not executable",
           detail: command,
         });
       }
     }
 
-    const canRunProbe = checks.every(
-      (check) =>
-        check.code !== "opencode_cwd_invalid" &&
-        check.code !== "opencode_command_unresolvable",
-    );
+    const canRunProbe =
+      checks.every((check) => check.code !== "opencode_cwd_invalid" && check.code !== "opencode_command_unresolvable");
 
     let modelValidationPassed = false;
     const configuredModel = asString(config.model, "").trim();
+
+    // The native runner already selects a concrete model. Its real hello probe
+    // verifies model access and credentials; a full catalog scan adds another
+    // cold CLI launch (and discovery retries) without verifying that request.
+    const nativeModelProbe = ctx.adapterType === "taskcore_runner" && Boolean(configuredModel);
 
     // Model discovery and validation use local child processes against
     // OpenCode's `models` subcommand and JSON config; these are not yet
     // wired through the execution target. When probing a remote env, skip
     // discovery/validation and rely on the remote hello probe to surface
     // model/auth issues directly.
-    if (targetIsRemote && configuredModel) {
+    if (nativeModelProbe) {
+      try {
+        requireOpenCodeModelId(configuredModel);
+        modelValidationPassed = true;
+        checks.push({
+          code: "opencode_model_validation_via_probe",
+          level: "info",
+          message: "The configured native-runner model will be validated by the hello probe.",
+        });
+      } catch (error) {
+        checks.push({ code: "opencode_model_invalid", level: "error",
+          message: error instanceof Error ? error.message : "Configured model is invalid." });
+      }
+    } else if (targetIsRemote && configuredModel) {
       checks.push({
         code: "opencode_model_validation_skipped_remote",
         level: "info",
@@ -302,11 +285,7 @@ export async function testEnvironment(
       modelValidationPassed = true;
     } else if (canRunProbe && configuredModel) {
       try {
-        const discovered = await discoverOpenCodeModels({
-          command,
-          cwd,
-          env: runtimeEnv,
-        });
+        const discovered = await discoverOpenCodeModels({ command, cwd, env: runtimeEnv });
         if (discovered.length > 0) {
           checks.push({
             code: "opencode_models_discovered",
@@ -342,11 +321,7 @@ export async function testEnvironment(
       }
     } else if (!targetIsRemote && canRunProbe && !configuredModel) {
       try {
-        const discovered = await discoverOpenCodeModels({
-          command,
-          cwd,
-          env: runtimeEnv,
-        });
+        const discovered = await discoverOpenCodeModels({ command, cwd, env: runtimeEnv });
         if (discovered.length > 0) {
           checks.push({
             code: "opencode_models_discovered",
@@ -368,21 +343,17 @@ export async function testEnvironment(
           checks.push({
             code: "opencode_models_discovery_failed",
             level: "warn",
-            message:
-              errMsg ||
-              "OpenCode model discovery failed (best-effort, no model configured).",
+            message: errMsg || "OpenCode model discovery failed (best-effort, no model configured).",
             hint: "Run `opencode models` manually to verify provider auth and config.",
           });
         }
       }
     }
 
-    const modelUnavailable = checks.some(
-      (check) => check.code === "opencode_hello_probe_model_unavailable",
-    );
+    const modelUnavailable = checks.some((check) => check.code === "opencode_hello_probe_model_unavailable");
     if (!configuredModel && !modelUnavailable) {
       // No model configured – skip model requirement if no model-related checks exist
-    } else if (!targetIsRemote && configuredModel && canRunProbe) {
+    } else if (!nativeModelProbe && !targetIsRemote && configuredModel && canRunProbe) {
       try {
         await ensureOpenCodeModelConfiguredAndAvailable({
           model: configuredModel,
@@ -400,10 +371,7 @@ export async function testEnvironment(
         checks.push({
           code: "opencode_model_invalid",
           level: "error",
-          message:
-            err instanceof Error
-              ? err.message
-              : "Configured model is unavailable.",
+          message: err instanceof Error ? err.message : "Configured model is unavailable.",
           hint: "Run `opencode models` and choose a currently available provider/model ID.",
         });
       }
@@ -448,13 +416,9 @@ export async function testEnvironment(
         );
 
         const parsed = parseOpenCodeJsonl(probe.stdout);
-        const detail = summarizeProbeDetail(
-          probe.stdout,
-          probe.stderr,
-          parsed.errorMessage,
-        );
-        const authEvidence =
-          `${parsed.errorMessage ?? ""}\n${probe.stdout}\n${probe.stderr}`.trim();
+        const detail = summarizeProbeDetail(probe.stdout, probe.stderr, parsed.errorMessage);
+        const authEvidence = `${parsed.errorMessage ?? ""}\n${probe.stdout}\n${probe.stderr}`.trim();
+        const providerRejectedAuth = openCodeErrorStatusCodes(probe.stdout).includes(401);
 
         if (probe.timedOut) {
           checks.push({
@@ -467,16 +431,12 @@ export async function testEnvironment(
           const summary = parsed.summary.trim();
           const hasHello = /\bhello\b/i.test(summary);
           checks.push({
-            code: hasHello
-              ? "opencode_hello_probe_passed"
-              : "opencode_hello_probe_unexpected_output",
+            code: hasHello ? "opencode_hello_probe_passed" : "opencode_hello_probe_unexpected_output",
             level: hasHello ? "info" : "warn",
             message: hasHello
               ? "OpenCode hello probe succeeded."
               : "OpenCode probe ran but did not return `hello` as expected.",
-            ...(summary
-              ? { detail: summary.replace(/\s+/g, " ").trim().slice(0, 240) }
-              : {}),
+            ...(summary ? { detail: summary.replace(/\s+/g, " ").trim().slice(0, 240) } : {}),
             ...(hasHello
               ? {}
               : {
@@ -491,12 +451,11 @@ export async function testEnvironment(
             ...(detail ? { detail } : {}),
             hint: "Run `opencode models` and choose an available provider/model ID.",
           });
-        } else if (OPENCODE_AUTH_REQUIRED_RE.test(authEvidence)) {
+        } else if (providerRejectedAuth || OPENCODE_AUTH_REQUIRED_RE.test(authEvidence)) {
           checks.push({
             code: "opencode_hello_probe_auth_required",
             level: "warn",
-            message:
-              "OpenCode is installed, but provider authentication is not ready.",
+            message: "OpenCode is installed, but provider authentication is not ready.",
             ...(detail ? { detail } : {}),
             hint: "Run `opencode auth login` or set provider credentials, then retry the probe.",
           });
@@ -520,13 +479,14 @@ export async function testEnvironment(
       }
     }
   } finally {
+    for (const dir of [nativeProbeWorkspaceLocalDir, nativeProbeHomeLocalDir]) {
+      if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
     await restoreWorkspace?.();
     if (!restoreWorkspace && preparedRuntimeWorkspaceLocalDir) {
       // Reached when `prepareAdapterExecutionTargetRuntime` threw before
       // assigning `restoreWorkspace`: clean up the temp dir directly.
-      await fs
-        .rm(preparedRuntimeWorkspaceLocalDir, { recursive: true, force: true })
-        .catch(() => {});
+      await fs.rm(preparedRuntimeWorkspaceLocalDir, { recursive: true, force: true }).catch(() => {});
     }
     await preparedRuntimeConfig.cleanup();
   }
