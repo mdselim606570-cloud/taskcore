@@ -1,3 +1,5 @@
+import { ACPX_CAPABILITY_PROFILES } from "../drivers/acpx/capability-profiles.js";
+import { resolvePiThinkingLevel } from "../drivers/acpx/pi-thinking.js";
 import type {
   CapabilityLiveSessionSnapshot,
   CreateCapabilityLiveSessionInput,
@@ -14,7 +16,11 @@ export const EVAL_SESSION_ARTIFACT_SCHEMA =
   "taskcore-runner/eval-session-artifact/v1" as const;
 
 export type EvalSessionProvider =
-  "codex" | "opencode" | "claude_managed" | "aws_agentcore" | "acpx";
+  | "codex"
+  | "opencode"
+  | "claude_managed"
+  | "aws_agentcore"
+  | "acpx";
 export type EvalSessionDriver =
   | "codex_app_server"
   | "opencode_server"
@@ -54,7 +60,7 @@ export interface EvalSessionAgentCoreProfile {
   timeoutSeconds: number;
 }
 
-export type EvalCandidateProfile = "pi" | "cursor" | "copilot";
+export type EvalCandidateProfile = "pi" | "cursor" | "copilot" | "kimi";
 
 export interface EvalSessionRequest {
   schema: typeof EVAL_SESSION_REQUEST_SCHEMA;
@@ -65,6 +71,7 @@ export interface EvalSessionRequest {
   driver?: EvalSessionDriver;
   opencodeVersion?: string;
   acpxAgent?: QualifiedAcpxAgent;
+  piThinkingLevel?: "off" | "low" | "high" | "max";
   managedProfile?: EvalSessionManagedProfile;
   agentCoreProfile?: EvalSessionAgentCoreProfile;
   runnerd: { path: string; sha256: string };
@@ -87,11 +94,11 @@ export interface EvalSessionUsage {
   cachedInputTokens: number;
   reasoningTokens: number;
   providerReportedCostNanodollars: number | null;
+  legacyLedgerCostNanodollars?: number;
   providerReportedCostProvenance: "legacy_runner_usage_ledger" | "unavailable";
   estimatedCostNanodollars: number | null;
   pricingVersion: EstimatedModelCost["pricingVersion"] | null;
-  ratesUsdPerMillionTokens:
-    EstimatedModelCost["ratesUsdPerMillionTokens"] | null;
+  ratesUsdPerMillionTokens: EstimatedModelCost["ratesUsdPerMillionTokens"] | null;
   costCoverage: "estimated" | "unpriced" | "legacy_ledger_and_estimate";
 }
 
@@ -125,9 +132,7 @@ export function expectedEvalSessionDriver(
       ? "claude_managed_agents_api"
       : provider === "aws_agentcore"
         ? "aws_agentcore_harness_api"
-        : provider === "acpx"
-          ? "acpx_runtime"
-          : "codex_app_server";
+    : provider === "acpx" ? "acpx_runtime" : "codex_app_server";
 }
 
 function positiveNumber(value: unknown, path: string): number {
@@ -249,59 +254,39 @@ export function parseEvalSessionRequest(
   if (
     acpxAgent !== undefined &&
     acpxAgent !== "codex" &&
-    acpxAgent !== "claude" &&
-    acpxAgent !== "grok" &&
-    acpxAgent !== "pi" &&
-    acpxAgent !== "cursor" &&
-    acpxAgent !== "copilot"
+    acpxAgent !== "claude" && acpxAgent !== "grok" &&
+    acpxAgent !== "pi" && acpxAgent !== "cursor" && acpxAgent !== "copilot" && acpxAgent !== "kimi"
   ) {
     throw new Error("eval-session acpxAgent must be a registered ACPX profile");
   }
   if (provider !== "acpx" && acpxAgent !== undefined) {
     throw new Error("eval-session acpxAgent requires provider acpx");
   }
-  const candidate =
-    acpxAgent === "pi" || acpxAgent === "cursor" || acpxAgent === "copilot";
-  if (
-    options.candidateProfile !== undefined &&
-    (provider !== "acpx" ||
-      acpxAgent !== options.candidateProfile ||
-      !candidate)
-  ) {
-    throw new Error(
-      "--candidate-profile must match the request's registered candidate ACPX agent",
-    );
+  const piThinkingLevel = resolvePiThinkingLevel(provider === "acpx" ? String(acpxAgent) : "", input.piThinkingLevel);
+  const candidate = acpxAgent === "pi" || acpxAgent === "cursor" || acpxAgent === "copilot" || acpxAgent === "kimi";
+  if (options.candidateProfile !== undefined && (provider !== "acpx" || acpxAgent !== options.candidateProfile || !candidate)) {
+    throw new Error("--candidate-profile must match the request's registered candidate ACPX agent");
   }
-  if (
-    candidate &&
-    acpxAgent !== "cursor" &&
-    options.candidateProfile !== acpxAgent
-  ) {
-    throw new Error(
-      "Candidate ACPX profiles require an explicit matching --candidate-profile diagnostic flag",
-    );
+  if (candidate && acpxAgent && ACPX_CAPABILITY_PROFILES[acpxAgent].qualification === "pending" && options.candidateProfile !== acpxAgent) {
+    throw new Error("Candidate ACPX profiles require an explicit matching --candidate-profile diagnostic flag");
   }
-  const managedProfileInput =
-    input.managedProfile === null ? undefined : input.managedProfile;
-  const agentCoreProfileInput =
-    input.agentCoreProfile === null ? undefined : input.agentCoreProfile;
-  const managedProfile =
-    provider === "claude_managed"
-      ? parseManagedProfile(managedProfileInput)
-      : undefined;
-  const agentCoreProfile =
-    provider === "aws_agentcore"
-      ? parseAgentCoreProfile(agentCoreProfileInput)
-      : undefined;
+  const managedProfileInput = input.managedProfile === null
+    ? undefined
+    : input.managedProfile;
+  const agentCoreProfileInput = input.agentCoreProfile === null
+    ? undefined
+    : input.agentCoreProfile;
+  const managedProfile = provider === "claude_managed"
+    ? parseManagedProfile(managedProfileInput)
+    : undefined;
+  const agentCoreProfile = provider === "aws_agentcore"
+    ? parseAgentCoreProfile(agentCoreProfileInput)
+    : undefined;
   if (provider !== "claude_managed" && managedProfileInput !== undefined) {
-    throw new Error(
-      "eval-session managedProfile requires provider claude_managed",
-    );
+    throw new Error("eval-session managedProfile requires provider claude_managed");
   }
   if (provider !== "aws_agentcore" && agentCoreProfileInput !== undefined) {
-    throw new Error(
-      "eval-session agentCoreProfile requires provider aws_agentcore",
-    );
+    throw new Error("eval-session agentCoreProfile requires provider aws_agentcore");
   }
   if (input.nativeResume !== undefined) {
     throw new Error(
@@ -334,10 +319,7 @@ export function parseEvalSessionRequest(
       "AWS AgentCore evals require exact model global.anthropic.claude-sonnet-4-6",
     );
   }
-  if (
-    sessionInput.provider !== undefined &&
-    sessionInput.provider !== provider
-  ) {
+  if (sessionInput.provider !== undefined && sessionInput.provider !== provider) {
     throw new Error("request.session.provider must match request.provider");
   }
   if (
@@ -350,6 +332,7 @@ export function parseEvalSessionRequest(
     throw new Error("request.session.acpxAgent must match request.acpxAgent");
   }
 
+  if (session.piThinkingLevel !== piThinkingLevel) throw new Error("request.session.piThinkingLevel must match request.piThinkingLevel");
   return {
     schema: EVAL_SESSION_REQUEST_SCHEMA,
     attemptId: text(input.attemptId, "request.attemptId"),
@@ -358,14 +341,10 @@ export function parseEvalSessionRequest(
     provider,
     driver,
     ...(typeof input.opencodeVersion === "string"
-      ? {
-          opencodeVersion: text(
-            input.opencodeVersion,
-            "request.opencodeVersion",
-          ),
-        }
+      ? { opencodeVersion: text(input.opencodeVersion, "request.opencodeVersion") }
       : {}),
     ...(acpxAgent === undefined ? {} : { acpxAgent }),
+    ...(piThinkingLevel === undefined ? {} : { piThinkingLevel }),
     ...(managedProfile === undefined ? {} : { managedProfile }),
     ...(agentCoreProfile === undefined ? {} : { agentCoreProfile }),
     runnerd: {
@@ -400,33 +379,31 @@ export function evalSessionUsage(
   const unique = new Map(
     (snapshot.usageLedger ?? []).map((receipt) => [receipt.receiptId, receipt]),
   );
-  const totals = [...unique.values()].reduce(
-    (result, receipt) => ({
-      agentTurns: result.agentTurns + receipt.providerCalls,
-      providerRequests: result.providerRequests + receipt.providerRequests,
-      inputTokens: result.inputTokens + receipt.inputTokens,
-      outputTokens: result.outputTokens + receipt.outputTokens,
-      cachedInputTokens: result.cachedInputTokens + receipt.cachedInputTokens,
-      reasoningTokens: result.reasoningTokens + receipt.reasoningTokens,
-      providerReportedCostNanodollars:
-        result.providerReportedCostNanodollars + receipt.costNanodollars,
-    }),
-    {
-      agentTurns: 0,
-      providerRequests: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      cachedInputTokens: 0,
-      reasoningTokens: 0,
-      providerReportedCostNanodollars: 0,
-    },
-  );
+  const totals = [...unique.values()].reduce((result, receipt) => ({
+    agentTurns: result.agentTurns + receipt.providerCalls,
+    providerRequests: result.providerRequests + receipt.providerRequests,
+    inputTokens: result.inputTokens + receipt.inputTokens,
+    outputTokens: result.outputTokens + receipt.outputTokens,
+    cachedInputTokens: result.cachedInputTokens + receipt.cachedInputTokens,
+    reasoningTokens: result.reasoningTokens + receipt.reasoningTokens,
+    providerReportedCostNanodollars:
+      result.providerReportedCostNanodollars + receipt.costNanodollars,
+  }), {
+    agentTurns: 0,
+    providerRequests: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedInputTokens: 0,
+    reasoningTokens: 0,
+    providerReportedCostNanodollars: 0,
+  });
   if (unique.size === 0) {
     throw new Error("completed turn omitted usage accounting");
   }
-  const candidate =
-    snapshot.config?.provider === "acpx" &&
-    ["pi", "cursor", "copilot"].includes(snapshot.config.acpxAgent ?? "");
+  const candidate = snapshot.config?.provider === "acpx"
+    && ["pi", "cursor", "copilot", "kimi"].includes(snapshot.config.acpxAgent ?? "");
+  const codex = snapshot.config?.provider === "codex";
+  const providerCostUnavailable = candidate || codex;
   let estimate: EstimatedModelCost | null;
   try {
     estimate = estimateModelCostNanodollars(model, totals);
@@ -434,32 +411,17 @@ export function evalSessionUsage(
     // An exact candidate model can be advertised before our pricing catalog
     // contains it. Preserve unpriced usage for billing reconciliation instead
     // of substituting a model or converting unknown spend into zero.
-    if (
-      !candidate ||
-      !(error instanceof Error) ||
-      !error.message.startsWith("model pricing unavailable for ")
-    )
-      throw error;
+    if (!candidate || !(error instanceof Error) || !error.message.startsWith("model pricing unavailable for ")) throw error;
     estimate = null;
   }
   return {
     ...totals,
-    // Candidate ACP adapters do not supply authenticated USD receipts. The
-    // shared legacy ledger fills absent cost with zero, so its numeric value
-    // cannot establish an invoice amount for these profiles.
-    providerReportedCostNanodollars: candidate
-      ? null
-      : totals.providerReportedCostNanodollars,
-    providerReportedCostProvenance: candidate
-      ? "unavailable"
-      : "legacy_runner_usage_ledger",
+    ...(codex ? { legacyLedgerCostNanodollars: totals.providerReportedCostNanodollars } : {}),
+    providerReportedCostNanodollars: providerCostUnavailable ? null : totals.providerReportedCostNanodollars,
+    providerReportedCostProvenance: providerCostUnavailable ? "unavailable" : "legacy_runner_usage_ledger",
     estimatedCostNanodollars: estimate?.estimatedCostNanodollars ?? null,
     pricingVersion: estimate?.pricingVersion ?? null,
     ratesUsdPerMillionTokens: estimate?.ratesUsdPerMillionTokens ?? null,
-    costCoverage: candidate
-      ? estimate === null
-        ? "unpriced"
-        : "estimated"
-      : "legacy_ledger_and_estimate",
+    costCoverage: providerCostUnavailable ? (estimate === null ? "unpriced" : "estimated") : "legacy_ledger_and_estimate",
   };
 }
