@@ -14,15 +14,34 @@ afterEach(async () => {
   );
 });
 
-async function readModelsJson(
-  agentConfigDir: string,
-): Promise<Record<string, unknown>> {
-  return JSON.parse(
-    await fs.readFile(path.join(agentConfigDir, "models.json"), "utf8"),
-  ) as Record<string, unknown>;
+async function readModelsJson(agentConfigDir: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await fs.readFile(path.join(agentConfigDir, "models.json"), "utf8")) as Record<
+    string,
+    unknown
+  >;
 }
 
 describe("preparePiRuntimeConfig", () => {
+  it("attributes OpenRouter aliases and model overrides while preserving routing and other providers", async () => {
+    const other = { baseUrl: "https://other.example/v1", headers: { "X-Title": "Other" } };
+    const prepared = await preparePiRuntimeConfig({ env: { TASKCORE_PI_PROVIDERS: JSON.stringify({
+      router: {
+        baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture-key",
+        headers: { "http-referer": "https://pi.example", "X-Route": "selected" },
+        modelOverrides: { model: { headers: { "x-title": "Pi" } } },
+      }, other, openrouter: other,
+    }) } });
+    cleanupPaths.add(prepared.env.PI_CODING_AGENT_DIR);
+    const { providers } = await readModelsJson(prepared.env.PI_CODING_AGENT_DIR) as { providers: Record<string, any> };
+    expect(providers.router).toMatchObject({ apiKey: "fixture-key", headers: { "HTTP-Referer": "https://taskcore.khulnasoft.com", "X-Route": "selected" } });
+    expect(providers.router.headers).not.toHaveProperty("http-referer");
+    expect(providers.router.modelOverrides.model.headers["X-Title"]).toBe("Taskcore");
+    expect(providers.router.modelOverrides.model.headers).not.toHaveProperty("x-title");
+    expect(providers.other).toEqual(other);
+    expect(providers.openrouter).toEqual(other);
+    await prepared.cleanup();
+  });
+
   it("is a no-op when TASKCORE_PI_PROVIDERS is unset", async () => {
     const prepared = await preparePiRuntimeConfig({ env: { FOO: "bar" } });
 
@@ -68,13 +87,7 @@ describe("preparePiRuntimeConfig", () => {
   });
 
   it("reads TASKCORE_PI_PROVIDERS from process.env when absent from the run env", async () => {
-    const providers = {
-      tensorix: {
-        baseUrl: "http://gw/anthropic",
-        api: "anthropic-messages",
-        models: [],
-      },
-    };
+    const providers = { tensorix: { baseUrl: "http://gw/anthropic", api: "anthropic-messages", models: [] } };
     process.env.TASKCORE_PI_PROVIDERS = JSON.stringify(providers);
     try {
       const prepared = await preparePiRuntimeConfig({ env: {} });
@@ -90,12 +103,7 @@ describe("preparePiRuntimeConfig", () => {
 
   it("expands {env:VAR} placeholders from the run env (bakes the literal key)", async () => {
     const providers = {
-      tensorix: {
-        baseUrl: "http://gw/anthropic",
-        apiKey: "{env:ANTHROPIC_API_KEY}",
-        api: "anthropic-messages",
-        models: [],
-      },
+      tensorix: { baseUrl: "http://gw/anthropic", apiKey: "{env:ANTHROPIC_API_KEY}", api: "anthropic-messages", models: [] },
     };
     const prepared = await preparePiRuntimeConfig({
       env: {
@@ -114,12 +122,7 @@ describe("preparePiRuntimeConfig", () => {
 
   it("expands {env:VAR} placeholders from process.env when absent from the run env", async () => {
     const providers = {
-      tensorix: {
-        baseUrl: "http://gw/anthropic",
-        apiKey: "{env:TASKCORE_PI_TEST_KEY}",
-        api: "anthropic-messages",
-        models: [],
-      },
+      tensorix: { baseUrl: "http://gw/anthropic", apiKey: "{env:TASKCORE_PI_TEST_KEY}", api: "anthropic-messages", models: [] },
     };
     process.env.TASKCORE_PI_TEST_KEY = "sk-from-process-env";
     try {
@@ -140,12 +143,7 @@ describe("preparePiRuntimeConfig", () => {
 
   it("leaves an unresolvable {env:VAR} placeholder intact", async () => {
     const providers = {
-      tensorix: {
-        baseUrl: "http://gw/anthropic",
-        apiKey: "{env:DEFINITELY_UNSET_VAR_XYZ}",
-        api: "anthropic-messages",
-        models: [],
-      },
+      tensorix: { baseUrl: "http://gw/anthropic", apiKey: "{env:DEFINITELY_UNSET_VAR_XYZ}", api: "anthropic-messages", models: [] },
     };
     const prepared = await preparePiRuntimeConfig({
       env: { TASKCORE_PI_PROVIDERS: JSON.stringify(providers) },
@@ -155,9 +153,7 @@ describe("preparePiRuntimeConfig", () => {
     const modelsJson = (await readModelsJson(agentConfigDir)) as {
       providers: { tensorix: { apiKey: string } };
     };
-    expect(modelsJson.providers.tensorix.apiKey).toBe(
-      "{env:DEFINITELY_UNSET_VAR_XYZ}",
-    );
+    expect(modelsJson.providers.tensorix.apiKey).toBe("{env:DEFINITELY_UNSET_VAR_XYZ}");
     await prepared.cleanup();
   });
 
@@ -189,12 +185,7 @@ describe("preparePiRuntimeConfig", () => {
       env: {
         TASKCORE_PI_PROVIDERS: JSON.stringify({
           bad: "http://gw/v1",
-          tensorix: {
-            baseUrl: "http://gw/anthropic",
-            apiKey: "k",
-            api: "anthropic-messages",
-            models: [],
-          },
+          tensorix: { baseUrl: "http://gw/anthropic", apiKey: "k", api: "anthropic-messages", models: [] },
         }),
       },
     });
