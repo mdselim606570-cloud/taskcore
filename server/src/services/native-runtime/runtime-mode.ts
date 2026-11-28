@@ -8,6 +8,7 @@ import {
   resolveTaskcoreRunnerProviderProfile,
   type TaskcoreRunnerProviderProfile,
 } from "./provider-profile.js";
+import { antigravityCandidateTarget } from "./antigravity-release.js";
 
 /**
  * Public compatibility resolver version. This value is persisted by the
@@ -18,19 +19,6 @@ export const NATIVE_RUNTIME_RESOLVER_VERSION = "taskcore-runner-v1" as const;
 
 /** Resolver version for the richer native runtime profile used by runnerd. */
 export const NATIVE_RUNTIME_PROFILE_RESOLVER_VERSION = "phase6-v1" as const;
-
-export type HeartbeatRuntimeResolution =
-  | {
-      kind: "legacy";
-      resolverVersion: typeof NATIVE_RUNTIME_RESOLVER_VERSION;
-      reason: "direct_adapter" | "persisted_legacy_selection";
-    }
-  | {
-      kind: "native";
-      resolverVersion: typeof NATIVE_RUNTIME_RESOLVER_VERSION;
-      reason: "explicit_taskcore_runner" | "persisted_native_selection";
-      provider: TaskcoreRunnerProviderProfile["provider"];
-    };
 
 export type NativeRuntimeResolution =
   | {
@@ -51,7 +39,10 @@ export type NativeRuntimeResolution =
           | "claude_managed_agents_api"
           | "aws_agentcore_harness_api"
           | "acpx_runtime"
-          | "openai_dot_mcp";
+          | "openai_dot_mcp"
+          | "grok_bot_mcp"
+          | "muse_external"
+          | "cursor_cloud_api";
         protocolVersion: 1;
       };
       authorityDecision: NativeStatusDecision;
@@ -69,17 +60,18 @@ export function isRunnerIngressAuthorized(
 }
 
 export class NativeRunnerSelectionError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  constructor(readonly code: string, message: string) {
     super(message);
     this.name = "NativeRunnerSelectionError";
   }
 }
 
 export class NativeRuntimeEligibilityError extends NativeRunnerSelectionError {
-  constructor(code: string, reason?: string) {
+  constructor(
+    code: string,
+    reason?: string,
+    readonly detailReason?: string,
+  ) {
     super(code, reason ?? `Native runner profile is ineligible: ${code}`);
     this.name = "NativeRuntimeEligibilityError";
   }
@@ -88,21 +80,24 @@ export class NativeRuntimeEligibilityError extends NativeRunnerSelectionError {
 function ineligible(
   code: string,
   reason: string,
+  detailReason?: string,
 ): NativeRuntimeEligibilityError {
-  return new NativeRuntimeEligibilityError(code, reason);
+  return new NativeRuntimeEligibilityError(
+    code,
+    reason,
+    detailReason,
+  );
 }
 
 export function resolveNativeRuntimeMode(input: {
   enabled: boolean;
+  museEnabled?: boolean;
   dotEnabled?: boolean;
+  grokEnabled?: boolean;
   runtimeConfig: unknown;
   adapterConfig?: unknown;
-  agent: { id?: string; status: string; adapterType: string | null };
-  issue: {
-    id: string;
-    workMode: string;
-    executionWorkspaceId?: string | null;
-  } | null;
+  agent: { id?: string; companyId?: string; status: string; adapterType: string | null };
+  issue: { id: string; workMode: string; executionWorkspaceId?: string | null } | null;
   target: { kind?: string } | null | undefined;
   workspaceId: string | null;
 }): NativeRuntimeResolution {
@@ -120,40 +115,54 @@ export function resolveNativeRuntimeMode(input: {
   }
   let runnerProfile: TaskcoreRunnerProviderProfile;
   try {
-    runnerProfile = resolveTaskcoreRunnerProviderProfile(input.adapterConfig);
+    runnerProfile = resolveTaskcoreRunnerProviderProfile(input.adapterConfig, { companyId: input.agent.companyId,
+      candidateTarget: antigravityCandidateTarget((input.target?.kind ?? "local") === "remote") });
   } catch (error) {
     if (error instanceof TaskcoreRunnerProviderProfileError) {
-      throw ineligible(error.code, error.message);
+      throw ineligible(error.code, error.message, error.detailReason);
     }
     throw error;
   }
   // Dot has its own rollout; enabling it does not opt in other Runner providers.
-  if (runnerProfile.provider === "openai_dot") {
-    if (input.dotEnabled !== true)
-      throw ineligible(
-        "taskcore_runner_dot_disabled",
-        "Enable OpenAI Dot and Assistant connections (MCP) in experimental settings before assigning new work.",
-      );
-  } else if (!input.enabled) {
+  if (runnerProfile.provider === "muse") {
+    if (!input.enabled) throw ineligible("taskcore_runner_rollout_disabled", "Taskcore Runner is experimental and disabled on this instance.");
+    if (input.museEnabled !== true) throw ineligible("taskcore_runner_muse_disabled", "Enable Muse personal-agent connections in experimental settings before assigning new work.");
+  } else if (runnerProfile.provider === "openai_dot") {
+    if (input.dotEnabled !== true) throw ineligible("taskcore_runner_dot_disabled", "Enable OpenAI Dot in experimental settings before assigning new work.");
+  } else if (runnerProfile.provider === "grok_bot" && (input.grokEnabled !== true || !input.enabled)) {
+    throw ineligible("taskcore_runner_grok_disabled", "Enable Grok Bot and Taskcore Runner before assigning new work.");
+  } else if (runnerProfile.provider !== "codex" && runnerProfile.provider !== "opencode"
+    && !(runnerProfile.provider === "acpx"
+      && (["claude", "copilot", "pi", "antigravity"].includes(runnerProfile.acpxAgent ?? "")))
+    && !input.enabled) {
     throw ineligible(
       "taskcore_runner_rollout_disabled",
       "Taskcore Runner is experimental and disabled on this instance.",
     );
   }
   if (
-    input.agent.adapterType !== "taskcore_runner" ||
-    (input.agent.status !== "active" && input.agent.status !== "running")
+    input.agent.adapterType !== "taskcore_runner"
+    || input.agent.status !== "active" && input.agent.status !== "running"
   ) {
     throw ineligible(
       "taskcore_runner_agent_ineligible",
       "Taskcore Runner requires an active agent.",
     );
   }
-  const allowedWorkModes = ["standard", "planning", "ask"];
-  if (!input.issue || !allowedWorkModes.includes(input.issue.workMode)) {
+  if (runnerProfile.provider === "cursor_cloud" && (input.target?.kind ?? "local") !== "local") {
+    throw ineligible("taskcore_runner_cursor_cloud_local_controller_required", "Cursor Cloud currently requires a local Taskcore controller. Cursor hosts its execution environment.");
+  }
+  if (!input.issue) {
+    throw ineligible(
+      "taskcore_runner_task_required",
+      "Taskcore Runner requires a task to run. Assign or open a task for this agent.",
+    );
+  }
+  const allowedWorkModes = ["standard", "planning", "ask", "skill_test"];
+  if (!allowedWorkModes.includes(input.issue.workMode)) {
     throw ineligible(
       "taskcore_runner_issue_ineligible",
-      "Taskcore Runner requires a standard, planning, or ask task.",
+      "Taskcore Runner requires a standard, planning, ask, or skill test task.",
     );
   }
   const rollout = resolveNativeMigrationStatus({
@@ -181,89 +190,6 @@ export function resolveNativeRuntimeMode(input: {
 }
 
 /**
- * Backward-compatible heartbeat selection API. New runnerd code consumes the
- * richer profile from resolveHeartbeatNativeRuntimeMode; this public seam
- * keeps the original result shape, reason codes, and resolver version.
- */
-export function resolveHeartbeatRuntimeMode(input: {
-  persisted: {
-    runtimeMode: string | null;
-    runtimeModeResolvedAt: Date | null;
-  };
-  enabled: boolean;
-  dotEnabled?: boolean;
-  adapterType: string | null;
-  adapterConfig: unknown;
-  agentStatus: string;
-  issue: { workMode: string } | null;
-  executionTarget: { kind?: string } | null | undefined;
-}): HeartbeatRuntimeResolution {
-  if (input.persisted.runtimeModeResolvedAt) {
-    if (input.persisted.runtimeMode === "native") {
-      return {
-        kind: "native",
-        resolverVersion: NATIVE_RUNTIME_RESOLVER_VERSION,
-        reason: "persisted_native_selection",
-        provider: "codex",
-      };
-    }
-    return {
-      kind: "legacy",
-      resolverVersion: NATIVE_RUNTIME_RESOLVER_VERSION,
-      reason: "persisted_legacy_selection",
-    };
-  }
-
-  let resolution: NativeRuntimeResolution;
-  try {
-    resolution = resolveNativeRuntimeMode({
-      enabled: input.enabled,
-      dotEnabled: input.dotEnabled,
-      runtimeConfig: {},
-      adapterConfig: input.adapterConfig,
-      agent: {
-        status: input.agentStatus,
-        adapterType: input.adapterType,
-      },
-      issue: input.issue
-        ? { id: "heartbeat-runtime-selection", workMode: input.issue.workMode }
-        : null,
-      target: input.executionTarget,
-      workspaceId: null,
-    });
-  } catch (error) {
-    if (error instanceof NativeRuntimeEligibilityError) {
-      throw new NativeRunnerSelectionError(error.code, error.message);
-    }
-    throw error;
-  }
-  if (resolution.kind === "legacy") {
-    return {
-      kind: "legacy",
-      resolverVersion: NATIVE_RUNTIME_RESOLVER_VERSION,
-      reason: "direct_adapter",
-    };
-  }
-  return {
-    kind: "native",
-    resolverVersion: NATIVE_RUNTIME_RESOLVER_VERSION,
-    reason: "explicit_taskcore_runner",
-    provider:
-      resolution.profile.backend === "opencode_server"
-        ? "opencode"
-        : resolution.profile.backend === "claude_managed_agents_api"
-          ? "claude_managed"
-          : resolution.profile.backend === "aws_agentcore_harness_api"
-            ? "aws_agentcore"
-            : resolution.profile.backend === "openai_dot_mcp"
-              ? "openai_dot"
-              : resolution.profile.backend === "acpx_runtime"
-                ? "acpx"
-                : "codex",
-  };
-}
-
-/**
  * Production heartbeat selection seam. A resolved run keeps its persisted
  * mode across configuration changes; only a fresh unresolved run consults the
  * current global flag and agent profile.
@@ -276,15 +202,13 @@ export function resolveHeartbeatNativeRuntimeMode(input: {
     driverKind?: string | null;
   };
   enabled: boolean;
+  museEnabled?: boolean;
   dotEnabled?: boolean;
+  grokEnabled?: boolean;
   runtimeConfig: unknown;
   adapterConfig?: unknown;
-  agent: { id?: string; status: string; adapterType: string | null };
-  issue: {
-    id: string;
-    workMode: string;
-    executionWorkspaceId?: string | null;
-  } | null;
+  agent: { id?: string; companyId?: string; status: string; adapterType: string | null };
+  issue: { id: string; workMode: string; executionWorkspaceId?: string | null } | null;
   target: { kind?: string } | null | undefined;
   workspaceId: string | null;
 }): NativeRuntimeResolution {
@@ -296,30 +220,34 @@ export function resolveHeartbeatNativeRuntimeMode(input: {
           "A persisted native run must remain bound to the Taskcore Runner adapter.",
         );
       }
-      if (input.agent.status !== "active" && input.agent.status !== "running") {
+      if (
+        input.agent.status !== "active" &&
+        input.agent.status !== "running"
+      ) {
         throw ineligible(
           "taskcore_runner_agent_ineligible",
           "A persisted Taskcore Runner run cannot recover through a non-invokable agent.",
         );
       }
       const driverKind = input.persisted.driverKind;
-      const backend =
-        driverKind === "opencode_server"
-          ? "opencode_server"
-          : driverKind === "claude_managed_agents_api"
-            ? "claude_managed_agents_api"
-            : driverKind === "aws_agentcore_harness_api"
-              ? "aws_agentcore_harness_api"
-              : driverKind === "openai_dot_mcp"
-                ? "openai_dot_mcp"
-                : driverKind === "acpx_runtime"
-                  ? "acpx_runtime"
-                  : driverKind === null ||
-                      driverKind === undefined ||
-                      driverKind === "codex" ||
-                      driverKind === "codex_app_server"
-                    ? "codex_app_server"
-                    : null;
+      const backend = driverKind === "opencode_server"
+        ? "opencode_server"
+        : driverKind === "claude_managed_agents_api"
+          ? "claude_managed_agents_api"
+          : driverKind === "aws_agentcore_harness_api"
+            ? "aws_agentcore_harness_api"
+        : driverKind === "muse_external" ? "muse_external"
+        : driverKind === "grok_bot_mcp" ? "grok_bot_mcp"
+        : driverKind === "openai_dot_mcp" ? "openai_dot_mcp"
+        : driverKind === "cursor_cloud_api" ? "cursor_cloud_api"
+        : driverKind === "acpx_runtime"
+            ? "acpx_runtime"
+            : driverKind === null
+              || driverKind === undefined
+              || driverKind === "codex"
+              || driverKind === "codex_app_server"
+            ? "codex_app_server"
+            : null;
       if (backend === null) {
         throw ineligible(
           "taskcore_runner_driver_unsupported",
@@ -362,22 +290,20 @@ export function inspectNativeCompatibilityState(input: {
   statusVersion: number;
   persistedEffectKinds: string[];
 }) {
-  const effects =
-    input.persistedEffectKinds.length > 0
-      ? [...input.persistedEffectKinds]
-      : input.resolution.kind === "legacy"
-        ? ["legacy_existing_behavior"]
-        : input.nativeRecordCount === 0 && input.statusVersion === 0
-          ? ["initialize_status_version_zero"]
-          : [];
+  const effects = input.persistedEffectKinds.length > 0
+    ? [...input.persistedEffectKinds]
+    : input.resolution.kind === "legacy"
+      ? ["legacy_existing_behavior"]
+      : input.nativeRecordCount === 0 && input.statusVersion === 0
+        ? ["initialize_status_version_zero"]
+        : [];
   return {
     mode: input.resolution.kind,
     native: input.nativeRecordCount > 0,
     hasNativeDecisionLineage: input.decisionCount > 0,
     issueStatus: input.issueStatus,
     statusVersion: input.statusVersion,
-    statusAction:
-      input.resolution.kind === "legacy" ? "legacy_finalizer" : "preserve",
+    statusAction: input.resolution.kind === "legacy" ? "legacy_finalizer" : "preserve",
     reasonCode: null,
     effects,
   } as const;
@@ -393,31 +319,23 @@ export function inspectNativeMigrationState(input: {
   statusVersion: number;
   hasPendingReview: boolean;
 }) {
-  const effects =
-    input.resolution.kind === "legacy"
-      ? input.issueStatusBefore === "done"
-        ? ["retain_legacy_mode", "retain_audit_lineage"]
-        : ["return_native_false"]
-      : input.nativeRecordCount === 0 &&
-          input.hasPendingReview &&
-          input.statusVersion > 0
-        ? ["increment_status_version_once", "bind_reviewer"]
-        : input.nativeRecordCount === 0
-          ? ["expand_schema", "status_version_default_zero"]
-          : [];
+  const effects = input.resolution.kind === "legacy"
+    ? input.issueStatusBefore === "done"
+      ? ["retain_legacy_mode", "retain_audit_lineage"]
+      : ["return_native_false"]
+    : input.nativeRecordCount === 0 && input.hasPendingReview && input.statusVersion > 0
+      ? ["increment_status_version_once", "bind_reviewer"]
+      : input.nativeRecordCount === 0
+        ? ["expand_schema", "status_version_default_zero"]
+        : [];
   return {
     mode: input.resolution.kind,
     native: input.nativeRecordCount > 0,
-    hasSyntheticHistory:
-      input.nativeRecordCount === 0 && input.decisionCount > 0,
+    hasSyntheticHistory: input.nativeRecordCount === 0 && input.decisionCount > 0,
     statusPreserved: input.issueStatusBefore === input.issueStatusAfter,
     statusVersion: input.statusVersion,
-    statusAction:
-      input.resolution.kind === "legacy"
-        ? "legacy_finalizer"
-        : input.hasPendingReview
-          ? input.issueStatusAfter
-          : "preserve",
+    statusAction: input.resolution.kind === "legacy" ? "legacy_finalizer"
+      : input.hasPendingReview ? input.issueStatusAfter : "preserve",
     reasonCode: null,
     effects,
   } as const;
@@ -436,10 +354,7 @@ export function resolveNativeCompatibilityStatus(input: {
   priorIssueStatus: NativeAuthoritativeIssueStatus;
   agentId: string;
 }): NativeStatusDecision {
-  const preserve = (
-    reasonCode: string,
-    effects: NativeStatusDecision["effects"],
-  ): NativeStatusDecision => ({
+  const preserve = (reasonCode: string, effects: NativeStatusDecision["effects"]): NativeStatusDecision => ({
     policyVersion: NATIVE_STATUS_ARBITER_POLICY_VERSION,
     statusAction: "preserve",
     toStatus: input.priorIssueStatus,
@@ -448,14 +363,12 @@ export function resolveNativeCompatibilityStatus(input: {
     effects,
   });
   if (input.facts.invalidNativeFinalization) {
-    return preserve("native_finalization_invalid", [
-      {
-        kind: "record_finalization_error",
-        cause: "native_finalization_invalid",
-        nextAction: "Repair the persisted native result.",
-        agentId: input.agentId,
-      },
-    ]);
+    return preserve("native_finalization_invalid", [{
+      kind: "record_finalization_error",
+      cause: "native_finalization_invalid",
+      nextAction: "Repair the persisted native result.",
+      agentId: input.agentId,
+    }]);
   }
   if (input.facts.terminalResumeAuthorized) {
     return {
@@ -464,27 +377,20 @@ export function resolveNativeCompatibilityStatus(input: {
       toStatus: "in_progress",
       reasonCode: "authorized_resume",
       unblockDescriptor: null,
-      effects: [
-        {
-          kind: "enqueue_continuation",
-          continuationKind: "same_agent",
-          summary:
-            "Resume the terminal issue through the authorized compatibility path.",
-          idempotencyKey: "native-compatibility:authorized-resume",
-          agentId: input.agentId,
-        },
-      ],
+      effects: [{
+        kind: "enqueue_continuation",
+        continuationKind: "same_agent",
+        summary: "Resume the terminal issue through the authorized compatibility path.",
+        idempotencyKey: "native-compatibility:authorized-resume",
+        agentId: input.agentId,
+      }],
     };
   }
   if (input.facts.shadowApplicationDisabled) {
-    return preserve("completion_contract_satisfied", [
-      { kind: "record_shadow_decision" },
-    ]);
+    return preserve("completion_contract_satisfied", [{ kind: "record_shadow_decision" }]);
   }
   if (input.facts.mixedLedger) {
-    return preserve("completion_contract_satisfied", [
-      { kind: "render_four_layers" },
-    ]);
+    return preserve("completion_contract_satisfied", [{ kind: "render_four_layers" }]);
   }
   if (input.facts.statusWriterAdvancedVersion) {
     return preserve("arbitration_conflict_reloaded", [
@@ -508,10 +414,7 @@ export function resolveNativeMigrationStatus(input: {
   priorIssueStatus: NativeAuthoritativeIssueStatus;
   agentId: string;
 }): NativeStatusDecision {
-  const preserve = (
-    reasonCode: string,
-    effects: NativeStatusDecision["effects"],
-  ): NativeStatusDecision => ({
+  const preserve = (reasonCode: string, effects: NativeStatusDecision["effects"]): NativeStatusDecision => ({
     policyVersion: NATIVE_STATUS_ARBITER_POLICY_VERSION,
     statusAction: "preserve",
     toStatus: input.priorIssueStatus,
@@ -526,9 +429,7 @@ export function resolveNativeMigrationStatus(input: {
     ]);
   }
   if (input.facts.classifiedDivergence) {
-    return preserve("completion_evidence_incomplete", [
-      { kind: "record_mode_labeled_divergence" },
-    ]);
+    return preserve("completion_evidence_incomplete", [{ kind: "record_mode_labeled_divergence" }]);
   }
   if (input.facts.killSwitchActiveForNewRuns) {
     return {
@@ -556,10 +457,7 @@ export function resolveNativeMigrationStatus(input: {
       toStatus: "done",
       reasonCode: "completion_contract_satisfied",
       unblockDescriptor: null,
-      effects: [
-        { kind: "record_mode_native" },
-        { kind: "record_policy_version" },
-      ],
+      effects: [{ kind: "record_mode_native" }, { kind: "record_policy_version" }],
     };
   }
   if (input.facts.applicationEnabled) {
