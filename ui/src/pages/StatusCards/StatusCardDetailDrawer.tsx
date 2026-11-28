@@ -1,48 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  CompanySearchIssueSummary,
-  StatusCardUpdate,
-  SummarySlotIssueRef,
-} from "@taskcore/shared";
-import {
-  AlertTriangle,
-  ChevronDown,
-  ExternalLink,
-  History,
-  Loader2,
-  RefreshCw,
-  Wand2,
-} from "lucide-react";
+import type { CompanySearchIssueSummary, StatusCardUpdate, SummarySlotIssueRef } from "@taskcore/shared";
+import { AlertTriangle, ChevronDown, ExternalLink, History, Loader2, RefreshCw, Wand2 } from "lucide-react";
 
 import { statusCardsApi, type StatusCardDryRun } from "@/api/statusCards";
+import { describeError } from "@/api/errors";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import { useSummaryDraftStream } from "@/components/useSummaryDraftStream";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { IssueStatusBadge } from "@/components/StatusBadge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { InlineBanner } from "@/components/InlineBanner";
 import { cn, formatDateTime, relativeTime } from "@/lib/utils";
@@ -66,6 +40,8 @@ import {
   updateKindLabel,
 } from "./format";
 import type { StatusCardView } from "./types";
+import { taskStatusIconProps } from "@/lib/task-status-presentation";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 
 export function StatusCardDetailDrawer({
   card,
@@ -82,9 +58,7 @@ export function StatusCardDetailDrawer({
 }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState("summary");
-  const [settings, setSettings] = useState<StatusCardSettingsValue>(
-    defaultSettingsValue(),
-  );
+  const [settings, setSettings] = useState<StatusCardSettingsValue>(defaultSettingsValue());
   // Rename + interest ("query") are edited in Settings alongside the policy.
   const [title, setTitle] = useState("");
   const [interest, setInterest] = useState("");
@@ -95,9 +69,7 @@ export function StatusCardDetailDrawer({
   // also update, but a card that finishes fast can look like "nothing happened").
   const [actionNote, setActionNote] = useState<string | null>(null);
   // null → show the latest summary; otherwise a historical update id.
-  const [selectedRevisionId, setSelectedRevisionId] = useState<string | null>(
-    null,
-  );
+  const [selectedRevisionId, setSelectedRevisionId] = useState<string | null>(null);
 
   useEffect(() => {
     if (card) {
@@ -118,41 +90,27 @@ export function StatusCardDetailDrawer({
   }, [open, initialTab]);
 
   const updatesQuery = useQuery({
-    queryKey: card
-      ? queryKeys.statusCards.updates(card.id)
-      : ["status-cards", "detail", "none", "updates"],
+    queryKey: card ? queryKeys.statusCards.updates(card.id) : ["status-cards", "detail", "none", "updates"],
     queryFn: () => statusCardsApi.updates(card!.id),
     enabled: Boolean(card && open),
   });
+  const updatesView = useQueryView(updatesQuery);
   const summaryRevisionsQuery = useQuery({
-    queryKey: card
-      ? queryKeys.statusCards.summaryRevisions(card.id)
-      : ["status-cards", "detail", "none", "summary-revisions"],
+    queryKey: card ? queryKeys.statusCards.summaryRevisions(card.id) : ["status-cards", "detail", "none", "summary-revisions"],
     queryFn: () => statusCardsApi.summaryRevisions(card!.id),
     enabled: Boolean(card && open && card.documentId),
   });
   const dryRunQuery = useQuery({
-    queryKey: card
-      ? queryKeys.statusCards.dryRun(card.id)
-      : ["status-cards", "detail", "none", "dry-run"],
+    queryKey: card ? queryKeys.statusCards.dryRun(card.id) : ["status-cards", "detail", "none", "dry-run"],
     queryFn: () => statusCardsApi.dryRun(card!.id),
-    enabled: Boolean(
-      card &&
-      open &&
-      tab === "watched" &&
-      (card.queries.length > 0 || (card.mentionedIssueIds?.length ?? 0) > 0),
-    ),
+    enabled: Boolean(card && open && tab === "watched" && (card.queries.length > 0 || (card.mentionedIssueIds?.length ?? 0) > 0)),
   });
+  const dryRunView = useQueryView(dryRunQuery);
   const lifecycle = card ? deriveStatusCardLifecycle(card) : "fresh";
   const generatingIssue = useMemo<SummarySlotIssueRef | null>(
     () =>
       card && lifecycle === "updating" && card.generatingIssueId
-        ? {
-            id: card.generatingIssueId,
-            identifier: null,
-            title: card.title ?? "Status update",
-            status: "in_progress",
-          }
+        ? { id: card.generatingIssueId, identifier: null, title: card.title ?? "Status update", status: "in_progress" }
         : null,
     [card, lifecycle],
   );
@@ -161,12 +119,8 @@ export function StatusCardDetailDrawer({
   const invalidateCard = async () => {
     if (!card) return;
     await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.statusCards.list(card.companyId, false),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.statusCards.detail(card.id),
-      }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.statusCards.list(card.companyId, false) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.statusCards.detail(card.id) }),
     ]);
   };
 
@@ -180,10 +134,7 @@ export function StatusCardDetailDrawer({
       await invalidateCard();
       setActionNote("Refresh queued — the Summarizer is updating this card.");
     },
-    onError: (err) =>
-      setActionError(
-        err instanceof Error ? err.message : "Could not refresh the card.",
-      ),
+    onError: (err) => setActionError(describeError(err, { action: "refresh the card" }).body),
   });
 
   const recompileMutation = useMutation({
@@ -196,19 +147,14 @@ export function StatusCardDetailDrawer({
       await invalidateCard();
       setActionNote("Run queued — the Summarizer is updating this card.");
     },
-    onError: (err) =>
-      setActionError(
-        err instanceof Error ? err.message : "Could not run the card.",
-      ),
+    onError: (err) => setActionError(describeError(err, { action: "run the card" }).body),
   });
 
   const saveSettingsMutation = useMutation({
     mutationFn: () => {
       const trimmedTitle = title.trim();
       const trimmedInterest = interest.trim();
-      const interestChanged =
-        trimmedInterest.length > 0 &&
-        trimmedInterest !== card!.interestPrompt.trim();
+      const interestChanged = trimmedInterest.length > 0 && trimmedInterest !== card!.interestPrompt.trim();
       return statusCardsApi.patch(card!.id, {
         // An explicit name pins the title so a recompile won't overwrite it;
         // clearing it hands naming back to the compiler.
@@ -224,18 +170,11 @@ export function StatusCardDetailDrawer({
     onSuccess: async () => {
       if (!card) return;
       await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.statusCards.list(card.companyId, false),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.statusCards.detail(card.id),
-        }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.statusCards.list(card.companyId, false) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.statusCards.detail(card.id) }),
       ]);
     },
-    onError: (err) =>
-      setActionError(
-        err instanceof Error ? err.message : "Could not save settings.",
-      ),
+    onError: (err) => setActionError(describeError(err, { action: "save the settings" }).body),
   });
 
   if (!card) return null;
@@ -249,14 +188,10 @@ export function StatusCardDetailDrawer({
   // updates whose generation is still in flight — their document revision does
   // not exist yet.
   const summaryRevisions = updates.filter(
-    (update) =>
-      update.status === "ok" &&
-      update.finishedAt &&
-      (update.kind === "full" || update.kind === "incremental"),
+    (update) => update.status === "ok" && update.finishedAt && (update.kind === "full" || update.kind === "incremental"),
   );
   const selectedRevision = selectedRevisionId
-    ? (summaryRevisions.find((update) => update.id === selectedRevisionId) ??
-      null)
+    ? summaryRevisions.find((update) => update.id === selectedRevisionId) ?? null
     : null;
   // Updates (newest-first, completed content updates only) correspond 1:1 with
   // the card's summary-document revisions (newest-first): writeSummary creates
@@ -264,39 +199,24 @@ export function StatusCardDetailDrawer({
   // body for a historical pick; the change-summary fallback covers any gap.
   const documentRevisions = summaryRevisionsQuery.data ?? [];
   const selectedRevisionBody = selectedRevision
-    ? (documentRevisions[summaryRevisions.indexOf(selectedRevision)]?.body ??
-      null)
+    ? documentRevisions[summaryRevisions.indexOf(selectedRevision)]?.body ?? null
     : null;
   const latestRevisionNumber = summaryRevisions.length;
-  const revisionNumberOf = (update: StatusCardUpdate) =>
-    latestRevisionNumber - summaryRevisions.indexOf(update);
-  const displayedChanges = selectedRevision
-    ? selectedRevision.changes
-    : (latestUpdate?.changes ?? []);
+  const revisionNumberOf = (update: StatusCardUpdate) => latestRevisionNumber - summaryRevisions.indexOf(update);
+  const displayedChanges = selectedRevision ? selectedRevision.changes : latestUpdate?.changes ?? [];
   const presentation = STATUS_CARD_LIFECYCLE_PRESENTATION[lifecycle];
-  const hasSummary = Boolean(
-    card.summaryBody && card.summaryBody.trim().length > 0,
-  );
+  const hasSummary = Boolean(card.summaryBody && card.summaryBody.trim().length > 0);
   // Setup is genuinely in flight only while a generation task exists; a null id
   // on a compiling card means the first run stalled and needs a manual re-kick.
-  const setupRunning =
-    lifecycle === "compiling" && Boolean(card.generatingIssueId);
+  const setupRunning = lifecycle === "compiling" && Boolean(card.generatingIssueId);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
         <SheetHeader className="border-b border-border p-4">
           <div className="flex items-center gap-2 pr-8">
-            <span
-              className={cn(
-                "inline-block h-2.5 w-2.5 shrink-0 rounded-full",
-                presentation.dotClassName,
-              )}
-              aria-hidden="true"
-            />
-            <SheetTitle className="min-w-0 flex-1 truncate text-lg">
-              {card.title ?? "Untitled card"}
-            </SheetTitle>
+            <span className={cn("inline-block h-2.5 w-2.5 shrink-0 rounded-full", presentation.dotClassName)} aria-hidden="true" />
+            <SheetTitle className="min-w-0 flex-1 truncate text-lg">{card.title ?? "Untitled card"}</SheetTitle>
             <Badge variant="outline">{presentation.label}</Badge>
             {lifecycle === "compiling" ? (
               <Button
@@ -312,11 +232,7 @@ export function StatusCardDetailDrawer({
                 ) : (
                   <Wand2 className="h-3.5 w-3.5" />
                 )}
-                {setupRunning
-                  ? "Setting up…"
-                  : recompileMutation.isPending
-                    ? "Running…"
-                    : "Run now"}
+                {setupRunning ? "Setting up…" : recompileMutation.isPending ? "Running…" : "Run now"}
               </Button>
             ) : (
               <Button
@@ -325,33 +241,19 @@ export function StatusCardDetailDrawer({
                 onClick={() => refreshMutation.mutate()}
                 disabled={refreshMutation.isPending || lifecycle === "updating"}
               >
-                <RefreshCw
-                  className={cn(
-                    "h-3.5 w-3.5",
-                    refreshMutation.isPending && "animate-spin",
-                  )}
-                />
+                <RefreshCw className={cn("h-3.5 w-3.5", refreshMutation.isPending && "animate-spin")} />
                 {refreshMutation.isPending ? "Refreshing…" : "Refresh"}
               </Button>
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            {card.lastGeneratedAt
-              ? `Updated ${relativeTime(card.lastGeneratedAt)}`
-              : "No summary yet"}{" "}
-            · {describeRefreshPolicy(card.refreshPolicy)}
+            {card.lastGeneratedAt ? `Updated ${relativeTime(card.lastGeneratedAt)}` : "No summary yet"} ·{" "}
+            {describeRefreshPolicy(card.refreshPolicy)}
           </p>
         </SheetHeader>
 
-        <Tabs
-          value={tab}
-          onValueChange={setTab}
-          className="flex min-h-0 flex-1 flex-col gap-0"
-        >
-          <TabsList
-            variant="line"
-            className="w-full justify-start gap-4 border-b border-border px-4"
-          >
+        <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
+          <TabsList variant="line" className="w-full justify-start gap-4 border-b border-border px-4">
             <TabsTrigger value="summary">Summary</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
             <TabsTrigger value="watched">Watched issues</TabsTrigger>
@@ -360,15 +262,11 @@ export function StatusCardDetailDrawer({
 
           {actionError ? (
             <div className="px-4 pt-3">
-              <InlineBanner tone="warning" title="Heads up">
-                {actionError}
-              </InlineBanner>
+              <InlineBanner tone="warning" title="Heads up">{actionError}</InlineBanner>
             </div>
           ) : actionNote ? (
             <div className="px-4 pt-3">
-              <InlineBanner tone="info" title="Working on it">
-                {actionNote}
-              </InlineBanner>
+              <InlineBanner tone="info" title="Working on it">{actionNote}</InlineBanner>
             </div>
           ) : null}
 
@@ -377,23 +275,14 @@ export function StatusCardDetailDrawer({
               {/* Revision picker lives on the right, unpilled. A single-revision
                   card shows a plain label; multi-revision cards get a dropdown
                   capped at the 30 most recent revisions. */}
-              {(hasSummary || summaryRevisions.length > 0) &&
-              lifecycle !== "compiling" ? (
+              {(hasSummary || summaryRevisions.length > 0) && lifecycle !== "compiling" ? (
                 <div className="flex items-center justify-end gap-2">
                   {summaryRevisions.length > 1 ? (
                     <Select
                       value={selectedRevisionId ?? "__latest__"}
-                      onValueChange={(value) =>
-                        setSelectedRevisionId(
-                          value === "__latest__" ? null : value,
-                        )
-                      }
+                      onValueChange={(value) => setSelectedRevisionId(value === "__latest__" ? null : value)}
                     >
-                      <SelectTrigger
-                        size="sm"
-                        className="w-auto gap-1.5"
-                        aria-label="Select summary revision"
-                      >
+                      <SelectTrigger size="sm" className="w-auto gap-1.5" aria-label="Select summary revision">
                         <History className="h-3.5 w-3.5" aria-hidden="true" />
                         <SelectValue />
                       </SelectTrigger>
@@ -409,50 +298,33 @@ export function StatusCardDetailDrawer({
                             className="text-xs"
                             title={formatDateTime(update.startedAt)}
                           >
-                            Rev {revisionNumberOf(update)} ·{" "}
-                            {updateKindLabel(update.kind)} ·{" "}
-                            {relativeTime(update.startedAt)}
+                            Rev {revisionNumberOf(update)} · {updateKindLabel(update.kind)} · {relativeTime(update.startedAt)}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   ) : latestRevisionNumber > 0 ? (
-                    <span className="text-xs text-muted-foreground">
-                      Revision {latestRevisionNumber} · latest
-                    </span>
+                    <span className="text-xs text-muted-foreground">Revision {latestRevisionNumber} · latest</span>
                   ) : null}
                 </div>
               ) : null}
 
-              {lifecycle === "updating" &&
-              draftStream.draft &&
-              !selectedRevision ? (
-                <MarkdownBody className="text-sm leading-7">
-                  {draftStream.draft}
-                </MarkdownBody>
+              {lifecycle === "updating" && draftStream.draft && !selectedRevision ? (
+                <MarkdownBody className="text-sm leading-7">{draftStream.draft}</MarkdownBody>
               ) : selectedRevision ? (
                 <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
-                  <p
-                    className="text-xs text-muted-foreground"
-                    title={formatDateTime(selectedRevision.startedAt)}
-                  >
-                    Revision {revisionNumberOf(selectedRevision)} ·{" "}
-                    {updateKindLabel(selectedRevision.kind)} ·{" "}
+                  <p className="text-xs text-muted-foreground" title={formatDateTime(selectedRevision.startedAt)}>
+                    Revision {revisionNumberOf(selectedRevision)} · {updateKindLabel(selectedRevision.kind)} ·{" "}
                     {relativeTime(selectedRevision.startedAt)}
                   </p>
                   {selectedRevisionBody ? (
-                    <MarkdownBody className="text-sm leading-7">
-                      {selectedRevisionBody}
-                    </MarkdownBody>
+                    <MarkdownBody className="text-sm leading-7">{selectedRevisionBody}</MarkdownBody>
                   ) : selectedRevision.changeSummary ? (
                     <>
-                      <MarkdownBody className="text-sm leading-7">
-                        {selectedRevision.changeSummary}
-                      </MarkdownBody>
+                      <MarkdownBody className="text-sm leading-7">{selectedRevision.changeSummary}</MarkdownBody>
                       <p className="text-xs text-muted-foreground/70">
-                        The full summary text for this revision is unavailable —
-                        showing its change summary. The integrated changes below
-                        are the live ledger for this revision.
+                        The full summary text for this revision is unavailable — showing its change summary. The
+                        integrated changes below are the live ledger for this revision.
                       </p>
                     </>
                   ) : (
@@ -462,9 +334,7 @@ export function StatusCardDetailDrawer({
                   )}
                 </div>
               ) : hasSummary ? (
-                <MarkdownBody className="text-sm leading-7">
-                  {card.summaryBody!}
-                </MarkdownBody>
+                <MarkdownBody className="text-sm leading-7">{card.summaryBody!}</MarkdownBody>
               ) : lifecycle === "compiling" ? (
                 <div className="space-y-2 text-sm text-muted-foreground">
                   <p className="flex items-center gap-2">
@@ -489,19 +359,15 @@ export function StatusCardDetailDrawer({
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No summary yet — the first one is generated automatically once
-                  this card finishes setting up.
+                  No summary yet — the first one is generated automatically once this card finishes setting up.
                 </p>
               )}
 
               {displayedChanges.length > 0 ? (
                 <section className="space-y-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {selectedRevision
-                      ? "Integrated in this revision"
-                      : "Integrated in this update"}{" "}
-                    ({displayedChanges.length}{" "}
-                    {displayedChanges.length === 1 ? "change" : "changes"})
+                    {selectedRevision ? "Integrated in this revision" : "Integrated in this update"} (
+                    {displayedChanges.length} {displayedChanges.length === 1 ? "change" : "changes"})
                   </h3>
                   <div className="space-y-1.5">
                     {displayedChanges.map((change) => (
@@ -515,24 +381,19 @@ export function StatusCardDetailDrawer({
             <TabsContent value="history" className="mt-0 space-y-3">
               {/* History and cost live together: the today rollup up top, then
                   every recorded update (each update is one summary revision). */}
-              {updatesQuery.isLoading ? (
+              {updatesQuery.isLoading || updatesView.kind === "reconnecting" ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> Loading history…
                 </div>
               ) : updates.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No updates recorded yet.
-                </p>
+                <p className="text-sm text-muted-foreground">No updates recorded yet.</p>
               ) : (
                 <>
                   <div className="text-xs text-muted-foreground">
                     Today: {todayRollup.updateCount}{" "}
                     {todayRollup.updateCount === 1 ? "update" : "updates"} ·{" "}
-                    {formatTokens(todayRollup.totalTokens)} ·{" "}
-                    {formatCents(todayRollup.totalCostCents)}
-                    {card.refreshPolicy.dailyTokenCap
-                      ? ` · daily cap ${formatTokens(card.refreshPolicy.dailyTokenCap)}`
-                      : ""}
+                    {formatTokens(todayRollup.totalTokens)} · {formatCents(todayRollup.totalCostCents)}
+                    {card.refreshPolicy.dailyTokenCap ? ` · daily cap ${formatTokens(card.refreshPolicy.dailyTokenCap)}` : ""}
                   </div>
                   <div className="divide-y divide-border">
                     {updates.map((update) => (
@@ -540,41 +401,20 @@ export function StatusCardDetailDrawer({
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-2 text-sm font-medium">
                             {updateKindLabel(update.kind)}
-                            <Badge
-                              variant={
-                                update.status === "failed"
-                                  ? "destructive"
-                                  : "secondary"
-                              }
-                            >
-                              {update.status === "ok"
-                                ? update.trigger
-                                : update.status}
+                            <Badge variant={update.status === "failed" ? "destructive" : "secondary"}>
+                              {update.status === "ok" ? update.trigger : update.status}
                             </Badge>
                           </span>
-                          <span
-                            className="text-xs text-muted-foreground"
-                            title={formatDateTime(update.startedAt)}
-                          >
+                          <span className="text-xs text-muted-foreground" title={formatDateTime(update.startedAt)}>
                             {relativeTime(update.startedAt)}
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          {formatTokenSplit(
-                            update.inputTokens,
-                            update.outputTokens,
-                          )}{" "}
-                          · {formatCents(update.costCents)}
+                          {formatTokenSplit(update.inputTokens, update.outputTokens)} · {formatCents(update.costCents)}
                           {update.model ? ` · ${update.model}` : ""}
-                          {update.changes.length > 0
-                            ? ` · ${update.changes.length} changes`
-                            : ""}
+                          {update.changes.length > 0 ? ` · ${update.changes.length} changes` : ""}
                         </p>
-                        {update.error ? (
-                          <p className="mt-1 text-xs text-destructive">
-                            {update.error}
-                          </p>
-                        ) : null}
+                        {update.error ? <p className="mt-1 text-xs text-destructive">{update.error}</p> : null}
                       </div>
                     ))}
                   </div>
@@ -583,25 +423,21 @@ export function StatusCardDetailDrawer({
             </TabsContent>
 
             <TabsContent value="watched" className="mt-0 space-y-3">
-              {card.queries.length === 0 &&
-              (card.mentionedIssueIds?.length ?? 0) === 0 ? (
+              {card.queries.length === 0 && (card.mentionedIssueIds?.length ?? 0) === 0 ? (
                 <div className="rounded-md border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
-                  This card is still setting up — the issues it watches appear
-                  here once it's ready.
+                  This card is still setting up — the issues it watches appear here once it's ready.
                 </div>
-              ) : dryRunQuery.isLoading ? (
+              ) : dryRunQuery.isLoading || dryRunView.kind === "reconnecting" ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> Matching issues…
                 </div>
-              ) : dryRunQuery.isError ? (
-                <InlineBanner
-                  tone="danger"
-                  title="Could not load matched issues"
-                >
-                  {dryRunQuery.error instanceof Error
-                    ? dryRunQuery.error.message
-                    : "Try again."}
-                </InlineBanner>
+              ) : dryRunView.kind === "error" ? (
+                <QueryErrorState
+                  error={dryRunView.error}
+                  action="load matched issues"
+                  onRetry={dryRunView.retry}
+                  retrying={dryRunView.isFetching}
+                />
               ) : (
                 <MatchedIssueList
                   queries={dryRunQuery.data?.queries ?? []}
@@ -623,9 +459,7 @@ export function StatusCardDetailDrawer({
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-sm font-semibold">
-                  What this card watches & reports
-                </h3>
+                <h3 className="text-sm font-semibold">What this card watches & reports</h3>
                 <Textarea
                   value={interest}
                   onChange={(event) => setInterest(event.target.value)}
@@ -634,9 +468,8 @@ export function StatusCardDetailDrawer({
                   aria-label="What this card watches & reports"
                 />
                 <p className="text-xs text-muted-foreground">
-                  This one message drives the whole card: the agent compiles the
-                  watch query from it and follows it as the instructions for
-                  every update. Editing it rebuilds the card.
+                  This one message drives the whole card: the agent compiles the watch query from it
+                  and follows it as the instructions for every update. Editing it rebuilds the card.
                 </p>
               </section>
 
@@ -655,13 +488,8 @@ export function StatusCardDetailDrawer({
               <QueryDebugSection card={card} />
 
               <div className="flex justify-end border-t border-border pt-4">
-                <Button
-                  onClick={() => saveSettingsMutation.mutate()}
-                  disabled={saveSettingsMutation.isPending}
-                >
-                  {saveSettingsMutation.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : null}
+                <Button onClick={() => saveSettingsMutation.mutate()} disabled={saveSettingsMutation.isPending}>
+                  {saveSettingsMutation.isPending ? <Loader2 className="animate-spin" /> : null}
                   Save
                 </Button>
               </div>
@@ -680,11 +508,7 @@ export function StatusCardDetailDrawer({
  * inspectable without leaving Settings.
  */
 function QueryDebugSection({ card }: { card: StatusCardView }) {
-  const queryJson = JSON.stringify(
-    { queries: card.queries, limit: 50 },
-    null,
-    2,
-  );
+  const queryJson = JSON.stringify({ queries: card.queries, limit: 50 }, null, 2);
   return (
     <Collapsible className="rounded-md border border-border">
       <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 px-3 py-2.5 text-sm font-semibold">
@@ -695,7 +519,7 @@ function QueryDebugSection({ card }: { card: StatusCardView }) {
         <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-2 border-t border-border px-3 py-3">
-        <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs text-foreground">
+        <pre className={cn("max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs text-foreground", ANALYTICS_MASK_CLASS)}>
           {card.queries.length > 0 ? queryJson : "// query not compiled yet"}
         </pre>
         <p className="text-xs text-muted-foreground">
@@ -714,13 +538,7 @@ function QueryDebugSection({ card }: { card: StatusCardView }) {
  * one query are deduplicated by id. Issues mentioned in the latest summary
  * join the watched set too and render as their own group below the matches.
  */
-function MatchedIssueList({
-  queries,
-  mentioned,
-}: {
-  queries: StatusCardDryRun["queries"];
-  mentioned: CompanySearchIssueSummary[];
-}) {
+function MatchedIssueList({ queries, mentioned }: { queries: StatusCardDryRun["queries"]; mentioned: CompanySearchIssueSummary[] }) {
   const seen = new Set<string>();
   const matched: CompanySearchIssueSummary[] = [];
   for (const { result } of queries) {
@@ -749,9 +567,7 @@ function MatchedIssueList({
       ) : null}
       {mentionedOnly.length > 0 ? (
         <div className="space-y-1.5">
-          <p className="text-xs font-medium text-muted-foreground">
-            Mentioned in the latest update
-          </p>
+          <p className="text-xs font-medium text-muted-foreground">Mentioned in the latest update</p>
           {mentionedOnly.map((issue) => (
             <WatchedIssueRow key={issue.id} issue={issue} />
           ))}
@@ -770,14 +586,9 @@ function WatchedIssueRow({ issue }: { issue: CompanySearchIssueSummary }) {
       >
         {issue.identifier ?? issue.id.slice(0, 8)}
       </Link>
-      <IssueStatusBadge
-        status={issue.status}
-        externalConversationState={issue.externalConversationState}
-      />
+      <IssueStatusBadge {...taskStatusIconProps(issue)} />
       <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-      <span className="shrink-0 text-muted-foreground">
-        {relativeTime(issue.updatedAt)}
-      </span>
+      <span className="shrink-0 text-muted-foreground">{relativeTime(issue.updatedAt)}</span>
     </div>
   );
 }
@@ -787,11 +598,7 @@ function WatchedIssueRow({ issue }: { issue: CompanySearchIssueSummary }) {
  * render with the product's issue status pills (recognition over recall,
  * design-system consistency) and every row deep-links to the issue.
  */
-function ChangeRow({
-  change,
-}: {
-  change: StatusCardUpdate["changes"][number];
-}) {
+function ChangeRow({ change }: { change: StatusCardUpdate["changes"][number] }) {
   const isTransition = Boolean(change.from && change.to);
   return (
     <div className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs">
@@ -804,23 +611,18 @@ function ChangeRow({
       {isTransition ? (
         <span className="flex min-w-0 items-center gap-1.5">
           <IssueStatusBadge status={change.from!} />
-          <span aria-hidden="true" className="text-muted-foreground">
-            →
-          </span>
+          <span aria-hidden="true" className="text-muted-foreground">→</span>
           <IssueStatusBadge status={change.to!} />
         </span>
       ) : (
-        <span className="truncate text-muted-foreground">
-          {describeChangeKind(change.changeKind)}
-        </span>
+        <span className="truncate text-muted-foreground">{describeChangeKind(change.changeKind)}</span>
       )}
     </div>
   );
 }
 
 function describeChangeKind(changeKind: string): string {
-  if (changeKind === "entered_query" || changeKind === "new")
-    return "new issue matched the query";
+  if (changeKind === "entered_query" || changeKind === "new") return "new issue matched the query";
   if (changeKind === "left_query") return "left the query";
   return changeKind.replace(/_/g, " ");
 }
