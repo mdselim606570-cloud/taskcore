@@ -4,27 +4,14 @@ import { envConfigSchema } from "./secret.js";
 import { trustAuthorizationPolicySchema } from "./trust-policy.js";
 import { objectWithoutDefaults } from "./partial.js";
 
-export const projectDiscoverySchema = z
-  .object({
-    limit: z.number().int().min(1).max(50).default(50),
-    cursor: z
-      .string()
-      .uuid()
-      .transform((value) => value.toLowerCase())
-      .optional(),
-  })
-  .strict();
+export const projectDiscoverySchema = z.object({
+  limit: z.number().int().min(1).max(50).default(50),
+  cursor: z.string().uuid().transform(value => value.toLowerCase()).optional(),
+}).strict();
 
 const executionWorkspaceStrategySchema = z
   .object({
-    type: z
-      .enum([
-        "project_primary",
-        "git_worktree",
-        "adapter_managed",
-        "cloud_sandbox",
-      ])
-      .optional(),
+    type: z.enum(["project_primary", "git_worktree", "adapter_managed", "cloud_sandbox"]).optional(),
     baseRef: z.string().optional().nullable(),
     branchTemplate: z.string().optional().nullable(),
     worktreeParentDir: z.string().optional().nullable(),
@@ -37,20 +24,12 @@ const executionWorkspaceStrategySchema = z
 export const projectExecutionWorkspacePolicySchema = z
   .object({
     enabled: z.boolean(),
-    sharedWorkspaceConcurrency: z
-      .enum(["auto", "serialize", "allow"])
-      .optional(),
-    defaultMode: z
-      .enum([
-        "shared_workspace",
-        "isolated_workspace",
-        "operator_branch",
-        "adapter_default",
-      ])
-      .optional(),
+    sharedWorkspaceConcurrency: z.enum(["auto", "serialize", "allow"]).optional(),
+    defaultMode: z.enum(["shared_workspace", "isolated_workspace", "operator_branch", "adapter_default"]).optional(),
     allowIssueOverride: z.boolean().optional(),
     defaultProjectWorkspaceId: z.string().guid().optional().nullable(),
     environmentId: z.string().guid().optional().nullable(),
+    storageProviderPluginId: z.string().uuid().optional().nullable(),
     workspaceStrategy: executionWorkspaceStrategySchema.optional().nullable(),
     workspaceRuntime: z.record(z.string(), z.unknown()).optional().nullable(),
     branchPolicy: z.record(z.string(), z.unknown()).optional().nullable(),
@@ -61,26 +40,13 @@ export const projectExecutionWorkspacePolicySchema = z
   })
   .strict();
 
-export const projectWorkspaceRuntimeConfigSchema = z
-  .object({
-    workspaceRuntime: z.record(z.string(), z.unknown()).optional().nullable(),
-    desiredState: z
-      .enum(["running", "stopped", "manual"])
-      .optional()
-      .nullable(),
-    serviceStates: z
-      .record(z.string(), z.enum(["running", "stopped", "manual"]))
-      .optional()
-      .nullable(),
-  })
-  .strict();
+export const projectWorkspaceRuntimeConfigSchema = z.object({
+  workspaceRuntime: z.record(z.string(), z.unknown()).optional().nullable(),
+  desiredState: z.enum(["running", "stopped", "manual"]).optional().nullable(),
+  serviceStates: z.record(z.string(), z.enum(["running", "stopped", "manual"])).optional().nullable(),
+}).strict();
 
-const projectWorkspaceSourceTypeSchema = z.enum([
-  "local_path",
-  "git_repo",
-  "remote_managed",
-  "non_git_path",
-]);
+const projectWorkspaceSourceTypeSchema = z.enum(["local_path", "git_repo", "remote_managed", "non_git_path"]);
 const projectWorkspaceVisibilitySchema = z.enum(["default", "advanced"]);
 
 const projectWorkspaceFields = {
@@ -100,24 +66,17 @@ const projectWorkspaceFields = {
   runtimeConfig: projectWorkspaceRuntimeConfigSchema.optional().nullable(),
 };
 
-function validateProjectWorkspace(
-  value: Record<string, unknown>,
-  ctx: z.RefinementCtx,
-) {
+function validateProjectWorkspace(value: Record<string, unknown>, ctx: z.RefinementCtx) {
   const sourceType = value.sourceType ?? "local_path";
   const hasCwd = typeof value.cwd === "string" && value.cwd.trim().length > 0;
-  const hasRepo =
-    typeof value.repoUrl === "string" && value.repoUrl.trim().length > 0;
-  const hasRemoteRef =
-    typeof value.remoteWorkspaceRef === "string" &&
-    value.remoteWorkspaceRef.trim().length > 0;
+  const hasRepo = typeof value.repoUrl === "string" && value.repoUrl.trim().length > 0;
+  const hasRemoteRef = typeof value.remoteWorkspaceRef === "string" && value.remoteWorkspaceRef.trim().length > 0;
 
   if (sourceType === "remote_managed") {
     if (!hasRemoteRef && !hasRepo) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message:
-          "Remote-managed workspace requires remoteWorkspaceRef or repoUrl.",
+        message: "Remote-managed workspace requires remoteWorkspaceRef or repoUrl.",
         path: ["remoteWorkspaceRef"],
       });
     }
@@ -133,27 +92,19 @@ function validateProjectWorkspace(
   }
 }
 
-export const createProjectWorkspaceSchema = z
-  .object({
-    ...projectWorkspaceFields,
-    isPrimary: z.boolean().optional().default(false),
-  })
-  .superRefine(validateProjectWorkspace);
+export const createProjectWorkspaceSchema = z.object({
+  ...projectWorkspaceFields,
+  isPrimary: z.boolean().optional().default(false),
+}).superRefine(validateProjectWorkspace);
 
-export type CreateProjectWorkspace = z.infer<
-  typeof createProjectWorkspaceSchema
->;
+export type CreateProjectWorkspace = z.infer<typeof createProjectWorkspaceSchema>;
 
-export const updateProjectWorkspaceSchema = z
-  .object({
-    ...projectWorkspaceFields,
-    isPrimary: z.boolean().optional(),
-  })
-  .partial();
+export const updateProjectWorkspaceSchema = z.object({
+  ...projectWorkspaceFields,
+  isPrimary: z.boolean().optional(),
+}).partial();
 
-export type UpdateProjectWorkspace = z.infer<
-  typeof updateProjectWorkspaceSchema
->;
+export type UpdateProjectWorkspace = z.infer<typeof updateProjectWorkspaceSchema>;
 
 const projectFields = {
   /** @deprecated Use goalIds instead */
@@ -164,19 +115,21 @@ const projectFields = {
   visibility: z.enum(["open", "private"]).optional().default("open"),
   status: z.enum(PROJECT_STATUSES).optional().default("backlog"),
   leadAgentId: z.string().guid().optional().nullable(),
+  // PAP-749 task 1d: the project's decision owner (a user). `null` clears it.
+  decisionOwnerUserId: z.string().min(1).optional().nullable(),
   targetDate: z.string().optional().nullable(),
   color: z.string().optional().nullable(),
   icon: z.enum(PROJECT_ICON_NAMES).optional().nullable(),
   env: envConfigSchema.optional().nullable(),
-  executionWorkspacePolicy: projectExecutionWorkspacePolicySchema
-    .optional()
-    .nullable(),
+  executionWorkspacePolicy: projectExecutionWorkspacePolicySchema.optional().nullable(),
   archivedAt: z.string().datetime().optional().nullable(),
 };
 
 export const createProjectSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(255).optional(),
   ...projectFields,
+  environmentId: z.string().guid().optional(),
+  expectedStorageProviderPluginId: z.string().guid().nullable().optional(),
   workspace: createProjectWorkspaceSchema.optional(),
   repositoryIds: z.array(z.string().regex(/^\d+$/)).optional(),
   repositoryUrls: z.array(z.string().url().max(2000)).max(100).optional(),
@@ -195,10 +148,6 @@ export const addProjectAccessMemberSchema = z.object({
   subjectId: z.string().min(1),
 });
 
-export type AddProjectAccessMember = z.infer<
-  typeof addProjectAccessMemberSchema
->;
+export type AddProjectAccessMember = z.infer<typeof addProjectAccessMemberSchema>;
 
-export type ProjectExecutionWorkspacePolicy = z.infer<
-  typeof projectExecutionWorkspacePolicySchema
->;
+export type ProjectExecutionWorkspacePolicy = z.infer<typeof projectExecutionWorkspacePolicySchema>;
