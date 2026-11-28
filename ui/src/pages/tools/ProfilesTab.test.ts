@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 
 import { describe, expect, it } from "vitest";
 import type {
@@ -8,9 +7,7 @@ import type {
 } from "@taskcore/shared";
 import { resolveAllowList } from "./ProfilesTab";
 
-function tool(
-  partial: Partial<ToolCatalogEntry> & { id: string; toolName: string },
-): ToolCatalogEntry {
+function tool(partial: Partial<ToolCatalogEntry> & { id: string; toolName: string }): ToolCatalogEntry {
   return {
     companyId: "c1",
     applicationId: "app-slack",
@@ -39,9 +36,7 @@ function tool(
   } as ToolCatalogEntry;
 }
 
-function entry(
-  partial: Partial<ToolProfileEntry> & Pick<ToolProfileEntry, "selectorType">,
-): ToolProfileEntry {
+function entry(partial: Partial<ToolProfileEntry> & Pick<ToolProfileEntry, "selectorType">): ToolProfileEntry {
   return {
     id: `e-${Math.round(Math.random() * 1e9)}`,
     companyId: "c1",
@@ -59,9 +54,7 @@ function entry(
   } as ToolProfileEntry;
 }
 
-function profile(
-  partial: Partial<ToolProfileWithDetails>,
-): ToolProfileWithDetails {
+function profile(partial: Partial<ToolProfileWithDetails>): ToolProfileWithDetails {
   return {
     id: "p1",
     companyId: "c1",
@@ -94,11 +87,7 @@ const appsById = new Map([["app-slack", "Slack"]]);
 const connsById = new Map([["conn-1", "Slack prod"]]);
 
 const catalog: ToolCatalogEntry[] = [
-  tool({
-    id: "t-list-channels",
-    toolName: "slack.list_channels",
-    riskLevel: "read",
-  }),
+  tool({ id: "t-list-channels", toolName: "slack.list_channels", riskLevel: "read" }),
   tool({ id: "t-list-users", toolName: "slack.list_users", riskLevel: "read" }),
   tool({
     id: "t-post",
@@ -112,11 +101,7 @@ const catalog: ToolCatalogEntry[] = [
 describe("resolveAllowList", () => {
   it("marks an exact tool_name include as explicit", () => {
     const rows = resolveAllowList(
-      profile({
-        entries: [
-          entry({ selectorType: "tool_name", toolName: "slack.post_message" }),
-        ],
-      }),
+      profile({ entries: [entry({ selectorType: "tool_name", toolName: "slack.post_message" })] }),
       catalog,
       appsById,
       connsById,
@@ -130,31 +115,19 @@ describe("resolveAllowList", () => {
 
   it("flags wildcard tool_name matches as a pattern source", () => {
     const rows = resolveAllowList(
-      profile({
-        entries: [
-          entry({ selectorType: "tool_name", toolName: "slack.list_*" }),
-        ],
-      }),
+      profile({ entries: [entry({ selectorType: "tool_name", toolName: "slack.list_*" })] }),
       catalog,
       appsById,
       connsById,
     );
     const names = rows.map((r) => r.toolName).sort();
     expect(names).toEqual(["slack.list_channels", "slack.list_users"]);
-    expect(
-      rows.every(
-        (r) => r.source.kind === "pattern" && r.source.label === "slack.list_*",
-      ),
-    ).toBe(true);
+    expect(rows.every((r) => r.source.kind === "pattern" && r.source.label === "slack.list_*")).toBe(true);
   });
 
   it("labels application selectors as pattern app:<name>", () => {
     const rows = resolveAllowList(
-      profile({
-        entries: [
-          entry({ selectorType: "application", applicationId: "app-slack" }),
-        ],
-      }),
+      profile({ entries: [entry({ selectorType: "application", applicationId: "app-slack" })] }),
       catalog,
       appsById,
       connsById,
@@ -184,20 +157,14 @@ describe("resolveAllowList", () => {
       profile({
         entries: [
           entry({ selectorType: "application", applicationId: "app-slack" }),
-          entry({
-            selectorType: "tool_name",
-            toolName: "slack.post_message",
-            effect: "exclude",
-          }),
+          entry({ selectorType: "tool_name", toolName: "slack.post_message", effect: "exclude" }),
         ],
       }),
       catalog,
       appsById,
       connsById,
     );
-    expect(
-      rows.find((r) => r.toolName === "slack.post_message"),
-    ).toBeUndefined();
+    expect(rows.find((r) => r.toolName === "slack.post_message")).toBeUndefined();
     expect(rows).toHaveLength(2);
   });
 
@@ -214,11 +181,7 @@ describe("resolveAllowList", () => {
 
   it("keeps an explicit grant visible even when the catalog has no match", () => {
     const rows = resolveAllowList(
-      profile({
-        entries: [
-          entry({ selectorType: "tool_name", toolName: "github.create_pr" }),
-        ],
-      }),
+      profile({ entries: [entry({ selectorType: "tool_name", toolName: "github.create_pr" })] }),
       catalog,
       appsById,
       connsById,
