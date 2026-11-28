@@ -1,13 +1,24 @@
 import type { ConnectionIntentInteraction } from "./issue.js";
 import type { ToolConnection } from "./tool-access.js";
-import type {
-  AskUserQuestionsQuestion,
-  TaskcoreQuestionSetPayload,
-} from "./issue.js";
+import type { AskUserQuestionsQuestion, TaskcoreQuestionSetPayload } from "./issue.js";
 import type { RemoteMcpConnectorId } from "../remote-mcp-connectors.js";
 
+/** A saved setup's next human step. This is not an authorization grant. */
+export interface ConnectionRequiredUserAction {
+  kind: "authenticate" | "consent" | "enter_credentials" | "confirm_identity" | "reveal_credential";
+  userId: string;
+  reason: string;
+  resource: { type: "connection" | "chat_endpoint" | "ai_login" | "gateway_token"; id: string; companyId: string };
+  setupPath: string;
+  expiresAt?: string;
+  continuation?: string;
+}
+
 export type ConnectionAvailabilityState =
-  "ready" | "needs_user_action" | "available" | "unavailable";
+  | "ready"
+  | "needs_user_action"
+  | "available"
+  | "unavailable";
 
 export interface ConnectionSearchResultItem {
   service: string;
@@ -32,6 +43,15 @@ export interface ConnectionSearchResultItem {
     purpose?: "tool" | "channel" | "ai";
     /** Company-scoped setup destination for methods with a separate setup flow. */
     setupPath?: string;
+    management?: {
+      allowed: boolean;
+      reason: string;
+      operation: string;
+      canUse: boolean;
+      requiresApproval?: boolean;
+      requiresHumanAuthentication: boolean;
+      nextApiOperation: string;
+    };
   }>;
   state: ConnectionAvailabilityState;
   connectionId: string | null;
@@ -59,17 +79,12 @@ export interface ConnectionRequestResult {
 }
 
 /** Safe metadata for selecting a connection; never includes credential or transport configuration. */
-export type ConnectionIntentSetupConnection = Pick<
-  ToolConnection,
-  "id" | "applicationId" | "name" | "status" | "enabled"
->;
+export type ConnectionIntentSetupConnection = Pick<ToolConnection, "id" | "applicationId" | "name" | "status" | "enabled">;
 
 export interface ConnectionIntentSetupOptions {
+  chatSetup?: { path: string; endpointId: string; connectionId: string };
   /** Resume this request's saved AgentMail account after a partial setup. */
-  emailSetup?: {
-    credentialConnectionId: string | null;
-    readyConnectionId: string | null;
-  };
+  emailSetup?: { credentialConnectionId: string | null; readyConnectionId: string | null };
   canGrantAccess?: boolean;
   aiConnection?: import("../ai-connections.js").AiConnectionBinding;
   /** Legacy authentication stays unchanged until the normal validated agent update succeeds. */
