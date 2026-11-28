@@ -34,10 +34,7 @@ describe("kv demo HTTP server", () => {
     const { base } = await startServer();
     const client = await mcpClient(base);
 
-    await client.callTool({
-      name: "kv_set",
-      arguments: { key: "color", value: "blue" },
-    });
+    await client.callTool({ name: "kv_set", arguments: { key: "color", value: "blue" } });
 
     const res = await fetch(`${base}/api/state`);
     expect(res.status).toBe(200);
@@ -53,10 +50,7 @@ describe("kv demo HTTP server", () => {
   it("serves an HTML values table at GET / that includes written keys", async () => {
     const { base } = await startServer();
     const client = await mcpClient(base);
-    await client.callTool({
-      name: "kv_set",
-      arguments: { key: "fruit", value: "mango" },
-    });
+    await client.callTool({ name: "kv_set", arguments: { key: "fruit", value: "mango" } });
     await client.close();
 
     const res = await fetch(`${base}/`);
@@ -73,11 +67,7 @@ describe("kv demo HTTP server", () => {
     expect((await fetch(`${base}/api/state`)).status).toBe(401);
     expect((await fetch(`${base}/api/state?token=${token}`)).status).toBe(401);
     expect(
-      (
-        await fetch(`${base}/api/state`, {
-          headers: { authorization: `Bearer ${token}` },
-        })
-      ).status,
+      (await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${token}` } })).status,
     ).toBe(200);
 
     const page = await (await fetch(`${base}/`)).text();
@@ -85,15 +75,34 @@ describe("kv demo HTTP server", () => {
     expect(page).toContain("#token=YOUR_TOKEN");
 
     const client = await mcpClient(base, { authorization: `Bearer ${token}` });
-    await client.callTool({
-      name: "kv_set",
-      arguments: { key: "k", value: "v" },
-    });
+    await client.callTool({ name: "kv_set", arguments: { key: "k", value: "v" } });
     const stateResponse = await fetch(`${base}/api/state`, {
       headers: { authorization: `Bearer ${token}` },
     });
     const state = (await stateResponse.json()) as KvStateSnapshot;
     expect(state.count).toBe(1);
+    await client.close();
+  });
+
+  it("streams progress for slow_with_progress on the call's response, before the result", async () => {
+    const { base } = await startServer();
+    const client = await mcpClient(base);
+    const updates: Array<{ progress: number; total?: number; message?: string }> = [];
+    const result = await client.callTool(
+      { name: "slow_with_progress", arguments: { steps: 3, stepMs: 5 } },
+      undefined,
+      { onprogress: (update) => { updates.push(update); } },
+    );
+    expect(updates).toEqual([
+      { progress: 1, total: 3, message: "Finished step 1 of 3" },
+      { progress: 2, total: 3, message: "Finished step 2 of 3" },
+      { progress: 3, total: 3, message: "Finished step 3 of 3" },
+    ]);
+    expect(JSON.stringify(result.content)).toContain("completed");
+    const indeterminate: Array<{ total?: number }> = [];
+    await client.callTool({ name: "slow_with_progress", arguments: { steps: 1, stepMs: 0, withTotal: false } }, undefined,
+      { onprogress: (update) => { indeterminate.push(update); } });
+    expect(indeterminate[0]?.total).toBeUndefined();
     await client.close();
   });
 });
