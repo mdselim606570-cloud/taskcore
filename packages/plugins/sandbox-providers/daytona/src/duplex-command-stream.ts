@@ -89,8 +89,7 @@ export type DuplexChannelSessionOpener = (
 export const DAYTONA_DUPLEX_WRITE_ERROR_REASON = "write_error" as const;
 
 /** The typed reason a rejected host-to-sandbox write reports. */
-export type DaytonaDuplexWriteErrorReason =
-  typeof DAYTONA_DUPLEX_WRITE_ERROR_REASON;
+export type DaytonaDuplexWriteErrorReason = typeof DAYTONA_DUPLEX_WRITE_ERROR_REASON;
 
 /** The options for the Daytona duplex channel session. */
 export interface DaytonaDuplexChannelOptions {
@@ -109,6 +108,20 @@ export interface DaytonaDuplexChannelOptions {
    * error never reaches it.
    */
   onWriteError?: (reason: DaytonaDuplexWriteErrorReason) => void;
+}
+
+export const DUPLEX_CHANNEL_CLOSE_KILL_TIMEOUT_MS = 5_000;
+
+async function settleWithin(action: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      action.catch(() => undefined),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // The terminal size for the duplex channel PTY. The channel carries bytes, not a
@@ -156,9 +169,7 @@ export function buildDuplexChannelLaunchWrapper(
   diagnosticsPath: string,
 ): string {
   if (command.length === 0) {
-    throw new Error(
-      "The duplex channel launch command needs at least one argument.",
-    );
+    throw new Error("The duplex channel launch command needs at least one argument.");
   }
   const quotedCommand = command.map(shellQuote).join(" ");
   return (
@@ -197,11 +208,7 @@ export async function openDaytonaDuplexChannelSession(
       // reassembly on the read side.
       if (data.byteLength === 0) return;
       if (listener) listener(data);
-      else
-        buffered =
-          buffered.length === 0
-            ? Buffer.from(data)
-            : Buffer.concat([buffered, data]);
+      else buffered = buffered.length === 0 ? Buffer.from(data) : Buffer.concat([buffered, data]);
     },
   });
 
@@ -209,9 +216,7 @@ export async function openDaytonaDuplexChannelSession(
   // Start the gateway through the raw-mode wrapper. Raw mode with echo off stops
   // the terminal from echoing host input back as data and from translating the
   // frame newlines. The diagnostics redirect keeps the stdout frame stream clean.
-  await handle.sendInput(
-    buildDuplexChannelLaunchWrapper(command, diagnosticsPath),
-  );
+  await handle.sendInput(buildDuplexChannelLaunchWrapper(command, diagnosticsPath));
 
   // Report a host-to-sandbox write failure one time and end the channel at once.
   // The seam carries only the typed reason; the raw provider error never leaves
@@ -270,10 +275,7 @@ export async function openDaytonaDuplexChannelSession(
         );
       });
     },
-    async wait(): Promise<{
-      exitCode: number | null;
-      transportClosed: boolean;
-    }> {
+    async wait(): Promise<{ exitCode: number | null; transportClosed: boolean }> {
       const result = await handle.wait();
       if (typeof result.exitCode === "number") {
         // A numeric exit code is a real process exit. The SDK parses it from the
@@ -291,7 +293,7 @@ export async function openDaytonaDuplexChannelSession(
       // Stop the child and release the socket. `kill` ends the gateway and `wait`
       // resolves with the exit; `disconnect` releases the PTY socket. Both are
       // safe to call more than one time, so close stays idempotent.
-      await handle.kill().catch(() => undefined);
+      await settleWithin(handle.kill(), DUPLEX_CHANNEL_CLOSE_KILL_TIMEOUT_MS);
       await handle.disconnect().catch(() => undefined);
     },
   };
