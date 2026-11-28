@@ -2,41 +2,48 @@ import { describe, expect, it } from "vitest";
 import {
   instanceExperimentalSettingsSchema,
   patchInstanceExperimentalSettingsSchema,
+  instanceExperimentalSettingsWithManagedSchema,
 } from "./instance.js";
 
 describe("instance experimental settings validators", () => {
+  it("defaults legacy composer submission off and accepts only explicit boolean patches", () => {
+    expect(instanceExperimentalSettingsSchema.parse({}).enableLegacyComposerSubmit).toBe(false);
+    expect(patchInstanceExperimentalSettingsSchema.parse({})).not.toHaveProperty("enableLegacyComposerSubmit");
+    for (const enabled of [true, false]) {
+      expect(patchInstanceExperimentalSettingsSchema.parse({ enableLegacyComposerSubmit: enabled })).toEqual({ enableLegacyComposerSubmit: enabled });
+    }
+    expect(patchInstanceExperimentalSettingsSchema.safeParse({ enableLegacyComposerSubmit: "true" }).success).toBe(false);
+  });
+  it("keeps Notebook disabled by default and accepts only explicit boolean rollout values", () => {
+    expect(instanceExperimentalSettingsSchema.parse({ enableApps: true, enableMemoryConnectors: true }).enableTaskcoreNotebook).toBe(false);
+    expect(patchInstanceExperimentalSettingsSchema.parse({})).toEqual({});
+    for (const enabled of [true, false]) {
+      expect(patchInstanceExperimentalSettingsSchema.parse({ enableTaskcoreNotebook: enabled })).toEqual({ enableTaskcoreNotebook: enabled });
+      expect(instanceExperimentalSettingsWithManagedSchema.parse({ enableTaskcoreNotebook: enabled,
+        managedKeys: { enableTaskcoreNotebook: { managed: true, managedBy: "taskcore-cloud" } },
+      }).enableTaskcoreNotebook).toBe(enabled);
+    }
+    expect(patchInstanceExperimentalSettingsSchema.safeParse({ enableTaskcoreNotebook: "true" }).success).toBe(false);
+  });
+  it("defaults the retired GitHub review bots compatibility key on and accepts explicit patches", () => {
+    expect(instanceExperimentalSettingsSchema.parse({}).enableGitHubReviewBots).toBe(true);
+    expect(instanceExperimentalSettingsSchema.parse({ enableChatConnectors: false }).enableGitHubReviewBots).toBe(true);
+    expect(patchInstanceExperimentalSettingsSchema.parse({ enableGitHubReviewBots: false })).toEqual({ enableGitHubReviewBots: false });
+    expect(patchInstanceExperimentalSettingsSchema.parse({ enableGitHubReviewBots: true })).toEqual({ enableGitHubReviewBots: true });
+  });
   it("defaults chat connectors off independently of Apps and accepts only explicit boolean patches", () => {
-    expect(
-      instanceExperimentalSettingsSchema.parse({}).enableChatConnectors,
-    ).toBe(false);
-    expect(
-      instanceExperimentalSettingsSchema.parse({ enableApps: true })
-        .enableChatConnectors,
-    ).toBe(false);
-    expect(
-      patchInstanceExperimentalSettingsSchema.parse({
-        enableChatConnectors: true,
-      }),
-    ).toEqual({ enableChatConnectors: true });
-    expect(
-      patchInstanceExperimentalSettingsSchema.parse({
-        enableChatConnectors: false,
-      }),
-    ).toEqual({ enableChatConnectors: false });
-    expect(
-      patchInstanceExperimentalSettingsSchema.safeParse({
-        enableChatConnectors: "true",
-      }).success,
-    ).toBe(false);
+    expect(instanceExperimentalSettingsSchema.parse({}).enableChatConnectors).toBe(false);
+    expect(instanceExperimentalSettingsSchema.parse({ enableApps: true }).enableChatConnectors).toBe(false);
+    expect(patchInstanceExperimentalSettingsSchema.parse({ enableChatConnectors: true }))
+      .toEqual({ enableChatConnectors: true });
+    expect(patchInstanceExperimentalSettingsSchema.parse({ enableChatConnectors: false }))
+      .toEqual({ enableChatConnectors: false });
+    expect(patchInstanceExperimentalSettingsSchema.safeParse({ enableChatConnectors: "true" }).success).toBe(false);
   });
   it("defaults the streamlined UI on and accepts an explicit patch", () => {
+    expect(instanceExperimentalSettingsSchema.parse({}).enableStreamlinedUi).toBe(true);
     expect(
-      instanceExperimentalSettingsSchema.parse({}).enableStreamlinedUi,
-    ).toBe(true);
-    expect(
-      patchInstanceExperimentalSettingsSchema.parse({
-        enableStreamlinedUi: false,
-      }),
+      patchInstanceExperimentalSettingsSchema.parse({ enableStreamlinedUi: false }),
     ).toEqual({ enableStreamlinedUi: false });
   });
 
@@ -47,13 +54,9 @@ describe("instance experimental settings validators", () => {
   });
 
   it("defaults Taskcore developer mode off and accepts explicit patches", () => {
+    expect(instanceExperimentalSettingsSchema.parse({}).enableTaskcoreDeveloperMode).toBe(false);
     expect(
-      instanceExperimentalSettingsSchema.parse({}).enableTaskcoreDeveloperMode,
-    ).toBe(false);
-    expect(
-      patchInstanceExperimentalSettingsSchema.parse({
-        enableTaskcoreDeveloperMode: true,
-      }),
+      patchInstanceExperimentalSettingsSchema.parse({ enableTaskcoreDeveloperMode: true }),
     ).toEqual({ enableTaskcoreDeveloperMode: true });
   });
 
@@ -88,22 +91,18 @@ describe("instance experimental settings validators", () => {
 
   it("accepts an explicit sandbox duplex bridge kill switch value", () => {
     expect(
-      instanceExperimentalSettingsSchema.parse({
-        enableSandboxDuplexBridge: true,
-      }).enableSandboxDuplexBridge,
+      instanceExperimentalSettingsSchema.parse({ enableSandboxDuplexBridge: true })
+        .enableSandboxDuplexBridge,
     ).toBe(true);
     expect(
-      instanceExperimentalSettingsSchema.parse({
-        enableSandboxDuplexBridge: false,
-      }).enableSandboxDuplexBridge,
+      instanceExperimentalSettingsSchema.parse({ enableSandboxDuplexBridge: false })
+        .enableSandboxDuplexBridge,
     ).toBe(false);
   });
 
   it("accepts the sandbox duplex bridge kill switch in a patch", () => {
     expect(
-      patchInstanceExperimentalSettingsSchema.parse({
-        enableSandboxDuplexBridge: true,
-      }),
+      patchInstanceExperimentalSettingsSchema.parse({ enableSandboxDuplexBridge: true }),
     ).toEqual({ enableSandboxDuplexBridge: true });
   });
 
