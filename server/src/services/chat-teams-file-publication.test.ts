@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   agents,
   assets,
@@ -17,6 +17,7 @@ import {
   issueAttachments,
   issueComments,
   issues,
+  resourceLifecycleEvents,
   startEmbeddedPostgresTestDatabase,
   toolApplications,
   toolConnections,
@@ -289,6 +290,18 @@ suite("Teams same-transaction publication projection (real PostgreSQL)", () => {
     };
   }
 
+  it("ignores file-publication bookkeeping and journals endpoint instruction changes", async () => {
+    const f = await fixture("delivered");
+    const events = () => db.select().from(resourceLifecycleEvents).where(and(eq(resourceLifecycleEvents.companyId, f.companyId), eq(resourceLifecycleEvents.resourceType, "agent_runtime"))).orderBy(resourceLifecycleEvents.id);
+    const before = await events();
+    await f.project();
+    expect((await f.endpoint()).lastPublicationAt).not.toBeNull();
+    expect(await events()).toEqual(before);
+    await db.update(chatEndpoints).set({ communicationInstructions: "Use fixture replies" })
+      .where(eq(chatEndpoints.id, (await f.endpoint()).id));
+    expect(await events()).toHaveLength(before.length + 1);
+  });
+
   it.each([
     ["consent_pending", "pending"],
     ["consent_sending", "streaming"],
@@ -479,21 +492,23 @@ suite("Teams same-transaction publication projection (real PostgreSQL)", () => {
   it("rejects an effect-intent UUID receipt belonging to another transfer", async () => {
     const f = await fixture("consent_sending"),
       r = await f.row();
-    await db.insert(chatActions).values({
-      companyId: f.companyId,
-      endpointId: f.endpointId,
-      conversationId: f.conversationId,
-      kind: "teams_file_effect_intent",
-      providerActionId: `teams-file-effect:${r.attemptId}`,
-      status: "processed",
-      payload: {
-        schema: "taskcore.teams.file-effect-intent.v1",
-        transferId: randomUUID(),
-        publicationId: f.publicationId,
-        attemptId: r.attemptId,
-        stage: "consent",
-      },
-    });
+    await db
+      .insert(chatActions)
+      .values({
+        companyId: f.companyId,
+        endpointId: f.endpointId,
+        conversationId: f.conversationId,
+        kind: "teams_file_effect_intent",
+        providerActionId: `teams-file-effect:${r.attemptId}`,
+        status: "processed",
+        payload: {
+          schema: "taskcore.teams.file-effect-intent.v1",
+          transferId: randomUUID(),
+          publicationId: f.publicationId,
+          attemptId: r.attemptId,
+          stage: "consent",
+        },
+      });
     await expect(f.project()).rejects.toThrow("conflicted");
     expect((await f.publication()).attempts).toBe(0);
     expect((await f.publication()).state).toBe("pending");
