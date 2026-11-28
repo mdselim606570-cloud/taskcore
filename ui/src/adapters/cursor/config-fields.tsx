@@ -1,6 +1,9 @@
 import { configFieldsForSection } from "../config-sections";
 import type { AdapterConfigFieldsProps } from "../types";
-import { Field, DraftInput } from "../../components/agent-config-primitives";
+import {
+  Field,
+  DraftInput,
+} from "../../components/agent-config-primitives";
 import { ChoosePathButton } from "../../components/PathInstructionsModal";
 
 const inputClass =
@@ -19,14 +22,13 @@ export function CursorLocalConfigFields({
   hideInstructionsFile,
 }: AdapterConfigFieldsProps) {
   if (hideInstructionsFile) return null;
-  return configFieldsForSection(
-    section,
+  return configFieldsForSection(section, (
     <Field label="Agent instructions file" hint={instructionsFileHint}>
       <div className="flex items-center gap-2">
         <DraftInput
           value={
             isCreate
-              ? (values!.instructionsFilePath ?? "")
+              ? values!.instructionsFilePath ?? ""
               : eff(
                   "adapterConfig",
                   "instructionsFilePath",
@@ -44,6 +46,6 @@ export function CursorLocalConfigFields({
         />
         <ChoosePathButton />
       </div>
-    </Field>,
-  );
+    </Field>
+  ));
 }
