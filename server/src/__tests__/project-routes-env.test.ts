@@ -22,6 +22,7 @@ const mockEnvironmentService = vi.hoisted(() => ({
 }));
 const mockWorkspaceOperationService = vi.hoisted(() => ({}));
 const mockLogActivity = vi.hoisted(() => vi.fn());
+const mockProtectedKeyHolders = vi.hoisted(() => vi.fn());
 const mockGetTelemetryClient = vi.hoisted(() => vi.fn());
 const mockAccessService = vi.hoisted(() => ({
   decide: vi.fn(),
@@ -54,14 +55,13 @@ vi.mock("../services/workspace-runtime.js", () => ({
 }));
 
 function registerModuleMocks() {
+  vi.doMock("../services/protected-environment-keys.js", async () => ({
+    ...await vi.importActual<typeof import("../services/protected-environment-keys.js")>("../services/protected-environment-keys.js"),
+    listProtectedEnvironmentKeyHolders: mockProtectedKeyHolders,
+  }));
   vi.doMock("../services/activity-log.js", async () => ({
-    ...(await vi.importActual<typeof import("../services/activity-log.js")>(
-      "../services/activity-log.js",
-    )),
-    persistActivity: async (db: unknown, input: unknown) => {
-      await mockLogActivity(db, input);
-      return { activity: { id: "activity" }, publication: null };
-    },
+    ...await vi.importActual<typeof import("../services/activity-log.js")>("../services/activity-log.js"),
+    persistActivity: async (db: unknown, input: unknown) => { await mockLogActivity(db, input); return { activity: { id: "activity" }, publication: null }; },
     publishActivity: vi.fn(),
   }));
   vi.doMock("../telemetry.js", () => ({
@@ -93,12 +93,8 @@ function registerModuleMocks() {
 
 async function createApp() {
   const [{ projectRoutes }, { errorHandler }] = await Promise.all([
-    vi.importActual<typeof import("../routes/projects.js")>(
-      "../routes/projects.js",
-    ),
-    vi.importActual<typeof import("../middleware/index.js")>(
-      "../middleware/index.js",
-    ),
+    vi.importActual<typeof import("../routes/projects.js")>("../routes/projects.js"),
+    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
   ]);
   const app = express();
   app.use(express.json());
@@ -112,12 +108,7 @@ async function createApp() {
     };
     next();
   });
-  app.use(
-    "/api",
-    projectRoutes({
-      transaction: async (effect: (tx: unknown) => unknown) => effect({}),
-    } as any),
-  );
+  app.use("/api", projectRoutes({ transaction: async (effect: (tx: unknown) => unknown) => effect({}) } as any));
   app.use(errorHandler);
   return app;
 }
@@ -177,16 +168,46 @@ describe("project env routes", () => {
       explanation: "Allowed by test mock.",
     });
     mockGetTelemetryClient.mockReturnValue({ track: vi.fn() });
-    mockProjectService.resolveByReference.mockResolvedValue({
-      ambiguous: false,
-      project: null,
-    });
+    mockProjectService.resolveByReference.mockResolvedValue({ ambiguous: false, project: null });
     mockProjectService.createWorkspace.mockResolvedValue(null);
     mockProjectService.listWorkspaces.mockResolvedValue([]);
     mockEnvironmentService.getById.mockReset();
-    mockSecretService.normalizeEnvBindingsForPersistence.mockImplementation(
-      async (_companyId, env) => env,
-    );
+    mockSecretService.normalizeEnvBindingsForPersistence.mockImplementation(async (_companyId, env) => env);
+    mockProtectedKeyHolders.mockResolvedValue([]);
+  });
+
+  it("saves a protected env key and returns a notice that names the environment", async () => {
+    const env = { DESKTOP_SESSION: { type: "plain", value: "mine" }, OTHER: { type: "plain", value: "ok" } };
+    mockProtectedKeyHolders.mockResolvedValue([{ environmentId: "computer", environmentName: "Team Computer", keys: new Set(["DESKTOP_SESSION"]) }]);
+    mockProjectService.getById.mockResolvedValue(buildProject());
+    mockProjectService.update.mockResolvedValue(buildProject({ env }));
+    const app = await createApp();
+    const res = await request(app).patch("/api/projects/project-1").send({ env });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockProjectService.update).toHaveBeenCalledWith("project-1", expect.objectContaining({ env }));
+    expect(res.body.configurationWarnings).toEqual([{ code: "protected_environment_variable", field: "env.DESKTOP_SESSION",
+      message: "DESKTOP_SESSION is set by Team Computer on its tasks. Agents running there may see the platform's value instead of this one." }]);
+  });
+
+  it("returns no notice when the update does not change env", async () => {
+    mockProtectedKeyHolders.mockResolvedValue([{ environmentId: "computer", environmentName: "Team Computer", keys: new Set(["DESKTOP_SESSION"]) }]);
+    mockProjectService.getById.mockResolvedValue(buildProject());
+    mockProjectService.update.mockResolvedValue(buildProject({ name: "Renamed" }));
+    const app = await createApp();
+    const res = await request(app).patch("/api/projects/project-1").send({ name: "Renamed" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).not.toHaveProperty("configurationWarnings");
+    expect(mockProtectedKeyHolders).not.toHaveBeenCalled();
+  });
+
+  it('requires workspace-write authority to attach a repository despite project read access', async () => {
+    mockProjectService.getById.mockResolvedValue(buildProject());
+    mockAccessService.decide.mockImplementation(async (input) => ({ allowed: input.action !== 'project:write_workspace',
+      action: input.action, reason: 'deny_no_grant', explanation: 'Workspace write permission required.' }));
+    const app = await createApp();
+    await request(app).post('/api/projects/project-1/workspaces').send({ name: 'Repository', repoUrl: 'https://github.com/acme/skills' }).expect(403);
+    await request(app).put('/api/projects/project-1/repositories').send({ repositoryIds: ['42'] }).expect(403);
+    expect(mockProjectService.createWorkspace).not.toHaveBeenCalled();
   });
 
   it("normalizes env bindings on create and logs only env keys", async () => {
@@ -197,12 +218,8 @@ describe("project env routes", () => {
         version: "latest",
       },
     };
-    mockSecretService.normalizeEnvBindingsForPersistence.mockResolvedValue(
-      normalizedEnv,
-    );
-    mockProjectService.create.mockResolvedValue(
-      buildProject({ env: normalizedEnv }),
-    );
+    mockSecretService.normalizeEnvBindingsForPersistence.mockResolvedValue(normalizedEnv);
+    mockProjectService.create.mockResolvedValue(buildProject({ env: normalizedEnv }));
 
     const app = await createApp();
     const res = await request(app)
@@ -213,9 +230,7 @@ describe("project env routes", () => {
       });
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
-    expect(
-      mockSecretService.normalizeEnvBindingsForPersistence,
-    ).toHaveBeenCalledWith(
+    expect(mockSecretService.normalizeEnvBindingsForPersistence).toHaveBeenCalledWith(
       "company-1",
       normalizedEnv,
       expect.objectContaining({ fieldPath: "env" }),
@@ -223,6 +238,7 @@ describe("project env routes", () => {
     expect(mockProjectService.create).toHaveBeenCalledWith(
       "company-1",
       expect.objectContaining({ env: normalizedEnv }),
+      expect.objectContaining({ userId: "board-user" }),
     );
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.anything(),
@@ -238,18 +254,16 @@ describe("project env routes", () => {
     const normalizedEnv = {
       PLAIN_KEY: { type: "plain", value: "top-secret" },
     };
-    mockSecretService.normalizeEnvBindingsForPersistence.mockResolvedValue(
-      normalizedEnv,
-    );
+    mockSecretService.normalizeEnvBindingsForPersistence.mockResolvedValue(normalizedEnv);
     mockProjectService.getById.mockResolvedValue(buildProject());
-    mockProjectService.update.mockResolvedValue(
-      buildProject({ env: normalizedEnv }),
-    );
+    mockProjectService.update.mockResolvedValue(buildProject({ env: normalizedEnv }));
 
     const app = await createApp();
-    const res = await request(app).patch("/api/projects/project-1").send({
-      env: normalizedEnv,
-    });
+    const res = await request(app)
+      .patch("/api/projects/project-1")
+      .send({
+        env: normalizedEnv,
+      });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockLogActivity).toHaveBeenCalledWith(
