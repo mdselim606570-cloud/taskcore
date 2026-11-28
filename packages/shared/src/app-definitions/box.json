@@ -3,12 +3,16 @@
   "slug": "box",
   "name": "Box",
   "description": "Connect Box's provider-hosted MCP server.",
-  "categories": ["content"],
+  "categories": [
+    "content"
+  ],
   "featured": false,
   "branding": {
     "logoUrl": "/brands/apps/box.svg"
   },
-  "urlPatterns": ["https://mcp.box.com/*"],
+  "urlPatterns": [
+    "https://mcp.box.com/*"
+  ],
   "docsUrl": "https://support.box.com/hc/en-us/articles/43847256139923-Managing-Box-MCP-Servers",
   "redirectConstraints": "https-or-loopback-http",
   "methods": [
@@ -16,7 +20,9 @@
       "key": "mcp-own-oauth",
       "transport": "mcp_remote",
       "auth": "oauth",
-      "ownershipModes": ["customer"],
+      "ownershipModes": [
+        "customer"
+      ],
       "whenToUse": "Register an OAuth app with Box, then enter its client ID and secret.",
       "defaults": {
         "serverUrl": "https://mcp.box.com"
