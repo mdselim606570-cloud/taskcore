@@ -5,13 +5,7 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompanyPatternIcon } from "@/components/CompanyPatternIcon";
 import { cn } from "@/lib/utils";
 import {
@@ -45,8 +39,7 @@ const inviteRoleOptions = [
   {
     value: "admin",
     label: "Admin",
-    description:
-      "Recommended for operators who need to invite people, create agents, and approve joins.",
+    description: "Recommended for operators who need to invite people, create agents, and approve joins.",
     gets: "Can create agents, invite users, assign tasks, and approve join requests.",
   },
   {
@@ -130,9 +123,7 @@ function LabSection({
             {eyebrow}
           </div>
           <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
-          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            {description}
-          </p>
+          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{description}</p>
         </div>
       </div>
       {children}
@@ -166,9 +157,7 @@ function StatusCard({
         </div>
         <div>
           <CardTitle className="text-base">{title}</CardTitle>
-          <CardDescription className="mt-2 text-sm leading-6">
-            {body}
-          </CardDescription>
+          <CardDescription className="mt-2 text-sm leading-6">{body}</CardDescription>
         </div>
       </CardHeader>
     </Card>
@@ -185,12 +174,8 @@ function InviteLandingShell({
   return (
     <div className="overflow-hidden rounded-(--rad-28) border border-zinc-800 bg-zinc-950 shadow-[0_30px_80px_rgba(2,6,23,0.55)]">
       <div className="grid gap-px bg-zinc-800 lg:grid-cols-(--gtc-37)">
-        <section className={cn(panelClassName, "space-y-6 bg-zinc-950")}>
-          {left}
-        </section>
-        <section className={cn(panelClassName, "h-full bg-zinc-950")}>
-          {right}
-        </section>
+        <section className={cn(panelClassName, "space-y-6 bg-zinc-950")}>{left}</section>
+        <section className={cn(panelClassName, "h-full bg-zinc-950")}>{right}</section>
       </div>
     </div>
   );
@@ -218,13 +203,9 @@ function InviteSummaryPanel({
           className="h-16 w-16 rounded-none border border-zinc-800"
         />
         <div className="min-w-0">
-          <p className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
-            You&apos;ve been invited to join Taskcore
-          </p>
+          <p className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">You&apos;ve been invited to join Taskcore</p>
           <h3 className="mt-2 text-2xl font-semibold text-zinc-100">{title}</h3>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-300">
-            {description}
-          </p>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-300">{description}</p>
         </div>
       </div>
 
@@ -237,12 +218,8 @@ function InviteSummaryPanel({
 
       {inviteMessage ? (
         <div className="border border-amber-500/40 bg-amber-500/10 p-4">
-          <div className="text-xs uppercase tracking-(--tracking-caps) text-amber-200/80">
-            Message from inviter
-          </div>
-          <p className="mt-2 text-sm leading-6 text-amber-50">
-            {inviteMessage}
-          </p>
+          <div className="text-xs uppercase tracking-(--tracking-caps) text-amber-200/80">Message from inviter</div>
+          <p className="mt-2 text-sm leading-6 text-amber-50">{inviteMessage}</p>
         </div>
       ) : null}
 
@@ -258,9 +235,7 @@ function InviteSummaryPanel({
 function MetaCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="border border-zinc-800 p-3">
-      <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
-        {label}
-      </div>
+      <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">{label}</div>
       <div className="mt-1 text-sm text-zinc-100">{value}</div>
     </div>
   );
@@ -317,54 +292,24 @@ function InlineAuthPreview({
         {mode === "sign_up" ? (
           <label className="block text-sm">
             <span className="mb-1 block text-zinc-400">Name</span>
-            <input
-              name="name"
-              className={fieldClassName}
-              defaultValue="Jane Example"
-              readOnly
-            />
+            <input name="name" className={fieldClassName} defaultValue="Jane Example" readOnly />
           </label>
         ) : null}
         <label className="block text-sm">
           <span className="mb-1 block text-zinc-400">Email</span>
-          <input
-            name="email"
-            type="email"
-            className={fieldClassName}
-            defaultValue="jane@example.com"
-            readOnly
-          />
+          <input name="email" type="email" className={fieldClassName} defaultValue="jane@example.com" readOnly />
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-zinc-400">Password</span>
-          <input
-            name="password"
-            type="password"
-            className={fieldClassName}
-            defaultValue="supersecret"
-            readOnly
-          />
+          <input name="password" type="password" className={fieldClassName} defaultValue="supersecret" readOnly />
         </label>
         {feedback ? (
-          <p
-            className={cn(
-              "text-xs",
-              feedback.tone === "info" ? "text-amber-300" : "text-red-400",
-            )}
-          >
+          <p className={cn("text-xs", feedback.tone === "info" ? "text-amber-300" : "text-red-400")}>
             {feedback.text}
           </p>
         ) : null}
-        <Button
-          type="button"
-          className="w-full rounded-none"
-          disabled={working}
-        >
-          {working
-            ? "Working..."
-            : mode === "sign_in"
-              ? "Sign in and continue"
-              : "Create account and continue"}
+        <Button type="button" className="w-full rounded-none" disabled={working}>
+          {working ? "Working..." : mode === "sign_in" ? "Sign in and continue" : "Create account and continue"}
         </Button>
       </form>
 
@@ -381,21 +326,14 @@ function AgentRequestPreview() {
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="text-lg font-semibold text-zinc-100">
-          Submit agent details
-        </h3>
+        <h3 className="text-lg font-semibold text-zinc-100">Submit agent details</h3>
         <p className="mt-1 text-sm text-zinc-400">
-          This invite will create an approval request for a new agent in Acme
-          Robotics.
+          This invite will create an approval request for a new agent in Acme Robotics.
         </p>
       </div>
       <label className="block text-sm">
         <span className="mb-1 block text-zinc-400">Agent name</span>
-        <input
-          className={fieldClassName}
-          defaultValue="Acme Ops Agent"
-          readOnly
-        />
+        <input className={fieldClassName} defaultValue="Acme Ops Agent" readOnly />
       </label>
       <label className="block text-sm">
         <span className="mb-1 block text-zinc-400">Adapter type</span>
@@ -433,9 +371,7 @@ function AcceptInvitePreview({
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="text-lg font-semibold text-zinc-100">
-          Accept organization invite
-        </h3>
+        <h3 className="text-lg font-semibold text-zinc-100">Accept organization invite</h3>
         <p className="mt-1 text-sm text-zinc-400">
           {autoAccept
             ? "Granting your access to Acme Robotics."
@@ -448,11 +384,7 @@ function AcceptInvitePreview({
       {autoAccept ? (
         <div className="text-sm text-zinc-400">Submitting request...</div>
       ) : (
-        <Button
-          type="button"
-          className="w-full rounded-none"
-          disabled={isCurrentMember}
-        >
+        <Button type="button" className="w-full rounded-none" disabled={isCurrentMember}>
           Accept invite
         </Button>
       )}
@@ -493,16 +425,12 @@ function InviteResultPreview({
           <>
             <div className="border border-zinc-800 p-3">
               <p className="mb-1 text-xs text-zinc-500">Approval page</p>
-              <a
-                className="text-sm text-zinc-200 underline underline-offset-2"
-                href="/company/settings/members"
-              >
+              <a className="text-sm text-zinc-200 underline underline-offset-2" href="/company/settings/members">
                 Settings → Members
               </a>
             </div>
             <p className="text-xs text-zinc-500">
-              Refresh this page after you&apos;ve been approved — you&apos;ll be
-              redirected automatically.
+              Refresh this page after you&apos;ve been approved — you&apos;ll be redirected automatically.
             </p>
           </>
         )}
@@ -510,15 +438,12 @@ function InviteResultPreview({
           <div className="space-y-1 border border-zinc-800 p-3 text-xs text-zinc-400">
             <div className="text-zinc-200">Claim secret</div>
             <div className="font-mono break-all">{claimSecret}</div>
-            <div className="font-mono break-all">
-              POST /api/agents/claim-api-key
-            </div>
+            <div className="font-mono break-all">POST /api/agents/claim-api-key</div>
           </div>
         ) : null}
         {onboardingTextUrl ? (
           <div className="text-xs text-zinc-400">
-            Onboarding:{" "}
-            <span className="font-mono break-all">{onboardingTextUrl}</span>
+            Onboarding: <span className="font-mono break-all">{onboardingTextUrl}</span>
           </div>
         ) : null}
       </div>
@@ -526,13 +451,7 @@ function InviteResultPreview({
   );
 }
 
-function AuthScreenPreview({
-  mode,
-  error,
-}: {
-  mode: "sign_in" | "sign_up";
-  error?: string;
-}) {
+function AuthScreenPreview({ mode, error }: { mode: "sign_in" | "sign_up"; error?: string }) {
   return (
     <div className="overflow-hidden rounded-(--rad-28) border border-border/70 bg-background shadow-[0_24px_60px_rgba(15,23,42,0.08)]">
       <div className="grid gap-px bg-border/60 md:grid-cols-2">
@@ -543,9 +462,7 @@ function AuthScreenPreview({
               <span className="text-sm font-medium">Taskcore</span>
             </div>
             <h3 className="text-xl font-semibold">
-              {mode === "sign_in"
-                ? "Sign in to Taskcore"
-                : "Create your Taskcore account"}
+              {mode === "sign_in" ? "Sign in to Taskcore" : "Create your Taskcore account"}
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {mode === "sign_in"
@@ -555,9 +472,7 @@ function AuthScreenPreview({
             <div className="mt-6 space-y-4">
               {mode === "sign_up" ? (
                 <label className="block">
-                  <span className="mb-1 block text-xs text-muted-foreground">
-                    Name
-                  </span>
+                  <span className="mb-1 block text-xs text-muted-foreground">Name</span>
                   <input
                     className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm"
                     defaultValue="Jane Example"
@@ -566,9 +481,7 @@ function AuthScreenPreview({
                 </label>
               ) : null}
               <label className="block">
-                <span className="mb-1 block text-xs text-muted-foreground">
-                  Email
-                </span>
+                <span className="mb-1 block text-xs text-muted-foreground">Email</span>
                 <input
                   className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm"
                   defaultValue="jane@example.com"
@@ -576,26 +489,20 @@ function AuthScreenPreview({
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs text-muted-foreground">
-                  Password
-                </span>
+                <span className="mb-1 block text-xs text-muted-foreground">Password</span>
                 <input
                   className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm"
                   defaultValue="supersecret"
                   readOnly
                 />
               </label>
-              {error ? (
-                <p className="text-xs text-destructive">{error}</p>
-              ) : null}
+              {error ? <p className="text-xs text-destructive">{error}</p> : null}
               <Button type="button" className="w-full">
                 {mode === "sign_in" ? "Sign In" : "Create Account"}
               </Button>
             </div>
             <div className="mt-5 text-sm text-muted-foreground">
-              {mode === "sign_in"
-                ? "Need an account?"
-                : "Already have an account?"}{" "}
+              {mode === "sign_in" ? "Need an account?" : "Already have an account?"}{" "}
               <span className="font-medium text-foreground underline underline-offset-2">
                 {mode === "sign_in" ? "Create one" : "Sign in"}
               </span>
@@ -607,13 +514,9 @@ function AuthScreenPreview({
             <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/[0.08] px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps) text-cyan-200">
               Auth preview
             </div>
-            <div className="text-2xl font-semibold">
-              Side-by-side signup styling review
-            </div>
+            <div className="text-2xl font-semibold">Side-by-side signup styling review</div>
             <p className="text-sm leading-6 text-zinc-400">
-              This frame mirrors the production auth surface so spacing, label
-              density, button treatments, and desktop composition are easy to
-              compare.
+              This frame mirrors the production auth surface so spacing, label density, button treatments, and desktop composition are easy to compare.
             </p>
           </div>
         </div>
@@ -634,8 +537,7 @@ function CompanyInvitesPreview() {
           <div>
             <CardTitle>Create invite</CardTitle>
             <CardDescription className="mt-2">
-              Generate a human invite link and choose the default access it
-              should request.
+              Generate a human invite link and choose the default access it should request.
             </CardDescription>
           </div>
         </CardHeader>
@@ -646,10 +548,7 @@ function CompanyInvitesPreview() {
               {inviteRoleOptions.map((option, index) => (
                 <label
                   key={option.value}
-                  className={cn(
-                    "flex cursor-default gap-3 px-4 py-4",
-                    index > 0 && "border-t border-border",
-                  )}
+                  className={cn("flex cursor-default gap-3 px-4 py-4", index > 0 && "border-t border-border")}
                 >
                   <input
                     type="radio"
@@ -659,24 +558,15 @@ function CompanyInvitesPreview() {
                   />
                   <span className="min-w-0 space-y-1">
                     <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">
-                        {option.label}
-                      </span>
+                      <span className="text-sm font-medium">{option.label}</span>
                       {option.value === "operator" ? (
-                        <Badge
-                          variant="outline"
-                          className="border-border text-muted-foreground"
-                        >
+                        <Badge variant="outline" className="border-border text-muted-foreground">
                           Default
                         </Badge>
                       ) : null}
                     </span>
-                    <span className="block max-w-2xl text-sm text-muted-foreground">
-                      {option.description}
-                    </span>
-                    <span className="block text-sm text-foreground">
-                      {option.gets}
-                    </span>
+                    <span className="block max-w-2xl text-sm text-muted-foreground">{option.description}</span>
+                    <span className="block text-sm text-foreground">{option.gets}</span>
                   </span>
                 </label>
               ))}
@@ -684,16 +574,12 @@ function CompanyInvitesPreview() {
           </fieldset>
 
           <div className="rounded-xl border border-border px-4 py-3 text-sm text-muted-foreground">
-            Each invite link is single-use. Human invitees get the selected role
-            immediately after sign-in; agent invites still create a join request
-            for approval.
+            Each invite link is single-use. Human invitees get the selected role immediately after sign-in; agent invites still create a join request for approval.
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button">Create invite</Button>
-            <span className="text-sm text-muted-foreground">
-              Invite history below keeps the audit trail.
-            </span>
+            <span className="text-sm text-muted-foreground">Invite history below keeps the audit trail.</span>
           </div>
 
           <div className="space-y-3 rounded-2xl border border-border px-4 py-4">
@@ -701,8 +587,7 @@ function CompanyInvitesPreview() {
               <div>
                 <div className="text-sm font-medium">Latest invite link</div>
                 <div className="text-sm text-muted-foreground">
-                  This URL includes the current Taskcore domain returned by the
-                  server.
+                  This URL includes the current Taskcore domain returned by the server.
                 </div>
               </div>
               <div className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
@@ -732,14 +617,10 @@ function CompanyInvitesPreview() {
             <div>
               <CardTitle>Invite history</CardTitle>
               <CardDescription className="mt-2">
-                Review invite status, role, inviter, and any linked join
-                request.
+                Review invite status, role, inviter, and any linked join request.
               </CardDescription>
             </div>
-            <a
-              href="/inbox/requests"
-              className="text-sm underline underline-offset-4"
-            >
+            <a href="/inbox/requests" className="text-sm underline underline-offset-4">
               Open join request queue
             </a>
           </div>
@@ -749,62 +630,35 @@ function CompanyInvitesPreview() {
             <table className="min-w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="px-5 py-3 font-medium text-muted-foreground">
-                    State
-                  </th>
-                  <th className="px-5 py-3 font-medium text-muted-foreground">
-                    Role
-                  </th>
-                  <th className="px-5 py-3 font-medium text-muted-foreground">
-                    Invited by
-                  </th>
-                  <th className="px-5 py-3 font-medium text-muted-foreground">
-                    Created
-                  </th>
-                  <th className="px-5 py-3 font-medium text-muted-foreground">
-                    Join request
-                  </th>
-                  <th className="px-5 py-3 text-right font-medium text-muted-foreground">
-                    Action
-                  </th>
+                  <th className="px-5 py-3 font-medium text-muted-foreground">State</th>
+                  <th className="px-5 py-3 font-medium text-muted-foreground">Role</th>
+                  <th className="px-5 py-3 font-medium text-muted-foreground">Invited by</th>
+                  <th className="px-5 py-3 font-medium text-muted-foreground">Created</th>
+                  <th className="px-5 py-3 font-medium text-muted-foreground">Join request</th>
+                  <th className="px-5 py-3 text-right font-medium text-muted-foreground">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {inviteHistory.map((invite) => (
-                  <tr
-                    key={invite.id}
-                    className="border-b border-border last:border-b-0"
-                  >
+                  <tr key={invite.id} className="border-b border-border last:border-b-0">
                     <td className="px-5 py-3 align-top">
-                      <Badge
-                        variant="outline"
-                        className="border-border text-muted-foreground"
-                      >
+                      <Badge variant="outline" className="border-border text-muted-foreground">
                         {invite.state}
                       </Badge>
                     </td>
                     <td className="px-5 py-3 align-top">{invite.humanRole}</td>
                     <td className="px-5 py-3 align-top">
                       <div>{invite.invitedBy}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {invite.email}
-                      </div>
+                      <div className="text-xs text-muted-foreground">{invite.email}</div>
                     </td>
-                    <td className="px-5 py-3 align-top text-muted-foreground">
-                      {invite.createdAt}
-                    </td>
+                    <td className="px-5 py-3 align-top text-muted-foreground">{invite.createdAt}</td>
                     <td className="px-5 py-3 align-top">
                       {invite.relatedLabel === "Review request" ? (
-                        <a
-                          href="/inbox/requests"
-                          className="underline underline-offset-4"
-                        >
+                        <a href="/inbox/requests" className="underline underline-offset-4">
                           {invite.relatedLabel}
                         </a>
                       ) : (
-                        <span className="text-muted-foreground">
-                          {invite.relatedLabel}
-                        </span>
+                        <span className="text-muted-foreground">{invite.relatedLabel}</span>
                       )}
                     </td>
                     <td className="px-5 py-3 text-right align-top">
@@ -813,9 +667,7 @@ function CompanyInvitesPreview() {
                           Revoke
                         </Button>
                       ) : (
-                        <span className="text-xs text-muted-foreground">
-                          Inactive
-                        </span>
+                        <span className="text-xs text-muted-foreground">Inactive</span>
                       )}
                     </td>
                   </tr>
@@ -832,9 +684,7 @@ function CompanyInvitesPreview() {
               </div>
             </div>
             <div className="rounded-2xl border border-rose-400/40 bg-rose-500/[0.07] p-4">
-              <div className="text-sm font-medium text-foreground">
-                Permission error
-              </div>
+              <div className="text-sm font-medium text-foreground">Permission error</div>
               <div className="mt-2 text-sm text-muted-foreground">
                 You do not have permission to manage organization invites.
               </div>
@@ -856,33 +706,19 @@ export function InviteUxLab() {
               <FlaskConical className="h-3.5 w-3.5" />
               Invite UX Lab
             </div>
-            <h1 className="mt-4 text-3xl font-semibold tracking-tight">
-              Invite and signup UX review surface
-            </h1>
+            <h1 className="mt-4 text-3xl font-semibold tracking-tight">Invite and signup UX review surface</h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-              This page collects the current invite landing, signup,
-              approval-result, and organization invite-management states in one
-              place so styling changes can be reviewed without recreating each
-              backend condition by hand.
+              This page collects the current invite landing, signup, approval-result, and organization invite-management states in one place so styling changes can be reviewed without recreating each backend condition by hand.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 /tests/ux/invites
               </Badge>
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 signup + invite states
               </Badge>
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 fixture-backed preview
               </Badge>
             </div>
@@ -1038,12 +874,7 @@ export function InviteUxLab() {
                 signedInLabel="Jane Example"
               />
             }
-            right={
-              <AcceptInvitePreview
-                error="This account already belongs to the organization."
-                isCurrentMember
-              />
-            }
+            right={<AcceptInvitePreview error="This account already belongs to the organization." isCurrentMember />}
           />
         </div>
       </LabSection>
