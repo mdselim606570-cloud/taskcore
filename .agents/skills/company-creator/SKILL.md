@@ -152,7 +152,7 @@ Add a concise execution contract to every generated working agent:
 
 - Start actionable work in the same heartbeat and do not stop at a plan unless planning was requested.
 - Leave durable progress in comments, documents, or work products with the next action.
-- Use child issues for long or parallel delegated work instead of polling agents, sessions, or processes.
+- Continue work on the current issue. Do not busy-poll agents, sessions, or processes.
 - Mark blocked work with the unblock owner and action.
 - Respect budget, pause/cancel, approval gates, and company boundaries.
 
@@ -173,7 +173,7 @@ Ask the user where to write the package. Common options:
 - Org chart as a markdown list or table showing agents, titles, reporting structure, and skills
 - Brief description of each agent's role
 - Citations and references: link to the source repo (if from-repo), link to the Agent Companies spec (https://agentcompanies.io/specification), and link to Taskcore (https://github.com/khulnasoft/taskcore)
-- A "Getting Started" section explaining how to import: `taskcore company import --from <path>`
+- A "Getting Started" section explaining how to import: `khulnasoft company import --from <path>`
 
 **LICENSE** — include a LICENSE file. The copyright holder is the user creating the company, not the upstream repo author (they made the skills, the user is making the company). Use the same license type as the source repo (if from-repo) or ask the user (if from-scratch). Default to MIT if unclear.
 
