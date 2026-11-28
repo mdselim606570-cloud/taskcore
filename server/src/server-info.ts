@@ -1,9 +1,7 @@
 import { execFileSync } from "node:child_process";
-import type {
-  ServerGitInfo,
-  ServerGitLocalChanges,
-  ServerInfoSnapshot,
-} from "@taskcore/shared";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { ServerGitInfo, ServerGitLocalChanges, ServerInfoSnapshot } from "@taskcore/shared";
 import { parseBuildCommit, readBuildCommit } from "./build-commit.js";
 
 export type { ServerGitInfo, ServerInfoSnapshot };
@@ -13,7 +11,21 @@ type BuildCommitCommand = () => string | null;
 
 const SHORT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
+function workingDirectoryIsInsideGitCheckout(): boolean {
+  if (process.env.GIT_DIR) return true;
+  let directory = process.cwd();
+  for (;;) {
+    if (existsSync(join(directory, ".git"))) return true;
+    const parent = dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
+  }
+}
+
 function defaultGitCommand() {
+  if (!workingDirectoryIsInsideGitCheckout()) {
+    throw new Error("The working directory is not inside a Git checkout");
+  }
   return execFileSync(
     "git",
     ["show", "-s", "--format=%H%n%h%n%s%n%cI", "HEAD"],
@@ -38,11 +50,15 @@ function defaultGitStatusCommand() {
 }
 
 function defaultGitBranchCommand() {
-  return execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: 1500,
-  });
+  return execFileSync(
+    "git",
+    ["symbolic-ref", "--quiet", "--short", "HEAD"],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1500,
+    },
+  );
 }
 
 function parseGitLocalChanges(output: string): ServerGitLocalChanges {
@@ -60,23 +76,19 @@ function parseGitLocalChanges(output: string): ServerGitLocalChanges {
       continue;
     }
     if (indexStatus !== " " && indexStatus !== "?") stagedFileCount += 1;
-    if (worktreeStatus !== " " && worktreeStatus !== "?")
-      unstagedFileCount += 1;
+    if (worktreeStatus !== " " && worktreeStatus !== "?") unstagedFileCount += 1;
   }
 
   return {
     available: true,
-    hasLocalChanges:
-      stagedFileCount + unstagedFileCount + untrackedFileCount > 0,
+    hasLocalChanges: stagedFileCount + unstagedFileCount + untrackedFileCount > 0,
     stagedFileCount,
     unstagedFileCount,
     untrackedFileCount,
   };
 }
 
-function getGitLocalChanges(
-  gitStatusCommand: GitCommand,
-): ServerGitLocalChanges {
+function getGitLocalChanges(gitStatusCommand: GitCommand): ServerGitLocalChanges {
   try {
     return parseGitLocalChanges(gitStatusCommand());
   } catch {
@@ -105,9 +117,7 @@ function parseGitInfo(
     shortSha,
     branchName,
     subject: subject.trim() || "No commit subject",
-    committedAt: Number.isNaN(committedAtTime)
-      ? null
-      : new Date(committedAtTime).toISOString(),
+    committedAt: Number.isNaN(committedAtTime) ? null : new Date(committedAtTime).toISOString(),
     localChanges,
   };
 }
@@ -177,6 +187,11 @@ export function createServerInfoSnapshot(
 const GIT_INFO_CACHE_TTL_MS = 3000;
 const processStartedAt = new Date().toISOString();
 let gitInfoCache: { value: ServerGitInfo; expiresAt: number } | null = null;
+
+// Lifecycle identity must not run the synchronous Git probes used by diagnostics.
+export function getServerProcessStartedAt(): string {
+  return processStartedAt;
+}
 
 export function getServerInfoSnapshot(
   opts: {
