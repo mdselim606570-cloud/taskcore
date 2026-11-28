@@ -3,20 +3,26 @@
   "slug": "similarweb",
   "name": "Similarweb",
   "description": "Connect Similarweb's provider-hosted MCP server.",
-  "categories": ["analytics"],
+  "categories": [
+    "analytics"
+  ],
   "featured": false,
   "branding": {
     "logoUrl": "/brands/apps/similarweb.svg",
     "darkLogoUrl": "/brands/apps/similarweb-dark.svg"
   },
-  "urlPatterns": ["https://mcp.similarweb.com/*"],
+  "urlPatterns": [
+    "https://mcp.similarweb.com/*"
+  ],
   "docsUrl": "https://developers.similarweb.com/docs/similarweb-mcp",
   "methods": [
     {
       "key": "mcp-api-key",
       "transport": "mcp_remote",
       "auth": "api_key",
-      "ownershipModes": ["customer"],
+      "ownershipModes": [
+        "customer"
+      ],
       "whenToUse": "Use a restricted customer-owned key when browser sign-in is not suitable.",
       "defaults": {
         "serverUrl": "https://mcp.similarweb.com"
@@ -44,7 +50,9 @@
         "keys": "https://developers.similarweb.com/docs/similarweb-mcp",
         "docs": "https://developers.similarweb.com/docs/similarweb-mcp"
       },
-      "warnings": ["A Similarweb subscription with API access and an API key."]
+      "warnings": [
+        "A Similarweb subscription with API access and an API key."
+      ]
     }
   ]
 }
