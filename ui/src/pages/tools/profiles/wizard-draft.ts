@@ -19,18 +19,14 @@ const KEY = "wizard";
 export function readWizardMeta(
   profile: Pick<ToolProfileWithDetails, "metadata"> | null | undefined,
 ): WizardMeta | null {
-  const raw = (
-    profile?.metadata as Record<string, unknown> | null | undefined
-  )?.[KEY];
+  const raw = (profile?.metadata as Record<string, unknown> | null | undefined)?.[KEY];
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const step = obj.lastCompletedStep;
   if (step !== 1 && step !== 2 && step !== 3) return null;
   return {
     lastCompletedStep: step,
-    template: (typeof obj.template === "string"
-      ? obj.template
-      : null) as TemplateKey | null,
+    template: (typeof obj.template === "string" ? obj.template : null) as TemplateKey | null,
   };
 }
 
