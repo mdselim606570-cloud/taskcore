@@ -1,4 +1,4 @@
-# TaskCore MCP Server
+# Taskcore MCP Server
 
 Model Context Protocol server for Taskcore.
 
