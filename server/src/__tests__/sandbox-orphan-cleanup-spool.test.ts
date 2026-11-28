@@ -1,15 +1,14 @@
+import { promises as fs } from "node:fs";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSandboxOrphanCleanupSpool,
   type DeferredOrphanCleanupRecord,
 } from "../services/sandbox-orphan-cleanup-spool.ts";
 
-function buildRecord(
-  overrides: Partial<DeferredOrphanCleanupRecord> = {},
-): DeferredOrphanCleanupRecord {
+function buildRecord(overrides: Partial<DeferredOrphanCleanupRecord> = {}): DeferredOrphanCleanupRecord {
   return {
     companyId: "company-1",
     environmentId: "environment-1",
@@ -53,9 +52,7 @@ describe("createSandboxOrphanCleanupSpool", () => {
     await spool.append(record);
     await spool.remove(record);
     expect(await spool.load()).toEqual([]);
-    expect(
-      (await readdir(dir)).filter((name) => name.endsWith(".json")),
-    ).toHaveLength(0);
+    expect((await readdir(dir)).filter((name) => name.endsWith(".json"))).toHaveLength(0);
   });
 
   it("keeps one file when the same orphan is appended twice", async () => {
@@ -84,14 +81,25 @@ describe("createSandboxOrphanCleanupSpool", () => {
     // A torn or hand-edited file cannot authorize a teardown, so the load skips it
     // and keeps the valid record.
     await writeFile(path.join(dir, "broken.json"), "{ not json", "utf8");
-    await writeFile(
-      path.join(dir, "wrong-shape.json"),
-      JSON.stringify({ companyId: 1 }),
-      "utf8",
-    );
+    await writeFile(path.join(dir, "wrong-shape.json"), JSON.stringify({ companyId: 1 }), "utf8");
     const loaded = await spool.load();
     expect(loaded).toHaveLength(1);
     expect(loaded[0]?.providerLeaseId).toBe("sandbox://fake/lease-1");
+  });
+
+  it("distinguishes unread storage from empty storage without dropping readable records", async () => {
+    const spool = createSandboxOrphanCleanupSpool(dir);
+    const record = buildRecord();
+    await spool.append(record);
+    const denied = vi.spyOn(fs, "readdir").mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }));
+    try { expect(await spool.loadWithStatus!()).toEqual({ records: [], readFailed: true }); }
+    finally { denied.mockRestore(); }
+    await writeFile(path.join(dir, "broken.json"), "{ truncated");
+    expect(await spool.loadWithStatus!()).toEqual({ records: [record], readFailed: true });
+    await rm(path.join(dir, "broken.json"));
+    expect(await spool.loadWithStatus!()).toEqual({ records: [record], readFailed: false });
+    expect(await createSandboxOrphanCleanupSpool(path.join(dir, "missing")).loadWithStatus!())
+      .toEqual({ records: [], readFailed: false });
   });
 
   it("returns an empty list when the spool directory does not exist", async () => {
