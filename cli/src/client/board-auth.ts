@@ -53,9 +53,7 @@ function defaultBoardAuthStore(): BoardAuthStore {
 }
 
 function toStringOrNull(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 function normalizeApiBase(apiBase: string): string {
@@ -69,8 +67,7 @@ function isTruthyEnv(value: string | undefined): boolean {
 
 export function resolveBoardAuthStorePath(overridePath?: string): string {
   if (overridePath?.trim()) return path.resolve(overridePath.trim());
-  if (process.env.TASKCORE_AUTH_STORE?.trim())
-    return path.resolve(process.env.TASKCORE_AUTH_STORE.trim());
+  if (process.env.TASKCORE_AUTH_STORE?.trim()) return path.resolve(process.env.TASKCORE_AUTH_STORE.trim());
   return resolveDefaultCliAuthPath();
 }
 
@@ -78,13 +75,8 @@ export function readBoardAuthStore(storePath?: string): BoardAuthStore {
   const filePath = resolveBoardAuthStorePath(storePath);
   if (!fs.existsSync(filePath)) return defaultBoardAuthStore();
 
-  const raw = JSON.parse(
-    fs.readFileSync(filePath, "utf8"),
-  ) as Partial<BoardAuthStore> | null;
-  const credentials =
-    raw?.credentials && typeof raw.credentials === "object"
-      ? raw.credentials
-      : {};
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<BoardAuthStore> | null;
+  const credentials = raw?.credentials && typeof raw.credentials === "object" ? raw.credentials : {};
   const normalized: Record<string, BoardAuthCredential> = {};
 
   for (const [key, value] of Object.entries(credentials)) {
@@ -110,21 +102,13 @@ export function readBoardAuthStore(storePath?: string): BoardAuthStore {
   };
 }
 
-export function writeBoardAuthStore(
-  store: BoardAuthStore,
-  storePath?: string,
-): void {
+export function writeBoardAuthStore(store: BoardAuthStore, storePath?: string): void {
   const filePath = resolveBoardAuthStorePath(storePath);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, `${JSON.stringify(store, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  fs.writeFileSync(filePath, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
 }
 
-export function getStoredBoardCredential(
-  apiBase: string,
-  storePath?: string,
-): BoardAuthCredential | null {
+export function getStoredBoardCredential(apiBase: string, storePath?: string): BoardAuthCredential | null {
   const store = readBoardAuthStore(storePath);
   return store.credentials[normalizeApiBase(apiBase)] ?? null;
 }
@@ -151,10 +135,7 @@ export function setStoredBoardCredential(input: {
   return credential;
 }
 
-export function removeStoredBoardCredential(
-  apiBase: string,
-  storePath?: string,
-): boolean {
+export function removeStoredBoardCredential(apiBase: string, storePath?: string): boolean {
   const normalizedApiBase = normalizeApiBase(apiBase);
   const store = readBoardAuthStore(storePath);
   if (!store.credentials[normalizedApiBase]) return false;
@@ -165,6 +146,10 @@ export function removeStoredBoardCredential(
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+class BoardAuthRequestError extends Error {
+  constructor(message: string, readonly status: number, readonly retryAfterMs: number | null) { super(message); }
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -184,12 +169,13 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const message =
-      body &&
-      typeof body === "object" &&
-      typeof (body as { error?: unknown }).error === "string"
+      body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string"
         ? (body as { error: string }).error
         : `Request failed: ${response.status}`;
-    throw new Error(message);
+    const retryAfter = response.headers.get("retry-after")?.trim();
+    const seconds = retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter) ? Number(retryAfter) : null;
+    const delay = seconds === null ? Date.parse(retryAfter ?? "") - Date.now() : seconds * 1000;
+    throw new BoardAuthRequestError(message, response.status, Number.isFinite(delay) && delay > 0 ? delay : null);
   }
 
   return response.json() as Promise<T>;
@@ -244,22 +230,17 @@ export async function loginBoardCli(params: {
     }),
   });
 
-  const publicBase =
-    params.publicBaseUrl?.trim() || process.env.TASKCORE_PUBLIC_URL?.trim();
+  const publicBase = params.publicBaseUrl?.trim() || process.env.TASKCORE_PUBLIC_URL?.trim();
   const approvalUrl = publicBase
     ? `${normalizeApiBase(publicBase)}${challenge.approvalPath}`
-    : (challenge.approvalUrl ?? `${apiBase}${challenge.approvalPath}`);
+    : challenge.approvalUrl ?? `${apiBase}${challenge.approvalPath}`;
 
   if (params.print !== false) {
     console.error(pc.bold("Board authentication required"));
-    console.error(
-      `Open this URL in your browser to approve CLI access:\n${approvalUrl}`,
-    );
+    console.error(`Open this URL in your browser to approve CLI access:\n${approvalUrl}`);
   }
 
-  const wantBrowser =
-    params.openBrowser !== false &&
-    !isTruthyEnv(process.env.TASKCORE_NO_BROWSER);
+  const wantBrowser = params.openBrowser !== false && !isTruthyEnv(process.env.TASKCORE_NO_BROWSER);
   const opened = wantBrowser ? await openUrl(approvalUrl) : false;
   if (params.print !== false) {
     const browserMessage = !wantBrowser
@@ -272,21 +253,31 @@ export async function loginBoardCli(params: {
 
   const expiresAtMs = Date.parse(challenge.expiresAt);
   const pollMs = Math.max(500, challenge.suggestedPollIntervalMs || 1000);
+  if (!Number.isFinite(expiresAtMs)) throw new Error("CLI auth challenge returned an invalid expiry.");
 
-  while (Number.isFinite(expiresAtMs) ? Date.now() < expiresAtMs : true) {
-    const status = await requestJson<ChallengeStatusResponse>(
-      `${apiBase}/api${challenge.pollPath}?token=${encodeURIComponent(challenge.token)}`,
-    );
+  while (Date.now() < expiresAtMs) {
+    let status: ChallengeStatusResponse;
+    try {
+      status = await requestJson<ChallengeStatusResponse>(
+        `${apiBase}/api${challenge.pollPath}?token=${encodeURIComponent(challenge.token)}`,
+      );
+    } catch (error) {
+      if (!(error instanceof BoardAuthRequestError) || error.status !== 429) throw error;
+      const remainingMs = expiresAtMs - Date.now();
+      if (remainingMs <= 0) break;
+      await sleep(Math.min(Math.max(pollMs, error.retryAfterMs ?? pollMs), remainingMs));
+      continue;
+    }
 
     if (status.status === "approved") {
-      const me = await requestJson<{
-        userId: string;
-        user?: { id: string } | null;
-      }>(`${apiBase}/api/cli-auth/me`, {
-        headers: {
-          authorization: `Bearer ${challenge.boardApiToken}`,
+      const me = await requestJson<{ userId: string; user?: { id: string } | null }>(
+        `${apiBase}/api/cli-auth/me`,
+        {
+          headers: {
+            authorization: `Bearer ${challenge.boardApiToken}`,
+          },
         },
-      });
+      );
       setStoredBoardCredential({
         apiBase,
         token: challenge.boardApiToken,
@@ -318,14 +309,11 @@ export async function revokeStoredBoardCredential(params: {
   token: string;
 }): Promise<void> {
   const apiBase = normalizeApiBase(params.apiBase);
-  await requestJson<{ revoked: boolean }>(
-    `${apiBase}/api/cli-auth/revoke-current`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${params.token}`,
-      },
-      body: JSON.stringify({}),
+  await requestJson<{ revoked: boolean }>(`${apiBase}/api/cli-auth/revoke-current`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${params.token}`,
     },
-  );
+    body: JSON.stringify({}),
+  });
 }
