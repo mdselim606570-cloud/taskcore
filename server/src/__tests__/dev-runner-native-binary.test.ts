@@ -1,40 +1,35 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { taskcoreRunnerSupportsPlatform } from "@taskcore/shared";
 
 import {
   taskcoreRunnerBinaryNeedsBuild,
+  resolveNativeRunnerDevBinary,
   resolveNativeRunnerRequirement,
 } from "../../../scripts/dev-runner-native-binary.mjs";
 
 const tempRoots = new Set<string>();
+const initialPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const initialArchitecture = Object.getOwnPropertyDescriptor(process, "arch")!;
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  Object.defineProperty(process, "platform", initialPlatform);
+  Object.defineProperty(process, "arch", initialArchitecture);
   for (const root of tempRoots) {
     fs.rmSync(root, { recursive: true, force: true });
   }
   tempRoots.clear();
 });
 
-function createRunnerCheckout(): {
-  root: string;
-  source: string;
-  binary: string;
-} {
-  const root = fs.mkdtempSync(
-    path.join(os.tmpdir(), "taskcore-dev-runner-binary-"),
-  );
+function createRunnerCheckout(): { root: string; source: string; binary: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-dev-runner-binary-"));
   tempRoots.add(root);
 
   const runnerRoot = path.join(root, "packages", "taskcore-runner", "runner");
-  const source = path.join(
-    runnerRoot,
-    "crates",
-    "runner-core",
-    "src",
-    "main.rs",
-  );
+  const source = path.join(runnerRoot, "crates", "runner-core", "src", "main.rs");
   const binary = path.join(
     root,
     "packages",
@@ -45,29 +40,46 @@ function createRunnerCheckout(): {
   );
   fs.mkdirSync(path.dirname(source), { recursive: true });
   fs.mkdirSync(path.dirname(binary), { recursive: true });
-  fs.writeFileSync(
-    path.join(runnerRoot, "Cargo.toml"),
-    "[workspace]\n",
-    "utf8",
-  );
+  fs.writeFileSync(path.join(runnerRoot, "Cargo.toml"), "[workspace]\n", "utf8");
   fs.writeFileSync(path.join(runnerRoot, "Cargo.lock"), "", "utf8");
   fs.writeFileSync(source, "fn main() {}\n", "utf8");
-  fs.writeFileSync(binary, "runnerd", "utf8");
+  fs.writeFileSync(binary, nativeHeader(process.platform, process.arch));
   return { root, source, binary };
 }
 
+function nativeHeader(platform: string, architecture: string): Buffer {
+  const bytes = Buffer.alloc(128);
+  if (platform === "darwin") {
+    bytes.writeUInt32LE(0xfeedfacf);
+    bytes.writeUInt32LE(architecture === "x64" ? 0x01000007 : 0x0100000c, 4);
+  } else if (platform === "win32") {
+    bytes.set([0x4d, 0x5a]); bytes.writeUInt32LE(64, 60);
+    bytes.writeUInt32LE(0x00004550, 64); bytes.writeUInt16LE(architecture === "x64" ? 0x8664 : 0xaa64, 68);
+  } else {
+    bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1]); bytes.writeUInt16LE(architecture === "x64" ? 62 : 183, 18);
+  }
+  return bytes;
+}
+
 describe("taskcore runner native dev prerequisite", () => {
+  it.each(["x64", "arm64"].flatMap(architecture => [[undefined, false], ["2.38", false], ["2.39", true], ["3.0", true]].map(([glibcVersionRuntime, native]) => ({ architecture, glibcVersionRuntime, native }))))("uses the measured libc prerequisite on Linux $architecture/$glibcVersionRuntime when no native run or flag requires it", ({ architecture, glibcVersionRuntime, native }) => {
+    Object.defineProperty(process, "platform", { ...initialPlatform, value: "linux" });
+    Object.defineProperty(process, "arch", { ...initialArchitecture, value: architecture });
+    const nativeRunnerRequired = taskcoreRunnerSupportsPlatform("codex_local", "linux", architecture, glibcVersionRuntime ? "glibc" : "unknown", glibcVersionRuntime as string | undefined);
+    expect(nativeRunnerRequired).toBe(native);
+    expect(taskcoreRunnerBinaryNeedsBuild({ repoRoot: "/checkout/without/a/staged/binary", nativeRunnerRequired, configuredBinary: undefined })).toBe(native);
+  });
   it("uses an explicit status response and fails safe when status is unknown", () => {
     expect(
       resolveNativeRunnerRequirement({
         exitCode: 0,
-        stdout: 'pnpm warning\n{"nativeRunnerRequired":false}\n',
+        stdout: "pnpm warning\n{\"nativeRunnerRequired\":false}\n",
       }),
     ).toEqual({ nativeRunnerRequired: false, valid: true });
     expect(
       resolveNativeRunnerRequirement({
         exitCode: 0,
-        stdout: '{"nativeRunnerRequired":true}\n',
+        stdout: "{\"nativeRunnerRequired\":true}\n",
       }),
     ).toEqual({ nativeRunnerRequired: true, valid: true });
     expect(
@@ -79,7 +91,7 @@ describe("taskcore runner native dev prerequisite", () => {
     expect(
       resolveNativeRunnerRequirement({
         exitCode: 0,
-        stdout: '{"unexpected":true}\n',
+        stdout: "{\"unexpected\":true}\n",
       }),
     ).toEqual({ nativeRunnerRequired: true, valid: false });
   });
@@ -97,6 +109,7 @@ describe("taskcore runner native dev prerequisite", () => {
       taskcoreRunnerBinaryNeedsBuild({
         repoRoot: checkout.root,
         nativeRunnerRequired: true,
+        configuredBinary: undefined,
       }),
     ).toBe(false);
 
@@ -105,6 +118,7 @@ describe("taskcore runner native dev prerequisite", () => {
       taskcoreRunnerBinaryNeedsBuild({
         repoRoot: checkout.root,
         nativeRunnerRequired: true,
+        configuredBinary: undefined,
       }),
     ).toBe(true);
 
@@ -113,6 +127,7 @@ describe("taskcore runner native dev prerequisite", () => {
       taskcoreRunnerBinaryNeedsBuild({
         repoRoot: checkout.root,
         nativeRunnerRequired: true,
+        configuredBinary: undefined,
       }),
     ).toBe(true);
   });
@@ -122,8 +137,69 @@ describe("taskcore runner native dev prerequisite", () => {
       taskcoreRunnerBinaryNeedsBuild({
         repoRoot: "/checkout/without/a/staged/binary",
         nativeRunnerRequired: false,
+        configuredBinary: undefined,
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    "antigravity-distributions.json", "rust-toolchain.toml", "protocol/provider-schemas/acpx-sidecar.schema.json",
+  ])("rebuilds an existing native binary after changing embedded input %s", input => {
+    const checkout = createRunnerCheckout();
+    const dependency = path.join(checkout.root, "packages/taskcore-runner", input);
+    fs.mkdirSync(path.dirname(dependency), { recursive: true });
+    fs.writeFileSync(dependency, "fixture compile input\n");
+    const now = Date.now(), old = new Date(now - 2_000), built = new Date(now + 2_000), changed = new Date(now + 4_000);
+    fs.utimesSync(dependency, old, old);
+    fs.utimesSync(checkout.binary, built, built);
+    const options = { repoRoot: checkout.root, nativeRunnerRequired: true, configuredBinary: undefined };
+    expect(taskcoreRunnerBinaryNeedsBuild(options)).toBe(false);
+    fs.utimesSync(dependency, changed, changed);
+    expect(taskcoreRunnerBinaryNeedsBuild(options)).toBe(true);
+    expect(taskcoreRunnerBinaryNeedsBuild({ ...options, nativeRunnerRequired: false })).toBe(false);
+  });
+
+  it.each(["arm64", "x64"] as const)("uses the staged Mac %s target before the flat build output", architecture => {
+    const checkout = createRunnerCheckout();
+    const target = path.join(path.dirname(checkout.binary), `darwin-${architecture}`, "taskcore-runnerd");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, nativeHeader("darwin", architecture));
+    const old = new Date(Date.now() - 2000), current = new Date(Date.now() + 2000);
+    fs.utimesSync(checkout.binary, old, old);
+    fs.utimesSync(target, current, current);
+    const input = { repoRoot: checkout.root, nativeRunnerRequired: true, configuredBinary: undefined, platform: "darwin" as const, architecture };
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(false);
+    fs.writeFileSync(checkout.binary, nativeHeader("linux", "x64"));
+    const wrongHostNewer = new Date(Date.now() + 4000);
+    fs.utimesSync(checkout.binary, wrongHostNewer, wrongHostNewer);
+    expect(resolveNativeRunnerDevBinary(input)).toEqual({ binary: target, sourceBuild: false });
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(false);
+    fs.rmSync(checkout.binary);
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(false);
+    fs.utimesSync(target, old, old);
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(true);
+    fs.rmSync(target);
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(true);
+  });
+
+  it.each(["arm64", "x64"] as const)("uses only a newer matching Mac %s source build without changing release selection", architecture => {
+    const checkout = createRunnerCheckout();
+    const target = path.join(path.dirname(checkout.binary), `darwin-${architecture}`, "taskcore-runnerd");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, nativeHeader("darwin", architecture));
+    fs.writeFileSync(checkout.binary, nativeHeader("darwin", architecture));
+    const old = new Date(Date.now() - 2000), fresh = new Date(Date.now() + 2000), changed = new Date(Date.now() + 4000);
+    fs.utimesSync(target, old, old); fs.utimesSync(checkout.binary, fresh, fresh);
+    const input = { repoRoot: checkout.root, nativeRunnerRequired: true, configuredBinary: undefined, platform: "darwin" as const, architecture };
+    expect(resolveNativeRunnerDevBinary(input)).toEqual({ binary: checkout.binary, sourceBuild: true });
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(false);
+    fs.utimesSync(checkout.source, changed, changed);
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(true);
+    fs.writeFileSync(checkout.binary, nativeHeader("darwin", architecture === "x64" ? "arm64" : "x64"));
+    expect(resolveNativeRunnerDevBinary(input)).toEqual({ binary: target, sourceBuild: false });
+    fs.rmSync(target);
+    expect(resolveNativeRunnerDevBinary(input)).toBeNull();
+    expect(taskcoreRunnerBinaryNeedsBuild(input)).toBe(true);
   });
 
   it("does not build a workspace binary when an explicit binary is configured", () => {
