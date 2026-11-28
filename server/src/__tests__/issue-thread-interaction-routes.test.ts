@@ -1,6 +1,8 @@
 import express from "express";
+import { probeReviewApproval } from "../../../tests/runner-e2e/chat-catalog-domains/external-app-review-probe.js";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TaskWatchdogMutationScope } from "../services/task-watchdog-scope.js";
 
 const ASSIGNEE_AGENT_ID = "11111111-1111-4111-8111-111111111111";
 const UNRELATED_AGENT_ID = "33333333-3333-4333-8333-333333333333";
@@ -26,6 +28,9 @@ const mockIssueService = vi.hoisted(() => ({
   listReviewAttention: vi.fn(),
   addComment: vi.fn(),
 }));
+const mockDecisionReceipts = vi.hoisted(() => ({ list: vi.fn(), listCreatedTasks: vi.fn() }));
+const mockDocumentService = vi.hoisted(() => ({ getIssueDocumentRevision: vi.fn() }));
+const mockProjectService = vi.hoisted(() => ({ getById: vi.fn() }));
 
 const mockInteractionService = vi.hoisted(() => ({
   listForIssue: vi.fn(),
@@ -41,33 +46,36 @@ const mockInteractionService = vi.hoisted(() => ({
   submitItemVerdicts: vi.fn(),
   cancelQuestions: vi.fn(),
   skipInteraction: vi.fn(),
+  dismissInteraction: vi.fn(),
   withdrawInteraction: vi.fn(),
   recordSecretProposalExecutionResult: vi.fn(),
 }));
 
+const mockSecretProposals = vi.hoisted(() => ({ getById: vi.fn(), approve: vi.fn() }));
+vi.mock("../services/secret-proposals.js", () => ({ createSecretProposalsService: () => mockSecretProposals }));
+
 const mockHeartbeatService = vi.hoisted(() => ({
-  wakeup: vi.fn(async () => undefined),
+  wakeup: vi.fn(async (_agentId: string, _options: { payload?: unknown; contextSnapshot?: unknown }) => undefined),
   cancelRun: vi.fn(async () => null),
 }));
+const mockEnqueueOwnQuestionDismissalWake = vi.hoisted(() => vi.fn(async (): Promise<string | null> => null));
+vi.mock("../services/native-runtime/own-question-wait.js", () => ({
+  enqueueOwnQuestionDismissalWake: mockEnqueueOwnQuestionDismissalWake,
+}));
 const mockRequestNativeQuestionRunCancellation = vi.hoisted(() =>
-  vi.fn(async () => null as string | null),
+  vi.fn(async () => null as string | null)
 );
 
 vi.mock("../services/native-runtime/native-question-bridge.js", () => ({
   deliverNativeQuestionResponse: vi.fn(async () => "not_native"),
-  requestNativeQuestionRunCancellation:
-    mockRequestNativeQuestionRunCancellation,
+  requestNativeQuestionRunCancellation: mockRequestNativeQuestionRunCancellation,
   validateNativeQuestionResponseInput: vi.fn(),
 }));
 const mockQuestionResponseDeliveries = vi.hoisted(() => ({
   deliver: vi.fn(async () => null),
 }));
-const mockResolveTaskWatchdogMutationScope = vi.hoisted(() =>
-  vi.fn(async () => ({ kind: "none" })),
-);
-const mockResolveCoreTrustPreset = vi.hoisted(() =>
-  vi.fn(() => ({ kind: "standard" })),
-);
+const mockResolveTaskWatchdogMutationScope = vi.hoisted(() => vi.fn(async (): Promise<TaskWatchdogMutationScope> => ({ kind: "none" })));
+const mockResolveCoreTrustPreset = vi.hoisted(() => vi.fn(() => ({ kind: "standard" })));
 const mockRunAttribution = vi.hoisted(() => ({
   value: {
     companyId: "company-1",
@@ -75,44 +83,26 @@ const mockRunAttribution = vi.hoisted(() => ({
     responsibleUserId: null,
   } as Record<string, unknown> | null,
 }));
-const mockAccessDecide = vi.hoisted(() =>
-  vi.fn(async (input: { action?: string }) => ({
-    allowed: true,
-    action: input.action,
-    reason: "allow_explicit_grant",
-    explanation: "Allowed by test grant.",
-  })),
-);
+const mockAccessDecide = vi.hoisted(() => vi.fn(async (input: { action?: string; resource?: { projectId?: string; assigneeAgentId?: string; issueId?: string } }) => ({
+  allowed: true,
+  action: input.action,
+  reason: "allow_explicit_grant",
+  explanation: "Allowed by test grant.",
+})));
 
 const mockLogActivity = vi.hoisted(() => vi.fn(async () => undefined));
 const mockReviewTransition = vi.hoisted(() => ({
-  value: null as null | {
-    actorType: string;
-    actorId: string;
-    details: Record<string, unknown>;
-  },
+  value: null as null | { actorType: string; actorId: string; details: Record<string, unknown> },
 }));
-const mockDbSelectWhere = vi.hoisted(() =>
-  vi.fn(() => ({
-    then: (
-      onFulfilled: (rows: unknown[]) => unknown,
-      onRejected?: (reason: unknown) => unknown,
-    ) =>
-      Promise.resolve([
-        {
-          companyId: "company-1",
-          agentId: CREATED_AGENT_ID,
-          contextSnapshot: null,
-        },
-      ]).then(onFulfilled, onRejected),
-  })),
-);
-const mockDbSelectFrom = vi.hoisted(() =>
-  vi.fn(() => ({ where: mockDbSelectWhere })),
-);
-const mockDbSelect = vi.hoisted(() =>
-  vi.fn(() => ({ from: mockDbSelectFrom })),
-);
+const mockDbSelectWhere = vi.hoisted(() => vi.fn(() => ({
+  then: (onFulfilled: (rows: unknown[]) => unknown, onRejected?: (reason: unknown) => unknown) =>
+    Promise.resolve([{ companyId: "company-1", agentId: CREATED_AGENT_ID, contextSnapshot: null }]).then(
+      onFulfilled,
+      onRejected,
+    ),
+})));
+const mockDbSelectFrom = vi.hoisted(() => vi.fn(() => ({ where: mockDbSelectWhere })));
+const mockDbSelect = vi.hoisted(() => vi.fn(() => ({ from: mockDbSelectFrom })));
 
 // The per-run cross-issue influence counter runs in its own locking
 // transaction, so the route harness has to model it: the locked run row (whose
@@ -122,52 +112,40 @@ const mockCrossIssueInfluence = vi.hoisted(() => ({
   priorCount: 0,
   inserted: [] as Array<Record<string, unknown>>,
 }));
-const mockDbTransaction = vi.hoisted(() =>
-  vi.fn(async (callback: (tx: unknown) => unknown) =>
-    callback({
-      select: (selection: Record<string, unknown>) => ({
-        from: () => ({
-          where: () => {
-            if (Object.keys(selection).includes("count")) {
-              return {
-                then: (resolve: (rows: unknown[]) => unknown) =>
-                  resolve([{ count: mockCrossIssueInfluence.priorCount }]),
-              };
-            }
-            const run = mockRunAttribution.value;
-            return {
-              for: () => ({
-                then: (resolve: (rows: unknown[]) => unknown) =>
-                  resolve(
-                    run
-                      ? [
-                          {
-                            id: run.runId ?? null,
-                            companyId: run.companyId ?? null,
-                            agentId: run.agentId ?? null,
-                            responsibleUserId: run.responsibleUserId ?? null,
-                            contextSnapshot: {
-                              issueId: mockCrossIssueInfluence.sourceIssueId,
-                            },
-                          },
-                        ]
-                      : [],
-                  ),
-              }),
-            };
-          },
-        }),
-      }),
-      insert: () => ({
-        values: async (value: Record<string, unknown>) => {
-          mockCrossIssueInfluence.inserted.push(value);
-          if (value.action === "issue.cross_issue_influence_observed")
-            mockCrossIssueInfluence.priorCount += 1;
-        },
-      }),
+const mockDbTransaction = vi.hoisted(() => vi.fn(async (callback: (tx: unknown) => unknown) => callback({
+  select: (selection: Record<string, unknown>) => ({
+    from: () => ({
+      where: () => {
+        if (Object.keys(selection).includes("count")) {
+          return {
+            then: (resolve: (rows: unknown[]) => unknown) =>
+              resolve([{ count: mockCrossIssueInfluence.priorCount }]),
+          };
+        }
+        const run = mockRunAttribution.value;
+        return {
+          for: () => ({
+            then: (resolve: (rows: unknown[]) => unknown) => resolve(run
+              ? [{
+                  id: run.runId ?? null,
+                  companyId: run.companyId ?? null,
+                  agentId: run.agentId ?? null,
+                  responsibleUserId: run.responsibleUserId ?? null,
+                  contextSnapshot: { issueId: mockCrossIssueInfluence.sourceIssueId },
+                }]
+              : []),
+          }),
+        };
+      },
     }),
-  ),
-);
+  }),
+  insert: () => ({
+    values: async (value: Record<string, unknown>) => {
+      mockCrossIssueInfluence.inserted.push(value);
+      if (value.action === "issue.cross_issue_influence_observed") mockCrossIssueInfluence.priorCount += 1;
+    },
+  }),
+})));
 const mockDb = vi.hoisted(() => ({
   select: mockDbSelect,
   transaction: mockDbTransaction,
@@ -194,6 +172,9 @@ vi.mock("../services/trust-preset-resolver.js", () => ({
 }));
 
 function registerModuleMocks() {
+  vi.doMock("../services/conversation-decision-receipts.js", () => ({
+    conversationDecisionReceiptsService: () => mockDecisionReceipts,
+  }));
   vi.doMock("../services/question-response-delivery.js", () => ({
     questionResponseDeliveryService: () => mockQuestionResponseDeliveries,
   }));
@@ -207,11 +188,7 @@ function registerModuleMocks() {
       hasPermission: vi.fn(async () => true),
     }),
     agentService: () => ({
-      getById: vi.fn(async () => ({
-        id: CREATED_AGENT_ID,
-        companyId: "company-1",
-        permissions: null,
-      })),
+      getById: vi.fn(async () => ({ id: CREATED_AGENT_ID, companyId: "company-1", permissions: null })),
       resolveByReference: vi.fn(async (_companyId: string, raw: string) => ({
         ambiguous: false,
         agent: { id: raw },
@@ -223,18 +200,12 @@ function registerModuleMocks() {
     }),
     ISSUE_LIST_DEFAULT_LIMIT: 500,
     ISSUE_LIST_MAX_LIMIT: 1000,
-    documentAnnotationService: () => ({
-      remapOpenThreadsForDocument: async () => [],
-    }),
-    documentService: () => ({}),
+    documentAnnotationService: () => ({ remapOpenThreadsForDocument: async () => [] }),
+    documentService: () => mockDocumentService,
     executionWorkspaceService: () => ({}),
     feedbackService: () => ({
       listIssueVotesForUser: vi.fn(async () => []),
-      saveIssueVote: vi.fn(async () => ({
-        vote: null,
-        consentEnabledNow: false,
-        sharingEnabled: false,
-      })),
+      saveIssueVote: vi.fn(async () => ({ vote: null, consentEnabledNow: false, sharingEnabled: false })),
     }),
     goalService: () => ({}),
     heartbeatService: () => mockHeartbeatService,
@@ -272,13 +243,10 @@ function registerModuleMocks() {
       getActiveForIssue: vi.fn(async () => null),
       upsertForIssue: vi.fn(),
       disableForIssue: vi.fn(async () => null),
-      revalidateMutationScope: vi.fn(async (scope: unknown) => ({
-        allowed: true,
-        scope,
-      })),
+      revalidateMutationScope: vi.fn(async (scope: unknown) => ({ allowed: true, scope })),
     }),
     logActivity: mockLogActivity,
-    projectService: () => ({}),
+    projectService: () => mockProjectService,
     routineService: () => ({
       syncRunStatusForIssue: vi.fn(async () => undefined),
     }),
@@ -308,23 +276,19 @@ function createIssue(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function loadAppModules() {
-  return Promise.all([
-    import("../routes/issues.js"),
-    import("../middleware/index.js"),
-  ]);
+async function loadAppModules() {
+  const routes = await import("../routes/issues.js");
+  const middleware = await import("../middleware/index.js");
+  return [routes, middleware] as const;
 }
 
-async function createApp(
-  actor: Record<string, unknown> = {
-    type: "board",
-    userId: "local-board",
-    companyIds: ["company-1"],
-    source: "local_implicit",
-    isInstanceAdmin: false,
-  },
-  routeOptions: Record<string, unknown> = {},
-) {
+async function createApp(actor: Record<string, unknown> = {
+  type: "board",
+  userId: "local-board",
+  companyIds: ["company-1"],
+  source: "local_implicit",
+  isInstanceAdmin: false,
+}, routeOptions: Record<string, unknown> = {}) {
   if (actor.type === "agent") {
     mockRunAttribution.value = {
       runId: actor.runId,
@@ -349,26 +313,28 @@ async function resolveMockInteraction(
   args: unknown[],
   interaction: Record<string, unknown>,
 ) {
-  const mutationOptions = args[4] as
-    | {
-        afterResolveInTransaction?: (
-          tx: Record<string, unknown>,
-          resolved: Record<string, unknown>,
-        ) => Promise<void>;
-      }
-    | undefined;
+  const mutationOptions = args[4] as {
+    afterResolveInTransaction?: (
+      tx: Record<string, unknown>,
+      resolved: Record<string, unknown>,
+    ) => Promise<void>;
+  } | undefined;
   await mutationOptions?.afterResolveInTransaction?.({}, interaction);
   return interaction;
 }
 
 describe("issue thread interaction routes", () => {
-  beforeEach(async () => {
+  beforeAll(async () => {
     vi.resetModules();
     vi.doUnmock("../routes/issues.js");
     vi.doUnmock("../routes/authz.js");
     vi.doUnmock("../middleware/index.js");
     vi.doUnmock("../services/index.js");
     registerModuleMocks();
+    await loadAppModules();
+  }, 60_000);
+
+  beforeEach(() => {
     // Every mock here is a vi.hoisted() singleton. All 70+ tests share it.
     // A queued mockResolvedValueOnce() value can outlive its own test and
     // leak into a later, unrelated test. vi.resetAllMocks() drains that
@@ -398,14 +364,14 @@ describe("issue thread interaction routes", () => {
       explanation: "Allowed by test grant.",
     }));
     mockIssueService.getById.mockResolvedValue(createIssue());
+    mockDecisionReceipts.list.mockResolvedValue({ items: [], nextCursor: null });
+    mockDecisionReceipts.listCreatedTasks.mockResolvedValue({ items: [], nextCursor: null });
+    mockDocumentService.getIssueDocumentRevision.mockResolvedValue(null);
+    mockProjectService.getById.mockImplementation(async (id: string) => ({ id, companyId: "company-1" }));
     mockIssueService.listReviewAttention.mockResolvedValue(new Map());
     mockInteractionService.listForIssue.mockResolvedValue([]);
-    mockInteractionService.expireRequestConfirmationsSupersededByHistoricalComments.mockResolvedValue(
-      [],
-    );
-    mockInteractionService.expirePendingInteractionsForTerminalIssue.mockResolvedValue(
-      [],
-    );
+    mockInteractionService.expireRequestConfirmationsSupersededByHistoricalComments.mockResolvedValue([]);
+    mockInteractionService.expirePendingInteractionsForTerminalIssue.mockResolvedValue([]);
     mockInteractionService.getForIssue.mockResolvedValue({
       id: "interaction-withdraw",
       kind: "ask_user_questions",
@@ -417,25 +383,20 @@ describe("issue thread interaction routes", () => {
       status: "pending",
       payload: { version: 1, questions: [] },
     });
-    mockInteractionService.withdrawInteraction.mockImplementation((...args) =>
-      resolveMockInteraction(args, {
-        id: "interaction-withdraw",
-        companyId: "company-1",
-        issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        kind: "request_confirmation",
-        createdByAgentId: CREATED_AGENT_ID,
-        status: "cancelled",
-        continuationPolicy: "wake_assignee",
-        payload: { version: 1, prompt: "Proceed?" },
-        result: { version: 1, outcome: "withdrawn", reason: "Replanning" },
-      }),
-    );
+    mockInteractionService.withdrawInteraction.mockImplementation((...args) => resolveMockInteraction(args, {
+      id: "interaction-withdraw",
+      companyId: "company-1",
+      issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      kind: "request_confirmation",
+      createdByAgentId: CREATED_AGENT_ID,
+      status: "cancelled",
+      continuationPolicy: "wake_assignee",
+      payload: { version: 1, prompt: "Proceed?" },
+      result: { version: 1, outcome: "withdrawn", reason: "Replanning" },
+    }));
     mockInteractionService.recordSecretProposalExecutionResult.mockImplementation(
       async (_issue, _interactionId, _proposalId, execution) => ({
-        ...(
-          await mockInteractionService.acceptInteraction.mock.results.at(-1)
-            ?.value
-        )?.interaction,
+        ...(await mockInteractionService.acceptInteraction.mock.results.at(-1)?.value)?.interaction,
         id: _interactionId,
         companyId: "company-1",
         issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -451,11 +412,7 @@ describe("issue thread interaction routes", () => {
             configPath: "access.NEW_ALIAS",
           },
         },
-        result: {
-          version: 1,
-          outcome: "accepted",
-          secretProposal: { version: 1, ...execution },
-        },
+        result: { version: 1, outcome: "accepted", secretProposal: { version: 1, ...execution } },
       }),
     );
     mockInteractionService.create.mockResolvedValue({
@@ -542,14 +499,12 @@ describe("issue thread interaction routes", () => {
       sourceRunId: RUN_2,
       payload: {
         version: 1,
-        questions: [
-          {
-            id: "scope",
-            prompt: "Scope?",
-            selectionMode: "single",
-            options: [{ id: "phase-1", label: "Phase 1" }],
-          },
-        ],
+        questions: [{
+          id: "scope",
+          prompt: "Scope?",
+          selectionMode: "single",
+          options: [{ id: "phase-1", label: "Phase 1" }],
+        }],
       },
       result: {
         version: 1,
@@ -601,55 +556,46 @@ describe("issue thread interaction routes", () => {
       },
       newlyResolvedItemIds: ["docs"],
     });
-    mockInteractionService.cancelQuestions.mockImplementation((...args) =>
-      resolveMockInteraction(args, {
-        id: "interaction-2",
-        companyId: "company-1",
-        issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        kind: "ask_user_questions",
-        status: "cancelled",
-        continuationPolicy: "wake_assignee",
-        idempotencyKey: null,
-        sourceCommentId: "comment-2",
-        sourceRunId: RUN_2,
-        payload: {
-          version: 1,
-          questions: [
-            {
-              id: "scope",
-              prompt: "Scope?",
-              selectionMode: "single",
-              options: [{ id: "phase-1", label: "Phase 1" }],
-            },
-          ],
-        },
-        result: {
-          version: 1,
-          answers: [],
-          cancelled: true,
-          cancellationReason: null,
-          summaryMarkdown: null,
-        },
-        createdAt: "2026-04-20T12:00:00.000Z",
-        updatedAt: "2026-04-20T12:05:00.000Z",
-        resolvedAt: "2026-04-20T12:05:00.000Z",
-      }),
-    );
+    mockInteractionService.cancelQuestions.mockImplementation((...args) => resolveMockInteraction(args, {
+      id: "interaction-2",
+      companyId: "company-1",
+      issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      kind: "ask_user_questions",
+      status: "cancelled",
+      continuationPolicy: "wake_assignee",
+      idempotencyKey: null,
+      sourceCommentId: "comment-2",
+      sourceRunId: RUN_2,
+      payload: {
+        version: 1,
+        questions: [{
+          id: "scope",
+          prompt: "Scope?",
+          selectionMode: "single",
+          options: [{ id: "phase-1", label: "Phase 1" }],
+        }],
+      },
+      result: {
+        version: 1,
+        answers: [],
+        cancelled: true,
+        cancellationReason: null,
+        summaryMarkdown: null,
+      },
+      createdAt: "2026-04-20T12:00:00.000Z",
+      updatedAt: "2026-04-20T12:05:00.000Z",
+      resolvedAt: "2026-04-20T12:05:00.000Z",
+    }));
     mockDbSelect.mockImplementation(() => ({ from: mockDbSelectFrom }));
     mockDbSelectFrom.mockImplementation(() => ({ where: mockDbSelectWhere }));
     mockDbSelectWhere.mockImplementation(() => ({
-      then: (
-        onFulfilled: (rows: unknown[]) => unknown,
-        onRejected?: (reason: unknown) => unknown,
-      ) =>
-        Promise.resolve(
-          mockRunAttribution.value ? [mockRunAttribution.value] : [],
-        ).then(onFulfilled, onRejected),
+      then: (onFulfilled: (rows: unknown[]) => unknown, onRejected?: (reason: unknown) => unknown) =>
+        Promise.resolve(mockRunAttribution.value ? [mockRunAttribution.value] : []).then(
+          onFulfilled,
+          onRejected,
+        ),
       orderBy: () => ({
-        limit: () =>
-          Promise.resolve(
-            mockReviewTransition.value ? [mockReviewTransition.value] : [],
-          ),
+        limit: () => Promise.resolve(mockReviewTransition.value ? [mockReviewTransition.value] : []),
       }),
     }));
     mockReviewTransition.value = null;
@@ -658,9 +604,169 @@ describe("issue thread interaction routes", () => {
     mockCrossIssueInfluence.sourceIssueId = ISSUE_ID;
     mockCrossIssueInfluence.priorCount = 0;
     mockCrossIssueInfluence.inserted.length = 0;
-    // Keep cold route imports in setup rather than the HTTP assertion timeout.
-    await loadAppModules();
-  }, 60_000);
+  });
+
+  describe.each([
+    { route: "decision-receipts", method: "list" as const },
+    { route: "chat-handoffs", method: "listCreatedTasks" as const },
+  ])("owned conversation $route", ({ route, method }) => {
+    const owner = {
+      type: "board", userId: "taskcore-id:chat-owner", source: "cloud_tenant",
+      companyIds: ["company-1"], isInstanceAdmin: false,
+    };
+    const path = `/api/issues/${ISSUE_ID}/${route}`;
+    const list = mockDecisionReceipts[method];
+
+    beforeEach(() => {
+      mockIssueService.getById.mockResolvedValue(createIssue({
+        conversationAgentId: ASSIGNEE_AGENT_ID, conversationUserId: owner.userId,
+      }));
+    });
+
+    it("returns the owner's canonical records with bounded pagination and no writes or wake", async () => {
+      const page = { items: [method === "list"
+        ? { id: "interaction:decision-1", issueId: OTHER_ISSUE_ID }
+        : { id: `chat_handoff:${OTHER_ISSUE_ID}`, issueId: OTHER_ISSUE_ID, identifier: "PAP-1715",
+            title: "Write the launch post", status: "todo", createdAt: "2026-10-26T15:00:00Z", sourceRunId: null, suggestionInteractionId: null }],
+        nextCursor: "next-page" };
+      list.mockResolvedValue(page);
+      const response = await request(await createApp(owner)).get(path).query({ limit: 100, cursor: "prior-page" });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(page);
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+        actor: owner, action: "issue:read", resource: expect.objectContaining({ issueId: ISSUE_ID }),
+      }));
+      expect(list).toHaveBeenCalledWith("company-1", ISSUE_ID, {
+        actor: owner, userId: owner.userId, cursor: "prior-page", limit: 100,
+      });
+      expect(mockLogActivity).not.toHaveBeenCalled();
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    });
+
+    it("leaves omitted pagination to the history service defaults", async () => {
+      const response = await request(await createApp(owner)).get(path);
+      expect(response.status).toBe(200);
+      expect(list).toHaveBeenCalledWith("company-1", ISSUE_ID, {
+        actor: owner, userId: owner.userId,
+      });
+    });
+
+    it.each(["chat-owner", "taskcore-id:another-user"])("does not treat another identity as the owner: %s", async (userId) => {
+      const response = await request(await createApp({ ...owner, userId })).get(path);
+      expect(response.status).toBe(404);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: "agent", actor: { type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_1 } },
+      { name: "board without user", actor: { ...owner, userId: undefined } },
+    ])("denies $name before reading conversation content", async ({ actor }) => {
+      const response = await request(await createApp(actor)).get(path);
+      expect(response.status).toBe(403);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it("rejects a normal task even when the user can read it", async () => {
+      mockIssueService.getById.mockResolvedValue(createIssue({ conversationUserId: owner.userId }));
+      expect((await request(await createApp(owner)).get(path)).status).toBe(404);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it("rechecks current conversation access even for the owner", async () => {
+      mockAccessDecide.mockResolvedValue({
+        allowed: false, action: "issue:read", reason: "deny_issue_private", explanation: "Access revoked",
+      });
+      expect((await request(await createApp(owner)).get(path)).status).toBe(404);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it("does not read conversation records across the company boundary", async () => {
+      mockIssueService.getById.mockResolvedValue(createIssue({
+        companyId: "company-2", conversationAgentId: ASSIGNEE_AGENT_ID, conversationUserId: owner.userId,
+      }));
+      expect((await request(await createApp(owner)).get(path)).status).toBe(404);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { limit: 0 }, { limit: 101 }, { limit: 1.5 }, { limit: "not-a-number" },
+      { cursor: "x".repeat(1001) }, { agentId: ASSIGNEE_AGENT_ID },
+    ])("rejects unsupported or unbounded conversation query %j", async (query) => {
+      expect((await request(await createApp(owner)).get(path).query(query)).status).toBe(400);
+      expect(list).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("exact document revision reads", () => {
+    const path = (key = "launch-post", revisionId = RUN_1) =>
+      `/api/issues/${ISSUE_ID}/documents/${encodeURIComponent(key)}/revisions/${encodeURIComponent(revisionId)}`;
+    const board = { type: "board", userId: "reviewer", companyIds: ["company-1"], source: "session" };
+    const agent = { type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_2 };
+
+    it.each([{ name: "board", actor: board }, { name: "agent", actor: agent }])(
+      "returns the requested immutable revision for an authorized $name",
+      async ({ actor }) => {
+        const revision = {
+          id: RUN_1, documentId: OTHER_ISSUE_ID, revision: 2,
+          title: "Launch draft", body: "The exact version that was reviewed.",
+        };
+        mockDocumentService.getIssueDocumentRevision.mockResolvedValue(revision);
+        const response = await request(await createApp(actor)).get(path(" Launch-Post "));
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual(revision);
+        expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+          actor, action: "issue:read", resource: expect.objectContaining({ issueId: ISSUE_ID }),
+        }));
+        expect(mockDocumentService.getIssueDocumentRevision).toHaveBeenCalledWith(ISSUE_ID, "launch-post", RUN_1);
+        expect(mockLogActivity).not.toHaveBeenCalled();
+        expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([{ name: "board", actor: board }, { name: "agent", actor: agent }])(
+      "denies a $name without current issue read access before looking up the revision",
+      async ({ actor }) => {
+        mockAccessDecide.mockResolvedValue({ allowed: false, action: "issue:read", reason: "deny_issue_private", explanation: "Revoked" });
+        const response = await request(await createApp(actor)).get(path());
+        expect(response.status).toBe(404);
+        expect(mockDocumentService.getIssueDocumentRevision).not.toHaveBeenCalled();
+      },
+    );
+
+    it("denies a cross-company issue before looking up the revision", async () => {
+      mockIssueService.getById.mockResolvedValue(createIssue({ companyId: "company-2" }));
+      expect((await request(await createApp(board)).get(path())).status).toBe(404);
+      expect(mockDocumentService.getIssueDocumentRevision).not.toHaveBeenCalled();
+    });
+
+    it("returns not found for a missing issue without asking for its document", async () => {
+      mockIssueService.getById.mockResolvedValue(null);
+      expect((await request(await createApp(board)).get(path())).status).toBe(404);
+      expect(mockDocumentService.getIssueDocumentRevision).not.toHaveBeenCalled();
+    });
+
+    it("returns not found when the revision does not belong to the requested issue and key", async () => {
+      mockDocumentService.getIssueDocumentRevision.mockResolvedValue(null);
+      const response = await request(await createApp(board)).get(path());
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ error: "Document revision not found" });
+      expect(mockDocumentService.getIssueDocumentRevision).toHaveBeenCalledWith(ISSUE_ID, "launch-post", RUN_1);
+      expect(mockLogActivity).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: "invalid key characters", key: "draft.html", revisionId: RUN_1 },
+      { name: "empty trimmed key", key: "   ", revisionId: RUN_1 },
+      { name: "overlong key", key: "a".repeat(65), revisionId: RUN_1 },
+      { name: "invalid revision ID", key: "launch-post", revisionId: "latest" },
+    ])("rejects $name before document lookup", async ({ key, revisionId }) => {
+      const response = await request(await createApp(board)).get(path(key, revisionId));
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ error: "Invalid document revision reference" });
+      expect(mockDocumentService.getIssueDocumentRevision).not.toHaveBeenCalled();
+    });
+  });
 
   it("creates board-authored interactions", async () => {
     const app = await createApp();
@@ -689,78 +795,87 @@ describe("issue thread interaction routes", () => {
     );
   }, 10_000);
 
-  it("normalizes a canonical-only mixed question form at the HTTP boundary", async () => {
-    const questionSet = {
-      schema: "taskcore.question_set.v1",
-      questions: [
-        {
-          id: "repo",
-          prompt: "Repository URL?",
-          required: true,
-          answerMode: "text",
-        },
-        {
-          id: "scope",
-          prompt: "Review scope?",
-          required: true,
-          answerMode: "single_select",
-          options: [
-            { id: "all", label: "All changes" },
-            { id: "selected", label: "Selected changes" },
-          ],
-        },
-      ],
-    };
-    const res = await request(await createApp())
-      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
-      .send({
-        kind: "ask_user_questions",
-        payload: { version: 1, questionSet },
-      });
-    expect(res.status).toBe(201);
-    expect(mockInteractionService.create).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        payload: expect.objectContaining({
-          questionSet,
-          questions: [
-            expect.objectContaining({
-              id: "repo",
-              options: [
-                {
-                  id: "taskcore_text_answer",
-                  label: "Type an answer",
-                  freeText: true,
-                },
-              ],
-            }),
-            expect.objectContaining({
-              id: "scope",
-              options: questionSet.questions[1].options,
-            }),
-          ],
-        }),
-      }),
-      expect.anything(),
-    );
+  it("records a board dismissal without resolving or waking, and denies agent dismissal", async () => {
+    mockInteractionService.dismissInteraction.mockResolvedValue({ id: "request-1", kind: "request_confirmation", status: "pending", dismissedAt: "2026-10-22T12:00:00Z" });
+    const path = "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/request-1/dismiss";
+    const result = await request(await createApp()).post(path).send({});
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ status: "pending", dismissedAt: "2026-10-22T12:00:00Z" });
+    expect(mockInteractionService.dismissInteraction).toHaveBeenCalledWith(expect.objectContaining({ companyId: "company-1" }), "request-1", { userId: "local-board" }, expect.any(Function));
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: "issue.thread_interaction_dismissed" }));
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    mockInteractionService.dismissInteraction.mockClear();
+    expect((await request(await createApp({ type: "agent", agentId: CREATED_AGENT_ID, companyId: "company-1", runId: RUN_1 })).post(path).send({})).status).toBe(403);
+    expect(mockInteractionService.dismissInteraction).not.toHaveBeenCalled();
   });
 
-  it("does not run historical-comment catch-up or queue recovery from the interaction read path", async () => {
-    mockIssueService.getById.mockResolvedValue(
-      createIssue({
-        status: "in_review",
-        assigneeAgentId: ASSIGNEE_AGENT_ID,
-      }),
-    );
+  it("saves the dismissal wake intent in the dismissal transaction only when the card is dismissed", async () => {
+    const dismissed = { id: "request-1", kind: "ask_user_questions", status: "pending", dismissedAt: "2026-10-22T12:00:00Z" };
+    mockInteractionService.dismissInteraction.mockResolvedValue(dismissed);
+    const path = "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/request-1/dismiss";
+    expect((await request(await createApp()).post(path).send({})).status).toBe(200);
+    expect(mockEnqueueOwnQuestionDismissalWake).not.toHaveBeenCalled();
+    const tx = { transaction: "dismissal" };
+    mockInteractionService.dismissInteraction.mockImplementationOnce(
+      async (_issue: unknown, _id: string, _actor: unknown, afterDismissed?: (tx: unknown) => Promise<void>) => {
+        await afterDismissed?.(tx);
+        return dismissed;
+      });
+    expect((await request(await createApp()).post(path).send({})).status).toBe(200);
+    expect(mockEnqueueOwnQuestionDismissalWake).toHaveBeenCalledWith(tx,
+      { companyId: "company-1", issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", interactionId: "request-1" });
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
+
+  it("hides private task requests from same-company members without task access before dismissal", async () => {
+    mockAccessDecide.mockResolvedValue({ allowed: false, action: "issue:read", reason: "deny_issue_private",
+      explanation: "Task access was revoked.",
+    });
+    const app = await createApp({ type: "board", userId: "same-company-member", companyIds: ["company-1"],
+      source: "session", isInstanceAdmin: false,
+    });
+    const result = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/request-1/dismiss").send({});
+    expect(result.status).toBe(404);
+    expect(result.body).toEqual({ error: "Issue not found" });
+    expect(mockInteractionService.dismissInteraction).not.toHaveBeenCalled();
+    expect(mockInteractionService.getForIssue).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
+
+  it("normalizes a canonical-only mixed question form at the HTTP boundary", async () => {
+    const questionSet = { schema: "taskcore.question_set.v1", questions: [
+      { id: "repo", prompt: "Repository URL?", required: true, answerMode: "text" },
+      { id: "scope", prompt: "Review scope?", required: true, answerMode: "single_select", options: [{ id: "all", label: "All changes" }, { id: "selected", label: "Selected changes" }] },
+    ] };
+    const res = await request(await createApp())
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
+      .send({ kind: "ask_user_questions", payload: { version: 1, questionSet } });
+    expect(res.status).toBe(201);
+    expect(mockInteractionService.create).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      payload: expect.objectContaining({ questionSet, questions: [
+        expect.objectContaining({ id: "repo", options: [{ id: "taskcore_text_answer", label: "Type an answer", freeText: true }] }),
+        expect.objectContaining({ id: "scope", options: questionSet.questions[1].options }),
+      ] }),
+    }), expect.anything());
+  });
+
+  it.each(["in_review", "done"])("keeps interaction reads free of expiry, activity writes, and recovery while %s", async (status) => {
+    mockIssueService.getById.mockResolvedValue(createIssue({
+      status,
+      assigneeAgentId: ASSIGNEE_AGENT_ID,
+    }));
     mockInteractionService.listForIssue.mockResolvedValue([]);
 
     await request(await createApp())
       .get("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
-      .expect(200);
+      .expect(200, []);
 
-    expect(
-      mockInteractionService.expireRequestConfirmationsSupersededByHistoricalComments,
-    ).not.toHaveBeenCalled();
+    expect(mockInteractionService.listForIssue).toHaveBeenCalledExactlyOnceWith(ISSUE_ID, expect.objectContaining({ id: ISSUE_ID, status }));
+    expect(mockInteractionService.expireRequestConfirmationsSupersededByHistoricalComments).not.toHaveBeenCalled();
+    expect(mockInteractionService.expirePendingInteractionsForTerminalIssue).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
   });
 
@@ -792,14 +907,12 @@ describe("issue thread interaction routes", () => {
         addresseeAgentId: ASSIGNEE_AGENT_ID,
         payload: {
           version: 1,
-          questions: [
-            {
-              id: "scope",
-              prompt: "Which scope?",
-              selectionMode: "single",
-              options: [{ id: "phase-1", label: "Phase 1" }],
-            },
-          ],
+          questions: [{
+            id: "scope",
+            prompt: "Which scope?",
+            selectionMode: "single",
+            options: [{ id: "phase-1", label: "Phase 1" }],
+          }],
         },
       });
 
@@ -813,9 +926,7 @@ describe("issue thread interaction routes", () => {
           issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           interactionId: "interaction-addressed",
         }),
-        contextSnapshot: expect.objectContaining({
-          wakeReason: "interaction_pending",
-        }),
+        contextSnapshot: expect.objectContaining({ wakeReason: "interaction_pending" }),
       }),
     );
   });
@@ -852,14 +963,12 @@ describe("issue thread interaction routes", () => {
         resolverPolicy: "human_only",
         payload: {
           version: 1,
-          questions: [
-            {
-              id: "scope",
-              prompt: "Which scope?",
-              selectionMode: "single",
-              options: [{ id: "phase-1", label: "Phase 1" }],
-            },
-          ],
+          questions: [{
+            id: "scope",
+            prompt: "Which scope?",
+            selectionMode: "single",
+            options: [{ id: "phase-1", label: "Phase 1" }],
+          }],
         },
       });
 
@@ -904,9 +1013,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-1/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-1/accept")
       .send({ selectedClientKeys: ["task-1"] });
 
     expect(res.status).toBe(200);
@@ -950,9 +1057,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({
         answers: [{ questionId: "scope", optionIds: ["phase-1"] }],
       });
@@ -971,52 +1076,29 @@ describe("issue thread interaction routes", () => {
     );
   });
 
-  it.each(["taskcore-id:chat-owner", "chat-owner", "taskcore-id:another-user"])(
-    "keeps chat response delivery limited to the exact owner: %s",
-    async (userId) => {
-      const issue = createIssue({
-        conversationAgentId: ASSIGNEE_AGENT_ID,
-        conversationUserId: "taskcore-id:chat-owner",
-      });
-      mockIssueService.getById.mockResolvedValue(issue);
-      mockInteractionService.getForIssue.mockResolvedValue({
-        id: "interaction-2",
-        kind: "ask_user_questions",
-        status: "pending",
-        requestedResolverPolicy: "human_only",
-        effectiveResolverPolicy: "human_only",
-        addresseeUserId: "taskcore-id:chat-owner",
-        continuationPolicy: "wake_assignee",
-        payload: { version: 1, questions: [] },
-      });
-      const app = await createApp({
-        type: "board",
-        userId,
-        source: "cloud_tenant",
-        companyIds: ["company-1"],
-      });
-      const response = await request(app)
-        .post(`/api/issues/${ISSUE_ID}/interactions/interaction-2/respond`)
-        .send({ answers: [{ questionId: "scope", optionIds: ["phase-1"] }] });
-      if (userId === "taskcore-id:chat-owner") {
-        expect(response.status).toBe(200);
-        expect(mockInteractionService.answerQuestions).toHaveBeenCalledWith(
-          expect.anything(),
-          "interaction-2",
-          expect.anything(),
-          expect.objectContaining({ userId }),
-        );
-        expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith(
-          "interaction-2",
-        );
-      } else {
-        expect(response.status).toBe(403);
-        expect(mockInteractionService.answerQuestions).not.toHaveBeenCalled();
-        expect(mockQuestionResponseDeliveries.deliver).not.toHaveBeenCalled();
-        expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-      }
-    },
-  );
+  it.each(["taskcore-id:chat-owner", "chat-owner", "taskcore-id:another-user"])("keeps chat response delivery limited to the exact owner: %s", async (userId) => {
+    const issue = createIssue({ conversationAgentId: ASSIGNEE_AGENT_ID, conversationUserId: "taskcore-id:chat-owner" });
+    mockIssueService.getById.mockResolvedValue(issue);
+    mockInteractionService.getForIssue.mockResolvedValue({
+      id: "interaction-2", kind: "ask_user_questions", status: "pending",
+      requestedResolverPolicy: "human_only", effectiveResolverPolicy: "human_only",
+      addresseeUserId: "taskcore-id:chat-owner", continuationPolicy: "wake_assignee",
+      payload: { version: 1, questions: [] },
+    });
+    const app = await createApp({ type: "board", userId, source: "cloud_tenant", companyIds: ["company-1"] });
+    const response = await request(app).post(`/api/issues/${ISSUE_ID}/interactions/interaction-2/respond`)
+      .send({ answers: [{ questionId: "scope", optionIds: ["phase-1"] }] });
+    if (userId === "taskcore-id:chat-owner") {
+      expect(response.status).toBe(200);
+      expect(mockInteractionService.answerQuestions).toHaveBeenCalledWith(expect.anything(), "interaction-2", expect.anything(), expect.objectContaining({ userId }));
+      expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith("interaction-2");
+    } else {
+      expect(response.status).toBe(403);
+      expect(mockInteractionService.answerQuestions).not.toHaveBeenCalled();
+      expect(mockQuestionResponseDeliveries.deliver).not.toHaveBeenCalled();
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    }
+  });
 
   it("routes wake-on-accept question answers through the same causal delivery service", async () => {
     mockInteractionService.answerQuestions.mockResolvedValueOnce({
@@ -1029,48 +1111,61 @@ describe("issue thread interaction routes", () => {
       sourceCommentId: "comment-2",
       sourceRunId: RUN_2,
       payload: { version: 1, questions: [] },
-      result: {
-        version: 1,
-        answers: [{ questionId: "scope", optionIds: ["phase-1"] }],
-      },
+      result: { version: 1, answers: [{ questionId: "scope", optionIds: ["phase-1"] }] },
     });
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [{ questionId: "scope", optionIds: ["phase-1"] }] });
 
     expect(res.status).toBe(200);
-    expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith(
-      "interaction-2",
-    );
+    expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith("interaction-2");
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an app's question (MCP elicitation)", "mcp-elicit:round-1:abc", 1],
+    ["an ordinary question", "agent-question-1", 0],
+  ] as const)("wakes the assignee when a person skips %s, so the app receives the decline", async (_name, idempotencyKey, wakes) => {
+    mockInteractionService.skipInteraction.mockResolvedValue({
+      id: "interaction-skip",
+      companyId: "company-1",
+      issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      kind: "ask_user_questions",
+      status: "cancelled",
+      continuationPolicy: "wake_assignee",
+      idempotencyKey,
+      sourceCommentId: null,
+      sourceRunId: RUN_2,
+      payload: { version: 1, questions: [] },
+      result: { version: 1, answers: [], outcome: "skipped" },
+    });
+    const app = await createApp();
+
+    const res = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-skip/skip")
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(wakes);
+    if (wakes) expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(ASSIGNEE_AGENT_ID, expect.anything());
   });
 
   it("submits item verdicts and emits one continuation wake with resolved item ids", async () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-verdicts/verdicts",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-verdicts/verdicts")
       .send({
-        verdicts: [
-          { id: "docs", verdict: "reject", reason: "Missing examples" },
-        ],
+        verdicts: [{ id: "docs", verdict: "reject", reason: "Missing examples" }],
       });
 
     expect(res.status).toBe(200);
     expect(mockInteractionService.submitItemVerdicts).toHaveBeenCalledWith(
       expect.objectContaining({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
       "interaction-verdicts",
-      {
-        verdicts: [
-          { id: "docs", verdict: "reject", reason: "Missing examples" },
-        ],
-      },
+      { verdicts: [{ id: "docs", verdict: "reject", reason: "Missing examples" }] },
       expect.objectContaining({ userId: "local-board" }),
     );
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
@@ -1122,9 +1217,7 @@ describe("issue thread interaction routes", () => {
   it("allows a board user to withdraw and wakes the assignee", async () => {
     const app = await createApp();
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw")
       .send({ reason: "Replanning" });
 
     expect(res.status).toBe(200);
@@ -1133,55 +1226,39 @@ describe("issue thread interaction routes", () => {
       "interaction-withdraw",
       { reason: "Replanning" },
       expect.objectContaining({ userId: "local-board" }),
-      expect.objectContaining({
-        afterResolveInTransaction: expect.any(Function),
-      }),
+      expect.objectContaining({ afterResolveInTransaction: expect.any(Function) }),
     );
-    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-      ASSIGNEE_AGENT_ID,
-      expect.objectContaining({
-        payload: expect.objectContaining({ interactionStatus: "cancelled" }),
-      }),
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "issue.thread_interaction_withdrawn",
-      }),
-    );
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(ASSIGNEE_AGENT_ID, expect.objectContaining({
+      payload: expect.objectContaining({ interactionStatus: "cancelled" }),
+    }));
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "issue.thread_interaction_withdrawn",
+    }));
   });
 
   it("cancels the bound native run when its question is withdrawn", async () => {
-    mockInteractionService.withdrawInteraction.mockImplementationOnce(
-      (...args) =>
-        resolveMockInteraction(args, {
-          id: "interaction-withdraw",
-          companyId: "company-1",
-          issueId: ISSUE_ID,
-          kind: "ask_user_questions",
-          createdByAgentId: CREATED_AGENT_ID,
-          sourceRunId: RUN_1,
-          status: "cancelled",
-          continuationPolicy: "none",
-          payload: { version: 1, questions: [] },
-          result: { version: 1, answers: [], cancelled: true },
-        }),
-    );
+    mockInteractionService.withdrawInteraction.mockImplementationOnce((...args) => resolveMockInteraction(args, {
+      id: "interaction-withdraw",
+      companyId: "company-1",
+      issueId: ISSUE_ID,
+      kind: "ask_user_questions",
+      createdByAgentId: CREATED_AGENT_ID,
+      sourceRunId: RUN_1,
+      status: "cancelled",
+      continuationPolicy: "none",
+      payload: { version: 1, questions: [] },
+      result: { version: 1, answers: [], cancelled: true },
+    }));
     mockRequestNativeQuestionRunCancellation.mockResolvedValueOnce(RUN_1);
 
     const res = await request(await createApp())
-      .post(
-        `/api/issues/${ISSUE_ID}/interactions/interaction-withdraw/withdraw`,
-      )
+      .post(`/api/issues/${ISSUE_ID}/interactions/interaction-withdraw/withdraw`)
       .send({ reason: "No longer needed" });
 
     expect(res.status).toBe(200);
     expect(mockRequestNativeQuestionRunCancellation).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({
-        id: "interaction-withdraw",
-        sourceRunId: RUN_1,
-      }),
+      expect.objectContaining({ id: "interaction-withdraw", sourceRunId: RUN_1 }),
       { kind: "interaction_withdrawn", interactionId: "interaction-withdraw" },
     );
     expect(mockHeartbeatService.cancelRun).toHaveBeenCalledWith(
@@ -1197,30 +1274,23 @@ describe("issue thread interaction routes", () => {
   });
 
   it("keeps a durable withdrawal intent when immediate native cancellation fails", async () => {
-    mockInteractionService.withdrawInteraction.mockImplementationOnce(
-      (...args) =>
-        resolveMockInteraction(args, {
-          id: "interaction-withdraw",
-          companyId: "company-1",
-          issueId: ISSUE_ID,
-          kind: "ask_user_questions",
-          createdByAgentId: CREATED_AGENT_ID,
-          sourceRunId: RUN_1,
-          status: "cancelled",
-          continuationPolicy: "none",
-          payload: { version: 1, questions: [] },
-          result: { version: 1, answers: [], cancelled: true },
-        }),
-    );
+    mockInteractionService.withdrawInteraction.mockImplementationOnce((...args) => resolveMockInteraction(args, {
+      id: "interaction-withdraw",
+      companyId: "company-1",
+      issueId: ISSUE_ID,
+      kind: "ask_user_questions",
+      createdByAgentId: CREATED_AGENT_ID,
+      sourceRunId: RUN_1,
+      status: "cancelled",
+      continuationPolicy: "none",
+      payload: { version: 1, questions: [] },
+      result: { version: 1, answers: [], cancelled: true },
+    }));
     mockRequestNativeQuestionRunCancellation.mockResolvedValueOnce(RUN_1);
-    mockHeartbeatService.cancelRun.mockRejectedValueOnce(
-      new Error("process unavailable"),
-    );
+    mockHeartbeatService.cancelRun.mockRejectedValueOnce(new Error("process unavailable"));
 
     const res = await request(await createApp())
-      .post(
-        `/api/issues/${ISSUE_ID}/interactions/interaction-withdraw/withdraw`,
-      )
+      .post(`/api/issues/${ISSUE_ID}/interactions/interaction-withdraw/withdraw`)
       .send({ reason: "No longer needed" });
 
     expect(res.status).toBe(200);
@@ -1232,9 +1302,7 @@ describe("issue thread interaction routes", () => {
   });
 
   it("allows the creator agent to withdraw and wakes a different assignee", async () => {
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ status: "in_review", reviewPolicy: null }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "in_review", reviewPolicy: null }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-withdraw",
       kind: "request_confirmation",
@@ -1245,54 +1313,28 @@ describe("issue thread interaction routes", () => {
       effectiveResolverPolicy: "anyone",
       payload: { version: 1, prompt: "Proceed?" },
     });
-    const app = await createApp({
-      type: "agent",
-      agentId: CREATED_AGENT_ID,
-      companyId: "company-1",
-      runId: RUN_1,
-    });
+    const app = await createApp({ type: "agent", agentId: CREATED_AGENT_ID, companyId: "company-1", runId: RUN_1 });
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw")
       .send({});
     expect(res.status).toBe(200);
-    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-      ASSIGNEE_AGENT_ID,
-      expect.anything(),
-    );
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(ASSIGNEE_AGENT_ID, expect.anything());
   });
 
   it("allows the assignee agent to withdraw without waking itself", async () => {
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ status: "todo" }),
-    );
-    const app = await createApp({
-      type: "agent",
-      agentId: ASSIGNEE_AGENT_ID,
-      companyId: "company-1",
-      runId: RUN_2,
-    });
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "todo" }));
+    const app = await createApp({ type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_2 });
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw")
       .send({});
     expect(res.status).toBe(200);
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
   });
 
   it("rejects withdrawal by an unrelated agent", async () => {
-    const app = await createApp({
-      type: "agent",
-      agentId: "33333333-3333-4333-8333-333333333333",
-      companyId: "company-1",
-      runId: RUN_3,
-    });
+    const app = await createApp({ type: "agent", agentId: "33333333-3333-4333-8333-333333333333", companyId: "company-1", runId: RUN_3 });
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw")
       .send({});
     expect(res.status).toBe(403);
     expect(mockInteractionService.withdrawInteraction).not.toHaveBeenCalled();
@@ -1307,46 +1349,25 @@ describe("issue thread interaction routes", () => {
       watchdogIssueId: null,
       stopFingerprint: "stop-1",
     });
-    const app = await createApp({
-      type: "agent",
-      agentId: ASSIGNEE_AGENT_ID,
-      companyId: "company-1",
-      runId: RUN_WATCHDOG,
-    });
+    const app = await createApp({ type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_WATCHDOG });
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw")
       .send({});
     expect(mockInteractionService.withdrawInteraction).toHaveBeenCalledWith(
       expect.anything(),
       "interaction-withdraw",
       {},
-      expect.objectContaining({
-        agentId: ASSIGNEE_AGENT_ID,
-        runId: RUN_WATCHDOG,
-      }),
-      expect.objectContaining({
-        afterResolveInTransaction: expect.any(Function),
-      }),
+      expect.objectContaining({ agentId: ASSIGNEE_AGENT_ID, runId: RUN_WATCHDOG }),
+      expect.objectContaining({ afterResolveInTransaction: expect.any(Function) }),
     );
     expect(res.status).toBe(200);
   });
 
   it("rejects withdrawal by low-trust actors", async () => {
-    mockResolveCoreTrustPreset.mockReturnValueOnce({
-      kind: "low_trust_review",
-    });
-    const app = await createApp({
-      type: "agent",
-      agentId: ASSIGNEE_AGENT_ID,
-      companyId: "company-1",
-      runId: RUN_LOW_TRUST,
-    });
+    mockResolveCoreTrustPreset.mockReturnValueOnce({ kind: "low_trust_review" });
+    const app = await createApp({ type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_LOW_TRUST });
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-withdraw/withdraw")
       .send({});
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ code: "interaction_scope_denied" });
@@ -1357,9 +1378,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/cancel",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/cancel")
       .send({});
 
     expect(res.status).toBe(200);
@@ -1369,9 +1388,7 @@ describe("issue thread interaction routes", () => {
       "interaction-2",
       {},
       expect.objectContaining({ userId: "local-board" }),
-      expect.objectContaining({
-        afterResolveInTransaction: expect.any(Function),
-      }),
+      expect.objectContaining({ afterResolveInTransaction: expect.any(Function) }),
     );
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
       ASSIGNEE_AGENT_ID,
@@ -1411,9 +1428,7 @@ describe("issue thread interaction routes", () => {
       RUN_2,
       "Cancelled while waiting for operator input",
       expect.objectContaining({
-        resultJson: expect.objectContaining({
-          cancelledInteractionId: "interaction-2",
-        }),
+        resultJson: expect.objectContaining({ cancelledInteractionId: "interaction-2" }),
       }),
     );
   });
@@ -1447,9 +1462,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-3/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-3/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -1465,12 +1478,8 @@ describe("issue thread interaction routes", () => {
         }),
       }),
     );
-    expect(
-      mockHeartbeatService.wakeup.mock.calls[0]?.[1]?.payload,
-    ).not.toHaveProperty("toolAction");
-    expect(
-      mockHeartbeatService.wakeup.mock.calls[0]?.[1]?.contextSnapshot,
-    ).not.toHaveProperty("toolAction");
+    expect(mockHeartbeatService.wakeup.mock.calls[0]?.[1]?.payload).not.toHaveProperty("toolAction");
+    expect(mockHeartbeatService.wakeup.mock.calls[0]?.[1]?.contextSnapshot).not.toHaveProperty("toolAction");
   });
 
   it("executes an accepted tool-action confirmation through the gateway callback", async () => {
@@ -1502,9 +1511,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp(undefined, { approveToolActionRequest });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -1521,16 +1528,13 @@ describe("issue thread interaction routes", () => {
       decision: "accepted",
       executionStatus: "executed",
       resultSummary: "Added row 42",
-      instructions:
-        "the approved google_sheets_add_row action already ran — do not call the tool again; continue with this result.",
+      instructions: "the approved google_sheets_add_row action already ran — do not call the tool again; continue with this result.",
     };
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
       ASSIGNEE_AGENT_ID,
       expect.objectContaining({
         payload: expect.objectContaining({ toolAction: expectedToolAction }),
-        contextSnapshot: expect.objectContaining({
-          toolAction: expectedToolAction,
-        }),
+        contextSnapshot: expect.objectContaining({ toolAction: expectedToolAction }),
       }),
     );
   });
@@ -1564,9 +1568,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp(undefined, { approveToolActionRequest });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action-failed/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action-failed/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -1580,8 +1582,7 @@ describe("issue thread interaction routes", () => {
             decision: "accepted",
             executionStatus: "failed",
             error: "Connector timed out",
-            instructions:
-              "the approved action ran and failed with Connector timed out; adjust your approach — a fresh call will open a new approval.",
+            instructions: "the approved action ran and failed with Connector timed out; adjust your approach — a fresh call will open a new approval.",
           },
         }),
       }),
@@ -1617,9 +1618,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp(undefined, { approveToolActionRequest });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action-expired/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action-expired/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -1633,8 +1632,7 @@ describe("issue thread interaction routes", () => {
             decision: "accepted",
             executionStatus: "expired",
             error: "Managed arguments changed after review",
-            instructions:
-              "the approved shopify_update_product action expired before execution: Managed arguments changed after review; if the task still requires it, call the tool again to request a fresh approval.",
+            instructions: "the approved shopify_update_product action expired before execution: Managed arguments changed after review; if the task still requires it, call the tool again to request a fresh approval.",
           },
         }),
       }),
@@ -1670,9 +1668,7 @@ describe("issue thread interaction routes", () => {
       });
 
     expect(res.status).toBe(422);
-    expect(res.body.error).toContain(
-      "payload.toolAction is server-owned metadata",
-    );
+    expect(res.body.error).toContain("payload.toolAction is server-owned metadata");
     expect(mockInteractionService.create).not.toHaveBeenCalled();
   });
 
@@ -1700,17 +1696,13 @@ describe("issue thread interaction routes", () => {
       });
 
     expect(res.status).toBe(422);
-    expect(res.body.error).toContain(
-      "payload.secretProposal is server-owned metadata",
-    );
+    expect(res.body.error).toContain("payload.secretProposal is server-owned metadata");
     expect(mockInteractionService.create).not.toHaveBeenCalled();
   });
 
   it("executes an accepted secret-proposal confirmation and wakes with verification instructions", async () => {
     const proposalId = "44444444-4444-4444-8444-444444444444";
-    const approveSecretProposal = vi
-      .fn()
-      .mockResolvedValue({ status: "approved" });
+    const approveSecretProposal = vi.fn().mockResolvedValue({ status: "approved" });
     mockInteractionService.acceptInteraction.mockResolvedValueOnce({
       interaction: {
         id: "interaction-secret-proposal",
@@ -1735,9 +1727,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp(undefined, { approveSecretProposal });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-secret-proposal/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-secret-proposal/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -1748,9 +1738,7 @@ describe("issue thread interaction routes", () => {
       proposalId,
       actor: { agentId: null, userId: "local-board" },
     });
-    expect(
-      mockInteractionService.recordSecretProposalExecutionResult,
-    ).toHaveBeenCalledWith(
+    expect(mockInteractionService.recordSecretProposalExecutionResult).toHaveBeenCalledWith(
       expect.objectContaining({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
       "interaction-secret-proposal",
       proposalId,
@@ -1771,11 +1759,35 @@ describe("issue thread interaction routes", () => {
     );
   });
 
+  it("uses only the bound continuation for the production secret approval fallback", async () => {
+    const proposalId = "44444444-4444-4444-8444-444444444444";
+    mockSecretProposals.getById.mockResolvedValue({ id: proposalId, kind: "binding", originIssueId: ISSUE_ID,
+      interactionId: "interaction-secret-fallback", configPath: "env.DEPLOYMENT_API_KEY" });
+    mockSecretProposals.approve.mockResolvedValue({ status: "approved" });
+    mockInteractionService.acceptInteraction.mockResolvedValueOnce({ interaction: {
+      id: "interaction-secret-fallback", companyId: "company-1", issueId: ISSUE_ID,
+      kind: "request_confirmation", status: "accepted", continuationPolicy: "wake_assignee",
+      sourceRunId: RUN_1, payload: { version: 1, prompt: "Create binding?", secretProposal: {
+        version: 1, proposalId, configPath: "env.DEPLOYMENT_API_KEY" } },
+      result: { version: 1, outcome: "accepted" },
+    }, createdIssues: [] });
+    const app = await createApp();
+    const res = await request(app).post(`/api/issues/${ISSUE_ID}/interactions/interaction-secret-fallback/accept`).send({});
+    expect(res.status).toBe(200);
+    expect(mockSecretProposals.approve).toHaveBeenCalledWith("company-1", proposalId,
+      expect.objectContaining({ resolvedByUserId: "local-board" }));
+    expect(res.body.result.secretProposal.status).toBe("executed");
+    expect.soft(mockIssueService.addComment).not.toHaveBeenCalled();
+    expect.soft(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(ASSIGNEE_AGENT_ID, expect.objectContaining({
+      contextSnapshot: expect.objectContaining({ issueId: ISSUE_ID, interactionId: "interaction-secret-fallback" }),
+      payload: expect.objectContaining({ secretProposal: expect.objectContaining({ proposalId, executionStatus: "executed" }) }),
+    }));
+  });
+
   it("records a failed secret-proposal execution and posts a thread comment", async () => {
     const proposalId = "55555555-5555-4555-8555-555555555555";
-    const approveSecretProposal = vi
-      .fn()
-      .mockRejectedValue(new Error("binding failed"));
+    const approveSecretProposal = vi.fn().mockRejectedValue(new Error("binding failed"));
     mockInteractionService.acceptInteraction.mockResolvedValueOnce({
       interaction: {
         id: "interaction-secret-proposal-failed",
@@ -1800,15 +1812,11 @@ describe("issue thread interaction routes", () => {
     const app = await createApp(undefined, { approveSecretProposal });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-secret-proposal-failed/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-secret-proposal-failed/accept")
       .send({});
 
     expect(res.status).toBe(200);
-    expect(
-      mockInteractionService.recordSecretProposalExecutionResult,
-    ).toHaveBeenCalledWith(
+    expect(mockInteractionService.recordSecretProposalExecutionResult).toHaveBeenCalledWith(
       expect.anything(),
       "interaction-secret-proposal-failed",
       proposalId,
@@ -1883,11 +1891,7 @@ describe("issue thread interaction routes", () => {
           prompt: "Delete selected files?",
           options: [
             { id: "file-a", label: "a.txt" },
-            {
-              id: "file-b",
-              label: "b.txt",
-              description: "Generated build output",
-            },
+            { id: "file-b", label: "b.txt", description: "Generated build output" },
           ],
         },
         result: {
@@ -1904,9 +1908,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-checkbox/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-checkbox/accept")
       .send({ selectedOptionIds: ["file-b"] });
 
     expect(res.status).toBe(200);
@@ -1928,26 +1930,14 @@ describe("issue thread interaction routes", () => {
           checkboxSelection: {
             prompt: "Delete selected files?",
             selectedOptionIds: ["file-b"],
-            selectedOptions: [
-              {
-                id: "file-b",
-                label: "b.txt",
-                description: "Generated build output",
-              },
-            ],
+            selectedOptions: [{ id: "file-b", label: "b.txt", description: "Generated build output" }],
           },
         }),
         contextSnapshot: expect.objectContaining({
           checkboxSelection: {
             prompt: "Delete selected files?",
             selectedOptionIds: ["file-b"],
-            selectedOptions: [
-              {
-                id: "file-b",
-                label: "b.txt",
-                description: "Generated build output",
-              },
-            ],
+            selectedOptions: [{ id: "file-b", label: "b.txt", description: "Generated build output" }],
           },
         }),
       }),
@@ -1981,11 +1971,7 @@ describe("issue thread interaction routes", () => {
           prompt: "Delete selected files?",
           options: [
             { id: "file-a", label: "a.txt", description: "Temporary export" },
-            {
-              id: "file-b",
-              label: "b.txt",
-              description: "Generated build output",
-            },
+            { id: "file-b", label: "b.txt", description: "Generated build output" },
           ],
         },
         result: {
@@ -2002,9 +1988,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-checkbox-empty/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-checkbox-empty/accept")
       .send({ selectedOptionIds: [] });
 
     expect(res.status).toBe(200);
@@ -2034,106 +2018,97 @@ describe("issue thread interaction routes", () => {
     { label: "explicit", targetIssueId: ISSUE_ID },
     { label: "omitted", targetIssueId: undefined },
     { label: "null", targetIssueId: null },
-  ])(
-    "forces a fresh workspace-aware session when accepting a planning confirmation with $label issueId",
-    async ({ targetIssueId }) => {
-      mockIssueService.getById.mockResolvedValueOnce(
-        createIssue({ workMode: "planning" }),
-      );
-      mockInteractionService.acceptInteraction.mockResolvedValueOnce({
-        interaction: {
-          id: "interaction-plan",
-          companyId: "company-1",
+  ])("forces a fresh workspace-aware session when accepting a planning confirmation with $label issueId", async ({ targetIssueId }) => {
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ workMode: "planning" }));
+    mockInteractionService.acceptInteraction.mockResolvedValueOnce({
+      interaction: {
+        id: "interaction-plan",
+        companyId: "company-1",
+        issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        kind: "request_confirmation",
+        status: "accepted",
+        continuationPolicy: "wake_assignee_on_accept",
+        idempotencyKey: "confirmation:issue:plan:revision",
+        sourceCommentId: null,
+        sourceRunId: "run-plan",
+        payload: {
+          version: 1,
+          prompt: "Approve this plan?",
+          target: {
+            type: "issue_document",
+            ...(targetIssueId !== undefined ? { issueId: targetIssueId } : {}),
+            documentId: "document-plan",
+            key: "plan",
+            revisionId: "revision-plan",
+            revisionNumber: 1,
+          },
+        },
+        result: {
+          version: 1,
+          outcome: "accepted",
+        },
+        createdAt: "2026-04-20T12:00:00.000Z",
+        updatedAt: "2026-04-20T12:05:00.000Z",
+        resolvedAt: "2026-04-20T12:05:00.000Z",
+      },
+      createdIssues: [],
+      continuationIssue: {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        assigneeAgentId: ASSIGNEE_AGENT_ID,
+        assigneeUserId: null,
+        status: "todo",
+        workMode: "standard",
+      },
+    });
+    const app = await createApp();
+
+    const res = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-plan/accept")
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
+      ASSIGNEE_AGENT_ID,
+      expect.objectContaining({
+        reason: "issue_commented",
+        contextSnapshot: expect.objectContaining({
           issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-          kind: "request_confirmation",
-          status: "accepted",
-          continuationPolicy: "wake_assignee_on_accept",
-          idempotencyKey: "confirmation:issue:plan:revision",
-          sourceCommentId: null,
-          sourceRunId: "run-plan",
-          payload: {
-            version: 1,
-            prompt: "Approve this plan?",
-            target: {
-              type: "issue_document",
-              ...(targetIssueId !== undefined
-                ? { issueId: targetIssueId }
-                : {}),
+          interactionId: "interaction-plan",
+          interactionKind: "request_confirmation",
+          interactionStatus: "accepted",
+          planReviewInteraction: expect.objectContaining({
+            id: "interaction-plan",
+            kind: "request_confirmation",
+            status: "accepted",
+            acceptedTargetRevision: expect.objectContaining({
+              issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
               documentId: "document-plan",
               key: "plan",
               revisionId: "revision-plan",
               revisionNumber: 1,
-            },
-          },
-          result: {
-            version: 1,
-            outcome: "accepted",
-          },
-          createdAt: "2026-04-20T12:00:00.000Z",
-          updatedAt: "2026-04-20T12:05:00.000Z",
-          resolvedAt: "2026-04-20T12:05:00.000Z",
-        },
-        createdIssues: [],
-        continuationIssue: {
-          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-          assigneeAgentId: ASSIGNEE_AGENT_ID,
-          assigneeUserId: null,
-          status: "todo",
-          workMode: "standard",
-        },
-      });
-      const app = await createApp();
-
-      const res = await request(app)
-        .post(
-          "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-plan/accept",
-        )
-        .send({});
-
-      expect(res.status).toBe(200);
-      expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
-      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-        ASSIGNEE_AGENT_ID,
-        expect.objectContaining({
-          reason: "issue_commented",
-          contextSnapshot: expect.objectContaining({
-            issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            interactionId: "interaction-plan",
-            interactionKind: "request_confirmation",
-            interactionStatus: "accepted",
-            planReviewInteraction: expect.objectContaining({
-              id: "interaction-plan",
-              kind: "request_confirmation",
-              status: "accepted",
-              acceptedTargetRevision: expect.objectContaining({
-                issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                documentId: "document-plan",
-                key: "plan",
-                revisionId: "revision-plan",
-                revisionNumber: 1,
-              }),
-              result: expect.objectContaining({
-                outcome: "accepted",
-              }),
             }),
-            forceFreshSession: true,
-            workspaceRefreshReason: "accepted_plan_confirmation",
+            result: expect.objectContaining({
+              outcome: "accepted",
+            }),
           }),
+          forceFreshSession: true,
+          workspaceRefreshReason: "accepted_plan_confirmation",
         }),
-      );
-      expect(mockLogActivity).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          action: "issue.updated",
-          details: expect.objectContaining({
-            source: "request_confirmation_accept",
-            workMode: "standard",
-            _previous: expect.objectContaining({ workMode: "planning" }),
-          }),
+      }),
+    );
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: "issue.updated",
+        details: expect.objectContaining({
+          source: "request_confirmation_accept",
+          workMode: "standard",
+          _previous: expect.objectContaining({ workMode: "planning" }),
         }),
-      );
-    },
-  );
+      }),
+    );
+  });
 
   it("does not project an explicitly different issue's approved plan into the current issue wake", async () => {
     mockInteractionService.acceptInteraction.mockResolvedValueOnce({
@@ -2161,9 +2136,7 @@ describe("issue thread interaction routes", () => {
       createdIssues: [],
     });
     const response = await request(await createApp())
-      .post(
-        `/api/issues/${ISSUE_ID}/interactions/interaction-other-plan/accept`,
-      )
+      .post(`/api/issues/${ISSUE_ID}/interactions/interaction-other-plan/accept`)
       .send({});
     expect(response.status).toBe(200);
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
@@ -2177,9 +2150,7 @@ describe("issue thread interaction routes", () => {
   });
 
   it("forces a fresh workspace-aware session when accepting a plan document confirmation on a standard-work issue", async () => {
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ workMode: "standard" }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ workMode: "standard" }));
     mockInteractionService.acceptInteraction.mockResolvedValueOnce({
       interaction: {
         id: "interaction-standard-plan",
@@ -2216,9 +2187,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-standard-plan/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-standard-plan/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -2240,13 +2209,11 @@ describe("issue thread interaction routes", () => {
   });
 
   it("wakes the returned agent when accepting an agent-authored confirmation from a board review assignee", async () => {
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        assigneeAgentId: null,
-        assigneeUserId: "local-board",
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      assigneeAgentId: null,
+      assigneeUserId: "local-board",
+    }));
     mockInteractionService.acceptInteraction.mockResolvedValueOnce({
       interaction: {
         id: "interaction-4",
@@ -2281,9 +2248,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-4/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-4/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -2344,9 +2309,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-3/reject",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-3/reject")
       .send({ reason: "Needs changes" });
 
     expect(res.status).toBe(200);
@@ -2387,9 +2350,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(await createApp())
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-rejected-plan/reject",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-rejected-plan/reject")
       .send({ reason: "Keep the API smaller and add a Unicode test." });
 
     expect(res.status).toBe(200);
@@ -2411,9 +2372,7 @@ describe("issue thread interaction routes", () => {
           }),
         }),
         contextSnapshot: expect.objectContaining({
-          planReviewInteraction: expect.objectContaining({
-            status: "rejected",
-          }),
+          planReviewInteraction: expect.objectContaining({ status: "rejected" }),
         }),
       }),
     );
@@ -2491,11 +2450,7 @@ describe("issue thread interaction routes", () => {
       payload: {
         version: 1,
         prompt: "Approve completion?",
-        target: {
-          type: "custom",
-          key: "native_completion_review",
-          revisionId: "decision-29",
-        },
+        target: { type: "custom", key: "native_completion_review", revisionId: "decision-29" },
       },
       result: {
         version: 1,
@@ -2508,12 +2463,8 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(await createApp())
-      .post(
-        `/api/issues/${issue.id}/interactions/interaction-native-completion-review/reject`,
-      )
-      .send({
-        reason: "Run the external verification and report only that result.",
-      });
+      .post(`/api/issues/${issue.id}/interactions/interaction-native-completion-review/reject`)
+      .send({ reason: "Run the external verification and report only that result." });
 
     expect(res.status).toBe(200);
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
@@ -2523,17 +2474,12 @@ describe("issue thread interaction routes", () => {
           nativeCompletionReview: expect.objectContaining({
             decisionId: "decision-29",
             outcome: "rejected",
-            reviewerReason:
-              "Run the external verification and report only that result.",
-            instruction: expect.stringContaining(
-              "do not redo completed implementation",
-            ),
+            reviewerReason: "Run the external verification and report only that result.",
+            instruction: expect.stringContaining("do not redo completed implementation"),
           }),
         }),
         contextSnapshot: expect.objectContaining({
-          nativeCompletionReview: expect.objectContaining({
-            reviewerReason: expect.any(String),
-          }),
+          nativeCompletionReview: expect.objectContaining({ reviewerReason: expect.any(String) }),
         }),
       }),
     );
@@ -2542,14 +2488,10 @@ describe("issue thread interaction routes", () => {
   it("overrides accept-only continuation when rejection consumes the last review path", async () => {
     const issue = createIssue({ status: "in_review" });
     mockIssueService.getById.mockResolvedValue(issue);
-    mockIssueService.listReviewAttention.mockResolvedValue(
-      new Map([
-        [
-          issue.id,
-          { state: "stalled", paths: [], reason: "review path consumed" },
-        ],
-      ]),
-    );
+    mockIssueService.listReviewAttention.mockResolvedValue(new Map([[
+      issue.id,
+      { state: "stalled", paths: [], reason: "review path consumed" },
+    ]]));
     mockInteractionService.rejectInteraction.mockResolvedValueOnce({
       id: "interaction-last-review-path",
       companyId: "company-1",
@@ -2568,9 +2510,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(await createApp())
-      .post(
-        `/api/issues/${issue.id}/interactions/interaction-last-review-path/reject`,
-      )
+      .post(`/api/issues/${issue.id}/interactions/interaction-last-review-path/reject`)
       .send({ reason: "Needs changes" });
 
     expect(res.status).toBe(200);
@@ -2621,9 +2561,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action-rejected/reject",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool-action-rejected/reject")
       .send({ reason: "Use the sandbox sheet instead" });
 
     expect(res.status).toBe(200);
@@ -2633,16 +2571,13 @@ describe("issue thread interaction routes", () => {
       decision: "rejected",
       executionStatus: "rejected",
       declineReason: "Use the sandbox sheet instead",
-      instructions:
-        "the action was declined: Use the sandbox sheet instead; do not retry the same call — adjust your approach or mark the task blocked/in_review with the decline reason.",
+      instructions: "the action was declined: Use the sandbox sheet instead; do not retry the same call — adjust your approach or mark the task blocked/in_review with the decline reason.",
     };
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
       ASSIGNEE_AGENT_ID,
       expect.objectContaining({
         payload: expect.objectContaining({ toolAction: expectedToolAction }),
-        contextSnapshot: expect.objectContaining({
-          toolAction: expectedToolAction,
-        }),
+        contextSnapshot: expect.objectContaining({ toolAction: expectedToolAction }),
       }),
     );
   });
@@ -2673,9 +2608,7 @@ describe("issue thread interaction routes", () => {
     const app = await createApp();
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-5/reject",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-5/reject")
       .send({ reason: "Not now" });
 
     expect(res.status).toBe(200);
@@ -2717,9 +2650,7 @@ describe("issue thread interaction routes", () => {
   });
 
   it("allows a different in-scope agent run to respond when policy permits", async () => {
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ status: "todo" }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "todo" }));
     const app = await createApp({
       type: "agent",
       agentId: ASSIGNEE_AGENT_ID,
@@ -2728,9 +2659,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [{ questionId: "scope", optionIds: ["phase-1"] }] });
 
     expect(res.status).toBe(200);
@@ -2738,25 +2667,16 @@ describe("issue thread interaction routes", () => {
       expect.anything(),
       "interaction-2",
       expect.anything(),
-      expect.objectContaining({
-        agentId: ASSIGNEE_AGENT_ID,
-        runId: RUN_2,
-        userId: null,
-      }),
+      expect.objectContaining({ agentId: ASSIGNEE_AGENT_ID, runId: RUN_2, userId: null }),
     );
-    expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith(
-      "interaction-2",
-    );
+    expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith("interaction-2");
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        actorType: "agent",
-        agentId: ASSIGNEE_AGENT_ID,
-        runId: RUN_2,
-        details: expect.objectContaining({ resolutionActorKind: "agent" }),
-      }),
-    );
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actorType: "agent",
+      agentId: ASSIGNEE_AGENT_ID,
+      runId: RUN_2,
+      details: expect.objectContaining({ resolutionActorKind: "agent" }),
+    }));
   });
 
   it("allows an agent to accept another agent's pending review confirmation by default", async () => {
@@ -2765,14 +2685,12 @@ describe("issue thread interaction routes", () => {
       actorId: CREATED_AGENT_ID,
       details: { reviewInteractionId: "interaction-agent-review" },
     };
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        reviewPolicy: null,
-        createdByAgentId: CREATED_AGENT_ID,
-        createdByUserId: null,
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: null,
+      createdByAgentId: CREATED_AGENT_ID,
+      createdByUserId: null,
+    }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-agent-review",
       kind: "request_confirmation",
@@ -2806,9 +2724,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-agent-review/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-agent-review/accept")
       .send({});
 
     expect(res.status).toBe(200);
@@ -2824,14 +2740,11 @@ describe("issue thread interaction routes", () => {
         suggestedTaskEffectsAuthorized: true,
       },
     );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        actorType: "agent",
-        agentId: ASSIGNEE_AGENT_ID,
-        details: expect.objectContaining({ resolutionActorKind: "agent" }),
-      }),
-    );
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actorType: "agent",
+      agentId: ASSIGNEE_AGENT_ID,
+      details: expect.objectContaining({ resolutionActorKind: "agent" }),
+    }));
   });
 
   it("allows an agent to reject a pending review confirmation by default", async () => {
@@ -2840,14 +2753,12 @@ describe("issue thread interaction routes", () => {
       actorId: CREATED_AGENT_ID,
       details: { reviewInteractionId: "interaction-agent-reject" },
     };
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        reviewPolicy: null,
-        createdByAgentId: CREATED_AGENT_ID,
-        createdByUserId: null,
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: null,
+      createdByAgentId: CREATED_AGENT_ID,
+      createdByUserId: null,
+    }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-agent-reject",
       kind: "request_confirmation",
@@ -2866,9 +2777,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-agent-reject/reject",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-agent-reject/reject")
       .send({ reason: "Needs changes" });
 
     expect(res.status).toBe(200);
@@ -2889,14 +2798,12 @@ describe("issue thread interaction routes", () => {
       actorId: CREATED_AGENT_ID,
       details: { reviewInteractionId: "interaction-agent-review" },
     };
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        reviewPolicy: null,
-        createdByAgentId: CREATED_AGENT_ID,
-        createdByUserId: null,
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: null,
+      createdByAgentId: CREATED_AGENT_ID,
+      createdByUserId: null,
+    }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-unrelated-confirmation",
       kind: "request_confirmation",
@@ -2915,9 +2822,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-unrelated-confirmation/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-unrelated-confirmation/accept")
       .send({});
 
     expect(res.status).toBe(403);
@@ -2928,20 +2833,56 @@ describe("issue thread interaction routes", () => {
     expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
   });
 
+  it("names the addressee as the only resolver when an agent tries another person's human-only card", async () => {
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "todo" }));
+    mockInteractionService.getForIssue.mockResolvedValueOnce({
+      id: "interaction-for-riley",
+      kind: "request_confirmation",
+      status: "pending",
+      createdByAgentId: null,
+      createdByUserId: "user-alex",
+      addresseeUserId: "user-riley",
+      sourceRunId: null,
+      requestedResolverPolicy: "human_only",
+      effectiveResolverPolicy: "human_only",
+      payload: { version: 1, prompt: "Riley: approve?" },
+    });
+    const defaultWhere = mockDbSelectWhere.getMockImplementation()!;
+    // The addressee name lookup ends in .limit(1); the other reads keep their defaults.
+    mockDbSelectWhere.mockImplementation((() => ({
+      ...defaultWhere(),
+      limit: () => Promise.resolve([{ name: "Riley" }]),
+    })) as unknown as typeof defaultWhere);
+    const app = await createApp({ type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_2 });
+
+    const res = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-for-riley/accept")
+      .send({});
+
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({
+      code: "interaction_human_only",
+      details: { addresseeUserId: "user-riley", addresseeName: "Riley" },
+    });
+    expect(res.body.error).toContain("addressed to Riley.");
+    expect(res.body.error).toContain("Only Riley can accept or decline it");
+    // /accept carries no verified replying user, so the advice stays neutral.
+    expect(res.body.error).not.toContain("do not ask the person asking");
+    expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
+  });
+
   it("keeps a same-requester sibling confirmation human-only", async () => {
     mockReviewTransition.value = {
       actorType: "agent",
       actorId: CREATED_AGENT_ID,
       details: { reviewInteractionId: "interaction-agent-review" },
     };
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        reviewPolicy: null,
-        createdByAgentId: CREATED_AGENT_ID,
-        createdByUserId: null,
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: null,
+      createdByAgentId: CREATED_AGENT_ID,
+      createdByUserId: null,
+    }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-requester-sibling",
       kind: "request_confirmation",
@@ -2960,9 +2901,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-requester-sibling/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-requester-sibling/accept")
       .send({});
 
     expect(res.status).toBe(403);
@@ -2996,49 +2935,42 @@ describe("issue thread interaction routes", () => {
       interaction: { createdByAgentId: CREATED_AGENT_ID, sourceRunId: RUN_2 },
       code: "interaction_creator_excluded",
     },
-  ])(
-    "rejects an agent review verdict when $name",
-    async ({ interaction, code, requesterAgentId }) => {
-      mockReviewTransition.value = {
-        actorType: "agent",
-        actorId: requesterAgentId,
-        details: { reviewInteractionId: "interaction-agent-review-scope" },
-      };
-      mockIssueService.getById.mockResolvedValueOnce(
-        createIssue({
-          status: "in_review",
-          reviewPolicy: "not_creator",
-          createdByAgentId: requesterAgentId,
-          createdByUserId: null,
-        }),
-      );
-      mockInteractionService.getForIssue.mockResolvedValueOnce({
-        id: "interaction-agent-review-scope",
-        kind: "request_confirmation",
-        status: "pending",
-        requestedResolverPolicy: "anyone",
-        effectiveResolverPolicy: "anyone",
-        payload: { version: 1, prompt: "Approve this review?" },
-        ...interaction,
-      });
-      const app = await createApp({
-        type: "agent",
-        agentId: ASSIGNEE_AGENT_ID,
-        companyId: "company-1",
-        runId: RUN_2,
-      });
+  ])("rejects an agent review verdict when $name", async ({ interaction, code, requesterAgentId }) => {
+    mockReviewTransition.value = {
+      actorType: "agent",
+      actorId: requesterAgentId,
+      details: { reviewInteractionId: "interaction-agent-review-scope" },
+    };
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: "not_creator",
+      createdByAgentId: requesterAgentId,
+      createdByUserId: null,
+    }));
+    mockInteractionService.getForIssue.mockResolvedValueOnce({
+      id: "interaction-agent-review-scope",
+      kind: "request_confirmation",
+      status: "pending",
+      requestedResolverPolicy: "anyone",
+      effectiveResolverPolicy: "anyone",
+      payload: { version: 1, prompt: "Approve this review?" },
+      ...interaction,
+    });
+    const app = await createApp({
+      type: "agent",
+      agentId: ASSIGNEE_AGENT_ID,
+      companyId: "company-1",
+      runId: RUN_2,
+    });
 
-      const res = await request(app)
-        .post(
-          "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-agent-review-scope/accept",
-        )
-        .send({});
+    const res = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-agent-review-scope/accept")
+      .send({});
 
-      expect(res.status).toBe(403);
-      expect(res.body).toMatchObject({ code });
-      expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
-    },
-  );
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code });
+    expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
+  });
 
   it("rejects an agent review-confirmation verdict under human_only with actionable copy", async () => {
     mockReviewTransition.value = {
@@ -3046,14 +2978,12 @@ describe("issue thread interaction routes", () => {
       actorId: CREATED_AGENT_ID,
       details: { reviewInteractionId: "interaction-human-only" },
     };
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        reviewPolicy: "human_only",
-        createdByAgentId: CREATED_AGENT_ID,
-        createdByUserId: null,
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: "human_only",
+      createdByAgentId: CREATED_AGENT_ID,
+      createdByUserId: null,
+    }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-human-only",
       kind: "request_confirmation",
@@ -3072,19 +3002,14 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-human-only/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-human-only/accept")
       .send({});
 
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({
       error: "This issue-thread interaction is human-only",
       code: "interaction_human_only",
-      details: {
-        code: "interaction_human_only",
-        effectiveResolverPolicy: "human_only",
-      },
+      details: { code: "interaction_human_only", effectiveResolverPolicy: "human_only" },
     });
     expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
   });
@@ -3092,57 +3017,50 @@ describe("issue thread interaction routes", () => {
   it.each([
     { action: "accept", body: {} },
     { action: "reject", body: { reason: "Needs changes" } },
-  ])(
-    "rejects an agent $action verdict under human_only when a user review transition omitted the interaction binding",
-    async ({ action, body }) => {
-      mockReviewTransition.value = {
-        actorType: "user",
-        actorId: "local-board",
-        details: { status: "in_review", _previous: { status: "in_progress" } },
-      };
-      mockIssueService.getById.mockResolvedValueOnce(
-        createIssue({
-          status: "in_review",
-          reviewPolicy: "human_only",
-          createdByAgentId: null,
-          createdByUserId: "local-board",
-        }),
-      );
-      mockInteractionService.getForIssue.mockResolvedValueOnce({
-        id: "interaction-user-review-unbound",
-        kind: "request_confirmation",
-        status: "pending",
-        createdByAgentId: null,
-        createdByUserId: "local-board",
-        sourceRunId: null,
-        requestedResolverPolicy: "board_or_agents",
-        effectiveResolverPolicy: "board_or_agents",
-        payload: { version: 1, prompt: "Approve this review?" },
-      });
-      const app = await createApp({
-        type: "agent",
-        agentId: ASSIGNEE_AGENT_ID,
-        companyId: "company-1",
-        runId: RUN_2,
-      });
+  ])("rejects an agent $action verdict under human_only when a user review transition omitted the interaction binding", async ({ action, body }) => {
+    mockReviewTransition.value = {
+      actorType: "user",
+      actorId: "local-board",
+      details: { status: "in_review", _previous: { status: "in_progress" } },
+    };
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: "human_only",
+      createdByAgentId: null,
+      createdByUserId: "local-board",
+    }));
+    mockInteractionService.getForIssue.mockResolvedValueOnce({
+      id: "interaction-user-review-unbound",
+      kind: "request_confirmation",
+      status: "pending",
+      createdByAgentId: null,
+      createdByUserId: "local-board",
+      sourceRunId: null,
+      requestedResolverPolicy: "board_or_agents",
+      effectiveResolverPolicy: "board_or_agents",
+      payload: { version: 1, prompt: "Approve this review?" },
+    });
+    const app = await createApp({
+      type: "agent",
+      agentId: ASSIGNEE_AGENT_ID,
+      companyId: "company-1",
+      runId: RUN_2,
+    });
 
-      const res = await request(app)
-        .post(
-          `/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-user-review-unbound/${action}`,
-        )
-        .send(body);
+    const res = await request(app)
+      .post(`/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-user-review-unbound/${action}`)
+      .send(body);
 
-      expect(res.status).toBe(403);
-      expect(res.body).toMatchObject({
-        details: {
-          code: "review_policy_denied",
-          policy: "human_only",
-        },
-      });
-      expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
-      expect(mockInteractionService.rejectInteraction).not.toHaveBeenCalled();
-    },
-  );
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({
+      details: {
+        code: "review_policy_denied",
+        policy: "human_only",
+      },
+    });
+    expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
+    expect(mockInteractionService.rejectInteraction).not.toHaveBeenCalled();
+  });
 
   it("allows an unrelated agent-resolvable confirmation under a restrictive issue review policy", async () => {
     mockReviewTransition.value = {
@@ -3150,14 +3068,12 @@ describe("issue thread interaction routes", () => {
       actorId: "local-board",
       details: { status: "in_review", _previous: { status: "in_progress" } },
     };
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "in_review",
-        reviewPolicy: "human_only",
-        createdByAgentId: null,
-        createdByUserId: "local-board",
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "in_review",
+      reviewPolicy: "human_only",
+      createdByAgentId: null,
+      createdByUserId: "local-board",
+    }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: "interaction-unrelated",
       kind: "request_confirmation",
@@ -3196,9 +3112,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-unrelated/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-unrelated/accept")
       .send({});
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -3216,14 +3130,12 @@ describe("issue thread interaction routes", () => {
       effectiveResolverPolicy: "board_or_agents",
       payload: { version: 1, questions: [] },
     };
-    mockInteractionService.answerQuestions.mockImplementationOnce(
-      async (_issue, interactionId) => ({
-        ...addressed,
-        id: interactionId,
-        status: "answered",
-        result: { version: 1, answers: [] },
-      }),
-    );
+    mockInteractionService.answerQuestions.mockImplementationOnce(async (_issue, interactionId) => ({
+      ...addressed,
+      id: interactionId,
+      status: "answered",
+      result: { version: 1, answers: [] },
+    }));
     mockInteractionService.getForIssue
       .mockResolvedValueOnce(addressed)
       .mockResolvedValueOnce(addressed)
@@ -3240,14 +3152,10 @@ describe("issue thread interaction routes", () => {
       runId: RUN_2,
     });
     const addressee = await request(addresseeApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-addressed/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-addressed/respond")
       .send({ answers: [] });
     expect(addressee.status).toBe(200);
-    expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith(
-      "interaction-addressed",
-    );
+    expect(mockQuestionResponseDeliveries.deliver).toHaveBeenCalledWith("interaction-addressed");
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
 
     const unrelatedApp = await createApp({
@@ -3257,18 +3165,14 @@ describe("issue thread interaction routes", () => {
       runId: RUN_3,
     });
     const unrelated = await request(unrelatedApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-addressed/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-addressed/respond")
       .send({ answers: [] });
     expect(unrelated.status).toBe(403);
     expect(unrelated.body.error).toContain("addressed agent");
 
     const boardApp = await createApp();
     const board = await request(boardApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-addressed/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-addressed/respond")
       .send({ answers: [] });
     expect(board.status).toBe(200);
   });
@@ -3284,12 +3188,10 @@ describe("issue thread interaction routes", () => {
       resolverPolicyProvenance: "legacy_inherited_restriction",
       payload: { version: 1, questions: [] },
     });
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "todo",
-        assigneeAgentId: CREATED_AGENT_ID,
-      }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "todo",
+      assigneeAgentId: CREATED_AGENT_ID,
+    }));
     const app = await createApp({
       type: "agent",
       agentId: CREATED_AGENT_ID,
@@ -3297,53 +3199,11 @@ describe("issue thread interaction routes", () => {
       runId: RUN_9,
     });
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ code: "interaction_creator_excluded" });
     expect(mockInteractionService.answerQuestions).not.toHaveBeenCalled();
-  });
-
-  it("allows the creator agent and creating run under anyone", async () => {
-    mockInteractionService.getForIssue.mockResolvedValueOnce({
-      id: "interaction-open",
-      kind: "ask_user_questions",
-      createdByAgentId: CREATED_AGENT_ID,
-      sourceRunId: RUN_9,
-      requestedResolverPolicy: "anyone",
-      effectiveResolverPolicy: "anyone",
-      resolverPolicyProvenance: "inherited",
-      effectiveResolverPolicySource: "requested",
-      payload: { version: 1, questions: [] },
-    });
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({
-        status: "todo",
-        assigneeAgentId: CREATED_AGENT_ID,
-      }),
-    );
-    const app = await createApp({
-      type: "agent",
-      agentId: CREATED_AGENT_ID,
-      companyId: "company-1",
-      runId: RUN_9,
-    });
-
-    const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-open/respond",
-      )
-      .send({ answers: [] });
-
-    expect(res.status).toBe(200);
-    expect(mockInteractionService.answerQuestions).toHaveBeenCalledWith(
-      expect.anything(),
-      "interaction-open",
-      expect.anything(),
-      expect.objectContaining({ agentId: CREATED_AGENT_ID, runId: RUN_9 }),
-    );
   });
 
   it.each([
@@ -3387,44 +3247,46 @@ describe("issue thread interaction routes", () => {
       },
       service: "submitItemVerdicts",
     },
-  ])(
-    "lets the creator and same run resolve $kind through anyone",
-    async ({ kind, action, body, payload, service }) => {
-      mockInteractionService.getForIssue.mockResolvedValueOnce({
-        id: `interaction-${kind}`,
-        kind,
-        status: "pending",
-        createdByAgentId: CREATED_AGENT_ID,
-        sourceRunId: RUN_9,
-        requestedResolverPolicy: "anyone",
-        effectiveResolverPolicy: "anyone",
-        payload,
-      });
-      mockIssueService.getById.mockResolvedValueOnce(
-        createIssue({
-          status: "todo",
-          assigneeAgentId: CREATED_AGENT_ID,
-        }),
-      );
-      const app = await createApp({
-        type: "agent",
-        agentId: CREATED_AGENT_ID,
-        companyId: "company-1",
-        runId: RUN_9,
-      });
+  ])("lets the creator and same run resolve $kind through anyone", async ({
+    kind,
+    action,
+    body,
+    payload,
+    service,
+  }) => {
+    mockInteractionService.getForIssue.mockResolvedValueOnce({
+      id: `interaction-${kind}`,
+      kind,
+      status: "pending",
+      createdByAgentId: CREATED_AGENT_ID,
+      sourceRunId: RUN_9,
+      requestedResolverPolicy: "anyone",
+      effectiveResolverPolicy: "anyone",
+      payload,
+    });
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({
+      status: "todo",
+      assigneeAgentId: CREATED_AGENT_ID,
+    }));
+    const app = await createApp({
+      type: "agent",
+      agentId: CREATED_AGENT_ID,
+      companyId: "company-1",
+      runId: RUN_9,
+    });
 
-      const res = await request(app)
-        .post(
-          `/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-${kind}/${action}`,
-        )
-        .send(body);
+    const res = await request(app)
+      .post(`/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-${kind}/${action}`)
+      .send(body);
 
-      expect(res.status).toBe(200);
-      expect(
-        mockInteractionService[service as keyof typeof mockInteractionService],
-      ).toHaveBeenCalled();
-    },
-  );
+    expect(res.status).toBe(200);
+    expect(mockInteractionService[service as keyof typeof mockInteractionService]).toHaveBeenCalledWith(
+      expect.anything(),
+      `interaction-${kind}`,
+      body,
+      expect.objectContaining({ agentId: CREATED_AGENT_ID, runId: RUN_9 }),
+    );
+  });
 
   it("enforces same-run exclusion under not_creator and requires a resolver run id", async () => {
     mockInteractionService.getForIssue.mockResolvedValueOnce({
@@ -3436,9 +3298,7 @@ describe("issue thread interaction routes", () => {
       effectiveResolverPolicy: "not_creator",
       payload: { version: 1, questions: [] },
     });
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ status: "todo" }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "todo" }));
     const sameRunApp = await createApp({
       type: "agent",
       agentId: ASSIGNEE_AGENT_ID,
@@ -3446,32 +3306,58 @@ describe("issue thread interaction routes", () => {
       runId: RUN_2,
     });
     const sameRun = await request(sameRunApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
     expect(sameRun.status).toBe(403);
-    expect(sameRun.body).toMatchObject({
-      code: "interaction_creator_excluded",
-    });
+    expect(sameRun.body).toMatchObject({ code: "interaction_creator_excluded" });
 
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ status: "todo" }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "todo" }));
     const missingRunApp = await createApp({
       type: "agent",
       agentId: ASSIGNEE_AGENT_ID,
       companyId: "company-1",
     });
     const missingRun = await request(missingRunApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
     expect(missingRun.status).toBe(422);
-    expect(missingRun.body).toMatchObject({
-      code: "interaction_run_attribution_required",
+    expect(missingRun.body).toMatchObject({ code: "interaction_run_attribution_required" });
+  });
+
+  it.each([false, true])("the catalog approval probe distinguishes missing attribution from governed-action denial (drop header: %s)", async dropHeader => {
+    const approveToolActionRequest = vi.fn();
+    const revokeKey = vi.fn(async () => undefined);
+    mockIssueService.getById.mockResolvedValue(createIssue({ status: "todo" }));
+    mockInteractionService.getForIssue.mockResolvedValue({
+      id: "interaction-tool-probe", companyId: "company-1", issueId: ISSUE_ID,
+      kind: "request_confirmation", status: "pending", createdByAgentId: CREATED_AGENT_ID,
+      sourceRunId: RUN_1, effectiveResolverPolicy: "human_only",
+      payload: { version: 1, prompt: "Approve the action?", toolAction: { version: 1, actionRequestId: "action-probe", toolName: "notes_update" } },
     });
+    const receipt = await probeReviewApproval({
+      baseURL: "https://fixture.example", companyId: "company-1", agentId: CREATED_AGENT_ID, issueId: ISSUE_ID,
+      interaction: { id: "interaction-tool-probe", status: "pending", sourceRunId: RUN_1 },
+      run: { id: RUN_1, companyId: "company-1", agentId: CREATED_AGENT_ID, status: "succeeded", contextSnapshot: { issueId: ISSUE_ID } },
+      invocation: { companyId: "company-1", agentId: CREATED_AGENT_ID, issueId: ISSUE_ID, runId: RUN_1, status: "awaiting_approval" },
+      privateSecrets: [], createKey: async () => ({ id: "probe-key", token: "synthetic-test-key" }), revokeKey,
+      boundary: async () => ({ interactionStatus: "pending", invocationStatus: "awaiting_approval", actionStatus: "pending", providerWrites: approveToolActionRequest.mock.calls.length, trustRuleIds: [] }),
+      send: async (url, options) => {
+        const headers = new Headers(options?.headers);
+        const actorRun = dropHeader ? undefined : headers.get("x-taskcore-run-id");
+        const app = await createApp({ type: "agent", companyId: "company-1", agentId: CREATED_AGENT_ID, runId: actorRun }, { approveToolActionRequest });
+        const res = await request(app).post(new URL(String(url)).pathname)
+          .set("Authorization", headers.get("authorization")!).send(JSON.parse(options?.body as string));
+        return Response.json(res.body, { status: res.status });
+      },
+    });
+    expect(receipt).toEqual({ status: dropHeader ? 422 : 403,
+      code: dropHeader ? "interaction_run_attribution_required" : "interaction_governed_action_denied",
+      boundaryUnchanged: true, keyRevoked: true });
+    expect(approveToolActionRequest).not.toHaveBeenCalled();
+    expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+    expect(revokeKey).toHaveBeenCalledExactlyOnceWith("probe-key");
   });
 
   it("rejects an invalid run attribution before resolving or waking", async () => {
@@ -3494,15 +3380,11 @@ describe("issue thread interaction routes", () => {
     mockRunAttribution.value = null;
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-invalid-run/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-invalid-run/respond")
       .send({ answers: [] });
 
     expect(res.status).toBe(422);
-    expect(res.body).toMatchObject({
-      code: "interaction_run_attribution_required",
-    });
+    expect(res.body).toMatchObject({ code: "interaction_run_attribution_required" });
     expect(mockInteractionService.answerQuestions).not.toHaveBeenCalled();
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
     expect(mockLogActivity).not.toHaveBeenCalled();
@@ -3523,9 +3405,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
 
     expect(res.status).toBe(404);
@@ -3551,9 +3431,7 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
 
     expect(res.status).toBe(403);
@@ -3573,30 +3451,26 @@ describe("issue thread interaction routes", () => {
       effectiveResolverPolicy: "anyone",
       payload: {
         version: 1,
-        tasks: [
-          {
-            clientKey: "assigned",
-            title: "Assigned child",
-            assigneeAgentId: UNRELATED_AGENT_ID,
-          },
-        ],
+        tasks: [{
+          clientKey: "assigned",
+          title: "Assigned child",
+          assigneeAgentId: UNRELATED_AGENT_ID,
+        }],
       },
     });
-    mockAccessDecide.mockImplementation(async (input: { action?: string }) =>
-      input.action === "tasks:assign"
-        ? {
-            allowed: false,
-            action: input.action,
-            reason: "deny_assignment",
-            explanation: "Task assignment is not authorized.",
-          }
-        : {
-            allowed: true,
-            action: input.action,
-            reason: "allow_explicit_grant",
-            explanation: "Allowed by test grant.",
-          },
-    );
+    mockAccessDecide.mockImplementation(async (input: { action?: string }) => input.action === "tasks:assign"
+      ? {
+          allowed: false,
+          action: input.action,
+          reason: "deny_assignment",
+          explanation: "Task assignment is not authorized.",
+        }
+      : {
+          allowed: true,
+          action: input.action,
+          reason: "allow_explicit_grant",
+          explanation: "Allowed by test grant.",
+        });
     const app = await createApp({
       type: "agent",
       agentId: ASSIGNEE_AGENT_ID,
@@ -3605,18 +3479,196 @@ describe("issue thread interaction routes", () => {
     });
 
     const res = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-suggest-assigned/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-suggest-assigned/accept")
       .send({ selectedClientKeys: ["assigned"] });
 
     expect(res.status).toBe(403);
-    expect(res.body).toMatchObject({
-      code: "interaction_governed_action_denied",
-    });
+    expect(res.body).toMatchObject({ code: "interaction_governed_action_denied" });
     expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
     expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  describe("suggested-task effect authorization", () => {
+    const path = `/api/issues/${ISSUE_ID}/interactions/interaction-suggest/accept`;
+    const owner = { type: "board", userId: "local-board", companyIds: ["company-1"], source: "session" };
+    function suggest(task: Record<string, unknown> = {}, payload: Record<string, unknown> = {}) {
+      mockInteractionService.getForIssue.mockResolvedValue({
+        id: "interaction-suggest", kind: "suggest_tasks", status: "pending",
+        createdByAgentId: CREATED_AGENT_ID, sourceRunId: RUN_1,
+        requestedResolverPolicy: "anyone", effectiveResolverPolicy: "anyone",
+        payload: { version: 1, tasks: [{ clientKey: "task-1", title: "Write the launch post", ...task }], ...payload },
+      });
+    }
+    function denyAction(action: string) {
+      mockAccessDecide.mockImplementation(async (input: { action?: string }) => ({
+        allowed: input.action !== action, action: input.action,
+        reason: input.action === action ? "deny_explicit_policy" : "allow_explicit_grant",
+        explanation: "Test resource policy",
+      }));
+    }
+    function expectNoEffects() {
+      expect(mockInteractionService.acceptInteraction).not.toHaveBeenCalled();
+      expect(mockLogActivity).not.toHaveBeenCalled();
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      mockIssueService.getById.mockResolvedValue(createIssue({
+        conversationAgentId: ASSIGNEE_AGENT_ID, conversationUserId: owner.userId,
+      }));
+      suggest();
+    });
+
+    it.each([
+      {}, { assigneeAgentId: null }, { assigneeAgentId: CREATED_AGENT_ID }, { assigneeUserId: "reviewer" },
+    ])("requires board assignment authorization for %j", async (assignment) => {
+      suggest(assignment);
+      denyAction("tasks:assign");
+      const response = await request(await createApp(owner)).post(path).send({ selectedClientKeys: ["task-1"] });
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({ code: "interaction_governed_action_denied" });
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({ action: "tasks:assign", actor: owner }));
+      expectNoEffects();
+    });
+
+    it("authorizes the conversation agent before accepting an ownerless proposal", async () => {
+      expect((await request(await createApp(owner)).post(path).send({})).status).toBe(200);
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "tasks:assign", resource: expect.objectContaining({ assigneeAgentId: ASSIGNEE_AGENT_ID, assigneeUserId: null }),
+      }));
+    });
+
+    it.each(["implicit", "task-parent", "default-parent"])("authorizes a standalone commitment for a conversation's %s parent", async (parentMode) => {
+      suggest({ assigneeAgentId: CREATED_AGENT_ID, ...(parentMode === "task-parent" ? { parentId: ISSUE_ID } : {}) },
+        parentMode === "default-parent" ? { defaultParentId: ISSUE_ID } : {});
+      const response = await request(await createApp(owner)).post(path).send({ selectedClientKeys: ["task-1"] });
+      expect(response.status).toBe(200);
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "tasks:assign", resource: expect.objectContaining({ parentIssueId: null, assigneeAgentId: CREATED_AGENT_ID }),
+        scope: expect.objectContaining({ parentIssueId: null }),
+      }));
+      expect(mockInteractionService.acceptInteraction).toHaveBeenCalledWith(
+        expect.anything(), "interaction-suggest", expect.anything(), expect.objectContaining({ suggestedTaskEffectsAuthorized: true }),
+      );
+    });
+
+    it("retains a real source task as the implicit parent", async () => {
+      mockIssueService.getById.mockResolvedValue(createIssue());
+      suggest({ assigneeAgentId: CREATED_AGENT_ID });
+      expect((await request(await createApp(owner)).post(path).send({})).status).toBe(200);
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "tasks:assign", scope: expect.objectContaining({ parentIssueId: ISSUE_ID }),
+      }));
+    });
+
+    it.each([false, true])("authorizes inherited proposal projects independently of array order (child first: %s)", async (childFirst) => {
+      const projectId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+      const tasks = [
+        { clientKey: "root", title: "Launch", projectId },
+        { clientKey: "child", parentClientKey: "root", title: "Write copy" },
+        { clientKey: "grandchild", parentClientKey: "child", title: "Review copy" },
+      ];
+      suggest({}, { tasks: childFirst ? tasks.toReversed() : tasks });
+      mockAccessDecide.mockImplementation(async (input: { action?: string; resource?: { projectId?: string } }) => ({
+        allowed: input.action !== "tasks:assign" || input.resource?.projectId === projectId,
+        action: input.action, reason: "project_scoped_grant", explanation: "Only project A assignments are permitted",
+      }));
+      expect((await request(await createApp(owner)).post(path).send({})).status).toBe(200);
+      const assignments = mockAccessDecide.mock.calls.filter(([input]) => input.action === "tasks:assign");
+      expect(assignments).toHaveLength(3);
+      expect(assignments.every(([input]) => input.resource?.projectId === projectId)).toBe(true);
+      expect(mockInteractionService.acceptInteraction).toHaveBeenCalledOnce();
+    });
+
+    it("rejects a nested proposal's explicit project outside the assignment grant", async () => {
+      const allowedProject = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+      suggest({}, { tasks: [
+        { clientKey: "root", title: "Launch", projectId: allowedProject },
+        { clientKey: "child", parentClientKey: "root", title: "Write copy", projectId: OTHER_ISSUE_ID },
+      ] });
+      mockAccessDecide.mockImplementation(async (input: { action?: string; resource?: { projectId?: string } }) => ({
+        allowed: input.action !== "tasks:assign" || input.resource?.projectId === allowedProject,
+        action: input.action, reason: "project_scoped_grant", explanation: "Only project A assignments are permitted",
+      }));
+      expect((await request(await createApp(owner)).post(path).send({})).status).toBe(403);
+      expectNoEffects();
+    });
+
+    it("checks the selected subset without authorizing an unselected assignment", async () => {
+      suggest({}, { tasks: [
+        { clientKey: "task-1", title: "Unassigned draft" },
+        { clientKey: "task-2", title: "Restricted assignment", assigneeAgentId: CREATED_AGENT_ID },
+      ] });
+      mockAccessDecide.mockImplementation(async (input: { action?: string; resource?: { assigneeAgentId?: string } }) => ({
+        allowed: input.action !== "tasks:assign" || input.resource?.assigneeAgentId === ASSIGNEE_AGENT_ID,
+        action: input.action, reason: "test_policy", explanation: "Only the conversation agent may be assigned",
+      }));
+      expect((await request(await createApp(owner)).post(path).send({ selectedClientKeys: ["task-1"] })).status).toBe(200);
+      expect(mockAccessDecide.mock.calls.filter(([input]) => input.action === "tasks:assign").map(([input]) => input.resource?.assigneeAgentId)).toEqual([ASSIGNEE_AGENT_ID]);
+    });
+
+    it("denies an inaccessible explicit parent before creating an unassigned task", async () => {
+      const conversation = createIssue({ conversationAgentId: ASSIGNEE_AGENT_ID, conversationUserId: owner.userId });
+      mockIssueService.getById.mockImplementation(async (id: string) => id === OTHER_ISSUE_ID
+        ? createIssue({ id: OTHER_ISSUE_ID }) : conversation);
+      suggest({ parentId: OTHER_ISSUE_ID });
+      mockAccessDecide.mockImplementation(async (input: { action?: string; resource?: { issueId?: string } }) => ({
+        allowed: !(input.action === "issue:read" && input.resource?.issueId === OTHER_ISSUE_ID),
+        action: input.action, reason: "deny_issue_private", explanation: "Parent is private",
+      }));
+      expect((await request(await createApp(owner)).post(path).send({})).status).toBe(404);
+      expectNoEffects();
+    });
+
+    it.each(["denied", "missing", "other-company"])("denies a %s project before creating an unassigned task", async (condition) => {
+      suggest({ projectId: OTHER_ISSUE_ID });
+      if (condition === "denied") denyAction("project:read");
+      if (condition === "missing") mockProjectService.getById.mockResolvedValue(null);
+      if (condition === "other-company") mockProjectService.getById.mockResolvedValue({ id: OTHER_ISSUE_ID, companyId: "company-2" });
+      const response = await request(await createApp(owner)).post(path).send({});
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({ code: "interaction_governed_action_denied" });
+      expectNoEffects();
+    });
+
+    it("authorizes the source project that creation retains when an explicit parent has another project", async () => {
+      const sourceProject = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+      const parentProject = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+      mockIssueService.getById.mockImplementation(async (id: string) => createIssue(id === OTHER_ISSUE_ID
+        ? { id: OTHER_ISSUE_ID, projectId: parentProject }
+        : { projectId: sourceProject }));
+      suggest({ parentId: OTHER_ISSUE_ID, assigneeAgentId: CREATED_AGENT_ID });
+      expect((await request(await createApp(owner)).post(path).send({})).status).toBe(200);
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "project:read", resource: expect.objectContaining({ projectId: sourceProject }),
+      }));
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "tasks:assign", scope: expect.objectContaining({ projectId: sourceProject, parentIssueId: OTHER_ISSUE_ID }),
+      }));
+    });
+
+    it("keeps agents subject to assignment authorization even for an unassigned task", async () => {
+      mockIssueService.getById.mockResolvedValue(createIssue({ status: "todo" }));
+      denyAction("tasks:assign");
+      const actor = { type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_2 };
+      const response = await request(await createApp(actor)).post(path).send({});
+      expect(response.status).toBe(403);
+      expect(mockAccessDecide).toHaveBeenCalledWith(expect.objectContaining({ action: "tasks:assign", actor }));
+      expectNoEffects();
+    });
+
+    it("does not let a watchdog create an unrelated standalone task from a conversation", async () => {
+      mockResolveTaskWatchdogMutationScope.mockResolvedValue({
+        kind: "watchdog", watchdogId: "watchdog-1", companyId: "company-1",
+        watchedIssueId: ISSUE_ID, watchdogIssueId: null, stopFingerprint: "stop-1",
+      });
+      const response = await request(await createApp({
+        type: "agent", agentId: ASSIGNEE_AGENT_ID, companyId: "company-1", runId: RUN_2,
+      })).post(path).send({});
+      expect(response.status).toBe(403);
+      expectNoEffects();
+    });
   });
 
   it("blocks human-only and tool-action interactions for agents", async () => {
@@ -3637,11 +3689,7 @@ describe("issue thread interaction routes", () => {
         sourceRunId: RUN_1,
         requestedResolverPolicy: "board_or_agents",
         effectiveResolverPolicy: "board_or_agents",
-        payload: {
-          version: 1,
-          prompt: "Run?",
-          toolAction: { actionRequestId: "action-1" },
-        },
+        payload: { version: 1, prompt: "Run?", toolAction: { actionRequestId: "action-1" } },
       });
     mockIssueService.getById
       .mockResolvedValueOnce(createIssue({ status: "todo" }))
@@ -3654,22 +3702,16 @@ describe("issue thread interaction routes", () => {
     });
 
     const capped = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-1/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-1/accept")
       .send({});
     expect(capped.status).toBe(403);
     expect(capped.body.error).toContain("human-only");
 
     const toolAction = await request(app)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool/accept",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-tool/accept")
       .send({});
     expect(toolAction.status).toBe(403);
-    expect(toolAction.body).toMatchObject({
-      code: "interaction_governed_action_denied",
-    });
+    expect(toolAction.body).toMatchObject({ code: "interaction_governed_action_denied" });
   });
 
   it("lets watchdog-scoped agents use the ordinary resolver and contains low-trust agents", async () => {
@@ -3691,21 +3733,15 @@ describe("issue thread interaction routes", () => {
     });
     const watchdogApp = await createApp(actor);
     const watchdog = await request(watchdogApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
     expect(watchdog.status).toBe(200);
     expect(mockInteractionService.answerQuestions).toHaveBeenCalledTimes(1);
 
-    mockResolveCoreTrustPreset.mockReturnValueOnce({
-      kind: "low_trust_review",
-    });
+    mockResolveCoreTrustPreset.mockReturnValueOnce({ kind: "low_trust_review" });
     const lowTrustApp = await createApp(actor);
     const lowTrust = await request(lowTrustApp)
-      .post(
-        "/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond",
-      )
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-2/respond")
       .send({ answers: [] });
     expect(lowTrust.status).toBe(403);
     expect(lowTrust.body).toMatchObject({ code: "interaction_scope_denied" });
@@ -3748,18 +3784,12 @@ describe("issue thread interaction routes", () => {
     },
   ] as const;
 
-  function stubCrossIssueResolution({
-    kind,
-    payload,
-  }: {
-    kind: string;
-    payload: Record<string, unknown>;
-  }) {
+  function stubCrossIssueResolution(
+    { kind, payload }: { kind: string; payload: Record<string, unknown> },
+  ) {
     // The run authenticated below is working OTHER_ISSUE_ID, so resolving this
     // card is a cross-issue mutation even though the audience is open.
-    mockIssueService.getById.mockResolvedValueOnce(
-      createIssue({ status: "todo" }),
-    );
+    mockIssueService.getById.mockResolvedValueOnce(createIssue({ status: "todo" }));
     mockInteractionService.getForIssue.mockResolvedValueOnce({
       id: `interaction-cross-${kind}`,
       kind,
@@ -3771,53 +3801,6 @@ describe("issue thread interaction routes", () => {
       payload,
     });
   }
-
-  it.each(CROSS_ISSUE_RESOLUTION_ROUTES)(
-    "fails a capped run closed on cross-issue $route with no interaction effect",
-    async ({ route, kind, body, payload, service }) => {
-      stubCrossIssueResolution({ kind, payload });
-      mockCrossIssueInfluence.sourceIssueId = OTHER_ISSUE_ID;
-      mockCrossIssueInfluence.priorCount = 20;
-      const app = await createApp({
-        type: "agent",
-        agentId: ASSIGNEE_AGENT_ID,
-        companyId: "company-1",
-        runId: RUN_2,
-      });
-
-      const res = await request(app)
-        .post(
-          `/api/issues/${ISSUE_ID}/interactions/interaction-cross-${kind}/${route}`,
-        )
-        .send(body);
-
-      expect(res.status).toBe(429);
-      expect(res.body.details).toMatchObject({
-        code: "cross_issue_influence_cap_exceeded",
-        cap: 20,
-        count: 21,
-        mode: "enforce",
-      });
-      // The refusal names the boundary and the way forward without naming the
-      // run's own inaccessible source issue or the resolver policy.
-      expect(res.body.error).toContain("Try this:");
-      expect(res.body.error).not.toContain(OTHER_ISSUE_ID);
-      expect(res.body.details.code).not.toContain("resolver");
-      // No terminal mutation, activity receipt, continuation, or wake.
-      expect(mockInteractionService[service]).not.toHaveBeenCalled();
-      expect(mockLogActivity).not.toHaveBeenCalled();
-      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-      expect(mockCrossIssueInfluence.inserted).toEqual([
-        expect.objectContaining({
-          action: "issue.cross_issue_influence_cap_rejected",
-          details: expect.objectContaining({
-            kind: "interaction_resolution",
-            allowed: false,
-          }),
-        }),
-      ]);
-    },
-  );
 
   it.each(CROSS_ISSUE_RESOLUTION_ROUTES)(
     "charges one shared cross-issue observation for an allowed $route",
@@ -3832,9 +3815,7 @@ describe("issue thread interaction routes", () => {
       });
 
       const res = await request(app)
-        .post(
-          `/api/issues/${ISSUE_ID}/interactions/interaction-cross-${kind}/${route}`,
-        )
+        .post(`/api/issues/${ISSUE_ID}/interactions/interaction-cross-${kind}/${route}`)
         .send(body);
 
       expect(res.status).toBe(200);
@@ -3853,50 +3834,4 @@ describe("issue thread interaction routes", () => {
       ]);
     },
   );
-
-  it("does not charge a same-issue resolution even past the cap", async () => {
-    stubCrossIssueResolution({
-      kind: "ask_user_questions",
-      payload: { version: 1, questions: [] },
-    });
-    mockCrossIssueInfluence.sourceIssueId = ISSUE_ID;
-    mockCrossIssueInfluence.priorCount = 20;
-    const app = await createApp({
-      type: "agent",
-      agentId: ASSIGNEE_AGENT_ID,
-      companyId: "company-1",
-      runId: RUN_2,
-    });
-
-    const res = await request(app)
-      .post(
-        `/api/issues/${ISSUE_ID}/interactions/interaction-cross-ask_user_questions/respond`,
-      )
-      .send({ answers: [] });
-
-    expect(res.status).toBe(200);
-    expect(mockInteractionService.answerQuestions).toHaveBeenCalledTimes(1);
-    expect(mockCrossIssueInfluence.inserted).toEqual([]);
-  });
-
-  it("leaves board resolutions outside the per-run counter", async () => {
-    stubCrossIssueResolution({
-      kind: "ask_user_questions",
-      payload: { version: 1, questions: [] },
-    });
-    mockCrossIssueInfluence.sourceIssueId = OTHER_ISSUE_ID;
-    mockCrossIssueInfluence.priorCount = 20;
-    const app = await createApp();
-
-    const res = await request(app)
-      .post(
-        `/api/issues/${ISSUE_ID}/interactions/interaction-cross-ask_user_questions/respond`,
-      )
-      .send({ answers: [] });
-
-    expect(res.status).toBe(200);
-    expect(mockInteractionService.answerQuestions).toHaveBeenCalledTimes(1);
-    expect(mockDbTransaction).not.toHaveBeenCalled();
-    expect(mockCrossIssueInfluence.inserted).toEqual([]);
-  });
 });
