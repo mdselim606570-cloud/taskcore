@@ -15,8 +15,7 @@ import {
 export { assertProfileMetadataContainsNoSecrets } from "./provider-profile-qualification.js";
 
 export type RemoteAgentService = "aws_bedrock_agentcore_harness";
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface RemoteAgentProfileInput {
   profileKey: string;
@@ -55,10 +54,7 @@ const AGENTCORE_CONFIGURATION_KEYS = new Set([
   "defaultMaxEstimatedSessionCostUsd",
 ]);
 
-function validateConfiguration(
-  service: RemoteAgentService,
-  configuration: Record<string, unknown>,
-) {
+function validateConfiguration(service: RemoteAgentService, configuration: Record<string, unknown>) {
   if (service !== "aws_bedrock_agentcore_harness") {
     throw unprocessable("Unsupported remote agent service");
   }
@@ -79,43 +75,29 @@ function validateConfiguration(
     "qualificationRevision",
     "defaultModel",
   ];
-  const unknownKeys = Object.keys(configuration).filter(
-    (key) => !AGENTCORE_CONFIGURATION_KEYS.has(key),
-  );
+  const unknownKeys = Object.keys(configuration).filter((key) => !AGENTCORE_CONFIGURATION_KEYS.has(key));
   if (unknownKeys.length > 0) {
-    throw unprocessable(
-      `Unsupported configuration field: ${unknownKeys.sort()[0]}`,
-    );
+    throw unprocessable(`Unsupported configuration field: ${unknownKeys.sort()[0]}`);
   }
-  assertProfileMetadataContainsNoSecrets(
-    configuration,
-    "Remote Agent configuration",
-  );
-  for (const key of requiredKeys)
-    required(configuration[key], `configuration.${key}`);
+  assertProfileMetadataContainsNoSecrets(configuration, "Remote Agent configuration");
+  for (const key of requiredKeys) required(configuration[key], `configuration.${key}`);
   if (configuration.eventExpiryDays !== 90) {
-    throw unprocessable(
-      "AWS AgentCore profile requires a 90-day Memory expiry",
-    );
-  }
-  if (configuration.qualificationRevision !== AGENTCORE_QUALIFICATION_SUITE) {
-    throw unprocessable(
-      "AWS AgentCore profile requires the qualified harness revision",
-    );
-  }
-  if (configuration.defaultModel !== AGENTCORE_QUALIFIED_MODEL) {
-    throw unprocessable(
-      `Remote Agent model must be ${AGENTCORE_QUALIFIED_MODEL}`,
-    );
+    throw unprocessable("AWS AgentCore profile requires a 90-day Memory expiry");
   }
   if (
-    typeof configuration.defaultMaxEstimatedSessionCostUsd !== "number" ||
-    !Number.isFinite(configuration.defaultMaxEstimatedSessionCostUsd) ||
-    configuration.defaultMaxEstimatedSessionCostUsd <= 0
+    configuration.qualificationRevision !== AGENTCORE_QUALIFICATION_SUITE
   ) {
-    throw unprocessable(
-      "AWS AgentCore default estimated spend ceiling must be positive",
-    );
+    throw unprocessable("AWS AgentCore profile requires the qualified harness revision");
+  }
+  if (configuration.defaultModel !== AGENTCORE_QUALIFIED_MODEL) {
+    throw unprocessable(`Remote Agent model must be ${AGENTCORE_QUALIFIED_MODEL}`);
+  }
+  if (
+    typeof configuration.defaultMaxEstimatedSessionCostUsd !== "number"
+    || !Number.isFinite(configuration.defaultMaxEstimatedSessionCostUsd)
+    || configuration.defaultMaxEstimatedSessionCostUsd <= 0
+  ) {
+    throw unprocessable("AWS AgentCore default estimated spend ceiling must be positive");
   }
 }
 
@@ -159,9 +141,7 @@ function assertQualifiedRevisionUnchanged(
 ): void {
   if (!existing?.qualifiedAt) return;
   if (!revision || existing.qualifiedRevision !== revision) {
-    throw conflict(
-      "Qualified Remote Agent configuration revision is immutable; create a new profile key",
-    );
+    throw conflict("Qualified Remote Agent configuration revision is immutable; create a new profile key");
   }
 }
 
@@ -172,10 +152,7 @@ export function remoteAgentProfileService(db: Db) {
       .from(remoteAgentProfiles)
       .where(
         service
-          ? and(
-              eq(remoteAgentProfiles.companyId, companyId),
-              eq(remoteAgentProfiles.service, service),
-            )
+          ? and(eq(remoteAgentProfiles.companyId, companyId), eq(remoteAgentProfiles.service, service))
           : eq(remoteAgentProfiles.companyId, companyId),
       )
       .orderBy(asc(remoteAgentProfiles.displayName));
@@ -186,14 +163,12 @@ export function remoteAgentProfileService(db: Db) {
     const rows = await db
       .select()
       .from(remoteAgentProfiles)
-      .where(
-        and(
-          eq(remoteAgentProfiles.companyId, companyId),
-          isUuid
-            ? eq(remoteAgentProfiles.id, profileIdOrKey)
-            : eq(remoteAgentProfiles.profileKey, profileIdOrKey),
-        ),
-      )
+      .where(and(
+        eq(remoteAgentProfiles.companyId, companyId),
+        isUuid
+          ? eq(remoteAgentProfiles.id, profileIdOrKey)
+          : eq(remoteAgentProfiles.profileKey, profileIdOrKey),
+      ))
       .limit(1);
     return rows[0] ?? null;
   }
@@ -202,12 +177,10 @@ export function remoteAgentProfileService(db: Db) {
     const rows = await db
       .select()
       .from(remoteAgentProfiles)
-      .where(
-        and(
-          eq(remoteAgentProfiles.companyId, companyId),
-          eq(remoteAgentProfiles.profileKey, profileKey),
-        ),
-      )
+      .where(and(
+        eq(remoteAgentProfiles.companyId, companyId),
+        eq(remoteAgentProfiles.profileKey, profileKey),
+      ))
       .limit(1);
     return rows[0] ?? null;
   }
@@ -221,31 +194,18 @@ export function remoteAgentProfileService(db: Db) {
     if (!profile || (service && profile.service !== service)) {
       throw notFound("Remote Agent profile not found");
     }
-    if (
-      !profile.enabled ||
-      !profile.retentionAcknowledged ||
-      !profile.qualifiedAt
-    ) {
+    if (!profile.enabled || !profile.retentionAcknowledged || !profile.qualifiedAt) {
       throw conflict("Remote Agent profile is not enabled and qualified");
     }
     try {
-      validateConfiguration(
-        profile.service as RemoteAgentService,
-        profile.configuration,
-      );
+      validateConfiguration(profile.service as RemoteAgentService, profile.configuration);
     } catch {
       throw conflict("Remote Agent profile configuration is not qualified");
     }
     try {
-      assertAgentCoreQualification(
-        profile.configuration,
-        profile.qualification,
-        { required: true },
-      );
+      assertAgentCoreQualification(profile.configuration, profile.qualification, { required: true });
     } catch {
-      throw conflict(
-        "Remote Agent profile qualification attestation is invalid",
-      );
+      throw conflict("Remote Agent profile qualification attestation is invalid");
     }
     const currentRevision = computeRemoteAgentProfileRevision({
       service: profile.service as RemoteAgentService,
@@ -254,21 +214,17 @@ export function remoteAgentProfileService(db: Db) {
       qualification: profile.qualification,
     });
     if (
-      !isQualifiedProfileRevision(profile.qualifiedRevision) ||
-      profile.qualifiedRevision !== currentRevision
+      !isQualifiedProfileRevision(profile.qualifiedRevision)
+      || profile.qualifiedRevision !== currentRevision
     ) {
-      throw conflict(
-        "Remote Agent profile configuration does not match its qualified revision",
-      );
+      throw conflict("Remote Agent profile configuration does not match its qualified revision");
     }
     return profile;
   }
 
   async function upsert(companyId: string, input: RemoteAgentProfileInput) {
     if ("credentialSecretId" in (input as unknown as Record<string, unknown>)) {
-      throw unprocessable(
-        "AWS AgentCore profiles use workload identity, not a credential secret",
-      );
+      throw unprocessable("AWS AgentCore profiles use workload identity, not a credential secret");
     }
     const profileKey = required(input.profileKey, "Profile key");
     if (UUID_RE.test(profileKey)) {
@@ -283,9 +239,7 @@ export function remoteAgentProfileService(db: Db) {
     );
     validateConfiguration(input.service, configuration);
     if (input.enabled && !input.retentionAcknowledged) {
-      throw unprocessable(
-        "Enabling a remote agent requires retention acknowledgement",
-      );
+      throw unprocessable("Enabling a remote agent requires retention acknowledgement");
     }
     const qualificationAttested = assertAgentCoreQualification(
       configuration,
@@ -314,9 +268,7 @@ export function remoteAgentProfileService(db: Db) {
       enabled: input.enabled,
       retentionAcknowledged: input.retentionAcknowledged,
       qualification,
-      qualifiedAt:
-        existing?.qualifiedAt ??
-        (input.enabled && qualificationAttested ? new Date() : null),
+      qualifiedAt: existing?.qualifiedAt ?? (input.enabled && qualificationAttested ? new Date() : null),
       qualifiedRevision:
         existing?.qualifiedAt || (input.enabled && qualificationAttested)
           ? qualifiedRevision
