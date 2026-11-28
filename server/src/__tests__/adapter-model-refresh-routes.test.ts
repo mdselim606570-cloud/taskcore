@@ -24,12 +24,8 @@ const mockCompanySkillService = vi.hoisted(() => ({
 }));
 
 const mockSecretService = vi.hoisted(() => ({
-  normalizeAdapterConfigForPersistence: vi.fn(
-    async (_companyId: string, config: Record<string, unknown>) => config,
-  ),
-  resolveAdapterConfigForRuntime: vi.fn(
-    async (_companyId: string, config: Record<string, unknown>) => ({ config }),
-  ),
+  normalizeAdapterConfigForPersistence: vi.fn(async (_companyId: string, config: Record<string, unknown>) => config),
+  resolveAdapterConfigForRuntime: vi.fn(async (_companyId: string, config: Record<string, unknown>) => ({ config })),
 }));
 const mockEnvironmentService = vi.hoisted(() => ({
   getById: vi.fn(),
@@ -72,9 +68,7 @@ const mockLogActivity = vi.hoisted(() => vi.fn());
 
 function registerModuleMocks() {
   vi.doMock("@taskcore/adapter-opencode-local/server", async () => {
-    const actual = await vi.importActual<
-      typeof import("@taskcore/adapter-opencode-local/server")
-    >("@taskcore/adapter-opencode-local/server");
+    const actual = await vi.importActual<typeof import("@taskcore/adapter-opencode-local/server")>("@taskcore/adapter-opencode-local/server");
     return {
       ...actual,
       listOpenCodeModels: mockListOpenCodeModels,
@@ -107,17 +101,15 @@ function registerModuleMocks() {
   }));
 }
 
+registerModuleMocks();
+const [{ agentRoutes }, { errorHandler }] = await Promise.all([
+  vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js"),
+  vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
+]);
+
 const refreshableAdapterType = "refreshable_adapter_route_test";
 
 async function createApp() {
-  const [{ agentRoutes }, { errorHandler }] = await Promise.all([
-    vi.importActual<typeof import("../routes/agents.js")>(
-      "../routes/agents.js",
-    ),
-    vi.importActual<typeof import("../middleware/index.js")>(
-      "../middleware/index.js",
-    ),
-  ]);
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -139,8 +131,7 @@ async function requestApp(
   app: express.Express,
   buildRequest: (baseUrl: string) => request.Test,
 ) {
-  const { createServer } =
-    await vi.importActual<typeof import("node:http")>("node:http");
+  const { createServer } = await vi.importActual<typeof import("node:http")>("node:http");
   const server = createServer(app);
   try {
     await new Promise<void>((resolve) => {
@@ -170,11 +161,6 @@ async function unregisterTestAdapter(type: string) {
 
 describe("adapter model refresh route", () => {
   beforeEach(async () => {
-    vi.resetModules();
-    vi.doUnmock("../routes/agents.js");
-    vi.doUnmock("../routes/authz.js");
-    vi.doUnmock("../middleware/index.js");
-    registerModuleMocks();
     vi.clearAllMocks();
     mockCompanySkillService.listRuntimeSkillEntries.mockResolvedValue([]);
     mockCompanySkillService.resolveRequestedSkillKeys.mockResolvedValue([]);
@@ -186,9 +172,7 @@ describe("adapter model refresh route", () => {
     mockEnvironmentService.getById.mockReset();
     mockEnvironmentService.getById.mockResolvedValue(null);
     mockListOpenCodeModels.mockReset();
-    mockListOpenCodeModels.mockResolvedValue([
-      { id: "dynamic-opencode-model", label: "dynamic-opencode-model" },
-    ]);
+    mockListOpenCodeModels.mockResolvedValue([{ id: "dynamic-opencode-model", label: "dynamic-opencode-model" }]);
     await unregisterTestAdapter(refreshableAdapterType);
   });
 
@@ -196,13 +180,36 @@ describe("adapter model refresh route", () => {
     await unregisterTestAdapter(refreshableAdapterType);
   });
 
+  it.each([
+    { qualification: "pending", qualified: false, status: 422 },
+    { qualification: "released", qualified: true, status: 200 },
+  ])("keeps $qualification Kimi model selection separate from other provider catalogs", async ({ qualified, status }) => {
+    const { TASKCORE_RUNNER_ACPX_PROFILES } = await import("@taskcore/adapter-utils");
+    const kimi = TASKCORE_RUNNER_ACPX_PROFILES.find(profile => profile.value === "kimi")! as { qualified: boolean };
+    const previousQualified = kimi.qualified;
+    const previousAdmission = process.env.TASKCORE_ACPX_CANDIDATE_ADMISSION;
+    try {
+      kimi.qualified = qualified;
+      delete process.env.TASKCORE_ACPX_CANDIDATE_ADMISSION;
+      const app = await createApp();
+      const res = await requestApp(app, baseUrl =>
+        request(baseUrl).get("/api/companies/company-1/adapters/taskcore_runner/models?provider=acpx&acpxAgent=kimi&refresh=1"),
+      );
+
+      expect(res.status, JSON.stringify(res.body)).toBe(status);
+      if (qualified) expect(res.body).toEqual([]);
+      else expect(res.body).toMatchObject({ code: "taskcore_runner_acpx_agent_unavailable" });
+      expect(mockListOpenCodeModels).not.toHaveBeenCalled();
+    } finally {
+      kimi.qualified = previousQualified;
+      if (previousAdmission === undefined) delete process.env.TASKCORE_ACPX_CANDIDATE_ADMISSION;
+      else process.env.TASKCORE_ACPX_CANDIDATE_ADMISSION = previousAdmission;
+    }
+  });
+
   it("uses refreshModels when refresh=1 is requested", async () => {
-    const listModels = vi.fn(async () => [
-      { id: "stale-model", label: "stale-model" },
-    ]);
-    const refreshModels = vi.fn(async () => [
-      { id: "fresh-model", label: "fresh-model" },
-    ]);
+    const listModels = vi.fn(async () => [{ id: "stale-model", label: "stale-model" }]);
+    const refreshModels = vi.fn(async () => [{ id: "fresh-model", label: "fresh-model" }]);
     const { registerServerAdapter } = await import("../adapters/index.js");
     const adapter: ServerAdapterModule = {
       type: refreshableAdapterType,
@@ -220,9 +227,7 @@ describe("adapter model refresh route", () => {
 
     const app = await createApp();
     const res = await requestApp(app, (baseUrl) =>
-      request(baseUrl).get(
-        `/api/companies/company-1/adapters/${refreshableAdapterType}/models?refresh=1`,
-      ),
+      request(baseUrl).get(`/api/companies/company-1/adapters/${refreshableAdapterType}/models?refresh=1`),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -242,9 +247,7 @@ describe("adapter model refresh route", () => {
 
     const app = await createApp();
     const res = await requestApp(app, (baseUrl) =>
-      request(baseUrl).get(
-        "/api/companies/company-1/adapters/opencode_local/models?environmentId=env-1",
-      ),
+      request(baseUrl).get("/api/companies/company-1/adapters/opencode_local/models?environmentId=env-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -263,15 +266,11 @@ describe("adapter model refresh route", () => {
 
     const app = await createApp();
     const res = await requestApp(app, (baseUrl) =>
-      request(baseUrl).get(
-        "/api/companies/company-1/adapters/opencode_local/models?environmentId=env-1",
-      ),
+      request(baseUrl).get("/api/companies/company-1/adapters/opencode_local/models?environmentId=env-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toEqual([
-      { id: "dynamic-opencode-model", label: "dynamic-opencode-model" },
-    ]);
+    expect(res.body).toEqual([{ id: "dynamic-opencode-model", label: "dynamic-opencode-model" }]);
     expect(mockListOpenCodeModels).toHaveBeenCalledTimes(1);
   });
 });
