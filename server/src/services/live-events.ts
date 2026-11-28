@@ -40,19 +40,12 @@ export function publishGlobalLiveEvent(input: {
   type: LiveEventType;
   payload?: LiveEventPayload;
 }) {
-  const event = toLiveEvent({
-    companyId: "*",
-    type: input.type,
-    payload: input.payload,
-  });
+  const event = toLiveEvent({ companyId: "*", type: input.type, payload: input.payload });
   emitter.emit("*", event);
   return event;
 }
 
-export function subscribeCompanyLiveEvents(
-  companyId: string,
-  listener: LiveEventListener,
-) {
+export function subscribeCompanyLiveEvents(companyId: string, listener: LiveEventListener) {
   emitter.on(companyId, listener);
   return () => emitter.off(companyId, listener);
 }
