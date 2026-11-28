@@ -89,10 +89,7 @@ export type {
   RuntimeStatusSink,
   RuntimeStatusUpdate,
 } from "./runtime-progress.js";
-export {
-  inferOpenAiCompatibleBiller,
-  resolveManagedOpenAiBilling,
-} from "./billing.js";
+export { inferOpenAiCompatibleBiller, resolveManagedOpenAiBilling } from "./billing.js";
 export {
   ADAPTER_LOGIN_PANEL_MODES,
   ADAPTER_LOGIN_TIMEOUT_POLICIES,
@@ -127,9 +124,11 @@ export {
   resolveTaskcoreRunnerIdleTimeoutMs,
   resolveTaskcoreRunnerModel,
   taskcoreRunnerTransitionConfig,
+  taskcoreRunnerFollowsLifecycleDefault,
   normalizeLegacyRunnerProvider,
   resolveTaskcoreRunnerPermissionMode,
   resolveTaskcoreRunnerCursorMode,
+  resolveTaskcoreRunnerPiThinkingLevel,
 } from "./taskcore-runner-permissions.js";
 export {
   TASKCORE_RUNNER_INGRESS_PORT,
