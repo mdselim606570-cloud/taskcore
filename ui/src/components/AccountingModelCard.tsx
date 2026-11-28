@@ -1,45 +1,26 @@
 import { Database, Gauge, ReceiptText } from "lucide-react";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 
 const SURFACES = [
   {
     title: "Inference ledger",
     description: "Request-scoped usage and billed runs from cost_events.",
     icon: Database,
-    points: [
-      "tokens + billed dollars",
-      "provider, biller, model",
-      "subscription and overage aware",
-    ],
+    points: ["tokens + billed dollars", "provider, biller, model", "subscription and overage aware"],
     tone: "from-sky-500/12 via-sky-500/6 to-transparent",
   },
   {
     title: "Finance ledger",
     description: "Account-level charges that are not one prompt-response pair.",
     icon: ReceiptText,
-    points: [
-      "top-ups, refunds, fees",
-      "Bedrock provisioned or training charges",
-      "credit expiries and adjustments",
-    ],
+    points: ["top-ups, refunds, fees", "Bedrock provisioned or training charges", "credit expiries and adjustments"],
     tone: "from-amber-500/14 via-amber-500/6 to-transparent",
   },
   {
     title: "Live quotas",
-    description:
-      "Provider or biller windows that can stop traffic in real time.",
+    description: "Provider or biller windows that can stop traffic in real time.",
     icon: Gauge,
-    points: [
-      "provider quota windows",
-      "biller credit systems",
-      "errors surfaced directly",
-    ],
+    points: ["provider quota windows", "biller credit systems", "errors surfaced directly"],
     tone: "from-emerald-500/14 via-emerald-500/6 to-transparent",
   },
 ] as const;
@@ -53,10 +34,8 @@ export function AccountingModelCard() {
           Accounting model
         </CardTitle>
         <CardDescription className="max-w-2xl text-sm leading-6">
-          Taskcore now separates request-level inference usage from
-          account-level finance events. That keeps provider reporting honest
-          when the biller is OpenRouter, Cloudflare, Bedrock, or another
-          intermediary.
+          Taskcore now separates request-level inference usage from account-level finance events.
+          That keeps provider reporting honest when the biller is OpenRouter, Cloudflare, Bedrock, or another intermediary.
         </CardDescription>
       </CardHeader>
       <CardContent className="relative grid gap-3 px-5 pb-5 md:grid-cols-3">
@@ -73,9 +52,7 @@ export function AccountingModelCard() {
                 </div>
                 <div>
                   <div className="text-sm font-semibold">{surface.title}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {surface.description}
-                  </div>
+                  <div className="text-xs text-muted-foreground">{surface.description}</div>
                 </div>
               </div>
               <div className="space-y-1.5 text-xs text-muted-foreground">
