@@ -11,11 +11,7 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import {
-  decisionEffectTargetIssueIds,
-  type DecisionEffect,
-  type DecisionOption,
-} from "@taskcore/shared";
+import { decisionEffectTargetIssueIds, type DecisionEffect, type DecisionOption } from "@taskcore/shared";
 import type {
   Decision,
   DecisionEffectExecution,
@@ -26,13 +22,17 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import { MarkdownBody } from "./MarkdownBody";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 
 /**
  * Presentational card for a single Decisions-v1 decision (PAP-14966 / PAP-14939
  * §4), modeled on {@link IssueThreadInteractionCard}. It renders every state —
  * pending / stale-target / destructive cancel-tree / decided / partial / failed
- * / expired / cancelled / dismissed — and delegates the actual decide / dismiss
- * mutations to the parent (the feed's `DecisionResolver`, or the history view).
+ * / expired / cancelled / dismissed — and delegates the decide mutation to the
+ * parent (the feed's `DecisionResolver`, or the history view). There is no
+ * "Dismiss — no effects" verb: it recorded a final `decided` value and could
+ * wake the agent, so the card's Close… menu offers Withdraw request or Archive
+ * for me instead (PAP-749 plan §2, Rule 8). Legacy dismissed records still render.
  * It never fetches: issue labels + the cancel-tree preview arrive via resolvers
  * so the same component drives the live feed and the screenshot harness.
  */
@@ -61,7 +61,6 @@ export interface DecisionCardProps {
   busy?: boolean;
   errorMessage?: string | null;
   onDecide?: (optionId: string, inputValues: Record<string, string>) => void;
-  onDismiss?: (reason?: string) => void;
   className?: string;
 }
 
@@ -83,18 +82,13 @@ function pluralize(count: number, singular: string): string {
 }
 
 function isDestructiveOption(option: DecisionOption): boolean {
-  return (
-    option.style === "destructive" ||
-    option.effects.some((effect) => effect.type === "cancel_issue_tree")
-  );
+  return option.style === "destructive" || option.effects.some((effect) => effect.type === "cancel_issue_tree");
 }
 
-function cancelTreeEffect(
-  option: DecisionOption,
-): Extract<DecisionEffect, { type: "cancel_issue_tree" }> | null {
-  return (option.effects.find(
-    (effect) => effect.type === "cancel_issue_tree",
-  ) ?? null) as Extract<DecisionEffect, { type: "cancel_issue_tree" }> | null;
+function cancelTreeEffect(option: DecisionOption): Extract<DecisionEffect, { type: "cancel_issue_tree" }> | null {
+  return (option.effects.find((effect) => effect.type === "cancel_issue_tree") ?? null) as
+    | Extract<DecisionEffect, { type: "cancel_issue_tree" }>
+    | null;
 }
 
 /** One-line feed-forward preview of what an effect will do, before you commit. */
@@ -103,10 +97,7 @@ function effectSummary(
   resolve: (id: string) => DecisionIssueRef | null,
   snapshots: Record<string, DecisionTargetSnapshot>,
 ): string {
-  const target = issueLabel(
-    resolve(effect.targetIssueId),
-    effect.targetIssueId,
-  );
+  const target = issueLabel(resolve(effect.targetIssueId), effect.targetIssueId);
   switch (effect.type) {
     case "comment_on_issue":
       return `Comment on ${target}`;
@@ -124,11 +115,7 @@ function effectSummary(
       return `Unblock ${target} — remove ${pluralize(effect.removeBlockedByIssueIds.length, "blocker")}`;
     case "cancel_issue_tree": {
       const snapshot = snapshots[effect.targetIssueId];
-      const descendantCount =
-        snapshot?.descendantCount ??
-        snapshot?.descendantIds?.length ??
-        snapshot?.childCount ??
-        0;
+      const descendantCount = snapshot?.descendantCount ?? snapshot?.descendantIds?.length ?? snapshot?.childCount ?? 0;
       return `Cancel ${target} and its sub-tree (${pluralize(descendantCount + 1, "issue")})`;
     }
     default:
@@ -137,8 +124,7 @@ function effectSummary(
 }
 
 const FAILURE_CAUSE: Record<string, string> = {
-  deny_decision_intersection:
-    "blocked by the permission boundary (fail-closed)",
+  deny_decision_intersection: "blocked by the permission boundary (fail-closed)",
   invalid_effect_reference: "a referenced issue no longer exists",
   target_changed: "the target changed since this was proposed",
   effect_execution_failed: "the effect errored while running",
@@ -159,45 +145,21 @@ function executionRow(
   const target = issueLabel(targetRef, execution.targetIssueId);
   const result = execution.result ?? {};
   if (execution.status === "skipped") {
-    return {
-      key: execution.id,
-      status: "skipped",
-      summary: `Skipped ${target} — target changed since proposal`,
-      link: targetRef,
-    };
+    return { key: execution.id, status: "skipped", summary: `Skipped ${target} — target changed since proposal`, link: targetRef };
   }
   if (execution.status === "failed") {
-    const cause =
-      FAILURE_CAUSE[execution.error ?? ""] ??
-      execution.error ??
-      "the effect could not run";
-    return {
-      key: execution.id,
-      status: "failed",
-      summary: `Failed on ${target} — ${cause}`,
-      link: targetRef,
-    };
+    const cause = FAILURE_CAUSE[execution.error ?? ""] ?? execution.error ?? "the effect could not run";
+    return { key: execution.id, status: "failed", summary: `Failed on ${target} — ${cause}`, link: targetRef };
   }
   if (execution.status === "claimed") {
-    return {
-      key: execution.id,
-      status: "claimed",
-      summary: `Running on ${target}…`,
-      link: targetRef,
-    };
+    return { key: execution.id, status: "claimed", summary: `Running on ${target}…`, link: targetRef };
   }
   // executed
   switch (execution.effectType) {
     case "comment_on_issue":
-      return {
-        key: execution.id,
-        status: "executed",
-        summary: `Commented on ${target}`,
-        link: targetRef,
-      };
+      return { key: execution.id, status: "executed", summary: `Commented on ${target}`, link: targetRef };
     case "create_issue": {
-      const createdId =
-        typeof result.issueId === "string" ? result.issueId : null;
+      const createdId = typeof result.issueId === "string" ? result.issueId : null;
       const created = createdId ? resolve(createdId) : null;
       return {
         key: execution.id,
@@ -207,55 +169,25 @@ function executionRow(
       };
     }
     case "update_issue_status":
-      return {
-        key: execution.id,
-        status: "executed",
-        summary: `Set ${target} to ${humanStatus(typeof result.status === "string" ? result.status : null)}`,
-        link: targetRef,
-      };
+      return { key: execution.id, status: "executed", summary: `Set ${target} to ${humanStatus(typeof result.status === "string" ? result.status : null)}`, link: targetRef };
     case "assign_issue":
-      return {
-        key: execution.id,
-        status: "executed",
-        summary: `Reassigned ${target}`,
-        link: targetRef,
-      };
+      return { key: execution.id, status: "executed", summary: `Reassigned ${target}`, link: targetRef };
     case "resolve_blocker": {
-      const removed = Array.isArray(result.removedBlockedByIssueIds)
-        ? result.removedBlockedByIssueIds.length
-        : 0;
-      return {
-        key: execution.id,
-        status: "executed",
-        summary: `Removed ${pluralize(removed, "blocker")} from ${target}`,
-        link: targetRef,
-      };
+      const removed = Array.isArray(result.removedBlockedByIssueIds) ? result.removedBlockedByIssueIds.length : 0;
+      return { key: execution.id, status: "executed", summary: `Removed ${pluralize(removed, "blocker")} from ${target}`, link: targetRef };
     }
     case "cancel_issue_tree": {
-      const cancelled = Array.isArray(result.cancelledIssueIds)
-        ? result.cancelledIssueIds.length
-        : 0;
-      return {
-        key: execution.id,
-        status: "executed",
-        summary: `Cancelled ${pluralize(cancelled, "issue")} under ${target}`,
-        link: targetRef,
-      };
+      const cancelled = Array.isArray(result.cancelledIssueIds) ? result.cancelledIssueIds.length : 0;
+      return { key: execution.id, status: "executed", summary: `Cancelled ${pluralize(cancelled, "issue")} under ${target}`, link: targetRef };
     }
     default:
-      return {
-        key: execution.id,
-        status: "executed",
-        summary: `Applied effect on ${target}`,
-        link: targetRef,
-      };
+      return { key: execution.id, status: "executed", summary: `Applied effect on ${target}`, link: targetRef };
   }
 }
 
 // --- shell / badge palette (matches IssueThreadInteractionCard) --------------
 
-type CardTone =
-  "pending" | "destructive" | "success" | "partial" | "failed" | "neutral";
+type CardTone = "pending" | "destructive" | "success" | "partial" | "failed" | "neutral";
 
 const SHELL: Record<CardTone, string> = {
   pending: "border-sky-500/70",
@@ -267,16 +199,11 @@ const SHELL: Record<CardTone, string> = {
 };
 
 const BADGE: Record<CardTone, string> = {
-  pending:
-    "border-sky-500/60 bg-sky-500/10 text-sky-900 dark:bg-sky-500/15 dark:text-sky-100",
-  destructive:
-    "border-rose-500/60 bg-rose-500/10 text-rose-800 dark:bg-rose-500/15 dark:text-rose-100",
-  success:
-    "border-emerald-500/60 bg-emerald-500/10 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-100",
-  partial:
-    "border-amber-500/60 bg-amber-500/10 text-amber-900 dark:bg-amber-500/15 dark:text-amber-100",
-  failed:
-    "border-rose-500/60 bg-rose-500/10 text-rose-800 dark:bg-rose-500/15 dark:text-rose-100",
+  pending: "border-sky-500/60 bg-sky-500/10 text-sky-900 dark:bg-sky-500/15 dark:text-sky-100",
+  destructive: "border-rose-500/60 bg-rose-500/10 text-rose-800 dark:bg-rose-500/15 dark:text-rose-100",
+  success: "border-emerald-500/60 bg-emerald-500/10 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-100",
+  partial: "border-amber-500/60 bg-amber-500/10 text-amber-900 dark:bg-amber-500/15 dark:text-amber-100",
+  failed: "border-rose-500/60 bg-rose-500/10 text-rose-800 dark:bg-rose-500/15 dark:text-rose-100",
   neutral: "border-border/70 bg-muted/50 text-muted-foreground",
 };
 
@@ -294,30 +221,10 @@ function IssueLink({ ref: link }: { ref: DecisionIssueRef | null }) {
 }
 
 const RESULT_ICON: Record<ResultRow["status"], ReactNode> = {
-  executed: (
-    <CheckCircle2
-      className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-      aria-hidden
-    />
-  ),
-  failed: (
-    <XCircle
-      className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
-      aria-hidden
-    />
-  ),
-  skipped: (
-    <MinusCircle
-      className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
-      aria-hidden
-    />
-  ),
-  claimed: (
-    <Loader2
-      className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-muted-foreground"
-      aria-hidden
-    />
-  ),
+  executed: <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />,
+  failed: <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />,
+  skipped: <MinusCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />,
+  claimed: <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />,
 };
 
 export function DecisionCard({
@@ -332,7 +239,6 @@ export function DecisionCard({
   busy = false,
   errorMessage,
   onDecide,
-  onDismiss,
   className,
 }: DecisionCardProps) {
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
@@ -341,30 +247,16 @@ export function DecisionCard({
 
   const open = decision.status === "open";
   const dismissed =
-    decision.chosenOptionId === "dismissed" ||
-    (decision.metadata as { dismissed?: boolean } | null)?.dismissed === true;
-  const snapshots = (decision.targetSnapshots ?? {}) as Record<
-    string,
-    DecisionTargetSnapshot
-  >;
+    decision.chosenOptionId === "dismissed" || (decision.metadata as { dismissed?: boolean } | null)?.dismissed === true;
+  const snapshots = (decision.targetSnapshots ?? {}) as Record<string, DecisionTargetSnapshot>;
 
   const staleTargetIds = useMemo(
-    () =>
-      open
-        ? Object.entries(targetChanged ?? {})
-            .filter(([, changed]) => changed)
-            .map(([id]) => id)
-        : [],
+    () => (open ? Object.entries(targetChanged ?? {}).filter(([, changed]) => changed).map(([id]) => id) : []),
     [open, targetChanged],
   );
-  const staleTargetIdSet = useMemo(
-    () => new Set(staleTargetIds),
-    [staleTargetIds],
-  );
+  const staleTargetIdSet = useMemo(() => new Set(staleTargetIds), [staleTargetIds]);
   const isStale = staleTargetIds.length > 0;
-  const hasCancelTree = decision.options.some((option) =>
-    option.effects.some((effect) => effect.type === "cancel_issue_tree"),
-  );
+  const hasCancelTree = decision.options.some((option) => option.effects.some((effect) => effect.type === "cancel_issue_tree"));
 
   const tone: CardTone = open
     ? hasCancelTree
@@ -409,10 +301,8 @@ export function DecisionCard({
     onDecide?.(option.id, inputValues);
   };
 
-  const dimmed =
-    decision.status === "expired" || decision.status === "cancelled";
-  const expiredReason = (decision.metadata as { expiredReason?: string } | null)
-    ?.expiredReason;
+  const dimmed = decision.status === "expired" || decision.status === "cancelled";
+  const expiredReason = (decision.metadata as { expiredReason?: string } | null)?.expiredReason;
 
   // The issues this decision acts on. The origin issue is only where the agent
   // was running when it proposed the decision — the queue links there, but the
@@ -436,31 +326,20 @@ export function DecisionCard({
         SHELL[tone],
         dimmed && "opacity-80",
         className,
+        ANALYTICS_MASK_CLASS,
       )}
       data-decision-state={badgeLabel.toLowerCase()}
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="min-w-0 flex-1 text-base font-semibold text-foreground">
-          {decision.title}
-        </h3>
+        <h3 className="min-w-0 flex-1 text-base font-semibold text-foreground">{decision.title}</h3>
         <div className="flex shrink-0 items-center gap-1.5">
           {open && hasCancelTree && (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-(length:--text-micro) font-semibold uppercase tracking-wide",
-                BADGE.destructive,
-              )}
-            >
+            <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-(length:--text-micro) font-semibold uppercase tracking-wide", BADGE.destructive)}>
               <ShieldAlert className="h-3 w-3" aria-hidden /> Destructive
             </span>
           )}
-          <span
-            className={cn(
-              "inline-flex items-center rounded-full border px-2 py-0.5 text-(length:--text-micro) font-semibold uppercase tracking-wide",
-              BADGE[tone],
-            )}
-          >
+          <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-(length:--text-micro) font-semibold uppercase tracking-wide", BADGE[tone])}>
             {badgeLabel}
           </span>
         </div>
@@ -468,18 +347,11 @@ export function DecisionCard({
 
       {/* Provenance */}
       <p className="mt-1 text-xs text-muted-foreground">
-        Proposed by{" "}
-        <span className="font-medium text-foreground">
-          {originAgentName ?? "an agent"}
-        </span>
+        Proposed by <span className="font-medium text-foreground">{originAgentName ?? "an agent"}</span>
         {originIssue && (
           <>
-            {" "}
-            while running{" "}
-            <a
-              href={originIssue.href}
-              className="font-medium text-primary underline-offset-2 hover:underline"
-            >
+            {" "}while running{" "}
+            <a href={originIssue.href} className="font-medium text-primary underline-offset-2 hover:underline">
               {issueLabel(originIssue, originIssue.id)}
             </a>
           </>
@@ -491,16 +363,11 @@ export function DecisionCard({
               <span key={id}>
                 {index > 0 && ", "}
                 {ref ? (
-                  <a
-                    href={ref.href}
-                    className="font-medium text-primary underline-offset-2 hover:underline"
-                  >
+                  <a href={ref.href} className="font-medium text-primary underline-offset-2 hover:underline">
                     {issueLabel(ref, id)}
                   </a>
                 ) : (
-                  <span className="font-medium text-foreground">
-                    {issueLabel(null, id)}
-                  </span>
+                  <span className="font-medium text-foreground">{issueLabel(null, id)}</span>
                 )}
               </span>
             ))}
@@ -509,9 +376,7 @@ export function DecisionCard({
         {runHref && (
           <>
             {" · "}
-            <a href={runHref} className="hover:underline">
-              view run
-            </a>
+            <a href={runHref} className="hover:underline">view run</a>
           </>
         )}
       </p>
@@ -528,8 +393,7 @@ export function DecisionCard({
         <div className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2">
           <div className="flex items-center gap-2 text-sm font-medium text-amber-800 dark:text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-            {pluralize(staleTargetIds.length, "target")} changed since this was
-            proposed
+            {pluralize(staleTargetIds.length, "target")} changed since this was proposed
           </div>
           <ul className="mt-1.5 space-y-1 text-xs text-amber-900/90 dark:text-amber-100/90">
             {staleTargetIds.map((id) => {
@@ -538,13 +402,9 @@ export function DecisionCard({
               return (
                 <li key={id} className="flex flex-wrap items-center gap-1">
                   <span className="font-medium">{issueLabel(ref, id)}:</span>
-                  <span className="tabular-nums">
-                    {humanStatus(from?.status)}
-                  </span>
+                  <span className="tabular-nums">{humanStatus(from?.status)}</span>
                   <ArrowRight className="h-3 w-3" aria-hidden />
-                  <span className="tabular-nums">
-                    {humanStatus(ref?.status) || "changed"}
-                  </span>
+                  <span className="tabular-nums">{humanStatus(ref?.status) || "changed"}</span>
                 </li>
               );
             })}
@@ -566,12 +426,7 @@ export function DecisionCard({
               </span>
               <Textarea
                 value={inputValues[field.id] ?? ""}
-                onChange={(event) =>
-                  setInputValues((prev) => ({
-                    ...prev,
-                    [field.id]: event.target.value,
-                  }))
-                }
+                onChange={(event) => setInputValues((prev) => ({ ...prev, [field.id]: event.target.value }))}
                 placeholder={field.placeholder ?? undefined}
                 maxLength={field.maxLength ?? undefined}
                 className="mt-1 min-h-16 bg-background text-sm"
@@ -587,27 +442,14 @@ export function DecisionCard({
           {decision.options.map((option) => {
             const destructive = isDestructiveOption(option);
             const blockedStale = option.effects.some(
-              (effect) =>
-                effect.staleness === "strict" &&
-                decisionEffectTargetIssueIds(effect).some((id) =>
-                  staleTargetIdSet.has(id),
-                ),
+              (effect) => effect.staleness === "strict" && decisionEffectTargetIssueIds(effect).some((id) => staleTargetIdSet.has(id)),
             );
             const disabled = busy || requiredUnmet || blockedStale;
             const cancelTree = cancelTreeEffect(option);
             const confirming = confirmOptionId === option.id;
-            const previewRows =
-              cancelTree && cancelTreePreview
-                ? cancelTreePreview(cancelTree.targetIssueId)
-                : null;
-            const confirmRef = cancelTree
-              ? resolveIssue(cancelTree.targetIssueId)
-              : null;
-            const confirmToken =
-              confirmRef?.identifier ??
-              confirmRef?.id ??
-              cancelTree?.targetIssueId ??
-              "";
+            const previewRows = cancelTree && cancelTreePreview ? cancelTreePreview(cancelTree.targetIssueId) : null;
+            const confirmRef = cancelTree ? resolveIssue(cancelTree.targetIssueId) : null;
+            const confirmToken = confirmRef?.identifier ?? confirmRef?.id ?? cancelTree?.targetIssueId ?? "";
             return (
               <div key={option.id} className="space-y-2">
                 <button
@@ -623,12 +465,7 @@ export function DecisionCard({
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={cn(
-                        "text-sm font-medium",
-                        destructive && "text-rose-700 dark:text-rose-300",
-                      )}
-                    >
+                    <span className={cn("text-sm font-medium", destructive && "text-rose-700 dark:text-rose-300")}>
                       {option.label}
                     </span>
                     {blockedStale && (
@@ -638,9 +475,7 @@ export function DecisionCard({
                     )}
                   </div>
                   {option.description && (
-                    <div className="mt-1 text-sm leading-6 text-muted-foreground">
-                      {option.description}
-                    </div>
+                    <div className="mt-1 text-sm leading-6 text-muted-foreground">{option.description}</div>
                   )}
                   {option.effects.length > 0 && (
                     <ul className="mt-2 space-y-0.5">
@@ -649,15 +484,10 @@ export function DecisionCard({
                           key={index}
                           className={cn(
                             "flex items-start gap-1.5 text-xs",
-                            effect.type === "cancel_issue_tree"
-                              ? "text-rose-700 dark:text-rose-300"
-                              : "text-muted-foreground",
+                            effect.type === "cancel_issue_tree" ? "text-rose-700 dark:text-rose-300" : "text-muted-foreground",
                           )}
                         >
-                          <ArrowRight
-                            className="mt-0.5 h-3 w-3 shrink-0"
-                            aria-hidden
-                          />
+                          <ArrowRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
                           {effectSummary(effect, resolveIssue, snapshots)}
                         </li>
                       ))}
@@ -669,32 +499,20 @@ export function DecisionCard({
                 {confirming && cancelTree && (
                   <div className="rounded-lg border border-rose-500/50 bg-rose-500/5 p-3">
                     <div className="flex items-center gap-2 text-sm font-semibold text-rose-700 dark:text-rose-300">
-                      <Ban className="h-4 w-4" aria-hidden /> This cancels an
-                      entire issue tree
+                      <Ban className="h-4 w-4" aria-hidden /> This cancels an entire issue tree
                     </div>
                     {previewRows && previewRows.length > 0 ? (
                       <>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          {pluralize(previewRows.length, "issue")} will be
-                          cancelled:
+                          {pluralize(previewRows.length, "issue")} will be cancelled:
                         </p>
                         <ul className="mt-1 max-h-40 space-y-0.5 overflow-auto text-xs">
                           {previewRows.map((row) => (
-                            <li
-                              key={row.id}
-                              className="flex items-center gap-1.5"
-                            >
-                              <Ban
-                                className="h-3 w-3 shrink-0 text-rose-500"
-                                aria-hidden
-                              />
-                              <span className="font-medium">
-                                {issueLabel(row, row.id)}
-                              </span>
+                            <li key={row.id} className="flex items-center gap-1.5">
+                              <Ban className="h-3 w-3 shrink-0 text-rose-500" aria-hidden />
+                              <span className="font-medium">{issueLabel(row, row.id)}</span>
                               {row.title && row.identifier && (
-                                <span className="truncate text-muted-foreground">
-                                  {row.title}
-                                </span>
+                                <span className="truncate text-muted-foreground">{row.title}</span>
                               )}
                             </li>
                           ))}
@@ -702,16 +520,11 @@ export function DecisionCard({
                       </>
                     ) : (
                       <p className="mt-1 text-xs text-muted-foreground">
-                        This issue and every sub-issue beneath it will be
-                        cancelled.
+                        This issue and every sub-issue beneath it will be cancelled.
                       </p>
                     )}
                     <p className="mt-2 text-xs text-muted-foreground">
-                      Type{" "}
-                      <span className="font-mono font-medium text-foreground">
-                        {confirmToken}
-                      </span>{" "}
-                      to confirm.
+                      Type <span className="font-mono font-medium text-foreground">{confirmToken}</span> to confirm.
                     </p>
                     <Input
                       value={confirmText}
@@ -738,12 +551,8 @@ export function DecisionCard({
                         disabled={busy || confirmText.trim() !== confirmToken}
                         onClick={() => onDecide?.(option.id, inputValues)}
                       >
-                        {busy && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        )}
-                        {previewRows
-                          ? `Cancel ${pluralize(previewRows.length, "issue")}`
-                          : "Cancel tree"}
+                        {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {previewRows ? `Cancel ${pluralize(previewRows.length, "issue")}` : "Cancel tree"}
                       </Button>
                     </div>
                   </div>
@@ -752,25 +561,7 @@ export function DecisionCard({
             );
           })}
 
-          {/* Always-present zero-effect Dismiss (telemetered "no", distinct from expiry) */}
-          {!decision.options.some((option) => option.effects.length === 0) && (
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-xs text-muted-foreground">Not now?</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => onDismiss?.()}
-              >
-                Dismiss — no effects
-              </Button>
-            </div>
-          )}
-          {errorMessage && (
-            <p className="text-xs text-rose-600 dark:text-rose-400">
-              {errorMessage}
-            </p>
-          )}
+          {errorMessage && <p className="text-xs text-rose-600 dark:text-rose-400">{errorMessage}</p>}
         </div>
       )}
 
@@ -780,8 +571,7 @@ export function DecisionCard({
           {decision.status === "expired" && (
             <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               <div className="flex items-center gap-2 font-medium text-foreground">
-                <Clock className="h-4 w-4" aria-hidden /> The decision window
-                closed
+                <Clock className="h-4 w-4" aria-hidden /> The decision window closed
               </div>
               <p className="mt-1">
                 {expiredReason === "target_gone"
@@ -789,8 +579,7 @@ export function DecisionCard({
                   : expiredReason === "target_completed"
                     ? "All target issues were completed before this was decided."
                     : "No response before the expiry deadline."}
-                {decision.continuationPolicy === "wake_origin_agent" &&
-                  " The proposer was re-woken."}
+                {decision.continuationPolicy === "wake_origin_agent" && " The proposer was re-woken."}
               </p>
             </div>
           )}
@@ -804,32 +593,27 @@ export function DecisionCard({
               Dismissed — no effects were run.
             </p>
           )}
-          {decision.status === "decided" &&
-            !dismissed &&
-            (executions ?? []).length > 0 && (
-              <>
-                <ul className="space-y-1.5">
-                  {(executions ?? []).map((execution) => {
-                    const row = executionRow(execution, resolveIssue);
-                    return (
-                      <li key={row.key} className="flex items-start gap-2">
-                        {RESULT_ICON[row.status]}
-                        <span className="min-w-0 flex-1 text-sm text-foreground/90">
-                          {row.summary}
-                        </span>
-                        <IssueLink ref={row.link} />
-                      </li>
-                    );
-                  })}
-                </ul>
-                {decision.executionStatus !== "succeeded" && (
-                  <p className="text-xs text-muted-foreground">
-                    Some effects may already have been applied. Review the
-                    results before asking the proposer to re-propose.
-                  </p>
-                )}
-              </>
-            )}
+          {decision.status === "decided" && !dismissed && (executions ?? []).length > 0 && (
+            <>
+              <ul className="space-y-1.5">
+                {(executions ?? []).map((execution) => {
+                  const row = executionRow(execution, resolveIssue);
+                  return (
+                    <li key={row.key} className="flex items-start gap-2">
+                      {RESULT_ICON[row.status]}
+                      <span className="min-w-0 flex-1 text-sm text-foreground/90">{row.summary}</span>
+                      <IssueLink ref={row.link} />
+                    </li>
+                  );
+                })}
+              </ul>
+              {decision.executionStatus !== "succeeded" && (
+                <p className="text-xs text-muted-foreground">
+                  Some effects may already have been applied. Review the results before asking the proposer to re-propose.
+                </p>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
