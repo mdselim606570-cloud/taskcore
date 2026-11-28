@@ -20,13 +20,9 @@ export const externalObjects = pgTable(
   "external_objects",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id, { onDelete: "cascade" }),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
     providerKey: text("provider_key").notNull(),
-    pluginId: uuid("plugin_id").references(() => plugins.id, {
-      onDelete: "set null",
-    }),
+    pluginId: uuid("plugin_id").references(() => plugins.id, { onDelete: "set null" }),
     objectType: text("object_type").notNull(),
     externalId: text("external_id").notNull(),
     sanitizedCanonicalUrl: text("sanitized_canonical_url"),
@@ -37,18 +33,9 @@ export const externalObjects = pgTable(
     statusKey: text("status_key"),
     statusLabel: text("status_label"),
     statusIconKey: text("status_icon_key"),
-    statusCategory: text("status_category")
-      .$type<ExternalObjectStatusCategory>()
-      .notNull()
-      .default("unknown"),
-    statusTone: text("status_tone")
-      .$type<ExternalObjectStatusTone>()
-      .notNull()
-      .default("neutral"),
-    liveness: text("liveness")
-      .$type<ExternalObjectLivenessState>()
-      .notNull()
-      .default("unknown"),
+    statusCategory: text("status_category").$type<ExternalObjectStatusCategory>().notNull().default("unknown"),
+    statusTone: text("status_tone").$type<ExternalObjectStatusTone>().notNull().default("neutral"),
+    liveness: text("liveness").$type<ExternalObjectLivenessState>().notNull().default("unknown"),
     isTerminal: boolean("is_terminal").notNull().default(false),
     data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
     remoteVersion: text("remote_version"),
@@ -61,35 +48,28 @@ export const externalObjects = pgTable(
     refreshToken: uuid("refresh_token"),
     lastErrorCode: text("last_error_code"),
     lastErrorMessage: text("last_error_message"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    companyProviderObjectIdx: index(
-      "external_objects_company_provider_object_idx",
-    ).on(table.companyId, table.providerKey, table.objectType),
-    companyProviderStatusIdx: index(
-      "external_objects_company_provider_status_idx",
-    ).on(table.companyId, table.providerKey, table.statusCategory),
-    companyRefreshIdx: index("external_objects_company_refresh_idx").on(
+    companyProviderObjectIdx: index("external_objects_company_provider_object_idx").on(
       table.companyId,
-      table.nextRefreshAt,
+      table.providerKey,
+      table.objectType,
     ),
-    companyExternalIdUq: uniqueIndex(
-      "external_objects_company_external_id_uq",
-    ).on(
+    companyProviderStatusIdx: index("external_objects_company_provider_status_idx").on(
+      table.companyId,
+      table.providerKey,
+      table.statusCategory,
+    ),
+    companyRefreshIdx: index("external_objects_company_refresh_idx").on(table.companyId, table.nextRefreshAt),
+    companyExternalIdUq: uniqueIndex("external_objects_company_external_id_uq").on(
       table.companyId,
       table.providerKey,
       table.objectType,
       table.externalId,
     ),
-    companyCanonicalIdentityUq: uniqueIndex(
-      "external_objects_company_identity_uq",
-    ).on(
+    companyCanonicalIdentityUq: uniqueIndex("external_objects_company_identity_uq").on(
       table.companyId,
       table.providerKey,
       table.objectType,
