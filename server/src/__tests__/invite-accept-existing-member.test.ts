@@ -48,10 +48,7 @@ function createQuery(rows: unknown[], hooks: QueryHooks = {}) {
       return query;
     }),
     returning: vi.fn(() => query),
-    then(
-      resolve: (value: unknown[]) => unknown,
-      reject?: (reason: unknown) => unknown,
-    ) {
+    then(resolve: (value: unknown[]) => unknown, reject?: (reason: unknown) => unknown) {
       return Promise.resolve(rows).then(resolve, reject);
     },
   };
@@ -151,10 +148,7 @@ function createApp(db: Record<string, unknown>) {
   });
 }
 
-function createAppWithActor(
-  db: Record<string, unknown>,
-  actor: Record<string, unknown>,
-) {
+function createAppWithActor(db: Record<string, unknown>, actor: Record<string, unknown>) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -174,7 +168,7 @@ function createAppWithActor(
   return app;
 }
 
-function createDirectHumanInviteDbStub() {
+function createDirectHumanInviteDbStub(defaultsPayload: Record<string, unknown> = { human: { role: "owner" } }) {
   const insertedValues: unknown[] = [];
   const updateValues: unknown[] = [];
   const invite = {
@@ -183,7 +177,7 @@ function createDirectHumanInviteDbStub() {
     inviteType: "company_join",
     allowedJoinTypes: "human",
     tokenHash: "hash",
-    defaultsPayload: { human: { role: "owner" } },
+    defaultsPayload,
     expiresAt: new Date("2027-03-10T00:00:00.000Z"),
     invitedByUserId: "inviter-user",
     revokedAt: null,
@@ -222,7 +216,11 @@ function createDirectHumanInviteDbStub() {
     approvedAt: new Date("2026-03-07T00:02:00.000Z"),
     updatedAt: new Date("2026-03-07T00:02:00.000Z"),
   };
-  const selectResponses = [[invite], [{ email: "invitee@example.com" }], []];
+  const selectResponses = [
+    [invite],
+    [{ email: "invitee@example.com" }],
+    [],
+  ];
   const updateResponses = [[], [approvedJoinRequest]];
   const insertResponses = [[createdJoinRequest]];
 
@@ -365,8 +363,7 @@ describe("POST /invites/:token/accept", () => {
   });
 
   it("grants company access immediately for a human invite", async () => {
-    const { db, insertedValues, updateValues } =
-      createDirectHumanInviteDbStub();
+    const { db, insertedValues, updateValues } = createDirectHumanInviteDbStub();
     const app = createAppWithActor(db, {
       type: "board",
       source: "session",
@@ -430,6 +427,23 @@ describe("POST /invites/:token/accept", () => {
     );
   });
 
+  it("grants commentary when accepting a pre-upgrade operator invite without widening its saved scopes", async () => {
+    const legacyGrants = [
+      { permissionKey: "tasks:assign", scope: { projectId: "project-1" } },
+      { permissionKey: "audit:view_agent_actions", scope: null },
+    ];
+    const { db } = createDirectHumanInviteDbStub({ human: { role: "operator", grants: legacyGrants } });
+    const app = createAppWithActor(db, {
+      type: "board", source: "session", userId: "invitee-user", companyIds: [], memberships: [],
+    });
+    const res = await request(app).post("/api/invites/pcp_invite_test/accept").send({ requestType: "human" }).expect(202);
+    expect(res.body.status).toBe("approved");
+    expect(accessServiceMock.ensureMembership).toHaveBeenCalledWith("company-1", "user", "invitee-user", "operator", "active");
+    expect(accessServiceMock.setPrincipalGrants).toHaveBeenCalledWith(
+      "company-1", "user", "invitee-user", [...legacyGrants, { permissionKey: "commentary:view", scope: null }], "inviter-user",
+    );
+  });
+
   it("replays a consumed human invite for the same user and repairs company access", async () => {
     const { db, updateValues } = createAcceptedHumanInviteReplayDbStub();
     const app = createAppWithActor(db, {
@@ -460,9 +474,7 @@ describe("POST /invites/:token/accept", () => {
       ]),
     );
     expect(updateValues).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ acceptedAt: expect.any(Date) }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ acceptedAt: expect.any(Date) })]),
     );
     expect(accessServiceMock.ensureMembership).toHaveBeenCalledWith(
       "company-1",
