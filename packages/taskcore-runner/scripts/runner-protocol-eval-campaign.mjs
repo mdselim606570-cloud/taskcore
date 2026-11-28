@@ -11,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { sumAttemptCosts } from "./runner-protocol-eval-metrics.mjs";
 import {
   publicChatView,
@@ -26,6 +27,7 @@ const ATTEMPT_FILES = new Set([
   "compiled-fixture.json",
   "case.json",
   "config.json",
+  "controller-evidence.json",
 ]);
 
 function json(value) {
@@ -61,10 +63,7 @@ function validateGrokAuthenticationMode(mode) {
   return mode;
 }
 
-export function credentialForConfig(
-  config,
-  grokAuthenticationMode = "api_key",
-) {
+export function credentialForConfig(config, grokAuthenticationMode = "api_key") {
   if (config.provider === "opencode") return "OPENROUTER_API_KEY";
   if (config.provider === "claude_managed") return "ANTHROPIC_API_KEY";
   if (config.provider === "aws_agentcore") return "AWS_AGENTCORE_OIDC";
@@ -74,9 +73,9 @@ export function credentialForConfig(
   if (config.provider === "acpx") {
     if (config.acpxAgent === "pi") return "OPENROUTER_API_KEY";
     if (config.acpxAgent === "claude") return "ANTHROPIC_API_KEY";
+    if (config.acpxAgent === "copilot") return "COPILOT_GITHUB_TOKEN";
     if (config.acpxAgent === "grok") {
-      return validateGrokAuthenticationMode(grokAuthenticationMode) ===
-        "subscription"
+      return validateGrokAuthenticationMode(grokAuthenticationMode) === "subscription"
         ? "TASKCORE_ACPX_GROK_AUTH_JSON_SECRET"
         : "XAI_API_KEY";
     }
@@ -187,6 +186,7 @@ export async function buildProtocolEvalCatalog({
       configFile: relative(programRoot, configPath).split(sep).join("/"),
       model: String(roster.model ?? config.model ?? "unknown"),
       provider: String(config.provider ?? "codex"),
+      ...(config.provider === "acpx" ? { acpxAgent: config.acpxAgent } : {}),
       driver: String(config.driver ?? "codex_app_server"),
       credentialName,
       ...(config.provider === "acpx" && config.acpxAgent === "grok"
@@ -205,10 +205,7 @@ export async function buildProtocolEvalCatalog({
     }
   }
   if (rosters.length === 0) throw new Error("No live rosters were selected");
-  if (
-    grokAuthenticationMode === "subscription" &&
-    !rosters.some((roster) => roster.authenticationMode === "subscription")
-  ) {
+  if (grokAuthenticationMode === "subscription" && !rosters.some((roster) => roster.authenticationMode === "subscription")) {
     throw new Error("Subscription selection requires an explicit Grok roster");
   }
 
@@ -220,11 +217,10 @@ export async function buildProtocolEvalCatalog({
       caseId,
       model: roster.model,
       provider: roster.provider,
+      ...(roster.acpxAgent ? { acpxAgent: roster.acpxAgent } : {}),
       driver: roster.driver,
       credentialName: roster.credentialName,
-      ...(roster.authenticationMode
-        ? { authenticationMode: roster.authenticationMode }
-        : {}),
+      ...(roster.authenticationMode ? { authenticationMode: roster.authenticationMode } : {}),
     })),
   );
   const shards = [[], []];
@@ -238,11 +234,7 @@ export async function buildProtocolEvalCatalog({
     schema: "taskcore.runner-protocol-eval.catalog/v1",
     campaignId,
     source,
-    selection: {
-      kind: requested === null ? "maintained_full" : "subset",
-      rosters: rosterSelection,
-      grokAuthenticationMode,
-    },
+    selection: { kind: requested === null ? "maintained_full" : "subset", rosters: rosterSelection, grokAuthenticationMode },
     rosters,
     cells,
     matrices: shards.map((include) => ({ include })),
@@ -406,7 +398,9 @@ export async function aggregateProtocolEvalCampaign({
   runsOut,
   campaignOut,
   source,
+  controllerArchiveCli = process.env.TASKCORE_RUNNER_EVAL_ARCHIVE_CLI,
 }) {
+  const controllerArchive = () => import(controllerArchiveCli ? pathToFileURL(resolve(controllerArchiveCli)).href : "./controlled-evals/archive.mjs");
   const catalog = await loadObject(catalogPath);
   if (catalog.schema !== "taskcore.runner-protocol-eval.catalog/v1") {
     throw new Error("Unsupported protocol eval catalog");
@@ -418,6 +412,7 @@ export async function aggregateProtocolEvalCampaign({
     catalog.cells.map((cell) => [cell.cellId, cell]),
   );
   const copiedAttemptIds = new Set();
+  const controllerBundles = [];
   for (const statusPath of await findFiles(downloadsRoot, "cell.json")) {
     const status = await loadObject(statusPath);
     const cellId = safeId(status.cellId, "recorded cell ID");
@@ -432,14 +427,9 @@ export async function aggregateProtocolEvalCampaign({
     ) {
       throw new Error(`Downloaded cell metadata drifted for ${cellId}`);
     }
-    if (
-      expected.authenticationMode !== undefined &&
-      (status.authenticationMode !== expected.authenticationMode ||
-        status.authenticationEvidenceFailure !== undefined)
-    ) {
-      throw new Error(
-        `Invalid Grok authentication evidence for ${cellId}; retained cell metadata and attempts require inspection`,
-      );
+    if (expected.authenticationMode !== undefined &&
+        (status.authenticationMode !== expected.authenticationMode || status.authenticationEvidenceFailure !== undefined)) {
+      throw new Error(`Invalid Grok authentication evidence for ${cellId}; retained cell metadata and attempts require inspection`);
     }
     const attemptRoot = resolve(dirname(statusPath), "runs");
     const attemptIds = [];
@@ -471,6 +461,31 @@ export async function aggregateProtocolEvalCampaign({
         ) {
           throw new Error(`Downloaded attempt identity drifted for ${cellId}`);
         }
+        const bundlePath = join(attemptRoot, entry.name, "controller-evidence.json");
+        const bundleStat = await lstat(bundlePath).catch(error => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (bundleStat) {
+          const { readAttemptControlledEvidence } = await controllerArchive();
+          const bundle = await readAttemptControlledEvidence(join(attemptRoot, entry.name));
+          const allocation = bundle.manifest.attempts.find(item => item.attemptId === attemptId);
+          const selectedExecutions = new Set(bundle.manifest.attempts.map(item => item.executionId));
+          const allocationsMatchCatalog = bundle.manifest.attempts.every(item => {
+            const cell = expectedByCell.get(item.executionId);
+            return cell && item.model === cell.model && item.provider === cell.provider
+              && item.acpxAgent === cell.acpxAgent
+              && cell.driver === (item.provider === "codex" ? "codex_app_server" : "acpx_runtime");
+          });
+          if (!allocationsMatchCatalog || bundle.manifest.campaignId !== catalog.campaignId || allocation.executionId !== cellId ||
+              selectedExecutions.size !== expectedByCell.size || [...expectedByCell.keys()].some(id => !selectedExecutions.has(id)) ||
+              bundle.manifest.sourceRevision !== source.taskcore.sha || bundle.manifest.definitionsRevision !== source.evals.sha) {
+            throw new Error(`Controller archive identity drifted for ${cellId}`);
+          }
+          controllerBundles.push(bundle);
+        } else if ("controllerAccounting" in artifact || "controllerEvidenceError" in artifact) {
+          throw new Error(`Missing private controller evidence for ${attemptId}; cost metadata alone is insufficient`);
+        }
         await copyAttempt(
           join(attemptRoot, entry.name),
           join(runsOut, attemptId),
@@ -498,9 +513,7 @@ export async function aggregateProtocolEvalCampaign({
         ];
     const finalAttemptId = attemptIds.at(-1);
     for (const attemptId of attemptIds) {
-      const attempt = await loadObject(
-        join(runsOut, attemptId, "artifact.json"),
-      );
+      const attempt = await loadObject(join(runsOut, attemptId, "artifact.json"));
       attemptUsages.push(attempt.usage);
     }
     const [score, artifact] = await Promise.all([
@@ -517,9 +530,7 @@ export async function aggregateProtocolEvalCampaign({
       model: cell.model,
       provider: cell.provider,
       driver: cell.driver,
-      ...(cell.authenticationMode
-        ? { authenticationMode: cell.authenticationMode }
-        : {}),
+      ...(cell.authenticationMode ? { authenticationMode: cell.authenticationMode } : {}),
       attemptIds,
       finalAttemptId,
       disposition: score.disposition,
@@ -540,6 +551,15 @@ export async function aggregateProtocolEvalCampaign({
       (result) => result.disposition === "infrastructure_failure",
     ).length,
   };
+  let controlledCosts;
+  if (controllerBundles.length) {
+    const { summarizeControlledEvidence } = await controllerArchive();
+    controlledCosts = await summarizeControlledEvidence(controllerBundles);
+    const allocatedAttempts = new Set(controlledCosts.campaigns.flatMap(campaign => campaign.attempts.map(attempt => attempt.attemptId)));
+    if ([...copiedAttemptIds].some(id => !allocatedAttempts.has(id))) {
+      throw new Error("Retained attempt is outside the controlled campaign allocation");
+    }
+  }
   const generatedAt = new Date().toISOString();
   const campaign = {
     schema: "taskcore.runner-protocol-eval.campaign/v1",
@@ -547,6 +567,7 @@ export async function aggregateProtocolEvalCampaign({
     generatedAt,
     selection: catalog.selection,
     costs: sumAttemptCosts(attemptUsages),
+    ...(controlledCosts ? { controlledCosts } : {}),
     source: {
       taskcore: source.taskcore,
       evals: source.evals,
@@ -560,9 +581,7 @@ export async function aggregateProtocolEvalCampaign({
       model: roster.model,
       provider: roster.provider,
       driver: roster.driver,
-      ...(roster.authenticationMode
-        ? { authenticationMode: roster.authenticationMode }
-        : {}),
+      ...(roster.authenticationMode ? { authenticationMode: roster.authenticationMode } : {}),
       selected: roster.cases.length,
       passed: results.filter(
         (result) => result.rosterId === roster.rosterId && result.passed,
@@ -749,11 +768,7 @@ async function main() {
       rosterSelection: argument(args, "--rosters", "all"),
       campaignId: argument(args, "--campaign-id", `local-${Date.now()}`),
       maxParallel: Number(argument(args, "--max-parallel", "100")),
-      grokAuthenticationMode: argument(
-        args,
-        "--grok-authentication",
-        "api_key",
-      ),
+      grokAuthenticationMode: argument(args, "--grok-authentication", "api_key"),
       source: {
         taskcoreSha: process.env.TASKCORE_PROTOCOL_EVAL_SOURCE_SHA ?? null,
         evalsSha: process.env.TASKCORE_PROTOCOL_EVALS_SHA ?? null,
@@ -790,7 +805,7 @@ async function main() {
           ref: process.env.TASKCORE_PROTOCOL_EVAL_SOURCE_REF,
         },
         evals: {
-          repository: "taskcore/taskcore-evals",
+          repository: "khulnasoft/taskcore-evals",
           sha: process.env.TASKCORE_PROTOCOL_EVALS_SHA,
         },
         workflowRunUrl: process.env.TASKCORE_PROTOCOL_EVAL_WORKFLOW_URL,
