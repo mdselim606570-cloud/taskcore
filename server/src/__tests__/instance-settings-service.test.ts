@@ -1,78 +1,130 @@
 import { describe, expect, it, vi } from "vitest";
-import type { InstanceExperimentalSettings } from "@taskcore/shared";
+import { INSTANCE_FEATURE_CATALOG, instanceExperimentalSettingsSchema, type InstanceExperimentalSettings } from "@taskcore/shared";
 import {
   applyExperimentalSettingsPatch,
+  applyCloudCatalogDefaults,
+  applyManagedExperimentalOverlay,
   normalizeExperimentalSettings,
   resolveWorktreeRunExecutionActivationState,
 } from "../services/instance-settings.js";
+import type { ManagedInstanceConfig } from "../services/managed-config.js";
 
 describe("instance settings service", () => {
+  it("retains the legacy composer preference through saved and unrelated settings updates", () => {
+    expect(normalizeExperimentalSettings({}).enableLegacyComposerSubmit).toBe(false);
+    const enabled = applyExperimentalSettingsPatch({}, { enableLegacyComposerSubmit: true });
+    const saved = JSON.parse(JSON.stringify(enabled));
+    expect(normalizeExperimentalSettings(saved).enableLegacyComposerSubmit).toBe(true);
+    expect(applyExperimentalSettingsPatch(saved, { enableCases: true }).enableLegacyComposerSubmit).toBe(true);
+    expect(applyExperimentalSettingsPatch(saved, { enableLegacyComposerSubmit: false }).enableLegacyComposerSubmit).toBe(false);
+  });
+  it("keeps Agent Chat on for new and existing people, ignoring stored and managed off values", () => {
+    expect(instanceExperimentalSettingsSchema.parse({}).enableAgentChat).toBe(true);
+    expect(INSTANCE_FEATURE_CATALOG.enableAgentChat).toMatchObject({ cloudDefault: true, selfHostedDefault: true });
+    for (const stored of [undefined, null, {}, { enableAgentChat: false }, { enableAgentChat: false, enableCases: "invalid" }]) {
+      expect(normalizeExperimentalSettings(stored).enableAgentChat).toBe(true);
+    }
+    expect(applyExperimentalSettingsPatch({}, { enableAgentChat: false }).enableAgentChat).toBe(true);
+    const config: ManagedInstanceConfig = {
+      v: 1, mode: "cloud", catalogVersion: "test", plugins: { autoInstall: [] }, environments: [], pluginEnvironments: [],
+      features: { enableAgentChat: false },
+    };
+    const result = applyManagedExperimentalOverlay(normalizeExperimentalSettings({ enableAgentChat: false }), config);
+    expect(result.experimental.enableAgentChat).toBe(true);
+    expect(result.managedKeys.enableAgentChat).toBeUndefined();
+  });
+
+  it("defaults remote workspace enrollment on while preserving explicit operator choices", () => {
+    expect(instanceExperimentalSettingsSchema.parse({}).remoteWorkspaceStorageEnabled).toBe(true);
+    expect(INSTANCE_FEATURE_CATALOG.remoteWorkspaceStorageEnabled).toMatchObject({ cloudDefault: true, selfHostedDefault: true });
+    for (const stored of [undefined, null, {}, { enableApps: true }, { remoteWorkspaceStorageEnabled: "invalid" }]) {
+      expect(normalizeExperimentalSettings(stored).remoteWorkspaceStorageEnabled).toBe(true);
+    }
+    const disabled = applyExperimentalSettingsPatch({}, { remoteWorkspaceStorageEnabled: false });
+    expect(normalizeExperimentalSettings(JSON.parse(JSON.stringify(disabled))).remoteWorkspaceStorageEnabled).toBe(false);
+    expect(normalizeExperimentalSettings({ remoteWorkspaceStorageEnabled: false, enableCases: "invalid" }).remoteWorkspaceStorageEnabled).toBe(false);
+    expect(applyExperimentalSettingsPatch(disabled, { enableStatusCards: true }).remoteWorkspaceStorageEnabled).toBe(false);
+    expect(applyExperimentalSettingsPatch(disabled, { remoteWorkspaceStorageEnabled: true }).remoteWorkspaceStorageEnabled).toBe(true);
+  });
+
+  it.each([
+    { stored: {}, managed: undefined, expected: true },
+    { stored: { remoteWorkspaceStorageEnabled: false }, managed: undefined, expected: false },
+    { stored: { remoteWorkspaceStorageEnabled: false }, managed: true, expected: true },
+    { stored: { remoteWorkspaceStorageEnabled: true }, managed: false, expected: false },
+  ])("respects Cloud enrollment defaults and managed choices: $expected", ({ stored, managed, expected }) => {
+    const config: ManagedInstanceConfig = {
+      v: 1, mode: "cloud", catalogVersion: "test", plugins: { autoInstall: [] }, environments: [], pluginEnvironments: [],
+      features: managed === undefined ? {} : { remoteWorkspaceStorageEnabled: managed },
+    };
+    const normalized = normalizeExperimentalSettings(stored);
+    const result = applyManagedExperimentalOverlay(applyCloudCatalogDefaults(normalized, stored, config), config);
+    expect(result.experimental.remoteWorkspaceStorageEnabled).toBe(expected);
+    expect(normalized.remoteWorkspaceStorageEnabled).toBe("remoteWorkspaceStorageEnabled" in stored ? stored.remoteWorkspaceStorageEnabled : true);
+    expect(result.managedKeys.remoteWorkspaceStorageEnabled).toEqual(managed === undefined
+      ? undefined : { managed: true, managedBy: "taskcore-cloud" });
+  });
+  it("keeps Notebook off for legacy or invalid settings and round-trips explicit operator choices", () => {
+    for (const stored of [undefined, null, {}, { enableApps: true },
+      { enableTaskcoreNotebook: "true" }, { enableTaskcoreNotebook: 1 },
+      { enableTaskcoreNotebook: true, enableCases: "invalid" }]) {
+      expect(normalizeExperimentalSettings(stored).enableTaskcoreNotebook).toBe(false);
+    }
+    const enabled = applyExperimentalSettingsPatch({}, { enableTaskcoreNotebook: true });
+    const restored = normalizeExperimentalSettings(JSON.parse(JSON.stringify(enabled)));
+    expect(restored).toMatchObject({ enableTaskcoreNotebook: true, enableMemoryConnectors: false });
+    const disabled = applyExperimentalSettingsPatch(restored, { enableTaskcoreNotebook: false });
+    expect(normalizeExperimentalSettings(JSON.parse(JSON.stringify(disabled))).enableTaskcoreNotebook).toBe(false);
+  });
   it("keeps OpenAI Dot opt-in and persists its setting independently of its prerequisites", () => {
     expect(normalizeExperimentalSettings({}).enableOpenAiDot).toBe(false);
-    const enabled = applyExperimentalSettingsPatch(
-      {},
-      { enableOpenAiDot: true },
-    );
-    expect(
-      normalizeExperimentalSettings(JSON.parse(JSON.stringify(enabled))),
-    ).toMatchObject({
-      enableOpenAiDot: true,
-      enablePublicMcp: false,
+    const enabled = applyExperimentalSettingsPatch({}, { enableOpenAiDot: true });
+    expect(normalizeExperimentalSettings(JSON.parse(JSON.stringify(enabled)))).toMatchObject({
+      enableOpenAiDot: true, enablePublicMcp: true,
     });
-    expect(
-      applyExperimentalSettingsPatch(enabled, { enableOpenAiDot: false })
-        .enableOpenAiDot,
-    ).toBe(false);
+    expect(applyExperimentalSettingsPatch(enabled, { enableOpenAiDot: false }).enableOpenAiDot).toBe(false);
   });
   it("keeps chat connectors opt-in across legacy storage and patches without disabling Apps", () => {
-    for (const stored of [
-      undefined,
-      {},
-      { enableApps: true },
-      { enableConferenceRoomChat: true },
-    ]) {
-      expect(normalizeExperimentalSettings(stored).enableChatConnectors).toBe(
-        false,
-      );
+    for (const stored of [undefined, {}, { enableApps: true }, { enableConferenceRoomChat: true }]) {
+      expect(normalizeExperimentalSettings(stored).enableChatConnectors).toBe(false);
     }
-    const enabled = applyExperimentalSettingsPatch(
-      {},
-      { enableChatConnectors: true },
-    );
-    expect(
-      normalizeExperimentalSettings(JSON.parse(JSON.stringify(enabled)))
-        .enableChatConnectors,
-    ).toBe(true);
-    const disabled = applyExperimentalSettingsPatch(enabled, {
+    const enabled = applyExperimentalSettingsPatch({}, { enableChatConnectors: true });
+    expect(normalizeExperimentalSettings(JSON.parse(JSON.stringify(enabled))).enableChatConnectors).toBe(true);
+    const disabled = applyExperimentalSettingsPatch(enabled, { enableChatConnectors: false });
+    expect(disabled).toMatchObject({ enableApps: true, enableChatConnectors: false });
+  });
+  it("always enables GitHub review bots and ignores stored or patched off values", () => {
+    for (const stored of [undefined, null, {}, { enableChatConnectors: false }, { enableGitHubReviewBots: false }]) {
+      expect(normalizeExperimentalSettings(stored).enableGitHubReviewBots).toBe(true);
+    }
+    const saved = applyExperimentalSettingsPatch({}, { enableGitHubReviewBots: false });
+    expect(normalizeExperimentalSettings(JSON.parse(JSON.stringify(saved)))).toMatchObject({
       enableChatConnectors: false,
-    });
-    expect(disabled).toMatchObject({
-      enableApps: true,
-      enableChatConnectors: false,
+      enableGitHubReviewBots: true,
     });
   });
   it("ignores retired experimental flags without resetting current settings", () => {
-    expect(
-      normalizeExperimentalSettings({
-        enableEnvironments: true,
-        enableNativeRunner: false,
-        enableAiConnectionRouters: false,
-        enableManagedSandboxOnly: false,
-        enableIsolatedWorkspaces: true,
-        enableIssuePlanDecompositions: true,
-        enableExperimentalFileViewer: true,
-        enableBuiltInAgents: true,
-        enableGoalsSidebarLink: true,
-        enableServerInfoDebugView: true,
-        enableTaskcoreDeveloperMode: true,
-        autoRestartDevServerWhenIdle: true,
-        enableWorkspaceBranchReconcileForward: true,
-        enableWorkspaceDirtyQuarantineRepair: false,
-        enableNewestFirstIssueThread: true,
-      }),
-    ).toEqual({
+    expect(normalizeExperimentalSettings({
       enableEnvironments: true,
       enableNativeRunner: false,
+      enableAiConnectionRouters: false,
+      enableManagedSandboxOnly: false,
+      enableIsolatedWorkspaces: true,
+      enableIssuePlanDecompositions: true,
+      enableExperimentalFileViewer: true,
+      enableBuiltInAgents: true,
+      enableGoalsSidebarLink: true,
+      enableServerInfoDebugView: true,
+      enableTaskcoreDeveloperMode: true,
+      autoRestartDevServerWhenIdle: true,
+      enableWorkspaceBranchReconcileForward: true,
+      enableWorkspaceDirtyQuarantineRepair: false,
+      enableNewestFirstIssueThread: true,
+      enablePipelines: true,
+    })).toEqual({
+      enableEnvironments: true,
+      enableNativeRunner: false,
+      remoteWorkspaceStorageEnabled: true,
       enableAiConnectionRouters: false,
       enableManagedSandboxOnly: false,
       enableIsolatedWorkspaces: true,
@@ -80,26 +132,36 @@ describe("instance settings service", () => {
       enableStreamlinedLeftNavigation: true,
       enableStreamlinedUi: true,
       enableApps: true,
-      enableMcpAggregators: true,
-      enableAgentChat: false,
-      enablePublicMcp: false,
+    enableMcpAggregators: true,
+      enableAgentChat: true,
+      enablePublicMcp: true,
       enableOpenAiDot: false,
+      enableMuse: false,
+      enableGrokBot: false,
       enableCombinedInboxTasks: false,
+      enableArtifactsV1: true,
       enableChatConnectors: false,
+      enableGitHubReviewBots: true,
       enableMemoryConnectors: false,
+      enableTaskcoreNotebook: false,
+      enableGoogleWorkspaceConnector: false,
+      enableAwsConnector: true,
       enableConferenceRoomChat: false,
       enableClassicTaskInterface: false,
+      enableLegacyComposerSubmit: false,
       enableExternalObjects: false,
       enableSmokeLab: false,
-      enablePipelines: false,
       enableCases: false,
+      enableCloudTrialInference: false,
       enableIssuePlanDecompositions: true,
       enableExperimentalFileViewer: true,
       enableBuiltInAgents: true,
       enableBetaSkills: false,
       enableSummaries: false,
       enableStatusCards: false,
+      enableResponsibilities: false,
       enableDecisions: false,
+      enableFastResponses: false,
       enableGoalsSidebarLink: true,
       enableServerInfoDebugView: true,
       enableTaskcoreDeveloperMode: true,
@@ -110,6 +172,8 @@ describe("instance settings service", () => {
       enableWorkspaceDirtyQuarantineRepair: false,
       enableOwnerInstanceAdmin: false,
       enableSandboxDuplexBridge: false,
+      enableMcpTasks: false,
+      enableAntigravitySwarm: false,
       enableRunnerPreviewIngress: false,
       enableWorktreeRunExecution: false,
       worktreeRunExecutionActivatedAt: null,
@@ -118,29 +182,19 @@ describe("instance settings service", () => {
   });
 
   it("defaults streamlined UI on without inheriting the retired navigation preference", () => {
-    expect(normalizeExperimentalSettings(undefined).enableStreamlinedUi).toBe(
-      true,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableStreamlinedUi).toBe(true);
     expect(normalizeExperimentalSettings({}).enableStreamlinedUi).toBe(true);
     expect(
-      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: false })
-        .enableStreamlinedUi,
+      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: false }).enableStreamlinedUi,
     ).toBe(true);
-    expect(
-      normalizeExperimentalSettings({ enableStreamlinedUi: false })
-        .enableStreamlinedUi,
-    ).toBe(false);
+    expect(normalizeExperimentalSettings({ enableStreamlinedUi: false }).enableStreamlinedUi).toBe(false);
   });
 
   it("keeps Apps on for empty, legacy, and explicitly disabled stored settings", () => {
     expect(normalizeExperimentalSettings(undefined).enableApps).toBe(true);
     expect(normalizeExperimentalSettings({}).enableApps).toBe(true);
-    expect(
-      normalizeExperimentalSettings({ enablePipelines: true }).enableApps,
-    ).toBe(true);
-    expect(
-      normalizeExperimentalSettings({ enableApps: false }).enableApps,
-    ).toBe(true);
+    expect(normalizeExperimentalSettings({ enableCases: true }).enableApps).toBe(true);
+    expect(normalizeExperimentalSettings({ enableApps: false }).enableApps).toBe(true);
   });
 
   it("retains the deprecated ingress key for stored-settings compatibility", () => {
@@ -151,55 +205,38 @@ describe("instance settings service", () => {
   });
 
   it("defaults enableConferenceRoomChat to false for empty and legacy stored settings", () => {
-    expect(
-      normalizeExperimentalSettings(undefined).enableConferenceRoomChat,
-    ).toBe(false);
-    expect(normalizeExperimentalSettings({}).enableConferenceRoomChat).toBe(
-      false,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableConferenceRoomChat).toBe(false);
+    expect(normalizeExperimentalSettings({}).enableConferenceRoomChat).toBe(false);
     // Rows persisted before the flag existed (PAP-137) must normalize to off.
     expect(
-      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true })
-        .enableConferenceRoomChat,
+      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true }).enableConferenceRoomChat,
     ).toBe(false);
   });
 
   it("defaults enableClassicTaskInterface to false for empty and legacy stored settings", () => {
-    expect(
-      normalizeExperimentalSettings(undefined).enableClassicTaskInterface,
-    ).toBe(false);
-    expect(normalizeExperimentalSettings({}).enableClassicTaskInterface).toBe(
-      false,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableClassicTaskInterface).toBe(false);
+    expect(normalizeExperimentalSettings({}).enableClassicTaskInterface).toBe(false);
     // The retired enableTaskChatRedesign key must not bleed into the new flag:
     // an install that had the chat redesign ON opted into chat-style, which is
     // now the default — not into the classic view.
     expect(
-      normalizeExperimentalSettings({ enableTaskChatRedesign: true })
-        .enableClassicTaskInterface,
+      normalizeExperimentalSettings({ enableTaskChatRedesign: true }).enableClassicTaskInterface,
     ).toBe(false);
     expect(
-      normalizeExperimentalSettings({ enableClassicTaskInterface: true })
-        .enableClassicTaskInterface,
+      normalizeExperimentalSettings({ enableClassicTaskInterface: true }).enableClassicTaskInterface,
     ).toBe(true);
   });
 
   it("defaults enableSimplifiedEnglishInteractions to false for empty and legacy stored settings", () => {
-    expect(
-      normalizeExperimentalSettings(undefined)
-        .enableSimplifiedEnglishInteractions,
-    ).toBe(false);
-    expect(
-      normalizeExperimentalSettings({}).enableSimplifiedEnglishInteractions,
-    ).toBe(false);
+    expect(normalizeExperimentalSettings(undefined).enableSimplifiedEnglishInteractions).toBe(false);
+    expect(normalizeExperimentalSettings({}).enableSimplifiedEnglishInteractions).toBe(false);
     expect(
       normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true })
         .enableSimplifiedEnglishInteractions,
     ).toBe(false);
     expect(
-      normalizeExperimentalSettings({
-        enableSimplifiedEnglishInteractions: true,
-      }).enableSimplifiedEnglishInteractions,
+      normalizeExperimentalSettings({ enableSimplifiedEnglishInteractions: true })
+        .enableSimplifiedEnglishInteractions,
     ).toBe(true);
   });
 
@@ -207,31 +244,21 @@ describe("instance settings service", () => {
     expect(normalizeExperimentalSettings(undefined).enableSmokeLab).toBe(false);
     expect(normalizeExperimentalSettings({}).enableSmokeLab).toBe(false);
     expect(
-      normalizeExperimentalSettings({ enableExternalObjects: true })
-        .enableSmokeLab,
+      normalizeExperimentalSettings({ enableExternalObjects: true }).enableSmokeLab,
     ).toBe(false);
   });
 
   it("defaults enableServerInfoDebugView to false for empty and legacy stored settings", () => {
+    expect(normalizeExperimentalSettings(undefined).enableServerInfoDebugView).toBe(false);
+    expect(normalizeExperimentalSettings({}).enableServerInfoDebugView).toBe(false);
     expect(
-      normalizeExperimentalSettings(undefined).enableServerInfoDebugView,
-    ).toBe(false);
-    expect(normalizeExperimentalSettings({}).enableServerInfoDebugView).toBe(
-      false,
-    );
-    expect(
-      normalizeExperimentalSettings({ autoRestartDevServerWhenIdle: true })
-        .enableServerInfoDebugView,
+      normalizeExperimentalSettings({ autoRestartDevServerWhenIdle: true }).enableServerInfoDebugView,
     ).toBe(false);
   });
 
   it("defaults enableTaskcoreDeveloperMode to false for empty and legacy settings", () => {
-    expect(
-      normalizeExperimentalSettings(undefined).enableTaskcoreDeveloperMode,
-    ).toBe(false);
-    expect(normalizeExperimentalSettings({}).enableTaskcoreDeveloperMode).toBe(
-      false,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableTaskcoreDeveloperMode).toBe(false);
+    expect(normalizeExperimentalSettings({}).enableTaskcoreDeveloperMode).toBe(false);
     expect(
       normalizeExperimentalSettings({ enableServerInfoDebugView: true })
         .enableTaskcoreDeveloperMode,
@@ -239,52 +266,33 @@ describe("instance settings service", () => {
   });
 
   it("defaults enableGoalsSidebarLink to false for empty and legacy stored settings", () => {
+    expect(normalizeExperimentalSettings(undefined).enableGoalsSidebarLink).toBe(false);
+    expect(normalizeExperimentalSettings({}).enableGoalsSidebarLink).toBe(false);
     expect(
-      normalizeExperimentalSettings(undefined).enableGoalsSidebarLink,
-    ).toBe(false);
-    expect(normalizeExperimentalSettings({}).enableGoalsSidebarLink).toBe(
-      false,
-    );
-    expect(
-      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true })
-        .enableGoalsSidebarLink,
+      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true }).enableGoalsSidebarLink,
     ).toBe(false);
   });
 
   it("defaults enableDecisions to false for empty and legacy stored settings", () => {
-    expect(normalizeExperimentalSettings(undefined).enableDecisions).toBe(
-      false,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableDecisions).toBe(false);
     expect(normalizeExperimentalSettings({}).enableDecisions).toBe(false);
     expect(
-      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true })
-        .enableDecisions,
+      normalizeExperimentalSettings({ enableStreamlinedLeftNavigation: true }).enableDecisions,
     ).toBe(false);
   });
 
   it("defaults workspace branch repair settings to true for empty and legacy stored settings", () => {
-    expect(
-      normalizeExperimentalSettings(undefined)
-        .enableWorkspaceBranchReconcileForward,
-    ).toBe(true);
-    expect(
-      normalizeExperimentalSettings({}).enableWorkspaceBranchReconcileForward,
-    ).toBe(true);
+    expect(normalizeExperimentalSettings(undefined).enableWorkspaceBranchReconcileForward).toBe(true);
+    expect(normalizeExperimentalSettings({}).enableWorkspaceBranchReconcileForward).toBe(true);
     expect(
       normalizeExperimentalSettings({ enableExperimentalFileViewer: true })
         .enableWorkspaceBranchReconcileForward,
     ).toBe(true);
+    expect(normalizeExperimentalSettings(undefined).enableWorkspaceDirtyQuarantineRepair).toBe(true);
+    expect(normalizeExperimentalSettings({}).enableWorkspaceDirtyQuarantineRepair).toBe(true);
     expect(
-      normalizeExperimentalSettings(undefined)
+      normalizeExperimentalSettings({ enableWorkspaceBranchReconcileForward: false })
         .enableWorkspaceDirtyQuarantineRepair,
-    ).toBe(true);
-    expect(
-      normalizeExperimentalSettings({}).enableWorkspaceDirtyQuarantineRepair,
-    ).toBe(true);
-    expect(
-      normalizeExperimentalSettings({
-        enableWorkspaceBranchReconcileForward: false,
-      }).enableWorkspaceDirtyQuarantineRepair,
     ).toBe(true);
   });
 
@@ -293,47 +301,30 @@ describe("instance settings service", () => {
     // re-normalizes; emulate that to prove the flag survives the roundtrip
     // without disturbing other settings.
     const current = normalizeExperimentalSettings({});
-    const enabled = normalizeExperimentalSettings({
-      ...current,
-      enableConferenceRoomChat: true,
-    });
+    const enabled = normalizeExperimentalSettings({ ...current, enableConferenceRoomChat: true });
     expect(enabled.enableConferenceRoomChat).toBe(true);
     expect(enabled.enableStreamlinedLeftNavigation).toBe(true);
 
-    const disabled = normalizeExperimentalSettings({
-      ...enabled,
-      enableConferenceRoomChat: false,
-    });
+    const disabled = normalizeExperimentalSettings({ ...enabled, enableConferenceRoomChat: false });
     expect(disabled).toEqual(current);
   });
 
   it("rejects non-boolean enableConferenceRoomChat values back to the default", () => {
     expect(
-      normalizeExperimentalSettings({ enableConferenceRoomChat: "yes" })
-        .enableConferenceRoomChat,
+      normalizeExperimentalSettings({ enableConferenceRoomChat: "yes" }).enableConferenceRoomChat,
     ).toBe(false);
   });
 
   it("defaults enableBuiltInAgents to false for empty and legacy stored settings", () => {
-    expect(normalizeExperimentalSettings(undefined).enableBuiltInAgents).toBe(
-      false,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableBuiltInAgents).toBe(false);
     expect(normalizeExperimentalSettings({}).enableBuiltInAgents).toBe(false);
-    expect(
-      normalizeExperimentalSettings({ enableExternalObjects: true })
-        .enableBuiltInAgents,
-    ).toBe(false);
+    expect(normalizeExperimentalSettings({ enableExternalObjects: true }).enableBuiltInAgents).toBe(false);
   });
 
   it("preserves enableBetaSkills and defaults it off for legacy stored settings", () => {
-    expect(normalizeExperimentalSettings(undefined).enableBetaSkills).toBe(
-      false,
-    );
+    expect(normalizeExperimentalSettings(undefined).enableBetaSkills).toBe(false);
     expect(normalizeExperimentalSettings({}).enableBetaSkills).toBe(false);
-    expect(
-      normalizeExperimentalSettings({ enableBetaSkills: true })
-        .enableBetaSkills,
-    ).toBe(true);
+    expect(normalizeExperimentalSettings({ enableBetaSkills: true }).enableBetaSkills).toBe(true);
   });
 
   it("sets worktree run execution activation fields on a false to true transition", () => {
@@ -352,12 +343,8 @@ describe("instance settings service", () => {
     );
 
     expect(next.enableWorktreeRunExecution).toBe(true);
-    expect(next.worktreeRunExecutionActivatedAt).toBe(
-      "2026-07-10T12:00:00.000Z",
-    );
-    expect(next.worktreeRunExecutionActivationInstanceId).toBe(
-      "worktree-instance",
-    );
+    expect(next.worktreeRunExecutionActivatedAt).toBe("2026-07-10T12:00:00.000Z");
+    expect(next.worktreeRunExecutionActivationInstanceId).toBe("worktree-instance");
   });
 
   it("clears worktree run execution activation fields on a true to false transition", () => {
@@ -416,9 +403,7 @@ describe("instance settings service", () => {
       },
     );
 
-    expect(secondActivation.worktreeRunExecutionActivatedAt).toBe(
-      "2026-07-10T12:05:00.000Z",
-    );
+    expect(secondActivation.worktreeRunExecutionActivatedAt).toBe("2026-07-10T12:05:00.000Z");
     expect(secondActivation.worktreeRunExecutionActivatedAt).not.toBe(
       firstActivation.worktreeRunExecutionActivatedAt,
     );
@@ -528,8 +513,7 @@ describe("instance settings service", () => {
       reason: "settings_read_error",
     });
 
-    const getExperimental =
-      vi.fn<() => Promise<InstanceExperimentalSettings>>();
+    const getExperimental = vi.fn<() => Promise<InstanceExperimentalSettings>>();
     await expect(
       resolveWorktreeRunExecutionActivationState({
         getExperimental,
@@ -545,4 +529,5 @@ describe("instance settings service", () => {
     });
     expect(getExperimental).not.toHaveBeenCalled();
   });
+
 });
