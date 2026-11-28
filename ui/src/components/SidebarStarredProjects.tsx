@@ -4,10 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Lock, Loader2, LogOut, MoreHorizontal, Star } from "lucide-react";
 import { useCompany } from "../context/CompanyContext";
 import { useSidebar } from "../context/SidebarContext";
-import { projectsApi } from "../api/projects";
 import { SIDEBAR_SCROLL_RESET_STATE } from "../lib/navigation-scroll";
-import { queryKeys } from "../lib/queryKeys";
-import { cn, projectRouteRef, SIDEBAR_RAIL_HIDDEN_LABEL } from "../lib/utils";
+import { cn, projectRouteRef } from "../lib/utils";
 import {
   isStarred,
   starredResourceIds,
@@ -25,12 +23,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import type { Project } from "@taskcore/shared";
+import { companyProjectsQuery } from "@/lib/company-projects-query";
 
 // Sidebar star reveals with the row's own group, not the shared unnamed group.
 const STAR_ROW_REVEAL =
@@ -45,32 +39,24 @@ const STAR_ROW_REVEAL =
  */
 export function SidebarStarredProjects() {
   const { selectedCompanyId } = useCompany();
-  const { isMobile, setSidebarOpen, collapsed, peeking } = useSidebar();
-  const rail = collapsed && !peeking;
+  const { isMobile, setSidebarOpen } = useSidebar();
   const location = useLocation();
 
   const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!),
-    queryFn: () => projectsApi.list(selectedCompanyId!),
+    ...companyProjectsQuery(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
   const membershipsQuery = useResourceMemberships(selectedCompanyId);
   const membershipMutation = useResourceMembershipMutation(selectedCompanyId);
 
-  const projectMatch = location.pathname.match(
-    /^\/(?:[^/]+\/)?projects\/([^/]+)/,
-  );
+  const projectMatch = location.pathname.match(/^\/(?:[^/]+\/)?projects\/([^/]+)/);
   const activeProjectRef = projectMatch?.[1] ?? null;
 
   const starredProjects = useMemo(() => {
     if (!membershipsQuery.isSuccess) return [];
-    const starredIds = new Set(
-      starredResourceIds(membershipsQuery.data, "project"),
-    );
+    const starredIds = new Set(starredResourceIds(membershipsQuery.data, "project"));
     if (starredIds.size === 0) return [];
-    const byId = new Map(
-      (projects ?? []).map((project: Project) => [project.id, project]),
-    );
+    const byId = new Map((projects ?? []).map((project: Project) => [project.id, project]));
     return Array.from(starredIds)
       .map((id) => byId.get(id))
       .filter((project): project is Project => !!project)
@@ -80,23 +66,21 @@ export function SidebarStarredProjects() {
   }, [membershipsQuery.data, membershipsQuery.isSuccess, projects]);
 
   const unstar = useCallback(
-    (project: Project) =>
-      membershipMutation.mutate({
-        resourceType: "project",
-        resourceId: project.id,
-        resourceName: project.name,
-        starred: false,
-      }),
+    (project: Project) => membershipMutation.mutate({
+      resourceType: "project",
+      resourceId: project.id,
+      resourceName: project.name,
+      starred: false,
+    }),
     [membershipMutation],
   );
   const leave = useCallback(
-    (project: Project) =>
-      membershipMutation.mutate({
-        resourceType: "project",
-        resourceId: project.id,
-        resourceName: project.name,
-        state: "left",
-      }),
+    (project: Project) => membershipMutation.mutate({
+      resourceType: "project",
+      resourceId: project.id,
+      resourceName: project.name,
+      state: "left",
+    }),
     [membershipMutation],
   );
   const pendingFor = useCallback(
@@ -119,13 +103,10 @@ export function SidebarStarredProjects() {
     <div className="flex flex-col gap-0.5" aria-label="Starred projects">
       {starredProjects.map((project) => {
         const routeRef = projectRouteRef(project);
-        const isActive =
-          activeProjectRef === routeRef || activeProjectRef === project.id;
+        const isActive = activeProjectRef === routeRef || activeProjectRef === project.id;
         const pending = pendingFor(project);
-        const unstarPending =
-          pending && membershipMutation.variables?.starred === false;
-        const leavePending =
-          pending && membershipMutation.variables?.state === "left";
+        const unstarPending = pending && membershipMutation.variables?.starred === false;
+        const leavePending = pending && membershipMutation.variables?.state === "left";
         const starred = isStarred(membershipsQuery.data, "project", project.id);
 
         const link = (
@@ -137,51 +118,26 @@ export function SidebarStarredProjects() {
             }}
             className={cn(
               "flex min-w-0 flex-1 items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 pr-8 text-(length:--text-compact) font-medium transition-colors",
-              !rail && "pl-6",
+              "pl-6",
               isActive
                 ? "bg-sidebar-accent text-sidebar-accent-foreground"
                 : "text-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
             )}
           >
-            <ProjectTile
-              color={project.color ?? null}
-              icon={project.icon ?? null}
-              size="xs"
-            />
-            <span
-              className={rail ? SIDEBAR_RAIL_HIDDEN_LABEL : "flex-1 truncate"}
-            >
-              {project.name}
-            </span>
-            {!rail && project.visibility === "private" ? (
-              <Lock
-                className="size-3.5 shrink-0 text-muted-foreground"
-                aria-label="Private project"
-              />
-            ) : null}
-            {!rail && project.pauseReason === "budget" ? (
+            <ProjectTile color={project.color ?? null} icon={project.icon ?? null} size="xs" />
+            <span className="flex-1 truncate">{project.name}</span>
+            {project.visibility === "private" ? <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Private project" /> : null}
+            {project.pauseReason === "budget" ? (
               <BudgetSidebarMarker title="Project paused by budget" />
             ) : null}
           </NavLink>
         );
 
         return (
-          <div
-            key={project.id}
-            className="group/starred-project relative flex items-center"
-          >
-            {rail ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="min-w-0 flex-1">{link}</div>
-                </TooltipTrigger>
-                <TooltipContent side="right">{project.name}</TooltipContent>
-              </Tooltip>
-            ) : (
-              link
-            )}
+          <div key={project.id} className="group/starred-project relative flex items-center">
+            {link}
 
-            {!rail && !isMobile ? (
+            {!isMobile ? (
               // Desktop: quiet inline unstar revealed on hover/focus.
               <span className="absolute right-3 top-1/2 -translate-y-1/2">
                 <StarToggle
@@ -196,7 +152,7 @@ export function SidebarStarredProjects() {
               </span>
             ) : null}
 
-            {!rail && isMobile ? (
+            {isMobile ? (
               // Touch: explicit ⋯ menu (no hover). Star action + separated Leave.
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
