@@ -3,12 +3,17 @@
   "slug": "gmail",
   "name": "Gmail",
   "description": "Search and read Gmail messages and create drafts without enabling mail sending.",
-  "categories": ["communication", "productivity"],
+  "categories": [
+    "communication",
+    "productivity"
+  ],
   "featured": true,
   "branding": {
     "logoUrl": "/brands/apps/gmail.svg"
   },
-  "urlPatterns": ["https://gmailmcp.googleapis.com/*"],
+  "urlPatterns": [
+    "https://gmailmcp.googleapis.com/*"
+  ],
   "docsUrl": "https://developers.google.com/workspace/gmail/api/reference/mcp",
   "setupPrerequisite": {
     "title": "Google Developer Preview access required",
@@ -35,15 +40,24 @@
         "label": "Read only",
         "description": "Search and read messages, threads, drafts, and labels."
       },
-      "grantKinds": ["user", "organization"],
-      "ownershipModes": ["platform_shared"],
+      "grantKinds": [
+        "user",
+        "organization"
+      ],
+      "ownershipModes": [
+        "platform_shared"
+      ],
       "whenToUse": "Use Taskcore-managed Google OAuth for read-only Gmail access.",
       "defaults": {
         "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1",
-        "scopesHint": ["https://www.googleapis.com/auth/gmail.readonly"]
+        "scopesHint": [
+          "https://www.googleapis.com/auth/gmail.readonly"
+        ]
       },
       "guidanceMd": "Connect Gmail with read-only access. Sending, deleting, moving, and relabeling mail are not enabled.",
-      "warnings": ["Google Workspace MCP servers are in Developer Preview."],
+      "warnings": [
+        "Google Workspace MCP servers are in Developer Preview."
+      ],
       "riskTier": "S3"
     },
     {
@@ -56,15 +70,22 @@
         "label": "Read only",
         "description": "Search and read messages, threads, drafts, and labels."
       },
-      "grantKinds": ["user", "organization"],
-      "ownershipModes": ["customer"],
+      "grantKinds": [
+        "user",
+        "organization"
+      ],
+      "ownershipModes": [
+        "customer"
+      ],
       "whenToUse": "Use a customer-owned Google OAuth client for read-only Gmail access.",
       "defaults": {
         "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1",
         "authorizationEndpoint": "https://accounts.google.com/o/oauth2/v2/auth",
         "tokenEndpoint": "https://oauth2.googleapis.com/token",
         "metadataUrl": "https://accounts.google.com/.well-known/openid-configuration",
-        "scopesHint": ["https://www.googleapis.com/auth/gmail.readonly"],
+        "scopesHint": [
+          "https://www.googleapis.com/auth/gmail.readonly"
+        ],
         "oauthAuthorizationParams": {
           "access_type": "offline",
           "prompt": "consent"
@@ -75,7 +96,9 @@
         "register": "https://console.cloud.google.com/auth/clients",
         "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
       },
-      "warnings": ["Google Workspace MCP servers are in Developer Preview."],
+      "warnings": [
+        "Google Workspace MCP servers are in Developer Preview."
+      ],
       "riskTier": "S3"
     },
     {
@@ -90,8 +113,13 @@
         "label": "Read & create drafts",
         "description": "Read Gmail and create drafts for review in Gmail."
       },
-      "grantKinds": ["user", "organization"],
-      "ownershipModes": ["platform_shared"],
+      "grantKinds": [
+        "user",
+        "organization"
+      ],
+      "ownershipModes": [
+        "platform_shared"
+      ],
       "whenToUse": "Use Taskcore-managed Google OAuth to read Gmail and create drafts.",
       "defaults": {
         "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1",
@@ -117,8 +145,13 @@
         "label": "Read & create drafts",
         "description": "Read Gmail and create drafts for review in Gmail."
       },
-      "grantKinds": ["user", "organization"],
-      "ownershipModes": ["customer"],
+      "grantKinds": [
+        "user",
+        "organization"
+      ],
+      "ownershipModes": [
+        "customer"
+      ],
       "whenToUse": "Use a customer-owned Google OAuth client to read Gmail and create drafts.",
       "defaults": {
         "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1",
@@ -141,6 +174,83 @@
       },
       "warnings": [
         "Draft creation requires approval. Sending mail is not enabled.",
+        "Google Workspace MCP servers are in Developer Preview."
+      ],
+      "riskTier": "S4"
+    },
+    {
+      "key": "taskcore-archive",
+      "label": "Connect with Taskcore",
+      "transport": "mcp_remote",
+      "auth": "oauth",
+      "oauthStrategy": "taskcore_cloud_connector",
+      "connectorProfile": "gmail.archive",
+      "capabilityProfile": {
+        "key": "archive",
+        "label": "Read & archive",
+        "description": "Read Gmail and archive threads by removing only the Inbox label."
+      },
+      "grantKinds": [
+        "user",
+        "organization"
+      ],
+      "ownershipModes": [
+        "platform_shared"
+      ],
+      "whenToUse": "Use Taskcore-managed Google OAuth to read Gmail and archive threads.",
+      "defaults": {
+        "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1",
+        "scopesHint": [
+          "https://www.googleapis.com/auth/gmail.readonly",
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "guidanceMd": "Connect Gmail to search and read mail and archive threads. Archive removes only the Inbox label; sending, trashing, and other label changes remain disabled.",
+      "warnings": [
+        "Archiving requires approval and only removes the Inbox label.",
+        "Google Workspace MCP servers are in Developer Preview."
+      ],
+      "riskTier": "S4"
+    },
+    {
+      "key": "customer-archive-oauth",
+      "label": "Use your own Google OAuth app",
+      "transport": "mcp_remote",
+      "auth": "oauth",
+      "capabilityProfile": {
+        "key": "archive",
+        "label": "Read & archive",
+        "description": "Read Gmail and archive threads by removing only the Inbox label."
+      },
+      "grantKinds": [
+        "user",
+        "organization"
+      ],
+      "ownershipModes": [
+        "customer"
+      ],
+      "whenToUse": "Use a customer-owned Google OAuth client to read Gmail and archive threads.",
+      "defaults": {
+        "serverUrl": "https://gmailmcp.googleapis.com/mcp/v1",
+        "authorizationEndpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenEndpoint": "https://oauth2.googleapis.com/token",
+        "metadataUrl": "https://accounts.google.com/.well-known/openid-configuration",
+        "scopesHint": [
+          "https://www.googleapis.com/auth/gmail.readonly",
+          "https://www.googleapis.com/auth/gmail.modify"
+        ],
+        "oauthAuthorizationParams": {
+          "access_type": "offline",
+          "prompt": "consent"
+        }
+      },
+      "guidanceMd": "Enable the Gmail and Gmail MCP APIs in your Google Cloud project, then register Taskcore's callback URI. Archive removes only the Inbox label.",
+      "consoleLinks": {
+        "register": "https://console.cloud.google.com/auth/clients",
+        "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+      },
+      "warnings": [
+        "Archiving requires approval and only removes the Inbox label.",
         "Google Workspace MCP servers are in Developer Preview."
       ],
       "riskTier": "S4"
