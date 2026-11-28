@@ -1,5 +1,5 @@
 import type { Db } from "@taskcore/db";
-import { createGitHubExternalObjectProvider } from "./github-external-object-provider.js";
+import { createGitHubExternalObjectProvider, type GitHubExternalObjectProviderOptions } from "./github-external-object-provider.js";
 
 export type GitHubPullRequestReference = {
   host: "github.com";
@@ -25,11 +25,13 @@ export type PullRequestMergeDetails = {
 export type PullRequestMergeStateResolver = (
   companyId: string,
   reference: GitHubPullRequestReference,
+  signal?: AbortSignal,
 ) => Promise<PullRequestMergeState>;
 
 export type PullRequestMergeDetailsResolver = (
   companyId: string,
   reference: GitHubPullRequestReference,
+  signal?: AbortSignal,
 ) => Promise<PullRequestMergeDetails>;
 
 export const PULL_REQUEST_CACHE_MAX_ENTRIES = 1_000;
@@ -48,10 +50,8 @@ export function setBoundedPullRequestCacheEntry<T>(
   cache.set(key, value);
 }
 
-const GITHUB_PULL_REQUEST_URL_PATTERN =
-  /https:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)/gi;
-const GITHUB_PULL_REQUEST_SHORTHAND_PATTERN =
-  /(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9][0-9]*)\b/g;
+const GITHUB_PULL_REQUEST_URL_PATTERN = /https:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)/gi;
+const GITHUB_PULL_REQUEST_SHORTHAND_PATTERN = /(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9][0-9]*)\b/g;
 
 function addPullRequestReference(
   references: Map<string, GitHubPullRequestReference>,
@@ -84,22 +84,19 @@ export function extractGitHubPullRequestReferences(values: readonly unknown[]) {
 
 function readRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? value as Record<string, unknown>
     : null;
 }
 
-export function createPullRequestMergeDetailsResolver(
-  db: Db,
-): PullRequestMergeDetailsResolver {
-  const resolver =
-    createGitHubExternalObjectProvider(db).resolvers.find(
-      (candidate) => candidate.objectType === "pull_request",
-    ) ?? null;
+export function createPullRequestMergeDetailsResolver(db: Db, options?: GitHubExternalObjectProviderOptions): PullRequestMergeDetailsResolver {
+  const resolver = createGitHubExternalObjectProvider(db, options).resolvers
+    .find((candidate) => candidate.objectType === "pull_request") ?? null;
 
-  return async (companyId, reference) => {
+  return async (companyId, reference, signal) => {
     if (!resolver) return { state: "unknown", headRef: null, headSha: null };
     const result = await resolver.resolve({
       companyId,
+      signal,
       object: {
         externalId: `${reference.owner}/${reference.repo}#pull/${reference.number}`,
         sanitizedCanonicalUrl: `https://github.com/${reference.owner}/${reference.repo}/pull/${reference.number}`,
@@ -108,22 +105,15 @@ export function createPullRequestMergeDetailsResolver(
     if (!result.ok) return { state: "unknown", headRef: null, headSha: null };
     const data = readRecord(result.snapshot.data);
     const statusKey = result.snapshot.statusKey;
-    const workProductState =
-      statusKey === "open" ||
-      statusKey === "draft" ||
-      statusKey === "merged" ||
-      statusKey === "closed"
-        ? statusKey
-        : undefined;
+    const workProductState = statusKey === "open" || statusKey === "draft" || statusKey === "merged" || statusKey === "closed"
+      ? statusKey
+      : undefined;
     return {
-      state:
-        statusKey === "merged" || data?.merged === true
-          ? "merged"
-          : statusKey === "open" ||
-              statusKey === "draft" ||
-              statusKey === "closed"
-            ? "open"
-            : "unknown",
+      state: statusKey === "merged" || data?.merged === true
+        ? "merged"
+        : statusKey === "open" || statusKey === "draft" || statusKey === "closed"
+          ? "open"
+          : "unknown",
       headRef: typeof data?.headRef === "string" ? data.headRef : null,
       headSha: typeof data?.headSha === "string" ? data.headSha : null,
       ...(workProductState ? { workProductState } : {}),
@@ -131,16 +121,12 @@ export function createPullRequestMergeDetailsResolver(
       baseRef: typeof data?.baseRef === "string" ? data.baseRef : null,
       additions: typeof data?.additions === "number" ? data.additions : null,
       deletions: typeof data?.deletions === "number" ? data.deletions : null,
-      changedFiles:
-        typeof data?.changedFiles === "number" ? data.changedFiles : null,
+      changedFiles: typeof data?.changedFiles === "number" ? data.changedFiles : null,
     };
   };
 }
 
-export function createPullRequestMergeStateResolver(
-  db: Db,
-): PullRequestMergeStateResolver {
-  const resolveDetails = createPullRequestMergeDetailsResolver(db);
-  return async (companyId, reference) =>
-    (await resolveDetails(companyId, reference)).state;
+export function createPullRequestMergeStateResolver(db: Db, options?: GitHubExternalObjectProviderOptions): PullRequestMergeStateResolver {
+  const resolveDetails = createPullRequestMergeDetailsResolver(db, options);
+  return async (companyId, reference, signal) => (await resolveDetails(companyId, reference, signal)).state;
 }
