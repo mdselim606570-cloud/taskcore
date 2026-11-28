@@ -3,8 +3,16 @@
 Audience: agents and engineers researching, implementing, testing, reviewing,
 and shipping Taskcore app connections.
 
-Status: canonical end-to-end authoring guide for Apps v2 catalog connections.
+Status: canonical end-to-end authoring guide for Apps v2 tool connections and
+chat channel connectors.
 
+Experimental voice connections use the same company-scoped channel endpoints,
+vault, task bindings, delivery ledger and publications, with `transport: voice`
+and an explicit runtime rather than Chat SDK. Do not expose voice transport as
+an MCP tool connection. Speko's browser implementation and its remaining phone
+qualification gate are documented in the [native voice report](../plans/2026-10-09-speko-pr-qualification.md)
+and [E2E runbook](../plans/2026-09-11-speko-voice-e2e-runbook.md). The optional
+Company Phone Agent is a catalog template; selecting it must remain optional.
 For connector artwork, follow [Connector icons](./CONNECTOR-ICONS.md): fixed gray Taskcore frames, authentic vendor artwork, explicit theme variants, optical fit and exact provenance. Brand-library additions do not activate connectors. Use the shared registry/resolver and branding generator; do not introduce per-screen logos or outer-surface overrides.
 
 This runbook is the repeatable, agent-executable procedure for adding a vendor
@@ -16,8 +24,11 @@ to an internal issue tracker.
 Inline task connection cards must use the same provider setup controller and
 fields as Apps: URL guidance, authentication options, validation, and recovery.
 Keep dialogs bounded to the form width on wide screens and scrollable on narrow
-screens. A task request locks agent access to its requester and returns to the
-card after completion; reusing an account must preserve its existing access.
+screens. New tool connections default to all agents in both hosts, subject to
+the human's connection-management authority. The human can select fewer agents.
+Task OAuth saves that audience before sign-in and applies it atomically at
+completion. AI authentication and inbox setup remain agent-scoped. Reusing an
+account must preserve its existing access.
 OAuth popups need a normal sign-in link fallback, and callback messages must be
 verified against durable server state before accepting the request.
 
@@ -26,7 +37,12 @@ For chat and email setup, account linking, and ongoing configuration, also follo
 layout, credential instructions, provider handoffs, identity linking, optional
 message tests, and management pages, with examples for other providers.
 
-Use it when Taskcore acts on an external system through a governed connection: a stored credential, a capability catalog, access profiles and policy rules, and audit. Inbound integrations, such as an external client acting on Taskcore, use gateway or webhook guidance instead.
+Use the tool-connection workflow when Taskcore acts on an external system
+through a governed credential and capability catalog. For conversations with
+agents in Slack or another messaging provider, also follow
+[Chat channel connectors](#chat-channel-connectors), including inbound messages,
+questions, responses, and delivery. Other inbound integrations, such as an
+external API client acting on Taskcore, use gateway or webhook guidance.
 
 **A catalog entry is a convenience layer, not a prerequisite.** An operator can connect any
 standards-compliant remote HTTP MCP server from **Connect your own MCP server**
@@ -34,7 +50,7 @@ or **Paste a config** with no Taskcore code change at all — including servers
 that need browser sign-in. Those two routes are the documented baseline; see
 [Connecting any remote MCP server](./GENERIC-REMOTE-MCP.md).
 
-Write a catalog entry when Taskcore should _promote_ a vendor: branding, tailored
+Write a catalog entry when Taskcore should *promote* a vendor: branding, tailored
 fields, field validation, scoped defaults, and support copy. A definition adds
 those conveniences and nothing else. It must not create a second connection,
 change ownership, or be necessary for health, catalog, or governance — a curated
@@ -50,7 +66,7 @@ connector, read [Identity vs. connections](./README.md#identity-vs-connections)
 for background. The boundary is mandatory: sign-in authenticates a person;
 a resource connection authorizes external work; Login with Taskcore issues
 first-party identity tokens to registered clients. Sign-in tokens are never
-reused as resource tokens, and `id.taskcore.ing` never stores resource tokens
+reused as resource tokens, and `id.taskcore.khulnasoft.com` never stores resource tokens
 or hosts a connections hub. Keep company-scoped connection credentials and
 agent access under the instance's connection governance.
 
@@ -60,6 +76,72 @@ They authenticate provider execution and never enter MCP discovery or tool/chann
 execution. Extend the provider's existing catalog entry with typed AI methods;
 reuse the existing login controllers. See [AI Connections](./AI-CONNECTIONS.md)
 for compatibility, personal defaults, resolver isolation, and legacy adoption.
+
+## Provider app attribution
+
+When a provider supports application attribution, credit Taskcore for requests
+that Taskcore manages. Research the provider's current attribution contract
+alongside authentication. A harness may identify itself by default; setting an
+API key or model alone does not replace that identity.
+
+For OpenRouter, use the shared policy in
+`packages/shared/src/openrouter-attribution.ts`:
+
+```http
+HTTP-Referer: https://taskcore.khulnasoft.com
+X-OpenRouter-Title: Taskcore
+X-Title: Taskcore
+X-OpenRouter-Categories: cloud-agent,programming-app
+```
+
+The URL is the app identity. Keep it stable across companies, deployments,
+personal keys, and shared keys. Send only public product identity; never put a
+company name, user identifier, task, credential, or instance URL in these fields.
+Preserve authentication, routing headers, and explicit visibility preferences.
+Replace conflicting attribution names case-insensitively. Do not rely on header
+casing or send two different identities under the legacy and current title names.
+See [OpenRouter app attribution](https://openrouter.ai/docs/app-attribution).
+
+Apply this policy to the actual provider endpoint, including a custom connection
+that points to `https://openrouter.ai` or its documented
+[regional endpoints](https://openrouter.ai/docs/guides/features/in-region-routing),
+`https://eu.openrouter.ai` and `https://us.openrouter.ai`. Do not infer OpenRouter from a model name,
+URL substring, or a provider label whose endpoint was changed. A private gateway
+must implement forwarding or attribution itself; Taskcore cannot establish the
+identity of an upstream request it does not control.
+
+Managed AI connections project attribution into Codex provider `http_headers`,
+Claude `ANTHROPIC_CUSTOM_HEADERS`, OpenCode provider `options.headers`, and Hermes
+`model.default_headers`. Native Runner also regenerates Codex headers after its
+config allowlist, preserves Claude headers across environment isolation, sets
+OpenCode proxy headers at the upstream boundary, and attributes Pi's default and
+custom OpenRouter providers in `models.json`. Explicit legacy provider configs
+for Codex, OpenCode, and Pi use the same policy. Legacy Pi also loads a temporary
+extension at execution time, including on remote targets. It applies attribution
+after credential and model-header resolution on Pi 0.74 and at provider dispatch
+on Pi 1.0. This covers bare `OPENROUTER_API_KEY` setups and existing Pi home
+configurations without replacing the home, credentials, settings, or model catalog.
+The extension checks each request's endpoint, including custom aliases and regional
+hosts; a provider named `openrouter` that points elsewhere retains its headers.
+These paths must preserve model
+overrides, helper-model requests, retries, and recovery. The standalone Runner
+keeps its dependency-free copy of the policy under a parity test.
+
+For each new or changed provider path, verify:
+
+- Actual outgoing headers from the supported, pinned harness or SDK. Config
+  snapshots alone do not prove precedence over a harness's own defaults.
+- Custom aliases, conflicting mixed-case attribution, and model-level overrides.
+- An unrelated provider and a repointed built-in provider retain their settings.
+- The credential and unrelated headers survive; secrets never enter test logs.
+- A small live request succeeds and its provider-side record carries the expected
+  app identity, when the provider exposes that record. Keep this evidence separate
+  from public leaderboard visibility, which depends on the provider's processing
+  and ranking rules.
+
+Record coverage limits explicitly. An externally managed agent, an unmanaged
+harness configuration, or a gateway that replaces headers requires separate
+qualification; do not claim that generating Taskcore's configuration covers it.
 
 ## Read/write defaults and credential ownership
 
@@ -99,6 +181,26 @@ refs and the same ownership checks. A personal resolver must not fall back to a
 company credential. Ownership mismatch is `grant_credential_invalid` and tells
 the owner to reconnect.
 
+Dedicated agent connections keep credentials on their agent grant. Background
+catalog and health work may use a single active grant for that connection and
+company. An agent caller must use its own grant. Missing, revoked, or ambiguous
+agent authorizations fail before provider requests; they never fall back to a
+personal, organization, or connection-owned credential. Renaming or pausing the
+connection must preserve the grant and its secret bindings. OAuth methods
+create the agent grant in the callback. Methods without sign-in (`none` or
+`api_key`) create it when connect names `subjectAgentId`, with the API key on
+that grant; one connection serves exactly one agent, so connecting it for a
+second agent is a conflict. Finish never creates agent grants: the grant still
+gives no tools until finish or the installs API adds that agent's install.
+For a plugin-served connection (`transport: "plugin"`) the tool access policy
+denies an agent with no install for it (or for the company) with
+`deny_connection_not_installed`, before any profile, grant, trust rule or allow
+policy. A general `tools:use` grant does not replace the install.
+A later successful
+catalog refresh clears an earlier connection-health error without new consent.
+An agent caller denied for lacking its own grant must not change shared health
+or the catalog, including when that agent has permission to manage the connection.
+
 Existing personal connections with company-scoped invocation credentials require
 their owner to reconnect and enter a fresh key or secret URL. Reconnect creates
 a user-owned credential and updates the grant and declarations while preserving
@@ -123,6 +225,7 @@ read/write proof separately and never describe metadata discovery as live proof.
 - [Golden-path agent tutorial](#golden-path-agent-tutorial)
 - [Connection UX and user journeys](#connection-ux-and-user-journeys)
 - [Optional agent instructions](#optional-agent-instructions)
+- [Chat channel connectors](#chat-channel-connectors)
 - [Chat and email connector UX](./CHAT-CONNECTOR-UX.md)
 - [Production validation evidence](#step-9-align-with-production-validation)
 - [AppDefinition field reference](#appdefinition-field-reference)
@@ -148,9 +251,241 @@ A complete connector proposal produces:
   denied/quarantined call when the method declares one, revoke, and audit
   evidence.
 
+## Chat channel connectors
+
+A tool connection gives an agent actions it can call. A chat channel connector
+makes Slack, Teams, Discord, Telegram, email, or another conversation surface a
+place where a person can conduct work with an agent. It must carry questions,
+decisions, follow-ups, and results through the conversation. Authentication,
+tool discovery, and a successful outbound message alone do not qualify it.
+A provider can offer both kinds of connection; do not assume that its tool
+connection also implements its conversation channel.
+
+Reuse company-scoped endpoints, verified identity links, task/conversation
+bindings, durable interactions, publication queues, and response-delivery receipts.
+Keep provider payloads, UI limits, and callback protocols in their platform module;
+follow [chat channel platform boundaries](../../rules/chat-channel-platform-boundaries.mdc).
+Setup and account linking follow [Chat connector UX](./CHAT-CONNECTOR-UX.md).
+
+### Cover every user-question form
+
+For a new channel, build a capability matrix from the current shared interaction
+kinds, payload validators, and runtime/composer question entry points. For a new
+or changed form, update that matrix for every supported channel. Start with
+`ISSUE_THREAD_INTERACTION_KINDS` in `packages/shared/src/constants.ts` and the
+question contracts in `packages/shared/src/types/issue.ts` and
+`packages/shared/src/validators/issue.ts`; do not treat this list as frozen.
+
+| Request family | Required coverage |
+| --- | --- |
+| `ask_user_questions` and runtime/composer input questions | Free text, single-select, multi-select, multiple questions, custom answers, and editable starting text. Include legacy payloads and canonical `taskcore.question_set.v1` forms. |
+| `request_confirmation` | The decision, supporting context, and accept/reject outcome. |
+| `request_checkbox_confirmation` | The options, selection constraints, and exact submitted selection. |
+| `request_item_verdicts` | Each item, its evidence/context, and individual decisions. |
+| `suggest_tasks` | The proposed tasks and the decision for each proposal. |
+| `connection_intent` | The requested connection/access, why it is needed, and the authorized setup or review path. |
+| Approval or runtime permission requests outside the interaction kinds | An explicit route to the existing authorized approval surface; a chat response must not create new approval authority. |
+
+### Question experience inventory
+
+The request-family table describes contracts; it is not a sufficient UX test
+inventory. Enumerate these eleven experiences separately because the same
+`ask_user_questions` kind can require very different controls. These IDs are
+shared with the [channel question coverage index](./CHAT-QUESTION-COVERAGE.md).
+Add rows when the contracts gain an experience this inventory does not cover.
+
+| ID | Experience | Preferred interaction when the provider supports it |
+| --- | --- | --- |
+| Q01 | Free text | Native text entry with the full prompt, useful context, editable starting text, and multiline support where needed. |
+| Q02 | Short, closed single choice | Direct labeled buttons. Preserve option descriptions and recommendations; do not require a modal just to choose one item. |
+| Q03 | Long option single-select | An inline searchable picker where available; preserve complete labels and the selected value. |
+| Q04 | Multiple selection | Checkboxes or a multi-select with an explicit submit action and visible selection bounds. Selecting one item must not prematurely submit the form. |
+| Q05 | Choice plus custom answer | The appropriate choice controls plus an explicit **Other…** text-entry path. Test both a listed answer and a custom answer. |
+| Q06 | Validated text | Text entry with the expected format/example, field-level errors, and a retained editable draft after invalid input. Cover the contract's pattern, length, and numeric constraints. |
+| Q07 | Ordinary confirmation | Clear accept/reject controls with the decision and context visible. Governed actions and required reasons must retain their canonical review requirements. |
+| Q08 | Checklist confirmation | Labeled selections, descriptions, editable defaults, selection bounds, explicit save, and rejection where supported by the contract. |
+| Q09 | Per-item verdicts | A decision for each item, its evidence/context, conditional reasons, and submission using the canonical atomic or partial-resolution semantics. |
+| Q10 | Suggested tasks | Direct creation for one proposal; selection and **Create selected** for several; dismissal and a review/edit handoff. Show links to the actual created tasks afterward. |
+| Q11 | Connection request | Explain the requested access and purpose. Provide a usable link to the exact authenticated review and a native decline when supported. A link click must never grant access. |
+
+The inventory is a minimum, not eleven happy-path fixtures standing in for all
+behavior. Record applicable variants under each ID:
+
+- Runtime input, composer cards, legacy payloads, and canonical question sets;
+  multiple questions, mixed forms, and repeated labels such as Yes/No in
+  different questions.
+- Required/optional inputs, empty answers, editable defaults, descriptions,
+  recommendations, Unicode, long labels/context, and custom-answer combinations.
+- Every control-selection threshold: just below, at, and above the provider's
+  button, option, text, block, and modal limits. Test a fallback form through its
+  response and continuation, not only the fallback card. Provider limits differ;
+  research the current official documentation and installed SDK.
+- Accepted/rejected/dismissed outcomes, cancelled editing, expired or superseded
+  requests, duplicate callbacks, revoked access, and recovery after publication
+  or finalization failure. Cover document/attachment review and governed
+  permissions separately wherever they affect the question's meaning.
+
+### Choose and record the best available response path
+
+Keep a per-provider matrix linked from the
+[channel question coverage index](./CHAT-QUESTION-COVERAGE.md). For every ID and
+applicable variant, record native controls, a structured reply flow, or an exact
+Taskcore handoff; the provider capability/limit supporting that choice; the
+canonical answer mapping; and the evidence and remaining gaps. Generic adapter
+flags such as `cards` or `modals` are discovery hints, not per-form qualification.
+A provider lacking a native control still needs a usable response path. Mark
+**not applicable** only when the underlying workflow cannot occur, with a reason.
+Do not use it to hide an unimplemented renderer or unavailable test account.
+
+Use the richest practical interaction that preserves meaning, authorization,
+and accessibility. A functional browser fallback is not the best experience
+when a supported native control removes unnecessary work. A richer-looking
+control is also wrong if it drops options, changes validation, or implies new
+authority. Explain unavoidable handoffs before the click and preserve the
+originating conversation through resolution. Do not force all providers to
+Slack's controls or to the least capable provider's interface.
+
+**Every applicable form needs a usable path from the originating conversation.**
+Prefer native controls or a reply flow when the channel can preserve the form's
+meaning, validation, and authorization. Otherwise publish an explicit link to
+the exact Taskcore question or review surface. A fallback is supported behavior;
+silently omitting the request is a defect. Record which path each row uses.
+
+- Show the actual question and relevant context, including descriptions, help,
+  option labels/details, recommendations, and required/optional status. A title
+  such as “Identify the failed runner change” plus **Respond** is insufficient
+  when the payload contains a more specific question.
+- Prefer direct buttons for a few closed choices, a searchable selector for a
+  longer list, and a checklist with an explicit submit action for multiple choices.
+  Use a native modal for free text, custom answers, and per-item verdicts with
+  reasons. Show errors next to the relevant input without discarding the draft.
+  Task suggestions must support selecting which tasks to create and dismissing
+  them. Connection requests may offer a native decline; granting access stays
+  on the authenticated review surface. Keep the saved labels, answers, verdicts,
+  and reasons readable after the controls disappear.
+- Preserve text, numeric, pattern, length, and selection validation. Starting
+  text is editable draft content, never an implicit answer. Preserve repeated
+  choices within separate questions. If native controls cannot do this, use the
+  explicit Taskcore handoff rather than dropping fields or changing semantics.
+- Respect provider message, block, option, and modal limits. For oversized forms,
+  show a useful question/context excerpt, state that the full request is in
+  Taskcore, and provide its link. Do not silently truncate a decision or label
+  a partial form as complete.
+- Apply the existing safe external-text projection and audience rules to prompts,
+  help, drafts, links, and results. Keep secrets and restricted content on the
+  authorized Taskcore surface; explain the handoff without exposing that content.
+- Bind a response to the persisted question, conversation, and verified actor.
+  Recheck current access, resolver audience, target freshness, and endpoint
+  authority. Use the same authoritative resolution service as Taskcore. A
+  channel callback or ordinary reply cannot bypass a governed action's approval.
+- Persist the answer once and use the existing continuation policy and delivery
+  receipts. Duplicate clicks, provider retries, and recovery must not create
+  duplicate decisions or continuations. Preserve task and conversation context.
+  A Taskcore fallback response must retain its authenticated Board receipt;
+  never fabricate a provider callback. Follow each review kind's existing wake
+  or delivery receipt when routing its later result back to the conversation.
+  A settled card alone does not prove that the resumed task delivered its result.
+- Reflect accepted, rejected, expired, and superseded outcomes in the original
+  channel card or an explicit follow-up. Honor the canonical meaning of dismissal
+  or deferral; it is not an answer or permission to resume. Include automatic
+  reconciliation and recovery paths, so resolved requests do not remain actionable.
+
+Apply this contract when adding a channel and whenever a question, card, composer,
+or runtime bridge gains a new form or field. A working Taskcore card does not
+establish channel support. The
+[interaction-authoring skill](../../.agents/skills/create-issue-interaction-ui/SKILL.md)
+must include channel publication, response, and settlement in the same change.
+
+### Verify and grade each experience
+
+Declare the inventory and finish line before implementation. For each affected
+format: implement the best supported interaction, exercise it end to end in the
+actual provider, capture evidence, inspect that evidence yourself, and repair
+any remaining UX gap. Do not wait for the requester to ask separately for real
+provider testing, screenshots, or a judgment about quality.
+
+Start locally with the smallest failing case and exercise the installed SDK,
+serialized provider payloads, authenticated inbound responses, persisted answers,
+and the existing continuation path. Work through one format at a time, using
+focused regressions before the next real-provider attempt. An authorized local
+candidate connected to a dedicated test bot/channel can provide this proof
+before staging deployment. Keep provider webhook ingress, internal API access,
+and human-facing board URLs separate. Use only the necessary authorized callback
+or preview exposure; restore provider configuration and remove temporary access
+at the end. Infrastructure failures remain named blockers, not product passes.
+
+For a new channel, qualify every applicable matrix row. For a behavior change,
+repeat affected rows and shared paths, including native and Taskcore-fallback
+journeys:
+
+request → visible question/context → response → persisted resolution → intended
+continuation → settled card and result in the originating conversation.
+
+Record independent judgments for each row:
+
+| Judgment | Pass standard |
+| --- | --- |
+| Functional result | The exact answer/decision is saved, authorization is preserved, the canonical continuation policy runs without duplicate work, and the intended result is accessible in the originating conversation. |
+| Good experience (✓/✕) | The person can understand the question, answer it, recover from an error, and read the saved outcome without guessing. Inspect unanswered, answering, and settled states. |
+| Best feasible experience (✓/✕) | The chosen controls use the provider's available capabilities well. There is no avoidable modal, browser hop, lost context, or unnecessary interaction. Any handoff has a concrete capability, validation, or authorization reason. |
+
+Use **not run** for missing evidence and explain it; it is not a check mark.
+A native modal is appropriate for substantial text or a multi-item review but
+can be needless friction for a simple choice. A settled “Answered” badge that
+hides the saved choice or text fails the experience check. Publish only the
+safe, authorized answer projection, and make its audience clear at entry;
+sensitive review content may require a clearly explained authenticated handoff.
+
+### Retain inspectable per-format evidence
+
+Produce an HTML gallery or equivalent browsable report with one section per
+format and variant. Capture actual provider screens, not reconstructed cards:
+
+- **Unanswered:** the full question/context and available controls.
+- **Answering:** the open picker/modal or selected values; include invalid input
+  and the preserved draft for validation cases. For a one-click button, the
+  before/after pair is sufficient.
+- **Answered:** the settled card with the permitted saved answer, labels,
+  decisions, and reasons, plus the resumed result or review receipt.
+- **Handoffs and artifacts:** actually click review and created-result links,
+  confirm the correct authenticated destination, and inspect the resulting
+  task/artifact. A valid-looking URL or successful API response is insufficient.
+
+Inspect each captured state yourself. Put functional status, both UX grades,
+a short rationale, and any repair/retest next to the evidence. These are author
+acceptance artifacts for channel qualification, not a blanket screenshot
+request for unrelated UI PRs. Keep material failed attempts and their causes
+alongside successful retries; a retry must not erase the failure history.
+
+Correlate screenshots with the canonical saved response, answer actor/authority,
+continuation count, publication/delivery receipts, and actual created artifacts.
+A visually settled multi-select can still fail continuation authorization; a
+review link can navigate correctly while also firing an erroneous answer
+callback. Test these complete paths. Deterministic coverage must also include
+repeated callbacks, stale requests, revoked membership/identity/access, mixed
+forms, and provider-limit fallback boundaries.
+
+Record the candidate revision, dirty-tree fingerprint if applicable, date,
+provider/adapter configuration, source entry point, test conversation, and
+reproduction steps without secrets. State whether the agent was a deterministic
+protocol fixture or a live model. Keep local simulations, real-provider
+acceptance, live-model behavior, and deployed verification separate. Storybook,
+substituted HTTP, a green run badge, or an agent's success claim cannot establish
+real-channel acceptance. Proof for one channel, one client surface, or eleven
+core cases does not qualify every provider or boundary variant.
+
+Link accessible redacted evidence from the provider record and PR; retain the
+requirements and conclusions in the repository even if a temporary preview
+expires. Update the [coverage index](./CHAT-QUESTION-COVERAGE.md) with precise
+scope and gaps. When later changes affect rendering, authorization, or delivery,
+rerun the affected cases on that candidate; do not relabel old screenshots as
+current proof. A format is complete only when its applicable functional and
+experience checks pass. Report provider limitations and outstanding acceptance
+explicitly; missing evidence leaves the affected qualification pending.
+
 ## Optional agent instructions
 
-Some connections need standing guidance: tools tell an agent what it _can_ do,
+Some connections need standing guidance: tools tell an agent what it *can* do,
 while a short paragraph explains when it should use them. Memory is the first
 use case. See [Connection instructions](CONNECTION-INSTRUCTIONS.md) for the
 generic catalog metadata, saved settings, API, runtime, and integration contracts.
@@ -237,13 +572,13 @@ Do not describe a connection as merely "an OAuth connection" or "an MCP
 connection." OAuth is authentication. MCP is transport. A complete method
 chooses all five axes below.
 
-| Axis                   | Current values                                               | Question                                                                     |
-| ---------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Transport              | `mcp_remote`, `local_stdio`, `rest_api`                      | How does Taskcore reach actions?                                             |
-| Authentication         | `oauth`, `api_key`, `none`                                   | How does the provider authorize requests?                                    |
-| OAuth client ownership | `dcr`, `customer`, `platform_shared`, `platform_provisioned` | Who supplies and controls the OAuth client registration?                     |
-| Credential source      | `taskcore_vault`, reviewed `vercel_connect`                  | Where does durable provider credential material live?                        |
-| Grant identity         | `organization`, `user`, `agent`                              | Does the credential act for the company, one person, or one dedicated agent? |
+| Axis | Current values | Question |
+| --- | --- | --- |
+| Transport | `mcp_remote`, `local_stdio`, `rest_api` | How does Taskcore reach actions? |
+| Authentication | `oauth`, `api_key`, `none` | How does the provider authorize requests? |
+| OAuth client ownership | `dcr`, `customer`, `platform_shared`, `platform_provisioned` | Who supplies and controls the OAuth client registration? |
+| Credential source | `taskcore_vault`, reviewed `vercel_connect` | Where does durable provider credential material live? |
+| Grant identity | `organization`, `user`, `agent` | Does the credential act for the company, one person, or one dedicated agent? |
 
 These axes produce combinations such as:
 
@@ -264,11 +599,11 @@ These axes produce combinations such as:
 
 ### Transport support and boundaries
 
-| Transport     | Manifest-only?                 | Runtime status                                                                                                                            | Authoring rule                                                                      |
-| ------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `mcp_remote`  | Yes                            | First-class discovery, health, catalog, gateway, test, OAuth, and credential projection.                                                  | Default for official hosted MCP servers.                                            |
+| Transport | Manifest-only? | Runtime status | Authoring rule |
+| --- | --- | --- | --- |
+| `mcp_remote` | Yes | First-class discovery, health, catalog, gateway, test, OAuth, and credential projection. | Default for official hosted MCP servers. |
 | `local_stdio` | Only with an approved template | First-class only through registered templates and a trusted runtime host. Disabled in authenticated/public deployments without that host. | Never put an arbitrary command in an `AppDefinition`. Register and test a template. |
-| `rest_api`    | No, not generally              | Not exposed through the connected MCP gateway. Composio is a provider-specific parent that creates MCP-capable children.                  | Do not add a generic REST/API card until an execution adapter or wrapper exists.    |
+| `rest_api` | No, not generally | Not exposed through the connected MCP gateway. Composio is a provider-specific parent that creates MCP-capable children. | Do not add a generic REST/API card until an execution adapter or wrapper exists. |
 
 `api_key` in a method means an authentication mode; it does not mean the
 transport is a REST API. Most current API-key catalog entries authenticate a
@@ -291,15 +626,15 @@ fixture. `env` belongs primarily to approved local stdio templates.
 
 ### Authentication support matrix
 
-| Pattern                                   | Definition shape                                                                   | What the user sees                                                           | What Taskcore stores                                                                                                                                                                       |
-| ----------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Automatic OAuth                           | `auth: "oauth"`, `ownershipModes: ["dcr"]`                                         | Browser sign-in                                                              | DCR/CIMD client binding plus token secret refs.                                                                                                                                            |
-| Automatic OAuth with own-app escape hatch | `ownershipModes: ["customer", "dcr"]`                                              | Recommended browser sign-in; own client under **Advanced**                   | Same as automatic, or supplied client ID plus encrypted client secret.                                                                                                                     |
-| Customer OAuth only                       | `ownershipModes: ["customer"]`                                                     | Required client ID and optional/required client secret, then browser sign-in | Client ID in redacted config; client secret and provider tokens as secret refs.                                                                                                            |
-| Taskcore-managed OAuth                    | `oauthStrategy: "taskcore_cloud_connector"`, `connectorProfile`, `platform_shared` | Browser sign-in through Taskcore Cloud                                       | Provider tokens still land in the instance vault on a user grant. Cloud handles the fixed provider callback but does not persist plaintext credentials; Taskcore ID remains identity-only. |
-| API key/PAT                               | `auth: "api_key"`, `credentialFields`, `keyPlacement`                              | Write-only credential field                                                  | Encrypted secret version plus placement-only refs.                                                                                                                                         |
-| Generated URL                             | `auth: "none"`, no fixed URL/default template                                      | Paste provider-generated MCP URL                                             | Public URL shape in config; full secret-bearing URL in the vault.                                                                                                                          |
-| No auth                                   | `auth: "none"`, fixed `serverUrl` or validated `serverUrlTemplate`                 | Zero fields or only required tenant/resource fields                          | No provider credential.                                                                                                                                                                    |
+| Pattern | Definition shape | What the user sees | What Taskcore stores |
+| --- | --- | --- | --- |
+| Automatic OAuth | `auth: "oauth"`, `ownershipModes: ["dcr"]` | Browser sign-in | DCR/CIMD client binding plus token secret refs. |
+| Automatic OAuth with own-app escape hatch | `ownershipModes: ["customer", "dcr"]` | Recommended browser sign-in; own client under **Advanced** | Same as automatic, or supplied client ID plus encrypted client secret. |
+| Customer OAuth only | `ownershipModes: ["customer"]` | Required client ID and optional/required client secret, then browser sign-in | Client ID in redacted config; client secret and provider tokens as secret refs. |
+| Taskcore-managed OAuth | `oauthStrategy: "taskcore_cloud_connector"`, `connectorProfile`, `platform_shared` | Browser sign-in through Taskcore Cloud | Provider tokens still land in the instance vault on a user grant. Cloud handles the fixed provider callback but does not persist plaintext credentials; Taskcore ID remains identity-only. |
+| API key/PAT | `auth: "api_key"`, `credentialFields`, `keyPlacement` | Write-only credential field | Encrypted secret version plus placement-only refs. |
+| Generated URL | `auth: "none"`, no fixed URL/default template | Paste provider-generated MCP URL | Public URL shape in config; full secret-bearing URL in the vault. |
+| No auth | `auth: "none"`, fixed `serverUrl` or validated `serverUrlTemplate` | Zero fields or only required tenant/resource fields | No provider credential. |
 
 ### OAuth client resolution order
 
@@ -316,6 +651,15 @@ For a curated method, `ownershipModes` is an allowlist. A method containing
 only `customer` must not silently fall through to generic DCR. A method
 containing `dcr` permits the automatic CIMD/DCR tiers. Deployment-preconfigured
 credentials still take precedence when present.
+
+A reviewed remote OAuth method may set `oauthClientRegistration: "dcr"` when
+live provider evidence shows that its advertised CIMD route fails while DCR
+works. Airtable uses this compatibility option. It requires `dcr` in
+`ownershipModes`; a deployment-preconfigured client still wins, and a missing
+registration endpoint fails with `oauth_dcr_not_supported`. Existing CIMD
+bindings are re-registered through DCR when the method changes. Other methods
+keep the normal resolution order. This option does not relax issuer, resource,
+redirect URI, PKCE, or registration-response validation.
 
 ### Credential source is not OAuth client ownership
 
@@ -352,6 +696,16 @@ Taskcore gateway capability. At invocation time the gateway rechecks company,
 connection, grant, catalog, profile, policy, and run state; resolves the needed
 secret version; projects only the reviewed headers/arguments; calls the
 provider; and writes redacted audit evidence.
+
+For a reviewed remote MCP method that accepts discovery before initialization
+but requires an initialized session for calls, set
+`defaults.mcpSessionRequired: true`. Tavily uses this compatibility preference.
+Setup persists it for new connections; discovery and execution also resolve the
+curated method default for retained connections without the config flag. The
+existing session cache stays scoped to the connection, grant, actor, endpoint,
+and effective credential headers. Other methods retain their existing discovery fallback
+and direct-call behavior. Initialize before dispatch; never retry `tools/call`
+automatically after a provider error, since the first call may have mutated data.
 
 ## Secret Storage And Lifecycle
 
@@ -431,7 +785,34 @@ This is an opt-in restriction model. Finishing a connection is still limited to
 a board user with connection-configuration access, commits the selected action
 IDs to an auditable profile, and leaves **Ask first** available for any action.
 The open default changes the initial policy; it does not create a route around a
-policy the operator has applied.
+policy the operator has applied. Adding an agent uses the saved action choices.
+An independent approval policy can still require approval for an action marked
+Allowed on the app page. That page manages the app-specific Ask first rules; it
+does not remove independent policies.
+
+The app permission save reconciles the selected targets and actions with their
+saved rows. It retains unchanged bindings, entries, and Ask first policies,
+batches policy changes, and leaves already-disabled rules untouched. Use the
+disposable PostgreSQL benchmark to measure this path:
+
+```sh
+node --import ./server/node_modules/tsx/dist/loader.mjs scripts/benchmark-app-permission-save.ts --baseline-ref=<pre-fix SHA> --output=/tmp/app-permission-save.json
+```
+
+The benchmark uses synthetic data, two warmups, and six samples in alternating
+order. It compares saved values and action decisions. Its timings measure the
+local service, not hosted endpoint latency.
+
+Saving a connection's installation list grants its app profile only to newly
+added targets. Targets that remain installed keep their existing profile
+assignments. If an operator removes an app profile from an installed agent or
+company, a later installation-list save must preserve that removal. This also
+applies when the list is unchanged or another agent is removed. Removing and
+then reinstalling a target is a new installation and uses the current setup
+defaults.
+Every non-empty installation-list save also removes legacy connection-wide
+include entries from the managed app profile. Keep this cleanup when no targets
+are added, so the selected action entries remain authoritative.
 
 If a destructive provider cannot be safe with those defaults, add a narrowly
 reviewed provider policy with tests. Do not hide a dangerous tool by
@@ -444,15 +825,24 @@ This is the implementation sequence an autonomous coding agent should follow.
 
 ### Phase 0: Establish scope and preserve the worktree
 
-1. Read `AGENTS.md`, `doc/GOAL.md`, `doc/PRODUCT.md`,
-   `doc/SPEC-implementation.md`, `doc/DEVELOPING.md`, and `doc/DATABASE.md`.
+1. Read `AGENTS.md`, `doc/GOAL.md`, `doc/PRODUCT.md`, `doc/DEVELOPING.md`,
+   and `doc/DATABASE.md`.
 2. Read this runbook, [the connections overview](./README.md), and
    [the security threat model](./SECURITY-THREAT-MODEL.md).
 3. Inspect `git status --short`. Existing changes belong to the user or another
    task. Do not reset, rewrite, or format unrelated files.
 4. Decide whether the request is research-only, definition-only, or a new
    runtime capability. A store card is not evidence of runtime support.
-5. Write acceptance criteria before editing. At minimum: actionable store card,
+5. Apply [Module boundaries](../../rules/module-boundaries.mdc) before extending
+   shared code. Identify what the existing connection system already supports
+   and which requested features need a new platform capability. Keep new
+   connector-specific protocol behavior in
+   `server/src/services/connectors/<provider>/`; catalog definitions, branding,
+   and registration belong in their established locations. Shared gateway,
+   OAuth, and runtime code should use domain contracts, without interpreting
+   provider tool names or response formats. Separate ordinary MCP calls from
+   optional helpers such as local-file publishing when assessing the footprint.
+6. Write acceptance criteria before editing. At minimum: actionable store card,
    setup completes, credentials are vaulted, tools list, one safe read runs,
    refresh/reconnect works, revoke blocks use, and no secret appears in API or
    logs.
@@ -620,6 +1010,12 @@ as `agentmail_send` rather than extending core tools with provider-specific
 branches. Existing MCP connectors continue to use their normal MCP tool catalog;
 they do not need a duplicate native wrapper just to supply a skill.
 
+For a gated catalog connector, declare `experimentalFeatureKey` in its
+`AppDefinition`. Shared availability checks resolve the saved application key
+and evaluate that feature before setup, discovery, and execution. Keep the
+feature's settings visibility separate from this enforcement. Do not add
+provider-name checks to the gateway or setup screens.
+
 **Resolve eligibility from current assignments and access.** An AgentMail account
 credential alone does not give an agent email capabilities. An active inbox
 assigned to that agent does, provided both the inbox connection and saved
@@ -770,7 +1166,10 @@ remove it there, and increment its version when changing the default. There is
 no central instruction-template registry. See
 [Connection instructions](./CONNECTION-INSTRUCTIONS.md) for the runtime contract.
 
-1. Add or update the provider in `scripts/ingest-app-definitions.mjs`.
+1. Add or update the provider in `scripts/ingest-app-definitions.mjs` or its
+   reviewed source inputs at `scripts/app-definition-overrides/<slug>.json`.
+   Overrides use the complete AppDefinition shape and pass through the same
+   branding, permission-review, instruction-template, and validation pipeline.
 2. Update `packages/shared/src/self-serve-mcp-research.json` when it belongs to
    that program.
 3. Add branding provenance and assets first; generation fails closed when
@@ -1050,7 +1449,7 @@ Use a worktree-local instance; never point two worktrees at the same embedded
 database.
 
 ```sh
-taskcore worktree init
+khulnasoft worktree init
 pnpm dev
 ```
 
@@ -1151,6 +1550,34 @@ POST /api/tool-connections/:connectionId/test-calls
 DELETE /api/tool-connections/:connectionId
 ```
 
+Stored tool-call content endpoints:
+
+```text
+GET /api/tool-connections/:connectionId/stored-content
+POST /api/tool-connections/:connectionId/stored-content/deletion
+GET /api/tool-connections/:connectionId/stored-content/deletion
+DELETE /api/tool-connections/:connectionId?deleteStoredContent=true
+```
+
+Deletion is connector-agnostic. It clears the content of the connection's
+tool-call summaries (including `tool_access_audit_events.details.argumentsSummary`),
+approval previews, approval cards, delivered action results and app views, and
+deletes the whole run transcript (every copy of the run log, run-event content,
+output excerpts and the result text) of every settled run that called the
+connection or received an approved action's result. Row ids, timestamps, status,
+sizes and hashes stay. A step that cannot confirm its deletion fails, and the
+request stays pending and retries; it completes only when every step succeeded.
+A `tool_connection_content_deletions` row is the durable request; the
+`tool-connection-content-deletion` delivery queue resumes it after a restart.
+Runs that are still working are skipped and counted. Deleting a task queues an
+`issue_connection_content_deletions` row that runs the same steps for the
+task's runs and waits, for up to a day, for runs and approvals still open. Deleting a company queues its run
+logs and files in `stored_object_deletions`, which outlives the company. A new
+store that keeps connection content must be covered by all three paths;
+`tool-connection-content-deletion-canary.test.ts` scans every text column and
+every storage copy after each one. The user-facing help is
+`docs/guides/board-operator/deleting-connection-data.md`.
+
 Responses may contain secret IDs, version selectors, header names, prefixes,
 scope names, expiry timestamps, and redacted provider metadata. They must not
 contain secret values. Logs and activity should identify the operation and
@@ -1198,8 +1625,12 @@ unrelated worktree change, or temporary evidence file is staged.
 
 ### Phase 12: Prepare and submit the pull request
 
-1. Keep commits scoped. A typical split is definition/branding, generic runtime
-   capability, and tests/docs. Do not split generated output from its source.
+1. Recheck [Module boundaries](../../rules/module-boundaries.mdc). Explain each
+   substantive shared change in the PR: the missing capability, why the existing
+   contract is insufficient, affected consumers, and behavior with the connector
+   absent or disabled. Separate substantial platform capabilities into reviewable
+   slices with explicit dependencies when appropriate. Keep tests and docs with
+   their behavior and generated output with its source.
 2. Do not commit `pnpm-lock.yaml`; GitHub Actions owns it in this repository.
 3. Read `.github/PULL_REQUEST_TEMPLATE.md` immediately before writing the PR
    body.
@@ -1239,57 +1670,57 @@ Suggested PR verification block:
 
 ### App-level fields
 
-| Field                   | Meaning and rule                                                                                                      |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion`         | Must be `1`. Change only with a versioned migration plan.                                                             |
-| `slug`                  | Stable lowercase kebab-case identity. Never rename after connections exist without a migration.                       |
-| `name`                  | Provider/product name shown to users.                                                                                 |
-| `description`           | Plain-language outcome, not protocol marketing.                                                                       |
-| `categories`            | One or more supported catalog categories.                                                                             |
-| `featured`              | Optional merchandising signal, not availability.                                                                      |
-| `branding`              | Local official `logoUrl`, optional `darkLogoUrl`; ingestion derives this from provenance.                             |
-| `urlPatterns`           | HTTPS patterns used to recognize pasted/generated provider URLs. Keep narrow enough to reject lookalikes.             |
-| `docsUrl`               | Current official setup/protocol docs.                                                                                 |
-| `setupPrerequisite`     | A prerequisite users must understand or complete before credentials/consent. Includes CTA and optional ordered steps. |
-| `redirectConstraints`   | Currently `https-or-loopback-http`; fail before provider navigation when violated.                                    |
-| `methods`               | Every genuinely supported connection method. At least one.                                                            |
-| `availability`          | Instance/provider availability and user-facing reason. Unavailable entries must not expose a dead action.             |
-| `ownershipAvailability` | Deployment override for ownership modes. Defaults currently enable `customer` and `dcr`, disable platform modes.      |
+| Field | Meaning and rule |
+| --- | --- |
+| `schemaVersion` | Must be `1`. Change only with a versioned migration plan. |
+| `slug` | Stable lowercase kebab-case identity. Never rename after connections exist without a migration. |
+| `name` | Provider/product name shown to users. |
+| `description` | Plain-language outcome, not protocol marketing. |
+| `categories` | One or more supported catalog categories. |
+| `featured` | Optional merchandising signal, not availability. |
+| `branding` | Local official `logoUrl`, optional `darkLogoUrl`; ingestion derives this from provenance. |
+| `urlPatterns` | HTTPS patterns used to recognize pasted/generated provider URLs. Keep narrow enough to reject lookalikes. |
+| `docsUrl` | Current official setup/protocol docs. |
+| `setupPrerequisite` | A prerequisite users must understand or complete before credentials/consent. Includes CTA and optional ordered steps. |
+| `redirectConstraints` | Currently `https-or-loopback-http`; fail before provider navigation when violated. |
+| `methods` | Every genuinely supported connection method. At least one. |
+| `availability` | Instance/provider availability and user-facing reason. Unavailable entries must not expose a dead action. |
+| `ownershipAvailability` | Deployment override for ownership modes. Defaults currently enable `customer` and `dcr`, disable platform modes. |
 
 ### Method fields
 
-| Field                                              | Meaning and rule                                                                                                                                                                                                                                      |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `key`                                              | Stable method key stored on the connection as `connectionMethodKey`.                                                                                                                                                                                  |
-| `label`                                            | User-facing method label. Required in practice when multiple methods exist.                                                                                                                                                                           |
-| `transport`                                        | `mcp_remote`, `local_stdio`, or specialized `rest_api`.                                                                                                                                                                                               |
-| `auth`                                             | `oauth`, `api_key`, or `none`.                                                                                                                                                                                                                        |
-| `ownershipModes`                                   | Allowed OAuth client ownership modes; also present for non-OAuth customer configuration.                                                                                                                                                              |
-| `oauthStrategy`                                    | Managed broker strategy. New definitions use `taskcore_cloud_connector`; `taskcore_id_connector` is recognized only to require migration when an old grant expires. The protocols and provider clients are not interchangeable. Only valid for OAuth. |
-| `connectorProfile`                                 | Managed connector capability/scope profile, required with `oauthStrategy`.                                                                                                                                                                            |
-| `capabilityProfile`                                | User-facing read/write/mode grouping used for method selection.                                                                                                                                                                                       |
-| `grantKinds`                                       | Restricts identity to `organization` and/or `user`; omit for flexible methods.                                                                                                                                                                        |
-| `whenToUse`                                        | One sentence distinguishing this method from alternatives.                                                                                                                                                                                            |
-| `defaults.serverUrl`                               | Exact fixed endpoint. For discovery-capable OAuth, omit fixed auth endpoints.                                                                                                                                                                         |
-| `defaults.serverUrlTemplate`                       | HTTPS endpoint with placeholders supplied by declared tenant/extension fields. Mutually exclusive with `serverUrl`.                                                                                                                                   |
-| `defaults.discoveryUrl`                            | Provider-specific discovery override only when reviewed metadata requires it.                                                                                                                                                                         |
-| `defaults.authorizationEndpoint` / `tokenEndpoint` | Authoritative fixed endpoints. A complete pair bypasses discovery, so ship them only when the provider lacks trustworthy discovery.                                                                                                                   |
-| `defaults.metadataUrl`                             | Authorization metadata hint.                                                                                                                                                                                                                          |
-| `defaults.scopesHint`                              | Explicit reviewed allowlist. Omit scope when docs do not require one; never copy every discovered scope.                                                                                                                                              |
-| `defaults.oauthAuthorizationParams`                | Reviewed `access_type=offline` and/or `prompt=consent` behavior.                                                                                                                                                                                      |
-| `defaults.toolArgumentDefaults`                    | Server-owned provider protocol arguments, hidden from caller schemas and authoritative on collision.                                                                                                                                                  |
-| `tenantFields`                                     | Account/project/region/resource fields. Keep only required boundaries visible by default.                                                                                                                                                             |
-| `extensionFields`                                  | Additional method-specific configuration rendered by the same common form.                                                                                                                                                                            |
-| `configRequirements.atLeastOneOf`                  | Requires one of named tenant/extension fields. Every key must exist.                                                                                                                                                                                  |
-| `credentialFields`                                 | Write-only secret/non-secret credential inputs. API-key methods require them in practice.                                                                                                                                                             |
-| `keyPlacement`                                     | Provider request placement. Remote MCP should use the proven header path unless a new projection is implemented and tested.                                                                                                                           |
-| `guidanceMd`                                       | Setup and scoping guidance. No secrets or internal environment-variable names.                                                                                                                                                                        |
-| `consoleLinks`                                     | Official registration, key, settings, and docs destinations.                                                                                                                                                                                          |
-| `warnings`                                         | Plan, preview, admin, financial, production-data, or destructive-action caveats.                                                                                                                                                                      |
-| `variants`                                         | Legacy/simple variant metadata. Prefer explicit methods plus `capabilityProfile` for materially different endpoints/auth.                                                                                                                             |
-| `riskTier`                                         | S1-S4 provider/method sensitivity used for review and validation.                                                                                                                                                                                     |
-| `requiredResourceFilters`                          | Reviewed resource boundaries. Must be backed by enforcement, not only copy.                                                                                                                                                                           |
-| `credentialSources.vercelConnect`                  | Reviewed services, principal modes, scopes, and header projection for the Vercel exception.                                                                                                                                                           |
+| Field | Meaning and rule |
+| --- | --- |
+| `key` | Stable method key stored on the connection as `connectionMethodKey`. |
+| `label` | User-facing method label. Required in practice when multiple methods exist. |
+| `transport` | `mcp_remote`, `local_stdio`, or specialized `rest_api`. |
+| `auth` | `oauth`, `api_key`, or `none`. |
+| `ownershipModes` | Allowed OAuth client ownership modes; also present for non-OAuth customer configuration. |
+| `oauthStrategy` | Managed broker strategy. New definitions use `taskcore_cloud_connector`; `taskcore_id_connector` is recognized only to require migration when an old grant expires. The protocols and provider clients are not interchangeable. Only valid for OAuth. |
+| `connectorProfile` | Managed connector capability/scope profile, required with `oauthStrategy`. |
+| `capabilityProfile` | User-facing read/write/mode grouping used for method selection. |
+| `grantKinds` | Restricts identity to `organization`, `user` and/or `agent`; omit for flexible methods. An `agent` method connects for exactly one chosen agent. |
+| `whenToUse` | One sentence distinguishing this method from alternatives. |
+| `defaults.serverUrl` | Exact fixed endpoint. For discovery-capable OAuth, omit fixed auth endpoints. |
+| `defaults.serverUrlTemplate` | HTTPS endpoint with placeholders supplied by declared tenant/extension fields. Mutually exclusive with `serverUrl`. |
+| `defaults.discoveryUrl` | Provider-specific discovery override only when reviewed metadata requires it. |
+| `defaults.authorizationEndpoint` / `tokenEndpoint` | Authoritative fixed endpoints. A complete pair bypasses discovery, so ship them only when the provider lacks trustworthy discovery. |
+| `defaults.metadataUrl` | Authorization metadata hint. |
+| `defaults.scopesHint` | Explicit reviewed allowlist. Omit scope when docs do not require one; never copy every discovered scope. |
+| `defaults.oauthAuthorizationParams` | Reviewed `access_type=offline` and/or `prompt=consent` behavior. |
+| `defaults.toolArgumentDefaults` | Server-owned provider protocol arguments, hidden from caller schemas and authoritative on collision. |
+| `tenantFields` | Account/project/region/resource fields. Keep only required boundaries visible by default. |
+| `extensionFields` | Additional method-specific configuration rendered by the same common form. |
+| `configRequirements.atLeastOneOf` | Requires one of named tenant/extension fields. Every key must exist. |
+| `credentialFields` | Write-only secret/non-secret credential inputs. API-key methods require them in practice. |
+| `keyPlacement` | Provider request placement. Remote MCP should use the proven header path unless a new projection is implemented and tested. |
+| `guidanceMd` | Setup and scoping guidance. No secrets or internal environment-variable names. |
+| `consoleLinks` | Official registration, key, settings, and docs destinations. |
+| `warnings` | Plan, preview, admin, financial, production-data, or destructive-action caveats. |
+| `variants` | Legacy/simple variant metadata. Prefer explicit methods plus `capabilityProfile` for materially different endpoints/auth. |
+| `riskTier` | S1-S4 provider/method sensitivity used for review and validation. |
+| `requiredResourceFilters` | Reviewed resource boundaries. Must be backed by enforcement, not only copy. |
+| `credentialSources.vercelConnect` | Reviewed services, principal modes, scopes, and header projection for the Vercel exception. |
 
 ### Field definition rules
 
@@ -1313,23 +1744,23 @@ Suggested PR verification block:
 
 ## Troubleshooting And Failure Classification
 
-| Symptom                                                  | Likely layer                         | What to inspect                                                                                             |
-| -------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Store says Coming soon or Connect route is dead          | Definition/availability/routing      | `CONNECTABLE_APP_SLUGS`, store hidden set, method capability checks, Browse tests.                          |
-| Direct source link shows generic connection chooser      | UI route state                       | `AppsConnect`, `ConnectionSetupFlow`, source slug lookup, availability.                                     |
-| Finish setup opens Edit config and cannot continue       | Draft identity/resume                | `resumeConnectionId`, stored `sourceTemplateKey`, `connectionMethodKey`, exact draft status.                |
-| OAuth never redirects                                    | Method capability/client resolution  | ownership modes, metadata discovery, callback origin, manual-client requirement.                            |
-| Provider rejects redirect URI                            | Deployment/provider rule             | actual browser origin, `TASKCORE_PUBLIC_URL`, `redirectConstraints`, provider app registration.             |
-| OAuth succeeds then connection needs reconnect           | Grant/secret sync or refresh         | organization versus user grant, token refs, default grant sync, expiry/refresh lease, `invalid_grant`.      |
-| Tools list but calls return 401                          | Token audience/scope/placement       | RFC 8707 resource, `scopesHint`, header prefix/name, provider endpoint path.                                |
-| Health works but Test call fails                         | Gateway projection/policy            | selected grant, managed headers/arguments, effective profile/policy, catalog entry risk/status.             |
-| Required provider boilerplate appears in Test            | Managed schema projection            | `toolArgumentDefaults` and `projectedConnectionToolInputSchema`.                                            |
-| API key saves but is not sent                            | Unsupported placement or missing ref | `credentialFieldsFor`, `keyPlacement`, connection/grant refs, gateway header resolution.                    |
-| Config asks for project ID the provider does not require | Manifest UX                          | make it optional/advanced, add default, or remove it; test the zero-config path.                            |
-| Connected card still says Connect                        | Identity matching                    | application/source slug, retained app status, connection-to-definition association.                         |
-| New tool is classified read                              | Risk inference                       | annotations, namespaced/camelCase verb normalization, provider exception set, fixture.                      |
-| Connection from another company is visible               | Authorization bug                    | stop; add company-scope negative tests before any further live testing.                                     |
-| Raw credential appears anywhere                          | Security incident                    | stop, revoke/rotate it, remove evidence, trace every response/log/audit path, add a canary regression test. |
+| Symptom | Likely layer | What to inspect |
+| --- | --- | --- |
+| Store says Coming soon or Connect route is dead | Definition/availability/routing | `CONNECTABLE_APP_SLUGS`, store hidden set, method capability checks, Browse tests. |
+| Direct source link shows generic connection chooser | UI route state | `AppsConnect`, `ConnectionSetupFlow`, source slug lookup, availability. |
+| Finish setup opens Edit config and cannot continue | Draft identity/resume | `resumeConnectionId`, stored `sourceTemplateKey`, `connectionMethodKey`, exact draft status. |
+| OAuth never redirects | Method capability/client resolution | ownership modes, metadata discovery, callback origin, manual-client requirement. |
+| Provider rejects redirect URI | Deployment/provider rule | actual browser origin, `TASKCORE_PUBLIC_URL`, `redirectConstraints`, provider app registration. |
+| OAuth succeeds then connection needs reconnect | Grant/secret sync or refresh | organization versus user grant, token refs, default grant sync, expiry/refresh lease, `invalid_grant`. |
+| Tools list but calls return 401 | Token audience/scope/placement | RFC 8707 resource, `scopesHint`, header prefix/name, provider endpoint path. |
+| Health works but Test call fails | Gateway projection/policy | selected grant, managed headers/arguments, effective profile/policy, catalog entry risk/status. |
+| Required provider boilerplate appears in Test | Managed schema projection | `toolArgumentDefaults` and `projectedConnectionToolInputSchema`. |
+| API key saves but is not sent | Unsupported placement or missing ref | `credentialFieldsFor`, `keyPlacement`, connection/grant refs, gateway header resolution. |
+| Config asks for project ID the provider does not require | Manifest UX | make it optional/advanced, add default, or remove it; test the zero-config path. |
+| Connected card still says Connect | Identity matching | application/source slug, retained app status, connection-to-definition association. |
+| New tool is classified read | Risk inference | annotations, namespaced/camelCase verb normalization, provider exception set, fixture. |
+| Connection from another company is visible | Authorization bug | stop; add company-scope negative tests before any further live testing. |
+| Raw credential appears anywhere | Security incident | stop, revoke/rotate it, remove evidence, trace every response/log/audit path, add a canary regression test. |
 
 When a bug appears on one provider, first reproduce it with a fixture or a
 second provider of the same auth/transport type. Fix the shared path when the
@@ -1342,6 +1773,11 @@ A catalog connection is ready only when every applicable item is true:
 - [ ] Official docs and live metadata agree on the endpoint and auth flow.
 - [ ] Self-serve/provider-approval classification is documented.
 - [ ] Every exposed method has completed the full live lifecycle.
+- [ ] Chat channels have an indexed per-format capability/qualification matrix,
+      a justified best-available response path, and inspected real-provider
+      evidence for affected conversation loops. Functional, answering, and
+      settled-state UX checks pass; remaining gaps are explicit under
+      [Chat channel connectors](#chat-channel-connectors).
 - [ ] The default path asks only for required configuration.
 - [ ] Optional own-OAuth and expert fields are folded under Advanced.
 - [ ] Scopes are explicit and contained; caller widening is rejected.
@@ -1387,11 +1823,11 @@ Classify the vendor before writing metadata. Use these definitions so rollout
 planning, security review, and QA can compare providers consistently. The
 examples are starting points; confirm current provider capabilities in Phase 1.
 
-| Reuse path          | Use when                                                                                                                               | Typical transport                                                                      | Examples                                                                                                                               |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| MCP-direct          | The vendor exposes an official or stable MCP server whose tools map cleanly to Taskcore grants.                                        | `mcp_remote`; `local_stdio` only for approved trusted templates.                       | Linear, Notion, Sentry, Vercel, Exa, Apify, Context7.                                                                                  |
-| OpenAPI-shim        | The vendor has a documented REST/OpenAPI surface but no stable MCP server, and a generated/thin shim can expose safe actions.          | Shim service or approved template that presents an MCP-compatible catalog to Taskcore. | Datadog, Apollo, QuickBooks, Ramp/Brex, Zendesk.                                                                                       |
-| Vendor-deep-wrapper | The vendor boundary depends on app-installation tokens, event validation, rich domain semantics, resource grants, or high-risk writes. | Vendor-specific wrapper behind the same connection model.                              | GitHub, Slack, Google Workspace writes, Atlassian, Microsoft 365, Cloudflare, Figma, Stripe, Salesforce, HubSpot, Intercom, PagerDuty. |
+| Reuse path | Use when | Typical transport | Examples |
+| --- | --- | --- | --- |
+| MCP-direct | The vendor exposes an official or stable MCP server whose tools map cleanly to Taskcore grants. | `mcp_remote`; `local_stdio` only for approved trusted templates. | Linear, Notion, Sentry, Vercel, Exa, Apify, Context7. |
+| OpenAPI-shim | The vendor has a documented REST/OpenAPI surface but no stable MCP server, and a generated/thin shim can expose safe actions. | Shim service or approved template that presents an MCP-compatible catalog to Taskcore. | Datadog, Apollo, QuickBooks, Ramp/Brex, Zendesk. |
+| Vendor-deep-wrapper | The vendor boundary depends on app-installation tokens, event validation, rich domain semantics, resource grants, or high-risk writes. | Vendor-specific wrapper behind the same connection model. | GitHub, Slack, Google Workspace writes, Atlassian, Microsoft 365, Cloudflare, Figma, Stripe, Salesforce, HubSpot, Intercom, PagerDuty. |
 
 Record the classification in the proposal along with the transport and the
 reason a lighter path is or is not enough. For each method, also record auth
@@ -1533,10 +1969,10 @@ For each action, capture:
 
 Risk classes:
 
-| Risk          | Examples                                                                                    | Default                                                                                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `read`        | Search, list, fetch metadata/content inside allowed resources.                              | Active when profile includes the app or read risk level.                                                                                                                                   |
-| `write`       | Create issue, add comment, update status, append block, trigger redeploy.                   | Allowed under the current new-connection default. Operators may narrow individual actions.                                                                                                 |
+| Risk | Examples | Default |
+| --- | --- | --- |
+| `read` | Search, list, fetch metadata/content inside allowed resources. | Active when profile includes the app or read risk level. |
+| `write` | Create issue, add comment, update status, append block, trigger redeploy. | Allowed under the current new-connection default. Operators may narrow individual actions. |
 | `destructive` | Delete, refund, cancel production deployment, send external message, broad tenant mutation. | Allowed under the current new-connection default. A provider with meaningful destructive capability should receive an explicit security review and may receive a narrower provider policy. |
 
 Changed-action quarantine is available when a connection sets
@@ -1555,11 +1991,11 @@ These paths describe authentication and provisioning. Apply the
 sequence: choose access before authentication, then configure any per-agent
 resource through a separate wizard on the saved connection.
 
-| Auth mode | Operator path                                                                                                    | Stored result                                                            |
-| --------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| OAuth     | Gallery card -> Connect -> vendor consent -> callback -> configure filters -> health/catalog -> access defaults. | OAuth token material in `company_secrets`; connection metadata redacted. |
-| API key   | Gallery card -> paste key -> configure filters -> health/catalog -> access defaults.                             | Key material in `company_secrets`; no raw key returned after save.       |
-| None      | Gallery card -> configure allowed resources -> health/catalog -> access defaults.                                | No vendor secret; connection row still carries config and audit scope.   |
+| Auth mode | Operator path | Stored result |
+| --- | --- | --- |
+| OAuth | Gallery card -> Connect -> vendor consent -> callback -> configure filters -> health/catalog -> access defaults. | OAuth token material in `company_secrets`; connection metadata redacted. |
+| API key | Gallery card -> paste key -> configure filters -> health/catalog -> access defaults. | Key material in `company_secrets`; no raw key returned after save. |
+| None | Gallery card -> configure allowed resources -> health/catalog -> access defaults. | No vendor secret; connection row still carries config and audit scope. |
 
 Provider-generated URLs also use `auth: "none"`, but the complete URL is
 vaulted when it contains credential material. Installation-style providers use
@@ -1613,17 +2049,18 @@ Taskcore behavior; they do not prove provider consent, credential scope, live
 delivery, or revocation. Use the following evidence matrix directly in the
 connector proposal or PR. No separate private validation issue is required.
 
-| Scenario                     | Required result                                                                                                                                         | Evidence to retain                                                                                                                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Setup and consent            | The gallery entry opens the correct method; prerequisites, provider handoff, credentials, and back/resume work.                                         | Redacted setup/review screenshots; method, deployment mode, date, commit, and outcome.                                                                                     |
-| Authentication               | The selected OAuth/app/key path succeeds and resolves the intended account/resource.                                                                    | Redacted auth result, scopes, callback origin/path, credential-source and client-ownership mode; no secret values.                                                         |
-| Catalog and configuration    | Discovery returns the reviewed actions; resource filters and selected access persist.                                                                   | Tool names/count, schema hashes, risk/default-policy review, and saved filter names.                                                                                       |
-| Allowed execution            | A narrow read succeeds through the gateway; writes follow the effective policy.                                                                         | Tool, actor, decision, redacted result, and correlated call/audit record. Use a disposable resource for an authorized live write; otherwise mark write execution untested. |
-| Denied execution             | Ungranted actors, another company, disallowed resources, revoked connections, and declared blocked/quarantined actions cannot execute.                  | Expected denial and reason code, with the automated or live test that exercised the boundary. Cover listing where the policy requires tools to be hidden.                  |
-| Runtime delivery             | An actual agent/run-scoped gateway call succeeds when runtime logic changes. Chat/email also routes an incoming message and its reply to the same task. | Redacted task/conversation and call correlation; identify live versus simulated events.                                                                                    |
-| Refresh and recovery         | Catalog refresh, token refresh/reconnect, and recoverable failures preserve the correct identity and policy.                                            | Before/after outcome, redacted error code, and successful retry; no duplicated connection.                                                                                 |
-| Revoke and reconnect         | Revocation blocks subsequent execution; supported reconnect reuses the intended identity/history.                                                       | Removal or denial evidence followed by reconnect result.                                                                                                                   |
-| Activity and secret handling | Activity explains what occurred and why; stored responses, logs, and artifacts contain no credential values.                                            | Actor, run/issue context, resource, decision, reason code, outcome, plus redaction-check result.                                                                           |
+| Scenario | Required result | Evidence to retain |
+| --- | --- | --- |
+| Setup and consent | The gallery entry opens the correct method; prerequisites, provider handoff, credentials, and back/resume work. | Redacted setup/review screenshots; method, deployment mode, date, commit, and outcome. |
+| Authentication | The selected OAuth/app/key path succeeds and resolves the intended account/resource. | Redacted auth result, scopes, callback origin/path, credential-source and client-ownership mode; no secret values. |
+| Catalog and configuration | Discovery returns the reviewed actions; resource filters and selected access persist. | Tool names/count, schema hashes, risk/default-policy review, and saved filter names. |
+| Allowed execution | A narrow read succeeds through the gateway; writes follow the effective policy. | Tool, actor, decision, redacted result, and correlated call/audit record. Use a disposable resource for an authorized live write; otherwise mark write execution untested. |
+| Denied execution | Ungranted actors, another company, disallowed resources, revoked connections, and declared blocked/quarantined actions cannot execute. | Expected denial and reason code, with the automated or live test that exercised the boundary. Cover listing where the policy requires tools to be hidden. |
+| Runtime delivery | An actual agent/run-scoped gateway call succeeds when runtime logic changes. Chat/email also routes an incoming message and its reply to the same task. | Redacted task/conversation and call correlation; identify live versus simulated events. |
+| Chat questions and decisions | Every applicable question experience has the best feasible controls or a justified handoff, saves the answer, and delivers the intended continuation result. | [Indexed per-format qualification](./CHAT-QUESTION-COVERAGE.md), actual unanswered/answering/answered captures, separate functional and UX grades, saved-response/delivery evidence, and retained failures. |
+| Refresh and recovery | Catalog refresh, token refresh/reconnect, and recoverable failures preserve the correct identity and policy. | Before/after outcome, redacted error code, and successful retry; no duplicated connection. |
+| Revoke and reconnect | Revocation blocks subsequent execution; supported reconnect reuses the intended identity/history. | Removal or denial evidence followed by reconnect result. |
+| Activity and secret handling | Activity explains what occurred and why; stored responses, logs, and artifacts contain no credential values. | Actor, run/issue context, resource, decision, reason code, outcome, plus redaction-check result. |
 
 Chat task links must use the server-resolved public board origin, including the
 current claimed Cloud origin. Supply the exact task URL in fresh and resumed
@@ -1690,27 +2127,31 @@ The broker implements this in `discoverOAuthEndpoints`
 unconditional. `oauthEndpointsForConnection` resolves endpoints in this
 order:
 
-1. If the manifest's method `defaults` ship a **complete** pair
-   (`authorizationEndpoint` **and** `tokenEndpoint`), those are used
-   unconditionally. `discoverOAuthEndpoints` never runs in this case, so
-   endpoints stored on the connection's own OAuth config and 401 challenge
-   hints are **not consulted at all**.
-2. Otherwise, for `mcp_remote` connections, the broker calls
+1. A method's `defaults.discoveryUrl` is authoritative. The broker resolves
+   that document before cached endpoints, including when a saved connection
+   resumes or reconnects. It must describe the MCP resource or its authorization
+   server, not a separate web/API OAuth service. Failure stops setup.
+2. A complete manifest pair (`authorizationEndpoint` and `tokenEndpoint`)
+   replaces discovery when the method does not support dynamic registration,
+   or when the connection uses an operator-entered client. A method that can
+   register automatically still discovers its MCP authorization server.
+3. Otherwise, for `mcp_remote` connections, the broker calls
    `discoverOAuthEndpoints`, which first checks endpoints already stored on
    the connection's own OAuth config (falling back field-by-field to the 401
    challenge hints); a complete stored/hinted pair is used as-is — no
    `.well-known` fetch.
-3. Only when neither of the above yields a complete pair does the broker run
+4. Only when none of the above yields a complete pair does the broker run
    the RFC 9728 → RFC 8414 discovery chain above.
 
-Consequence: complete manifest endpoint hints are **authoritative, not
-hints** — they override even endpoints that an earlier discovery persisted
-on the connection, and if they go stale the broker keeps using them. For
-discovery-capable vendors, ship only `serverUrl` in `defaults` (as
-`notion.json` does) so the broker discovers fresh endpoints at connect
-time; add explicit `authorizationEndpoint`/`tokenEndpoint` only for vendors
-that do not publish RFC 9728/8414 metadata, and then own keeping them
-current.
+For discovery-capable vendors, prefer `serverUrl` alone (as `notion.json`
+does), or pin the reviewed protected-resource document when the provider
+requires an exact path. Keep explicit metadata and endpoint URLs current.
+When changing discovery precedence, test each affected catalog method against
+its actual metadata shape. Cover both new setup and a saved registration.
+A metadata preflight that finds registration somewhere in its search is not
+proof that sign-in selects that issuer. Sentry's web/API and MCP hosts both
+serve valid metadata, but only its MCP issuer supports automatic registration;
+see [Sentry](./SENTRY.md).
 
 ### Dynamic client registration (RFC 7591)
 
@@ -1719,10 +2160,16 @@ supports public clients (`token_endpoint_auth_method: "none"` plus PKCE S256)
 need **no pre-provisioned OAuth app at all**. At first connect the broker
 registers a client on the fly and stores it on the connection:
 
-- Registration request: `client_name` `Taskcore (<instance host>)`,
+- Registration request: `client_name` `Taskcore <sanitized instance host>`,
   `redirect_uris` = the instance's own callback, `grant_types`
   `["authorization_code", "refresh_token"]`, `response_types` `["code"]`,
   `token_endpoint_auth_method` `"none"`.
+- Authorization servers may validate `client_name` more narrowly than the
+  human-readable RFC field suggests. Taskcore replaces punctuation in the
+  callback host with hyphens (for example, `localhost:3105` becomes
+  `localhost-3105`), preserving a recognizable instance label while meeting
+  Calendly's documented rule that names contain only alphanumeric characters,
+  hyphens, and spaces ([Calendly MCP DCR requirements](https://developer.calendly.com/docs/mcp/calendly-mcp-server)).
 - The issued `client_id` is persisted in the connection's OAuth config and any
   issued `client_secret` becomes a `company_secrets` ref. The registered
   client is **reused** for every later authorize/refresh on that connection —
@@ -1730,11 +2177,21 @@ registers a client on the fly and stores it on the connection:
   client.
 - Env-registered clients always win: when
   `TASKCORE_TOOL_OAUTH_<PROVIDER>_CLIENT_ID/_SECRET` are configured, the
-  broker uses them (`customer` ownership) and skips registration. List both
+  broker uses them (`customer` ownership) and skips registration. The broker
+  sends an env client only to the method's `defaults.tokenEndpoint`, or, when
+  the method has none, to a token endpoint on the exact host of its fixed
+  `serverUrl`, `discoveryUrl`, `metadataUrl` or `authorizationEndpoint`. Set
+  `defaults.tokenEndpoint` when the vendor's token endpoint is on another host.
+  The method must list `customer` ownership. Box, Notion, PostHog, Sentry and
+  Xero rely on the same-host rule today: if their discovery returns a token
+  endpoint on another host, a deployment-wide client is refused until the
+  endpoint is pinned, and a client added to the connection always works.
+  `client-settings.test.ts` fails when a new customer method neither pins its
+  token endpoint nor joins that named list. List both
   `customer` and `dcr` in the method's `ownershipModes` when the vendor
   supports both.
 
-DCR is **one of four** registration tiers, and `ownershipModes` gates only the _curated_ path. The broker resolves a
+DCR is **one of four** registration tiers, and `ownershipModes` gates only the *curated* path. The broker resolves a
 client in this order: a deployment-preconfigured client, then a Client ID
 Metadata Document when the authorization server advertises one (requires a public
 HTTPS `TASKCORE_PUBLIC_URL`), then DCR, then client credentials the operator
@@ -1757,8 +2214,8 @@ or hold their credentials.
 Each instance registers its own public client with the vendor and uses its own
 `/api/tools/oauth/callback` redirect. **Cloud-hosted and self-hosted instances
 use the SAME path** — the only per-instance difference is the hostname inside
-the redirect URI. `id.taskcore.ing` authenticates operators only and never
-holds resource tokens; `connect.taskcore.ing` is a fallback only for
+the redirect URI. `id.taskcore.khulnasoft.com` authenticates operators only and never
+holds resource tokens; `connect.taskcore.khulnasoft.com` is a fallback only for
 providers that genuinely require a pre-registered public redirect, which a DCR
 provider by definition does not.
 
@@ -1881,9 +2338,9 @@ Copy this section into a connector proposal or implementation issue.
 
 ## Actions
 
-| Tool | Risk                   | Default status              | Filters | Approval default      | Audit fields | Negative case |
-| ---- | ---------------------- | --------------------------- | ------- | --------------------- | ------------ | ------------- |
-|      | read/write/destructive | active/quarantined/disabled |         | allow/ask-first/block |              |               |
+| Tool | Risk | Default status | Filters | Approval default | Audit fields | Negative case |
+| --- | --- | --- | --- | --- | --- | --- |
+| | read/write/destructive | active/quarantined/disabled | | allow/ask-first/block | | |
 
 ## Wizard Path
 
@@ -1983,13 +2440,13 @@ connection with scoped business-data reads and narrow issue writes.
 
 ### Actions
 
-| Tool                         | Risk  | Default status              | Filters                                     | Approval default                         | Audit fields                                   | Negative case                                   |
-| ---------------------------- | ----- | --------------------------- | ------------------------------------------- | ---------------------------------------- | ---------------------------------------------- | ----------------------------------------------- |
-| `linear.search_issues`       | read  | active after catalog review | workspace, team, project, label, status     | allow when profile includes Linear reads | query summary, team/project ids, result count  | Granted agent cannot search a disallowed team.  |
-| `linear.get_issue`           | read  | active after catalog review | workspace, team, issue id                   | allow when profile includes Linear reads | issue id, team/project ids                     | Ungranted agent cannot list or invoke the tool. |
-| `linear.create_issue`        | write | active                      | workspace, team, project, label             | allow under S2 default                   | team/project ids, title hash, created issue id | Missing project/team filter denies.             |
-| `linear.comment_issue`       | write | active                      | workspace, team, issue id                   | allow under S2 default                   | issue id, comment body redaction summary       | Agent cannot comment on a disallowed issue.     |
-| `linear.update_issue_status` | write | active                      | workspace, team, issue id, allowed statuses | allow under S2 default                   | issue id, old/new status if returned           | Revoked connection blocks retry.                |
+| Tool | Risk | Default status | Filters | Approval default | Audit fields | Negative case |
+| --- | --- | --- | --- | --- | --- | --- |
+| `linear.search_issues` | read | active after catalog review | workspace, team, project, label, status | allow when profile includes Linear reads | query summary, team/project ids, result count | Granted agent cannot search a disallowed team. |
+| `linear.get_issue` | read | active after catalog review | workspace, team, issue id | allow when profile includes Linear reads | issue id, team/project ids | Ungranted agent cannot list or invoke the tool. |
+| `linear.create_issue` | write | active | workspace, team, project, label | allow under S2 default | team/project ids, title hash, created issue id | Missing project/team filter denies. |
+| `linear.comment_issue` | write | active | workspace, team, issue id | allow under S2 default | issue id, comment body redaction summary | Agent cannot comment on a disallowed issue. |
+| `linear.update_issue_status` | write | active | workspace, team, issue id, allowed statuses | allow under S2 default | issue id, old/new status if returned | Revoked connection blocks retry. |
 
 No destructive Linear action should ship in the first pass. If one becomes part
 of the normal catalog, re-evaluate the method tier and changed-tool quarantine
@@ -2031,7 +2488,6 @@ smoke pass should prove:
 - A call against a disallowed team/project is denied.
 - Revocation removes Linear tools and blocks execution.
 - Audit rows include company, connection, run/issue, agent/user actor, tool, decision, reason code, and outcome.
-
 ### AppDefinition catalog authoring
 
 Connector proposals now target the versioned `AppDefinition` contract in `packages/shared/src/types/app-definition.ts`. Seed data is one JSON file per provider under `packages/shared/src/app-definitions/`; regenerate Wave 1 with `pnpm connections:ingest-app-definitions`. The generator parses all 99 captured templates, validates required placeholders, OAuth ownership modes, and API-key placement, and produces deterministic output for review. Review `riskTier` and `requiredResourceFilters` against the method capabilities and resource boundaries described above; managed ownership modes stay data-visible but runtime-hidden until availability is injected.
@@ -2101,17 +2557,17 @@ URI.
 
 Auth endpoints (exact paths, from the live discovery chain):
 
-| Role                                   | Endpoint                                                          |
-| -------------------------------------- | ----------------------------------------------------------------- |
-| MCP server                             | `https://mcp.notion.com/mcp`                                      |
+| Role | Endpoint |
+| --- | --- |
+| MCP server | `https://mcp.notion.com/mcp` |
 | Protected-resource metadata (RFC 9728) | `https://mcp.notion.com/.well-known/oauth-protected-resource/mcp` |
-| AS metadata (RFC 8414)                 | `https://mcp.notion.com/.well-known/oauth-authorization-server`   |
-| Authorize                              | `https://mcp.notion.com/authorize`                                |
-| Token (exchange + refresh)             | `https://mcp.notion.com/token`                                    |
-| Registration (RFC 7591 DCR)            | `https://mcp.notion.com/register`                                 |
-| Taskcore connect (wizard)              | `POST /api/companies/:companyId/tools/apps/connect`               |
-| Taskcore OAuth start                   | `POST /api/tools/oauth/:connectionId/start`                       |
-| Taskcore callback                      | `GET /api/tools/oauth/callback`                                   |
+| AS metadata (RFC 8414) | `https://mcp.notion.com/.well-known/oauth-authorization-server` |
+| Authorize | `https://mcp.notion.com/authorize` |
+| Token (exchange + refresh) | `https://mcp.notion.com/token` |
+| Registration (RFC 7591 DCR) | `https://mcp.notion.com/register` |
+| Taskcore connect (wizard) | `POST /api/companies/:companyId/tools/apps/connect` |
+| Taskcore OAuth start | `POST /api/tools/oauth/:connectionId/start` |
+| Taskcore callback | `GET /api/tools/oauth/callback` |
 
 Redirect constraints (probed): `https-or-loopback-http`.
 
@@ -2169,12 +2625,12 @@ The verified request sequence for a first connect:
 
 Redirect-URI probes against `/register`:
 
-| Probed `redirect_uris` value                         | Result                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `http://taskcore-dev:3100/api/tools/oauth/callback`  | 400 `invalid_redirect_uri` — "Redirect URI must use HTTPS unless it is a loopback HTTP URI" |
-| `https://taskcore-dev:3100/api/tools/oauth/callback` | Accepted — private host is fine over HTTPS                                                  |
-| `http://localhost:3100/api/tools/oauth/callback`     | Accepted                                                                                    |
-| `http://127.0.0.1:3100/api/tools/oauth/callback`     | Accepted                                                                                    |
+| Probed `redirect_uris` value | Result |
+| --- | --- |
+| `http://taskcore-dev:3100/api/tools/oauth/callback` | 400 `invalid_redirect_uri` — "Redirect URI must use HTTPS unless it is a loopback HTTP URI" |
+| `https://taskcore-dev:3100/api/tools/oauth/callback` | Accepted — private host is fine over HTTPS |
+| `http://localhost:3100/api/tools/oauth/callback` | Accepted |
+| `http://127.0.0.1:3100/api/tools/oauth/callback` | Accepted |
 
 Hence `redirectConstraints: "https-or-loopback-http"` in `notion.json`, and
 the broker's fail-fast `oauth_redirect_origin_unsupported` error for
@@ -2269,13 +2725,13 @@ Keep the completed inventory with the connector's accessible review evidence.
 A new delete/archive/bulk tool requires a fresh risk review; it must not inherit
 a read classification from these examples.
 
-| Tool                        | Risk  | Default status                                                                                       | Filters                   | Approval default                         | Audit fields                           | Negative case                                                |
-| --------------------------- | ----- | ---------------------------------------------------------------------------------------------------- | ------------------------- | ---------------------------------------- | -------------------------------------- | ------------------------------------------------------------ |
-| `notion-search`             | read  | active after catalog review; plan-gated by Notion (needs Notion AI) — may list but fail at call time | workspace                 | allow when profile includes Notion reads | query summary, result count            | Ungranted agent cannot invoke.                               |
-| `notion-fetch`              | read  | active after catalog review                                                                          | workspace, page, database | allow when profile includes Notion reads | page/database id                       | Fetch outside shared pages fails Notion-side and is audited. |
-| `notion-create-pages`       | write | active after catalog review                                                                          | workspace, page, database | allow under S3 default                   | parent id, title hash, created page id | Missing workspace/page filter denies.                        |
-| `notion-update-page`        | write | active after catalog review                                                                          | workspace, page           | allow under S3 default                   | page id, redaction summary             | Revoked connection blocks retry.                             |
-| `notion-query-data-sources` | read  | active after catalog review                                                                          | workspace, database       | allow when profile includes Notion reads | data-source id, result count           | Granted agent cannot query a disallowed database.            |
+| Tool | Risk | Default status | Filters | Approval default | Audit fields | Negative case |
+| --- | --- | --- | --- | --- | --- | --- |
+| `notion-search` | read | active after catalog review; plan-gated by Notion (needs Notion AI) — may list but fail at call time | workspace | allow when profile includes Notion reads | query summary, result count | Ungranted agent cannot invoke. |
+| `notion-fetch` | read | active after catalog review | workspace, page, database | allow when profile includes Notion reads | page/database id | Fetch outside shared pages fails Notion-side and is audited. |
+| `notion-create-pages` | write | active after catalog review | workspace, page, database | allow under S3 default | parent id, title hash, created page id | Missing workspace/page filter denies. |
+| `notion-update-page` | write | active after catalog review | workspace, page | allow under S3 default | page id, redaction summary | Revoked connection blocks retry. |
+| `notion-query-data-sources` | read | active after catalog review | workspace, database | allow when profile includes Notion reads | data-source id, result count | Granted agent cannot query a disallowed database. |
 
 No destructive Notion action ships in this worked example. A future
 delete/archive/bulk action needs explicit risk review; normally classify the
