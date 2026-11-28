@@ -1,23 +1,17 @@
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { API } from "typescript/unstable/sync";
+import { createVirtualFileSystem } from "typescript/unstable/fs";
+import { SyntaxKind } from "typescript/unstable/ast";
 
-const SOURCE_EXTENSIONS = new Set([
-  ".cjs",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".rs",
-  ".ts",
-  ".tsx",
-]);
-const IMPORT_PATTERNS = [
-  /\b(?:import|export)\s+(?:type\s+)?(?:[^"'`;]{0,500}?\s+from\s+)?["']([^"']+)["']/g,
-  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-  /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
+const SOURCE_EXTENSIONS = new Set([".cjs", ".js", ".jsx", ".mjs", ".mts", ".cts", ".rs", ".ts", ".tsx"]);
+const RUST_IMPORT_PATTERNS = [
   /\b(?:include|include_str|include_bytes)!\s*\(\s*["']([^"']+)["']\s*\)/g,
   /#\[path\s*=\s*["']([^"']+)["']\]/g,
 ];
+const REVIEWED_EVAL_KERNEL = "@taskcore/taskcore-eval-kernel";
+const REVIEWED_EVAL_HARNESS = "src/eval/workflow-harness.ts";
 
 const libraryDirectory = dirname(fileURLToPath(import.meta.url));
 export const defaultPackageRoot = resolve(libraryDirectory, "../..");
@@ -52,19 +46,97 @@ async function collectSourceFiles(target) {
   return files;
 }
 
-export function findSpecifiers(source) {
-  const found = [];
-  for (const pattern of IMPORT_PATTERNS) {
-    pattern.lastIndex = 0;
-    for (
-      let match = pattern.exec(source);
-      match !== null;
-      match = pattern.exec(source)
-    ) {
-      found.push({ specifier: match[1], offset: match.index });
+/** Parse a whole scan in one compiler session; never execute scanned source. */
+export function findSpecifiersInFiles(files) {
+  const results = new Map(files.map(({ file }) => [file, []]));
+  const javascript = files.filter(({ file }) => extension(file) !== ".rs");
+  for (const { file, source } of files.filter(({ file }) => extension(file) === ".rs")) {
+    for (const pattern of RUST_IMPORT_PATTERNS) {
+      pattern.lastIndex = 0;
+      for (const match of source.matchAll(pattern)) {
+        results.get(file).push({ specifier: match[1], offset: match.index });
+      }
     }
   }
-  return found;
+  if (javascript.length === 0) return results;
+  const root = "/__taskcore_import_check__";
+  const names = javascript.map(({ file }, index) => `input-${index}${extension(file) || ".ts"}`);
+  const virtualFiles = Object.fromEntries(javascript.map(({ source }, index) => [`${root}/${names[index]}`, source]));
+  virtualFiles[`${root}/tsconfig.json`] = JSON.stringify({
+    compilerOptions: { noLib: true, noResolve: true, allowJs: true }, files: names,
+  });
+  const api = new API({ fs: createVirtualFileSystem(virtualFiles) });
+  try {
+    const snapshot = api.updateSnapshot({ openProjects: [`${root}/tsconfig.json`] });
+    const program = snapshot.getProject(`${root}/tsconfig.json`).program;
+    for (const [index, { file }] of javascript.entries()) {
+      const sourceFile = program.getSourceFile(`${root}/${names[index]}`);
+      if (!sourceFile) throw new Error(`Import scanner could not parse ${file}`);
+      const found = results.get(file);
+      function add(literal) {
+        if (literal?.kind === SyntaxKind.StringLiteral || literal?.kind === SyntaxKind.NoSubstitutionTemplateLiteral) {
+          found.push({ specifier: literal.text, offset: literal.getStart(sourceFile) });
+        }
+      }
+      function visit(node) {
+        if (node.kind === SyntaxKind.ImportDeclaration || node.kind === SyntaxKind.ExportDeclaration) add(node.moduleSpecifier);
+        else if (node.kind === SyntaxKind.ImportEqualsDeclaration && node.moduleReference.kind === SyntaxKind.ExternalModuleReference) add(node.moduleReference.expression);
+        else if (node.kind === SyntaxKind.ImportType && node.argument.kind === SyntaxKind.LiteralType) add(node.argument.literal);
+        else if (node.kind === SyntaxKind.CallExpression && (
+          node.expression.kind === SyntaxKind.ImportKeyword ||
+          (node.expression.kind === SyntaxKind.Identifier && node.expression.text === "require")
+        )) add(node.arguments[0]);
+        node.forEachChild(visit);
+      }
+      visit(sourceFile);
+    }
+  } finally {
+    api.close();
+  }
+  return results;
+}
+
+export function findSpecifiers(source, file = "source.ts") {
+  return findSpecifiersInFiles([{ file, source }]).get(file);
+}
+
+function declaredPublicImports(manifest) {
+  return new Set(Object.entries(manifest.exports ?? {})
+    .filter(([key, target]) => key.startsWith("./") && !key.includes("*") && target !== null)
+    .map(([key]) => `@taskcore/taskcore-runner/${key.slice(2)}`));
+}
+
+function publicSourceGraph(packageRoot, manifest, specifiers) {
+  const known = new Set(specifiers.keys());
+  const sourceCandidates = (path) => {
+    const source = path.replace(/\/dist\//, "/src/");
+    const stem = source.replace(/(?:\.d)?\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/, "");
+    // Follow every matching source candidate conservatively, including barrels
+    // and extensionless imports. A public graph must never hide the dev harness.
+    return [source, ...[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js"]
+      .map((suffix) => `${stem}${suffix}`)].filter((candidate) => known.has(candidate));
+  };
+  const targets = (value) => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(targets) : [];
+  const exportSources = (value) => targets(value).flatMap((target) => {
+    // Wildcard exports can expose the development harness. Until this gate
+    // resolves their full mapping, conservatively treat all sources as public.
+    if (target.includes("*")) return [...known];
+    return sourceCandidates(resolve(packageRoot, target));
+  });
+  const queue = exportSources(manifest.exports);
+  const reachable = new Set();
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (reachable.has(file)) continue;
+    reachable.add(file);
+    for (const { specifier } of specifiers.get(file) ?? []) {
+      if (specifier.startsWith(".")) queue.push(...sourceCandidates(resolve(dirname(file), specifier)));
+      else if (specifier.startsWith("@taskcore/taskcore-runner/")) {
+        queue.push(...exportSources(manifest.exports?.[`./${specifier.slice("@taskcore/taskcore-runner/".length)}`]));
+      }
+    }
+  }
+  return reachable;
 }
 
 // The Live console component decision record adapts shadcn/ui and AI Elements
@@ -91,16 +163,9 @@ function isForbiddenBrowserPackage(specifier) {
   );
 }
 
-function violationReason({ file, packageRoot, specifier }) {
+function violationReason({ file, packageRoot, specifier, publicRunnerImports, reviewedEvalHarness }) {
   const relativeFile = relative(packageRoot, file).split(/[\\/]/).join("/");
   const isExampleConsumer = relativeFile.startsWith("examples/");
-  const publicRunnerImports = new Set([
-    "@taskcore/taskcore-runner/browser",
-    "@taskcore/taskcore-runner/react",
-    "@taskcore/taskcore-runner/standalone",
-    "@taskcore/taskcore-runner/testing",
-    "@taskcore/taskcore-runner/styles.css",
-  ]);
   if (
     specifier.startsWith("@taskcore/taskcore-runner/") &&
     !publicRunnerImports.has(specifier)
@@ -113,25 +178,20 @@ function violationReason({ file, packageRoot, specifier }) {
   if (
     specifier.startsWith("@taskcore/") &&
     specifier !== "@taskcore/taskcore-runner" &&
-    !publicRunnerImports.has(specifier)
+    !publicRunnerImports.has(specifier) &&
+    !(specifier === REVIEWED_EVAL_KERNEL && reviewedEvalHarness && relativeFile === REVIEWED_EVAL_HARNESS)
   ) {
     return "Taskcore workspace packages are outside the standalone boundary";
   }
 
   if (
-    ["devtools/browser/", "src/react/", "examples/"].some((root) =>
-      relativeFile.includes(root),
-    ) &&
+    ["devtools/browser/", "src/react/", "examples/"].some((root) => relativeFile.includes(root)) &&
     isForbiddenBrowserPackage(specifier)
   ) {
     return "the standalone browser app adapts component source instead of adopting its runtime";
   }
 
-  if (
-    ["server", "ui", "cli"].some(
-      (root) => specifier === root || specifier.startsWith(`${root}/`),
-    )
-  ) {
+  if (["server", "ui", "cli"].some((root) => specifier === root || specifier.startsWith(`${root}/`))) {
     return "Taskcore application internals are outside the standalone boundary";
   }
 
@@ -169,18 +229,18 @@ async function manifestViolations(packageRoot) {
   );
   const unreviewedDevelopmentDependencies = Object.keys(
     manifest.devDependencies ?? {},
-  ).filter((name) => name.startsWith("@taskcore/"));
+  ).filter(
+    (name) => name.startsWith("@taskcore/") && !(name === REVIEWED_EVAL_KERNEL && manifest.devDependencies[name] === "workspace:*"),
+  );
   return [...runtimeDependencies, ...unreviewedDevelopmentDependencies]
     .filter(
-      (name) =>
-        name.startsWith("@taskcore/") && name !== "@taskcore/taskcore-runner",
+      (name) => name.startsWith("@taskcore/") && name !== "@taskcore/taskcore-runner",
     )
     .map((specifier) => ({
       file: manifestPath,
       line: 1,
       specifier,
-      reason:
-        "workspace dependencies require an explicit standalone-boundary review",
+      reason: "workspace dependencies require an explicit standalone-boundary review",
     }));
 }
 
@@ -210,11 +270,7 @@ async function cargoManifestViolations(packageRoot, cargoRoots) {
   for (const manifest of manifests.sort()) {
     const source = await readFile(manifest, "utf8");
     const pathPattern = /\bpath\s*=\s*["']([^"']+)["']/g;
-    for (
-      let match = pathPattern.exec(source);
-      match !== null;
-      match = pathPattern.exec(source)
-    ) {
+    for (let match = pathPattern.exec(source); match !== null; match = pathPattern.exec(source)) {
       const dependencyPath = resolve(dirname(manifest), match[1]);
       if (isInside(packageRoot, dependencyPath)) {
         continue;
@@ -223,8 +279,7 @@ async function cargoManifestViolations(packageRoot, cargoRoots) {
         file: manifest,
         line: source.slice(0, match.index).split("\n").length,
         specifier: match[1],
-        reason:
-          "Cargo path dependencies may not escape packages/taskcore-runner",
+        reason: "Cargo path dependencies may not escape packages/taskcore-runner",
       });
     }
   }
@@ -244,19 +299,20 @@ export async function checkForbiddenImports({
     files.push(...(await collectSourceFiles(resolve(packageRoot, root))));
   }
 
-  for (const file of files.sort()) {
-    const source = await readFile(file, "utf8");
-    for (const { specifier, offset } of findSpecifiers(source)) {
-      const reason = violationReason({ file, packageRoot, specifier });
-      if (reason === null) {
-        continue;
-      }
-      violations.push({
-        file,
-        line: source.slice(0, offset).split("\n").length,
-        specifier,
-        reason,
-      });
+  const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8"));
+  const sources = await Promise.all(files.sort().map(async (file) => ({ file, source: await readFile(file, "utf8") })));
+  const specifiers = findSpecifiersInFiles(sources);
+  const publicRunnerImports = declaredPublicImports(manifest);
+  const publicSources = publicSourceGraph(packageRoot, manifest, specifiers);
+  // ADR0001 permits only this private development harness to use the kernel.
+  // A public export reaching it revokes the exception, including through barrels.
+  const reviewedEvalHarness = manifest.devDependencies?.[REVIEWED_EVAL_KERNEL] === "workspace:*"
+    && !publicSources.has(resolve(packageRoot, REVIEWED_EVAL_HARNESS));
+  for (const { file, source } of sources) {
+    for (const { specifier, offset } of specifiers.get(file)) {
+      const reason = violationReason({ file, packageRoot, specifier, publicRunnerImports, reviewedEvalHarness });
+      if (reason === null) continue;
+      violations.push({ file, line: source.slice(0, offset).split("\n").length, specifier, reason });
     }
   }
 
@@ -267,10 +323,7 @@ export async function checkForbiddenImports({
   return violations;
 }
 
-export function formatForbiddenImportViolation(
-  violation,
-  packageRoot = defaultPackageRoot,
-) {
+export function formatForbiddenImportViolation(violation, packageRoot = defaultPackageRoot) {
   return `${relative(packageRoot, violation.file)}:${violation.line} imports ${JSON.stringify(
     violation.specifier,
   )}: ${violation.reason}`;
