@@ -1,3 +1,4 @@
+import { enableRunFailureReporting } from "./helpers/run-failure-reporting.js";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -24,8 +25,7 @@ vi.mock("../telemetry.js", () => ({
 
 const mockCaptureRunFailure = vi.hoisted(() => vi.fn());
 vi.mock("../sentry.js", async () => {
-  const actual =
-    await vi.importActual<typeof import("../sentry.js")>("../sentry.js");
+  const actual = await vi.importActual<typeof import("../sentry.js")>("../sentry.js");
   return {
     ...actual,
     captureRunFailure: mockCaptureRunFailure,
@@ -33,6 +33,7 @@ vi.mock("../sentry.js", async () => {
 });
 
 import { heartbeatService } from "../services/heartbeat.ts";
+import { persistHeartbeatRunProcessMetadata } from "../services/heartbeat/run-lifecycle.js";
 
 function agentTaskRunCalls(fromIndex: number) {
   return mockTelemetryClient.track.mock.calls
@@ -57,9 +58,8 @@ describeEmbeddedPostgres(
   "heartbeat status-preserving run writes do not re-emit agent.task_run",
   () => {
     let db!: ReturnType<typeof createDb>;
-    let tempDb: Awaited<
-      ReturnType<typeof startEmbeddedPostgresTestDatabase>
-    > | null = null;
+    let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null =
+      null;
 
     beforeAll(async () => {
       tempDb = await startEmbeddedPostgresTestDatabase(
@@ -114,6 +114,9 @@ describeEmbeddedPostgres(
         processPid: process.pid,
         contextSnapshot: { issueId },
       });
+      await persistHeartbeatRunProcessMetadata(db, runId, {
+        pid: process.pid, processGroupId: null, startedAt: new Date().toISOString(), targetKind: "local",
+      });
       await db.insert(nativeRunFinalizations).values({
         runId,
         companyId,
@@ -127,10 +130,7 @@ describeEmbeddedPostgres(
       await heartbeat.reapOrphanedRuns();
 
       const run = await db
-        .select({
-          status: heartbeatRuns.status,
-          errorCode: heartbeatRuns.errorCode,
-        })
+        .select({ status: heartbeatRuns.status, errorCode: heartbeatRuns.errorCode })
         .from(heartbeatRuns)
         .where(eq(heartbeatRuns.id, runId))
         .then((rows) => rows[0]);
@@ -148,3 +148,6 @@ describeEmbeddedPostgres(
     });
   },
 );
+
+
+enableRunFailureReporting();
