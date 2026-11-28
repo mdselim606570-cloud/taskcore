@@ -23,9 +23,7 @@ const issueC = "99999999-9999-4999-8999-999999999999";
 const agentA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const agentB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-function lowTrustBoundary(
-  input: Partial<Omit<LowTrustBoundary, "mode">>,
-): LowTrustBoundary {
+function lowTrustBoundary(input: Partial<Omit<LowTrustBoundary, "mode">>): LowTrustBoundary {
   return {
     mode: LOW_TRUST_REVIEW_PRESET,
     companyId,
@@ -55,6 +53,19 @@ describe("resolveCoreTrustPreset", () => {
     });
   });
 
+  it("intersects organizational and workspace-source project restrictions", () => {
+    const organization = { companyId, executionWorkspacePolicy: boundaryPolicy(lowTrustBoundary({ projectIds: [projectA, projectB], allowedToolClasses: ["git.read", "tests.local"] })) };
+    const source = { companyId, executionWorkspacePolicy: boundaryPolicy(lowTrustBoundary({ projectIds: [projectB, projectC], allowedToolClasses: ["git.read"] })) };
+    expect(resolveCoreTrustPreset({ companyId, project: organization })).toMatchObject({ kind: "low_trust_review" });
+    expect(resolveCoreTrustPreset({ companyId, workspaceSourceProject: source })).toMatchObject({ kind: "low_trust_review" });
+    expect(resolveCoreTrustPreset({ companyId, project: organization, workspaceSourceProject: source })).toMatchObject({
+      kind: "low_trust_review", boundary: { projectIds: [projectB], allowedToolClasses: ["git.read"] },
+    });
+    expect(resolveCoreTrustPreset({ companyId, project: organization,
+      workspaceSourceProject: { companyId, executionWorkspacePolicy: boundaryPolicy(lowTrustBoundary({ projectIds: [projectC] })) },
+    })).toMatchObject({ kind: "denied", reason: "missing_low_trust_boundary_scope" });
+  });
+
   it("intersects low-trust agent, project, and issue policy boundaries", () => {
     const result = resolveCoreTrustPreset({
       companyId,
@@ -76,14 +87,12 @@ describe("resolveCoreTrustPreset", () => {
       },
       project: {
         companyId,
-        executionWorkspacePolicy: boundaryPolicy(
-          lowTrustBoundary({
-            projectIds: [projectB, projectC],
-            issueIds: [issueB, issueC],
-            allowedAgentIds: [agentB],
-            allowedToolClasses: ["git.read"],
-          }),
-        ),
+        executionWorkspacePolicy: boundaryPolicy(lowTrustBoundary({
+          projectIds: [projectB, projectC],
+          issueIds: [issueB, issueC],
+          allowedAgentIds: [agentB],
+          allowedToolClasses: ["git.read"],
+        })),
       },
       issue: {
         companyId,
@@ -99,8 +108,7 @@ describe("resolveCoreTrustPreset", () => {
     });
 
     expect(result.kind).toBe("low_trust_review");
-    if (result.kind !== "low_trust_review")
-      throw new Error("expected low-trust result");
+    if (result.kind !== "low_trust_review") throw new Error("expected low-trust result");
     expect(result.boundary).toMatchObject({
       companyId,
       mode: LOW_TRUST_REVIEW_PRESET,
@@ -110,20 +118,8 @@ describe("resolveCoreTrustPreset", () => {
       allowedAgentIds: [agentB],
       allowedToolClasses: ["git.read"],
     });
-    expect(
-      isIssueWithinLowTrustBoundary(result.boundary, {
-        companyId,
-        id: issueB,
-        projectId: projectB,
-      }),
-    ).toBe(true);
-    expect(
-      isIssueWithinLowTrustBoundary(result.boundary, {
-        companyId,
-        id: issueC,
-        projectId: projectC,
-      }),
-    ).toBe(false);
+    expect(isIssueWithinLowTrustBoundary(result.boundary, { companyId, id: issueB, projectId: projectB })).toBe(true);
+    expect(isIssueWithinLowTrustBoundary(result.boundary, { companyId, id: issueC, projectId: projectC })).toBe(false);
   });
 
   it("fails closed for unknown presets", () => {
@@ -152,9 +148,7 @@ describe("resolveCoreTrustPreset", () => {
         permissions: {
           trustPreset: LOW_TRUST_REVIEW_PRESET,
           authorizationPolicy: {
-            trustBoundary: lowTrustBoundary({
-              allowedToolClasses: ["git.read"],
-            }),
+            trustBoundary: lowTrustBoundary({ allowedToolClasses: ["git.read"] }),
           },
         },
       },
@@ -171,9 +165,7 @@ describe("resolveCoreTrustPreset", () => {
       companyId,
       project: {
         companyId: otherCompanyId,
-        executionWorkspacePolicy: boundaryPolicy(
-          lowTrustBoundary({ projectIds: [projectA] }),
-        ),
+        executionWorkspacePolicy: boundaryPolicy(lowTrustBoundary({ projectIds: [projectA] })),
       },
     });
     expect(sourceMismatch).toMatchObject({
@@ -214,9 +206,7 @@ describe("resolveCoreTrustPreset", () => {
         trustBoundary: lowTrustBoundary({ rootIssueId }),
       },
     });
-    expect(permissions.authorizationPolicy?.customEeField).toEqual({
-      mode: "visualized",
-    });
+    expect(permissions.authorizationPolicy?.customEeField).toEqual({ mode: "visualized" });
 
     const executionPolicy = normalizeIssueExecutionPolicy({
       reviewPreset: {
