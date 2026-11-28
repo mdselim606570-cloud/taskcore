@@ -54,15 +54,10 @@ const NODE_BUILTINS = new Set([
 /** The npm package name a bare import specifier resolves to, honoring scoped packages and subpaths. */
 function packageNameFromSpecifier(specifier) {
   const segments = specifier.split("/");
-  return specifier.startsWith("@")
-    ? segments.slice(0, 2).join("/")
-    : segments[0];
+  return specifier.startsWith("@") ? segments.slice(0, 2).join("/") : segments[0];
 }
 
-export function findMissingVendorDependencies(
-  importedPackageNames,
-  declaredDependencyNames,
-) {
+export function findMissingVendorDependencies(importedPackageNames, declaredDependencyNames) {
   return [...importedPackageNames]
     .filter((name) => !declaredDependencyNames.has(name))
     .sort();
@@ -98,12 +93,26 @@ export async function findRunnerExternalPackages(entryPoints) {
   for (const output of Object.values(result.metafile.outputs)) {
     for (const imported of output.imports) {
       if (!imported.external) continue;
-      if (imported.path.startsWith(".") || NODE_BUILTINS.has(imported.path))
-        continue;
+      if (imported.path.startsWith(".") || NODE_BUILTINS.has(imported.path)) continue;
       externalPackageNames.add(packageNameFromSpecifier(imported.path));
     }
   }
   return externalPackageNames;
+}
+
+// Provider entrypoints are resolved with createRequire from profile metadata,
+// so esbuild cannot see them. These two bridges ship in the server package;
+// other ACP agents use separately provisioned provider packs.
+export async function findRunnerRuntimePackages(entryPoints, profileData) {
+  const packages = await findRunnerExternalPackages(entryPoints);
+  for (const agent of ["claude", "codex"]) {
+    const profile = profileData?.profiles?.[agent];
+    if (profileData?.schema !== "taskcore.acpx-profiles.v1" || !profile?.agentServerPackage) {
+      throw new Error(`taskcore-runner vendor check: missing ${agent} provider profile.`);
+    }
+    packages.add(profile.agentServerPackage);
+  }
+  return packages;
 }
 
 function readDependencyNames(packageJsonPath) {
@@ -130,28 +139,22 @@ function explainMissingDependencies(missing, runnerDependencyNames) {
 }
 
 async function main() {
-  const entryPoints = ENTRY_POINT_NAMES.map((name) =>
-    resolve(runnerDist, name),
-  );
-  const externalPackageNames = await findRunnerExternalPackages(entryPoints);
-  const serverDependencyNames = readDependencyNames(
-    resolve(serverRoot, "package.json"),
-  );
+  const entryPoints = ENTRY_POINT_NAMES.map((name) => resolve(runnerDist, name));
+  const profileData = JSON.parse(readFileSync(resolve(runnerRoot, "acpx-profiles.json"), "utf8"));
+  const externalPackageNames = await findRunnerRuntimePackages(entryPoints, profileData);
+  const serverDependencyNames = readDependencyNames(resolve(serverRoot, "package.json"));
 
   const missing = findMissingVendorDependencies(
     externalPackageNames,
     new Set(serverDependencyNames.keys()),
   );
   if (missing.length > 0) {
-    const runnerDependencyNames = readDependencyNames(
-      resolve(runnerRoot, "package.json"),
-    );
+    const runnerDependencyNames = readDependencyNames(resolve(runnerRoot, "package.json"));
     throw new Error(explainMissingDependencies(missing, runnerDependencyNames));
   }
 }
 
 // Only run when invoked directly (`node scripts/verify-runner-vendor-dependencies.mjs`),
 // not when the vitest suite imports findMissingVendorDependencies for a unit test.
-const isMain =
-  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) await main();
