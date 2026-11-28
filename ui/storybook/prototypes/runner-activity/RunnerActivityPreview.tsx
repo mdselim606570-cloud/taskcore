@@ -4,15 +4,9 @@ import { useReducedMotion } from "motion/react";
 import { TaskChatThreadView } from "@/components/task-chat/TaskChatThreadView";
 import { TaskChatRunnerTurn } from "@/components/task-chat/TaskChatRunnerTurn";
 import { TaskChatLiveTail } from "@/components/task-chat/TaskChatLiveTail";
-import {
-  TaskChatLiveRunPill,
-  toolCountSummaryFromEntries,
-} from "@/components/task-chat/TaskChatLiveRunPill";
+import { TaskChatLiveRunPill, toolCountSummaryFromEntries } from "@/components/task-chat/TaskChatLiveRunPill";
 import { TaskChatExpansionState } from "@/components/task-chat/expansion-state";
-import {
-  buildTurnTimelineRows,
-  transcriptToTaskChatItems,
-} from "@/components/task-chat/transcript-adapter";
+import { buildTurnTimelineRows, transcriptToTaskChatItems } from "@/components/task-chat/transcript-adapter";
 import type { TranscriptEntry } from "@/adapters";
 import type {
   TaskChatItem,
@@ -66,7 +60,7 @@ const entries: Entry[] = [
     kind: "activity",
     id: "mcp",
     tool: "mcp__github__get_pull_request",
-    target: "taskcore/taskcore · #13229",
+    target: "khulnasoft/taskcore · #13229",
     detail:
       "Read the previous task-feed performance changes to preserve stable row identity.",
   },
@@ -128,57 +122,30 @@ const entries: Entry[] = [
 
 // Exercise the CLI transcript adapter, including provider names, stable call IDs,
 // multi-line reasoning, and tool results, before entering the legacy live path.
-function legacyTranscript(
-  visible: Entry[],
-  finished: boolean,
-): TranscriptEntry[] {
+function legacyTranscript(visible: Entry[], finished: boolean): TranscriptEntry[] {
   const ts = "2026-09-15T12:00:00.000Z";
   return visible.flatMap((entry, index): TranscriptEntry[] => {
-    if (entry.kind === "commentary")
-      return [
-        {
-          kind: "assistant",
-          ts,
-          itemId: entry.id,
-          text: entry.text,
-          channel: entry.id === "final" ? "final" : "progress",
-        },
-      ];
+    if (entry.kind === "commentary") return [{
+      kind: "assistant", ts, itemId: entry.id, text: entry.text,
+      channel: entry.id === "final" ? "final" : "progress",
+    }];
     const active = !finished && index === visible.length - 1;
-    if (!entry.tool)
-      return [
-        {
-          kind: "thinking",
-          ts,
-          itemId: entry.id,
-          text: `${entry.target}\n${entry.detail}`,
-          lifecycle: active ? "started" : "completed",
-        },
-      ];
+    if (!entry.tool) return [{
+      kind: "thinking", ts, itemId: entry.id,
+      text: `${entry.target}\n${entry.detail}`,
+      lifecycle: active ? "started" : "completed",
+    }];
     const name = entry.tool === "read" ? "Read" : entry.tool;
-    const input =
-      entry.tool === "exec_command"
-        ? { command: entry.target }
-        : { file_path: entry.target };
+    const input = entry.tool === "exec_command"
+      ? { command: entry.target }
+      : { file_path: entry.target };
     const call: TranscriptEntry = {
-      kind: "tool_call",
-      ts,
-      name,
-      toolUseId: entry.id,
-      input,
+      kind: "tool_call", ts, name, toolUseId: entry.id, input,
     };
-    return active && !entry.failed
-      ? [call]
-      : [
-          call,
-          {
-            kind: "tool_result",
-            ts,
-            toolUseId: entry.id,
-            content: entry.detail,
-            isError: Boolean(entry.failed),
-          },
-        ];
+    return active && !entry.failed ? [call] : [call, {
+      kind: "tool_result", ts, toolUseId: entry.id,
+      content: entry.detail, isError: Boolean(entry.failed),
+    }];
   });
 }
 
@@ -237,49 +204,41 @@ export function RunnerActivityPreview({
   const memory = useMemo(() => new Map<string, boolean>(), [replay]);
   const transcript = legacyTranscript(visible, finished);
   const items = legacy
-    ? transcriptToTaskChatItems(transcript, {
-        runId: `legacy-${replay}`,
-        running: !finished,
-      })
+    ? transcriptToTaskChatItems(transcript, { runId: `legacy-${replay}`, running: !finished })
     : visible.map((entry, index): TaskChatItem => {
-        if (entry.kind === "commentary")
-          return {
-            kind: "message",
-            id: entry.id,
-            author: "agent",
-            text: entry.text,
-            channel: entry.id === "final" ? "final" : "progress",
-            interstitial: entry.id !== "final",
-          };
-        const active = !finished && index === visible.length - 1;
-        if (!entry.tool)
-          return {
-            kind: "thinking",
-            id: entry.id,
-            lines: [entry.target, entry.detail],
-            streaming: active,
-          };
-        return {
-          kind: "tool",
-          id: entry.id,
-          name: entry.tool,
-          target: entry.target,
-          detail: entry.detail,
-          status: entry.failed
-            ? "failed"
-            : active
-              ? "in_progress"
-              : "completed",
-        };
-      });
+    if (entry.kind === "commentary")
+      return {
+        kind: "message",
+        id: entry.id,
+        author: "agent",
+        text: entry.text,
+        channel: entry.id === "final" ? "final" : "progress",
+        interstitial: entry.id !== "final",
+      };
+    const active = !finished && index === visible.length - 1;
+    if (!entry.tool)
+      return {
+        kind: "thinking",
+        id: entry.id,
+        lines: [entry.target, entry.detail],
+        streaming: active,
+      };
+    return {
+      kind: "tool",
+      id: entry.id,
+      name: entry.tool,
+      target: entry.target,
+      detail: entry.detail,
+      status: entry.failed ? "failed" : active ? "in_progress" : "completed",
+    };
+  });
   if (expanded)
     for (const row of buildTurnTimelineRows(items, !finished)) {
       if (row.kind === "activity_phase" && !memory.has(row.id))
         memory.set(row.id, true);
     }
   const finalResponse = items.find(
-    (item): item is TaskChatMessageItem =>
-      item.kind === "message" && item.channel === "final",
+    (item): item is TaskChatMessageItem => item.kind === "message" && item.channel === "final",
   );
   const savedTurn: TaskChatTurnItem = {
     id: "preview-saved-turn",
@@ -360,17 +319,12 @@ export function RunnerActivityPreview({
           {finished ? (
             <TaskChatThreadView
               scroll={false}
-              items={
-                legacy && finalResponse
-                  ? [{ ...finalResponse, attachedTurn: savedTurn }]
-                  : [savedTurn]
-              }
+              items={legacy && finalResponse
+                ? [{ ...finalResponse, attachedTurn: savedTurn }]
+                : [savedTurn]}
             />
           ) : legacy ? (
-            <div
-              className="flex flex-col gap-2"
-              data-testid="legacy-live-preview"
-            >
+            <div className="flex flex-col gap-2" data-testid="legacy-live-preview">
               <TaskChatLiveRunPill
                 status="running"
                 startedAtMs={null}
