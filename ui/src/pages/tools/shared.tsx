@@ -7,15 +7,11 @@ import type {
 import { AlertTriangle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { QueryErrorState } from "@/components/QueryView";
 import { StatusBadge } from "@/components/StatusBadge";
-import { ApiError } from "@/api/client";
 
 /** Risk classification badge for a catalog tool. */
-export function RiskBadge({
-  risk,
-}: {
-  risk: ToolRiskLevel | null | undefined;
-}) {
+export function RiskBadge({ risk }: { risk: ToolRiskLevel | null | undefined }) {
   if (!risk) return <Badge variant="outline">unknown</Badge>;
   const variant =
     risk === "high" || risk === "critical"
@@ -112,26 +108,17 @@ function decisionToStatusKey(decision: string): { key: string; label: string } {
 }
 
 /** Policy/gateway decision badge — canonical status colors. */
-export function DecisionBadge({
-  decision,
-}: {
-  decision: ToolPolicyDecision | string | null | undefined;
-}) {
+export function DecisionBadge({ decision }: { decision: ToolPolicyDecision | string | null | undefined }) {
   if (!decision) return <Badge variant="outline">—</Badge>;
   const { key, label } = decisionToStatusKey(decision.toString());
   return <StatusBadge status={key} label={label} />;
 }
 
 /** Compact relative time, falling back to absolute. */
-export function RelativeTime({
-  value,
-}: {
-  value: Date | string | null | undefined;
-}) {
+export function RelativeTime({ value }: { value: Date | string | null | undefined }) {
   if (!value) return <span className="text-muted-foreground">never</span>;
   const date = typeof value === "string" ? new Date(value) : value;
-  if (Number.isNaN(date.getTime()))
-    return <span className="text-muted-foreground">—</span>;
+  if (Number.isNaN(date.getTime())) return <span className="text-muted-foreground">—</span>;
   const diffMs = Date.now() - date.getTime();
   const abs = Math.abs(diffMs);
   const mins = Math.round(abs / 60000);
@@ -140,11 +127,7 @@ export function RelativeTime({
   if (mins < 1) text = "just now";
   else {
     const value =
-      mins < 60
-        ? `${mins}m`
-        : mins < 1440
-          ? `${Math.round(mins / 60)}h`
-          : `${Math.round(mins / 1440)}d`;
+      mins < 60 ? `${mins}m` : mins < 1440 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`;
     text = isFuture ? `in ${value}` : `${value} ago`;
   }
   return (
@@ -167,11 +150,7 @@ export function ToolsPageHeader({
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="space-y-1">
         <h2 className="text-lg font-semibold text-foreground">{title}</h2>
-        {description ? (
-          <p className="max-w-2xl text-sm text-muted-foreground">
-            {description}
-          </p>
-        ) : null}
+        {description ? <p className="max-w-2xl text-sm text-muted-foreground">{description}</p> : null}
       </div>
       {actions ? <div className="flex shrink-0 gap-2">{actions}</div> : null}
     </div>
@@ -187,53 +166,22 @@ export function LoadingState({ label = "Loading…" }: { label?: string }) {
   );
 }
 
-/** Actionable error surface — surfaces the server message and HTTP status. */
+/**
+ * Compatibility wrapper over the shared `QueryErrorState`. Reads in this folder
+ * gate on `useQueryView` and render `QueryErrorState` directly; this stays
+ * exported only because `ui/src/pages/AgentToolsTab.tsx` (owned by another
+ * task) still imports it. Remove after that migration lands.
+ */
 export function ErrorState({
   error,
   onRetry,
+  action,
 }: {
   error: unknown;
   onRetry?: () => void;
+  action?: string;
 }) {
-  let message: string;
-  if (error instanceof ApiError) {
-    if (error.status === 403) {
-      message =
-        "You do not have permission to view this. Tools & Access requires board/admin access.";
-    } else if (error.status === 404 || /route not found/i.test(error.message)) {
-      // Snapshot-skew window: the route exists in this build but not on the live server snapshot yet.
-      message =
-        "Tools & Access isn't available on this server yet — try refreshing after the next deployment.";
-    } else {
-      message = error.message;
-    }
-  } else if (error instanceof Error) {
-    message = error.message;
-  } else {
-    message = "Something went wrong.";
-  }
-  return (
-    <Card className="border-destructive/40">
-      <CardContent className="flex flex-col gap-3 py-6">
-        <div className="flex items-start gap-2 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>
-            <p className="font-medium">Could not load this view</p>
-            <p className="text-destructive/80">{message}</p>
-          </div>
-        </div>
-        {onRetry ? (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="self-start rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-accent"
-          >
-            Retry
-          </button>
-        ) : null}
-      </CardContent>
-    </Card>
-  );
+  return <QueryErrorState error={error} action={action ?? "load Tools & Access"} onRetry={onRetry} size="panel" />;
 }
 
 /**
@@ -259,10 +207,7 @@ export function PendingBackendNotice({
         </div>
         <p className="max-w-2xl text-sm text-muted-foreground">{body}</p>
         {issue ? (
-          <a
-            href={issue.href}
-            className="text-sm font-medium text-primary hover:underline"
-          >
+          <a href={issue.href} className="text-sm font-medium text-primary hover:underline">
             Tracked in {issue.identifier} →
           </a>
         ) : null}
