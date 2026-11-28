@@ -5,6 +5,11 @@ summary: Secrets CRUD
 
 Manage encrypted secrets that agents receive through environment bindings or fetch on demand.
 
+Server-owned connector credentials, including Tailscale enrollment tokens and
+node state, are excluded from company secret catalogs. Generic secret bindings,
+runtime projection, and agent value reads cannot resolve them. Existing bindings
+do not bypass this restriction; those requests return `403`.
+
 ## Agent List and Fetch
 
 These routes require the current run-bound agent JWT. They are not available to
@@ -172,7 +177,7 @@ credentials must not be stored in Taskcore `company_secrets`.
 The equivalent CLI check is:
 
 ```sh
-npx taskcore secrets doctor --company-id {companyId}
+npx khulnasoft secrets doctor --company-id {companyId}
 ```
 
 ## Provider Vaults
@@ -543,7 +548,7 @@ as declarations in the package manifest. Exports omit secret values, secret IDs,
 provider references, and encrypted provider material. Use:
 
 ```sh
-npx taskcore secrets declarations --company-id {companyId}
+npx khulnasoft secrets declarations --company-id {companyId}
 ```
 
 to inspect the declarations that an export would emit before moving a package.
