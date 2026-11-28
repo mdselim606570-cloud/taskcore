@@ -29,13 +29,7 @@ function LabSection({
   );
 }
 
-function BeforeAfter({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
+function BeforeAfter({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
       <div className="text-(length:--text-micro) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">
@@ -58,9 +52,7 @@ function RunLedgerRow({
     <article className="space-y-1.5 rounded-lg border border-border/60 px-3 py-2 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-medium text-foreground">Run</span>
-        <span className="min-w-0 max-w-full truncate font-mono text-foreground">
-          a1b2c3d4
-        </span>
+        <span className="min-w-0 max-w-full truncate font-mono text-foreground">a1b2c3d4</span>
         <span>by CodexCoder</span>
         {onBehalfOf ? (
           <span className="min-w-0 max-w-full truncate text-muted-foreground">
@@ -80,8 +72,7 @@ function RunLedgerRow({
           <span className="text-foreground">Last useful action</span> 2m ago
         </div>
         <div className="min-w-0">
-          <span className="text-foreground">Stop</span>{" "}
-          {denial ? "Denied" : "Completed"}
+          <span className="text-foreground">Stop</span> {denial ? "Denied" : "Completed"}
         </div>
       </div>
       {denial}
@@ -90,19 +81,11 @@ function RunLedgerRow({
 }
 
 /** A faithful copy of the run-detail header identity block (see AgentDetail.tsx RunDetail). */
-function RunDetailHeader({
-  onBehalfOf,
-  denial,
-}: {
-  onBehalfOf?: string | null;
-  denial?: ReactNode;
-}) {
+function RunDetailHeader({ onBehalfOf, denial }: { onBehalfOf?: string | null; denial?: ReactNode }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <span className="text-lg font-semibold text-foreground">
-          Run a1b2c3d4
-        </span>
+        <span className="text-lg font-semibold text-foreground">Run a1b2c3d4</span>
         <span className="rounded-md border border-border px-1.5 py-0.5 text-(length:--text-micro) capitalize text-muted-foreground">
           {denial ? "failed" : "succeeded"}
         </span>
@@ -135,8 +118,7 @@ export function ResponsibleUserDenialUxLab() {
             Run "on behalf of" surfacing + denial copy
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Before/after of the two run surfaces and the four denial-related
-            states.
+            Before/after of the two run surfaces and the four denial-related states.
           </p>
         </header>
 
@@ -167,9 +149,7 @@ export function ResponsibleUserDenialUxLab() {
               <span className="text-red-600 dark:text-red-400">
                 Forbidden: action not permitted
               </span>
-              <span className="ml-1 text-muted-foreground">
-                (RESPONSIBLE_USER_UNAUTHORIZED)
-              </span>
+              <span className="ml-1 text-muted-foreground">(RESPONSIBLE_USER_UNAUTHORIZED)</span>
             </div>
           </BeforeAfter>
           <BeforeAfter label="After — actionable denial copy">
@@ -189,15 +169,12 @@ export function ResponsibleUserDenialUxLab() {
               <span className="text-red-600 dark:text-red-400">
                 Forbidden: agent is not permitted to perform this action
               </span>
-              <span className="ml-1 text-muted-foreground">
-                (deny_missing_membership)
-              </span>
+              <span className="ml-1 text-muted-foreground">(deny_missing_membership)</span>
             </div>
           </BeforeAfter>
           <BeforeAfter label="No responsible-user notice rendered">
             <div className="text-xs text-muted-foreground">
-              Responsible-user denial notice intentionally absent for
-              non-responsible-user codes.
+              Responsible-user denial notice intentionally absent for non-responsible-user codes.
             </div>
           </BeforeAfter>
         </LabSection>
@@ -211,9 +188,7 @@ export function ResponsibleUserDenialUxLab() {
               <span className="text-red-600 dark:text-red-400">
                 Forbidden: responsible user unavailable
               </span>
-              <span className="ml-1 text-muted-foreground">
-                (RESPONSIBLE_USER_UNAVAILABLE)
-              </span>
+              <span className="ml-1 text-muted-foreground">(RESPONSIBLE_USER_UNAVAILABLE)</span>
             </div>
           </BeforeAfter>
           <BeforeAfter label="After — actionable denial copy">
@@ -252,13 +227,8 @@ export function ResponsibleUserDenialUxLab() {
           </BeforeAfter>
         </LabSection>
 
-        <p
-          className={cn(
-            "text-center text-(length:--text-micro) text-muted-foreground",
-          )}
-        >
-          Copy is sourced from the shared{" "}
-          <code>describeResponsibleUserDenial</code> contract.
+        <p className={cn("text-center text-(length:--text-micro) text-muted-foreground")}>
+          Copy is sourced from the shared <code>describeResponsibleUserDenial</code> contract.
         </p>
       </div>
     </div>
