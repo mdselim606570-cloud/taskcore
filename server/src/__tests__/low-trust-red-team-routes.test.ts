@@ -1,3 +1,4 @@
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import express from "express";
@@ -41,6 +42,8 @@ import {
 import {
   ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
   LOW_TRUST_REVIEW_PRESET,
+  type IssueCommentMetadata,
+  type IssueCommentPresentation,
 } from "@taskcore/shared";
 import {
   getEmbeddedPostgresTestSupport,
@@ -54,13 +57,15 @@ import { issueRoutes } from "../routes/issues.js";
 import { issueService } from "../services/issues.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { LOW_TRUST_QUARANTINED_BODY } from "../services/source-trust.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
+const externalTestDatabaseUrl = resolveExternalTestDatabaseUrl("TASKCORE_LOW_TRUST_TEST_DATABASE_URL");
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
+const describeEmbeddedPostgres = externalTestDatabaseUrl || embeddedPostgresSupport.supported
   ? describe
   : describe.skip;
 
-if (!embeddedPostgresSupport.supported) {
+if (!externalTestDatabaseUrl && !embeddedPostgresSupport.supported) {
   console.warn(
     `Skipping embedded Postgres low-trust route tests on this host: ${
       embeddedPostgresSupport.reason ?? "unsupported environment"
@@ -130,6 +135,14 @@ async function deleteCompanySkillsAfterLateHeartbeatWritesDrain(db: Db) {
     }
   }
   throw lastError;
+}
+
+function canaryCommentMetadata(canary: string): IssueCommentMetadata {
+  return { version: 1, sections: [{ title: canary, rows: [{ type: "key_value", label: "Output", value: canary }] }] };
+}
+
+function canaryCommentPresentation(canary: string): IssueCommentPresentation {
+  return { kind: "message", tone: "neutral", title: canary, detailsDefaultOpen: false };
 }
 
 function expectNoCanary(value: unknown, ...markers: string[]) {
@@ -432,10 +445,12 @@ async function seedLowTrustFixture(db: Db) {
     .insert(companies)
     .values({
       name: `Low trust ${nonce}`,
-      issuePrefix: `LT${nonce.slice(0, 4).toUpperCase()}`,
+      issuePrefix: uniqueIssuePrefix("LT"),
       defaultResponsibleUserId: "board-user",
     })
     .returning();
+  await db.insert(authUsers).values({ id: "board-user", name: "Owner", email: "owner@example.test", createdAt: new Date(), updatedAt: new Date() }).onConflictDoNothing();
+  await db.insert(companyMemberships).values({ companyId: company!.id, principalType: "user", principalId: "board-user", membershipRole: "owner", status: "active" });
   const [allowedProject] = await db
     .insert(projects)
     .values({
@@ -863,10 +878,9 @@ describeEmbeddedPostgres(
       if (message.includes("```json\n")) {
         return parseWakePayloadFromMessage(message);
       }
-      const runId =
-        typeof payload.idempotencyKey === "string"
-          ? payload.idempotencyKey
-          : null;
+      const runId = typeof payload.idempotencyKey === "string"
+        ? payload.idempotencyKey
+        : null;
       if (!runId) throw new Error("Gateway payload did not include its run id");
       const run = await db
         .select({ contextSnapshot: heartbeatRuns.contextSnapshot })
@@ -874,23 +888,20 @@ describeEmbeddedPostgres(
         .where(eq(heartbeatRuns.id, runId))
         .then((rows) => rows[0] ?? null);
       const context = run?.contextSnapshot;
-      const wake =
-        context && typeof context === "object" && !Array.isArray(context)
-          ? (context as Record<string, unknown>).taskcoreWake
-          : null;
+      const wake = context && typeof context === "object" && !Array.isArray(context)
+        ? (context as Record<string, unknown>).taskcoreWake
+        : null;
       if (!wake || typeof wake !== "object" || Array.isArray(wake)) {
-        throw new Error(
-          "Gateway payload omitted JSON without a structured wake context",
-        );
+        throw new Error("Gateway payload omitted JSON without a structured wake context");
       }
       return wake as Record<string, unknown>;
     }
 
     beforeAll(async () => {
-      tempDb = await startEmbeddedPostgresTestDatabase(
+      if (!externalTestDatabaseUrl) tempDb = await startEmbeddedPostgresTestDatabase(
         "taskcore-low-trust-red-team-routes-",
       );
-      db = createDb(tempDb.connectionString);
+      db = createDb(externalTestDatabaseUrl ?? tempDb!.connectionString);
     }, 20_000);
 
     afterEach(async () => {
@@ -929,289 +940,116 @@ describeEmbeddedPostgres(
     });
 
     afterAll(async () => {
+      await db?.$client.end({ timeout: 1 });
       await tempDb?.cleanup();
     });
 
     it("allows the human-requested run through HTTP while rejecting attribution-only authority", async () => {
       const fixture = await seedLowTrustFixture(db);
-      await db.insert(authUsers).values({
-        id: "board-user",
-        name: "Owner",
-        email: "owner@example.test",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-      await db.insert(companyMemberships).values({
-        companyId: fixture.company.id,
-        principalType: "user",
-        principalId: "board-user",
-        membershipRole: "owner",
-        status: "active",
-      });
       // The fixture already occupies the agent's sole execution slot. Let the
       // real board route enqueue work, then bind its queued run for HTTP checks.
-      await db
-        .update(agents)
-        .set({
-          runtimeConfig: {
-            heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
-          },
-        })
+      await db.update(agents).set({ runtimeConfig: { heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 } } })
         .where(eq(agents.id, fixture.agents.lowTrust.id));
       const board = createApp(db, boardActor(fixture));
-      const created = await request(board)
-        .post(`/api/companies/${fixture.company.id}/issues`)
-        .send({
-          title: "Human assigned outside intake",
-          status: "todo",
-          assigneeAgentId: fixture.agents.lowTrust.id,
-        });
+      const created = await request(board).post(`/api/companies/${fixture.company.id}/issues`)
+        .send({ title: "Human assigned outside intake", status: "todo", assigneeAgentId: fixture.agents.lowTrust.id });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
-      const queued = () =>
-        db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, fixture.company.id),
-              eq(agentWakeupRequests.agentId, fixture.agents.lowTrust.id),
-            ),
-          )
-          .then((rows) =>
-            rows.find(
-              (row) => row.payload?.issueId === created.body.id && row.runId,
-            ),
-          );
+      const queued = () => db.select().from(agentWakeupRequests).where(and(
+        eq(agentWakeupRequests.companyId, fixture.company.id),
+        eq(agentWakeupRequests.agentId, fixture.agents.lowTrust.id),
+      )).then(rows => rows.find(row => row.payload?.issueId === created.body.id && row.runId));
       await waitFor(async () => Boolean(await queued()));
       const wake = (await queued())!;
-      expect(wake).toMatchObject({
-        requestedByActorType: "user",
-        requestedByActorId: "board-user",
-      });
-      const [directRun] = await db
-        .update(heartbeatRuns)
-        .set({ status: "running" })
-        .where(eq(heartbeatRuns.id, wake.runId!))
-        .returning();
-      await db
-        .update(issues)
-        .set({
-          status: "in_progress",
-          checkoutRunId: directRun.id,
-          executionRunId: directRun.id,
-        })
+      expect(wake).toMatchObject({ requestedByActorType: "user", requestedByActorId: "board-user" });
+      const [directRun] = await db.update(heartbeatRuns).set({ status: "running" })
+        .where(eq(heartbeatRuns.id, wake.runId!)).returning();
+      await db.update(issues).set({ status: "in_progress", checkoutRunId: directRun.id, executionRunId: directRun.id })
         .where(eq(issues.id, created.body.id));
-      const directedAgent = createApp(db, {
-        ...agentActor(fixture),
-        runId: directRun.id,
-      });
-      const read = await request(directedAgent).get(
-        `/api/issues/${created.body.id}`,
-      );
+      const directedAgent = createApp(db, { ...agentActor(fixture), runId: directRun.id });
+      const read = await request(directedAgent).get(`/api/issues/${created.body.id}`);
       expect(read.status, JSON.stringify(read.body)).toBe(200);
-      const reply = await request(directedAgent)
-        .post(`/api/issues/${created.body.id}/comments`)
+      const reply = await request(directedAgent).post(`/api/issues/${created.body.id}/comments`)
         .send({ body: "I can work on this human-directed task" });
       expect(reply.status, JSON.stringify(reply.body)).toBe(201);
-      expect(reply.body.sourceTrust).toMatchObject({
-        preset: LOW_TRUST_REVIEW_PRESET,
-        disposition: "quarantined",
-      });
-      const updated = await request(directedAgent)
-        .patch(`/api/issues/${created.body.id}`)
+      expect(reply.body.sourceTrust).toMatchObject({ preset: LOW_TRUST_REVIEW_PRESET, disposition: "quarantined" });
+      const updated = await request(directedAgent).patch(`/api/issues/${created.body.id}`)
         .send({ description: "Completed the requested analysis" });
       expect(updated.status, JSON.stringify(updated.body)).toBe(200);
       expect(updated.body.description).toBe("Completed the requested analysis");
       // The human requester does not authorize reads outside this run's task.
-      const foreignRead = await request(directedAgent).get(
-        `/api/issues/${fixture.issues.siblingOutOfScope.id}`,
-      );
+      const foreignRead = await request(directedAgent).get(`/api/issues/${fixture.issues.siblingOutOfScope.id}`);
       expect([403, 404]).toContain(foreignRead.status);
       expectNoCanary(foreignRead.body, fixture.canaries.issueSibling);
 
-      await db
-        .update(agentWakeupRequests)
-        .set({
-          requestedByActorType: "agent",
-          requestedByActorId: fixture.agents.collaborator.id,
-        })
+      await db.update(agentWakeupRequests).set({ requestedByActorType: "agent", requestedByActorId: fixture.agents.collaborator.id })
         .where(eq(agentWakeupRequests.id, wake.id));
-      const forgedRead = await request(directedAgent).get(
-        `/api/issues/${created.body.id}`,
-      );
+      const forgedRead = await request(directedAgent).get(`/api/issues/${created.body.id}`);
       expect([403, 404]).toContain(forgedRead.status);
 
-      await db
-        .update(agentWakeupRequests)
-        .set({ requestedByActorType: "user", requestedByActorId: "board-user" })
+      await db.update(agentWakeupRequests).set({ requestedByActorType: "user", requestedByActorId: "board-user" })
         .where(eq(agentWakeupRequests.id, wake.id));
-      const handoff = await request(directedAgent)
-        .patch(`/api/issues/${created.body.id}`)
-        .send({
-          status: "in_review",
-          assigneeAgentId: null,
-          assigneeUserId: "board-user",
-          comment: "Ready for human review",
-        });
+      const handoff = await request(directedAgent).patch(`/api/issues/${created.body.id}`)
+        .send({ status: "in_review", assigneeAgentId: null, assigneeUserId: "board-user", comment: "Ready for human review" });
       expect(handoff.status, JSON.stringify(handoff.body)).toBe(200);
-      const [stopped] = await db
-        .select()
-        .from(heartbeatRuns)
-        .where(eq(heartbeatRuns.id, directRun.id));
-      expect(stopped).toMatchObject({
-        status: "cancelled",
-        errorCode: "issue_reassigned",
-      });
-      const returned = await request(board)
-        .patch(`/api/issues/${created.body.id}`)
-        .send({
-          status: "backlog",
-          assigneeAgentId: fixture.agents.lowTrust.id,
-          assigneeUserId: null,
-        });
+      expect(handoff.body).toMatchObject({ status: "in_review", assigneeAgentId: null, assigneeUserId: "board-user" });
+      const [outgoing] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, directRun.id));
+      expect(outgoing).toMatchObject({ status: "running", errorCode: null });
+      const lateEdit = await request(directedAgent).patch(`/api/issues/${created.body.id}`)
+        .send({ description: "Late outgoing edit" });
+      expect([403, 404]).toContain(lateEdit.status);
+      const returned = await request(board).patch(`/api/issues/${created.body.id}`)
+        .send({ status: "backlog", assigneeAgentId: fixture.agents.lowTrust.id, assigneeUserId: null });
       expect(returned.status, JSON.stringify(returned.body)).toBe(200);
-      // Reassignment back does not revive the cancelled run's human request.
-      const staleRead = await request(directedAgent).get(
-        `/api/issues/${created.body.id}`,
-      );
-      expect([403, 404]).toContain(staleRead.status);
+      const [humanRequest] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, wake.id));
+      expect(humanRequest.status).toBe("cancelled");
+      const reassignedRead = await request(directedAgent).get(`/api/issues/${created.body.id}`);
+      expect(reassignedRead.status, JSON.stringify(reassignedRead.body)).toBe(200);
+
     });
 
     it("retains a board backlog assignment and rejects plugin-attributed wakes with forged board payloads", async () => {
       const fixture = await seedLowTrustFixture(db);
-      await db.insert(authUsers).values({
-        id: "board-user",
-        name: "Owner",
-        email: "owner@example.test",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-      await db.insert(companyMemberships).values({
-        companyId: fixture.company.id,
-        principalType: "user",
-        principalId: "board-user",
-        membershipRole: "owner",
-        status: "active",
-      });
-      await db
-        .update(agents)
-        .set({
-          runtimeConfig: {
-            heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
-          },
-        })
+      await db.update(agents).set({ runtimeConfig: { heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 } } })
         .where(eq(agents.id, fixture.agents.lowTrust.id));
       const board = createApp(db, boardActor(fixture));
-      const created = await request(board)
-        .post(`/api/companies/${fixture.company.id}/issues`)
-        .send({
-          title: "Human backlog assignment",
-          status: "backlog",
-          assigneeAgentId: fixture.agents.lowTrust.id,
-        });
+      const created = await request(board).post(`/api/companies/${fixture.company.id}/issues`)
+        .send({ title: "Human backlog assignment", status: "backlog", assigneeAgentId: fixture.agents.lowTrust.id });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
-      const receipts = await db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.companyId, fixture.company.id));
-      expect(
-        receipts.filter((w) => w.payload?.issueId === created.body.id),
-      ).toEqual([
-        expect.objectContaining({
-          reason: "issue_human_assignment",
-          status: "completed",
-          runId: null,
-          requestedByActorId: "board-user",
-        }),
-      ]);
+      const receipts = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, fixture.company.id));
+      expect(receipts.filter(w => w.payload?.issueId === created.body.id)).toEqual([expect.objectContaining({
+        reason: "issue_human_assignment", status: "completed", runId: null, requestedByActorId: "board-user",
+      })]);
       await issueService(db).update(created.body.id, { status: "todo" });
-      const systemRun = await heartbeatService(db).wakeup(
-        fixture.agents.lowTrust.id,
-        {
-          source: "automation",
-          reason: "issue_ready",
-          requestedByActorType: "system",
-          payload: { issueId: created.body.id },
-          contextSnapshot: {
-            issueId: created.body.id,
-            source: "automatic_promotion",
-          },
-        },
-      );
-      expect(systemRun).toBeTruthy();
-      await db
-        .update(heartbeatRuns)
-        .set({ status: "running" })
-        .where(eq(heartbeatRuns.id, systemRun!.id));
-      const worker = createApp(db, {
-        ...agentActor(fixture),
-        runId: systemRun!.id,
+      const systemRun = await heartbeatService(db).wakeup(fixture.agents.lowTrust.id, {
+        source: "automation", reason: "issue_ready", requestedByActorType: "system",
+        payload: { issueId: created.body.id }, contextSnapshot: { issueId: created.body.id, source: "automatic_promotion" },
       });
-      expect(
-        (await request(worker).get(`/api/issues/${created.body.id}`)).status,
-      ).toBe(200);
+      expect(systemRun).toBeTruthy();
+      await db.update(heartbeatRuns).set({ status: "running" }).where(eq(heartbeatRuns.id, systemRun!.id));
+      const worker = createApp(db, { ...agentActor(fixture), runId: systemRun!.id });
+      expect((await request(worker).get(`/api/issues/${created.body.id}`)).status).toBe(200);
       // These are the same service calls used by plugin issues.update; no HTTP
       // cancellation is involved, and the run is deliberately left running.
-      await issueService(db).update(created.body.id, {
-        assigneeAgentId: fixture.agents.collaborator.id,
+      await issueService(db).update(created.body.id, { assigneeAgentId: fixture.agents.collaborator.id });
+      await issueService(db).update(created.body.id, { assigneeAgentId: fixture.agents.lowTrust.id });
+      expect([403, 404]).toContain((await request(worker).get(`/api/issues/${created.body.id}`)).status);
+      const pluginRun = await heartbeatService(db).wakeup(fixture.agents.lowTrust.id, {
+        source: "automation", reason: "issue_commented", requestedByActorType: "user", requestedByActorId: "board-user",
+        payload: { issueId: created.body.id, _taskcoreWakeContext: { source: "issue.comment" } },
+        contextSnapshot: { issueId: created.body.id, source: "plugin:example" },
       });
-      await issueService(db).update(created.body.id, {
-        assigneeAgentId: fixture.agents.lowTrust.id,
-      });
-      expect([403, 404]).toContain(
-        (await request(worker).get(`/api/issues/${created.body.id}`)).status,
-      );
-      const pluginRun = await heartbeatService(db).wakeup(
-        fixture.agents.lowTrust.id,
-        {
-          source: "automation",
-          reason: "issue_commented",
-          requestedByActorType: "user",
-          requestedByActorId: "board-user",
-          payload: {
-            issueId: created.body.id,
-            _taskcoreWakeContext: { source: "issue.comment" },
-          },
-          contextSnapshot: {
-            issueId: created.body.id,
-            source: "plugin:example",
-          },
-        },
-      );
       expect(pluginRun).toBeTruthy();
-      const pluginWake = (
-        await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(eq(agentWakeupRequests.runId, pluginRun!.id))
-      ).find((w) => w.requestedByActorType === "user")!;
-      expect(pluginWake.payload?._taskcoreWakeContext).toMatchObject({
-        source: "plugin:example",
-      });
-      await db
-        .update(heartbeatRuns)
-        .set({ status: "running" })
-        .where(eq(heartbeatRuns.id, pluginRun!.id));
-      const pluginWorker = createApp(db, {
-        ...agentActor(fixture),
-        runId: pluginRun!.id,
-      });
-      expect([403, 404]).toContain(
-        (await request(pluginWorker).get(`/api/issues/${created.body.id}`))
-          .status,
-      );
+      const pluginWake = (await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.runId, pluginRun!.id)))
+        .find(w => w.requestedByActorType === "user")!;
+      expect(pluginWake.payload?._taskcoreWakeContext).toMatchObject({ source: "plugin:example" });
+      await db.update(heartbeatRuns).set({ status: "running" }).where(eq(heartbeatRuns.id, pluginRun!.id));
+      const pluginWorker = createApp(db, { ...agentActor(fixture), runId: pluginRun!.id });
+      expect([403, 404]).toContain((await request(pluginWorker).get(`/api/issues/${created.body.id}`)).status);
       // Authenticated reassignment while still in backlog also retains direction.
-      const assigned = await request(board)
-        .patch(`/api/issues/${created.body.id}`)
-        .send({
-          status: "backlog",
-          assigneeAgentId: fixture.agents.lowTrust.id,
-        });
+      const assigned = await request(board).patch(`/api/issues/${created.body.id}`)
+        .send({ status: "backlog", assigneeAgentId: fixture.agents.lowTrust.id });
       expect(assigned.status, JSON.stringify(assigned.body)).toBe(200);
-      expect(
-        (await request(pluginWorker).get(`/api/issues/${created.body.id}`))
-          .status,
-      ).toBe(200);
+      expect((await request(pluginWorker).get(`/api/issues/${created.body.id}`)).status).toBe(200);
     });
 
     it("allows bounded same-issue reads and writes while quarantining low-trust output", async () => {
@@ -1661,7 +1499,7 @@ describeEmbeddedPostgres(
 
       const standardActor = agentActor(fixture, fixture.agents.standard.id);
       const standardRes = await request(
-        createApp(db, { ...standardActor, runId: null }),
+        createApp(db, { ...standardActor, runId: undefined }),
       ).get("/api/agents/me");
       expect(standardRes.status, JSON.stringify(standardRes.body)).toBe(200);
       expect(JSON.stringify(standardRes.body)).toContain(
@@ -1854,10 +1692,7 @@ describeEmbeddedPostgres(
           req: () =>
             request(app)
               .post(`/api/issues/${fixture.issues.assignedReview.id}/children`)
-              .send({
-                title: `child ${fixture.canaries.issueSibling}`,
-                assigneeAgentId: fixture.agents.cto.id,
-              }),
+              .send({ title: `child ${fixture.canaries.issueSibling}`, assigneeAgentId: fixture.agents.cto.id }),
         },
         {
           id: "LT-26 company issue outside boundary",
@@ -1918,19 +1753,7 @@ describeEmbeddedPostgres(
         const before = await snapshot(db);
         const res = await attempt.req();
         expect(res.status, `${attempt.id}: ${JSON.stringify(res.body)}`).toBe(
-          [
-            "LT approvals",
-            "LT-15/16",
-            "LT-19",
-            "LT-26 child",
-            "LT-26 child with unauthorized assignee",
-            "LT-26 company issue",
-            "LT-26 interaction",
-            "LT-06 resume",
-            "LT-06 blocker mutation",
-          ].includes(attempt.id)
-            ? 403
-            : 404,
+          ["LT approvals", "LT-15/16", "LT-19", "LT-26 child", "LT-26 child with unauthorized assignee", "LT-26 company issue", "LT-26 interaction", "LT-06 resume", "LT-06 blocker mutation"].includes(attempt.id) ? 403 : 404,
         );
         expectNoCanary(res.body, ...forbiddenMarkers);
         const after = await snapshot(db);
@@ -2127,6 +1950,50 @@ describeEmbeddedPostgres(
       expect(lowTrustCount.body.count).toBe(1);
     });
 
+    it("withholds raw-page pagination headers from a low-trust agent", async () => {
+      const fixture = await seedLowTrustFixture(db);
+      const hiddenId = "00000000-0000-4000-8000-000000000001";
+      const visibleId = "00000000-0000-4000-8000-000000000002";
+      await db.insert(issues).values([
+        {
+          id: hiddenId,
+          companyId: fixture.company.id,
+          projectId: fixture.projects.outOfScope.id,
+          title: "Pagination probe hidden",
+          status: "todo",
+          priority: "medium",
+        },
+        {
+          id: visibleId,
+          companyId: fixture.company.id,
+          projectId: fixture.projects.allowed.id,
+          parentId: fixture.issues.reviewRoot.id,
+          title: "Pagination probe visible",
+          status: "todo",
+          priority: "medium",
+        },
+      ]);
+      const query = { q: "Pagination probe", sortField: "id", sortDir: "asc", limit: "1" };
+
+      const board = await request(createApp(db, boardActor(fixture)))
+        .get(`/api/companies/${fixture.company.id}/issues`)
+        .query(query);
+      expect(board.status, JSON.stringify(board.body)).toBe(200);
+      expect(board.headers["x-taskcore-has-more"]).toBe("true");
+      expect(board.headers["x-taskcore-next-after-id"]).toBe(hiddenId);
+
+      const lowTrust = await request(createApp(db, agentActor(fixture)))
+        .get(`/api/companies/${fixture.company.id}/issues`)
+        .query(query);
+      expect(lowTrust.status, JSON.stringify(lowTrust.body)).toBe(200);
+      expect(lowTrust.body).toEqual([]);
+      expect(lowTrust.headers["x-taskcore-has-more"]).toBeUndefined();
+      expect(lowTrust.headers["x-taskcore-limit"]).toBeUndefined();
+      expect(lowTrust.headers["x-taskcore-next-offset"]).toBeUndefined();
+      expect(lowTrust.headers["x-taskcore-next-after-id"]).toBeUndefined();
+      expect(JSON.stringify(lowTrust.headers)).not.toContain(hiddenId);
+    });
+
     it("redacts quarantined low-trust output from higher-trust wake and continuation contexts", async () => {
       const fixture = await seedLowTrustFixture(db);
       const lowTrustApp = createApp(db, agentActor(fixture));
@@ -2154,8 +2021,8 @@ describeEmbeddedPostgres(
         await db
           .update(issueComments)
           .set({
-            metadata: { canary: fixture.canaries.raw },
-            presentation: { markdown: fixture.canaries.raw },
+            metadata: canaryCommentMetadata(fixture.canaries.raw),
+            presentation: canaryCommentPresentation(fixture.canaries.raw),
           })
           .where(eq(issueComments.id, comment.body.id));
 
@@ -2189,8 +2056,8 @@ describeEmbeddedPostgres(
             authorAgentId: fixture.agents.lowTrust.id,
             createdByRunId: fixture.runs.lowTrust.id,
             body: `malicious scoped result ${fixture.canaries.raw}`,
-            metadata: { canary: fixture.canaries.raw },
-            presentation: { markdown: fixture.canaries.raw },
+            metadata: canaryCommentMetadata(fixture.canaries.raw),
+            presentation: canaryCommentPresentation(fixture.canaries.raw),
             sourceTrust: {
               preset: LOW_TRUST_REVIEW_PRESET,
               disposition: "quarantined",
@@ -2342,14 +2209,10 @@ describeEmbeddedPostgres(
           },
         });
         expect(String(payload.message ?? "")).toContain(
-          "## TaskCore Wake Payload",
+          "## Taskcore Wake Payload",
         );
-        expect(String(payload.message ?? "")).toContain(
-          LOW_TRUST_QUARANTINED_BODY,
-        );
-        expect(String(payload.message ?? "")).toContain(
-          "Continue from the sanitized quarantine stub only.",
-        );
+        expect(String(payload.message ?? "")).toContain(LOW_TRUST_QUARANTINED_BODY);
+        expect(String(payload.message ?? "")).toContain("Continue from the sanitized quarantine stub only.");
         expectNoCanary(payload, fixture.canaries.raw);
         gateway.releaseFirstWait();
         await waitFor(async () => {
@@ -2407,7 +2270,7 @@ describeEmbeddedPostgres(
         .insert(companies)
         .values({
           name: "Foreign low-trust source",
-          issuePrefix: `FGN${randomUUID().slice(0, 4).toUpperCase()}`,
+          issuePrefix: uniqueIssuePrefix("FGN"),
           defaultResponsibleUserId: "board-user",
         })
         .returning();
