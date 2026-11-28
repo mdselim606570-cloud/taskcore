@@ -1,14 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
-import {
-  executionWorkspaceRuntimeLeases,
-  heartbeatRuns,
-  issues,
-} from "@taskcore/db";
+import { executionWorkspaceRuntimeLeases, heartbeatRuns, issues } from "@taskcore/db";
 import { conflict } from "../errors.js";
 
-type ExecutionWorkspaceRuntimeLeaseRow =
-  typeof executionWorkspaceRuntimeLeases.$inferSelect;
+type ExecutionWorkspaceRuntimeLeaseRow = typeof executionWorkspaceRuntimeLeases.$inferSelect;
 type LeaseTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
@@ -33,18 +28,15 @@ const TERMINAL_HEARTBEAT_RUN_STATUSES = new Set([
 ]);
 
 /** Runtime control actions that mutate the workspace and therefore need the lease. */
-export const LEASED_WORKSPACE_RUNTIME_ACTIONS: readonly string[] = [
-  "start",
-  "stop",
-  "restart",
-  "repair",
-];
+export const LEASED_WORKSPACE_RUNTIME_ACTIONS: readonly string[] = ["start", "stop", "restart", "repair"];
 
 /**
- * Upper bound on how long a lease survives without the owner touching it. Recovery
- * from a stale owner is otherwise driven by owner eligibility, which is cheaper and
- * more precise; the TTL only bounds the cases eligibility cannot see (for example an
- * agent-scoped owner with no run or issue identity).
+ * Idle-reclaim policy window. A lease untouched this long may be taken over by the
+ * next claimant at claim time. This is a fairness policy, not an ownership proof:
+ * dead owners (terminal, hidden or missing issue; terminal or missing run) are
+ * released by identity, with no age, both at claim time and by the shared
+ * ownership reconciler. For agent-scoped owners, which no identity can prove gone,
+ * expiry plus the locked takeover is the fenced handoff.
  */
 export const WORKSPACE_RUNTIME_LEASE_TTL_MS = 30 * 60 * 1000;
 
@@ -67,10 +59,7 @@ export type WorkspaceRuntimeLeaseClaim = {
   outcome: "created" | "renewed" | "reclaimed" | "bypassed";
   ownerKey: string | null;
   lease: ExecutionWorkspaceRuntimeLeaseRow | null;
-  reclaimedFrom: {
-    ownerKey: string;
-    reason: WorkspaceRuntimeLeaseStaleReason;
-  } | null;
+  reclaimedFrom: { ownerKey: string; reason: WorkspaceRuntimeLeaseStaleReason } | null;
 };
 
 /**
@@ -78,18 +67,14 @@ export type WorkspaceRuntimeLeaseClaim = {
  * canary lane outlives any single heartbeat run; runs and bare agent keys are only
  * used when no issue is in scope.
  */
-export function buildWorkspaceRuntimeLeaseOwnerKey(
-  owner: WorkspaceRuntimeLeaseOwner,
-): string | null {
+export function buildWorkspaceRuntimeLeaseOwnerKey(owner: WorkspaceRuntimeLeaseOwner): string | null {
   if (owner.issueId) return `issue:${owner.issueId}`;
   if (owner.runId) return `run:${owner.runId}`;
   if (owner.agentId) return `agent:${owner.agentId}`;
   return null;
 }
 
-function parseOwnerKey(
-  ownerKey: string,
-): { kind: "issue" | "run" | "agent"; id: string } | null {
+export function parseWorkspaceRuntimeLeaseOwnerKey(ownerKey: string): { kind: "issue" | "run" | "agent"; id: string } | null {
   const separator = ownerKey.indexOf(":");
   if (separator <= 0) return null;
   const kind = ownerKey.slice(0, separator);
@@ -99,26 +84,27 @@ function parseOwnerKey(
   return { kind, id };
 }
 
-async function evaluateStaleOwner(
-  tx: LeaseTx,
-  lease: ExecutionWorkspaceRuntimeLeaseRow,
-  now: Date,
-): Promise<WorkspaceRuntimeLeaseStaleReason | null> {
-  if (lease.expiresAt.getTime() <= now.getTime()) return "lease_expired";
-
-  const owner = parseOwnerKey(lease.ownerKey);
+/**
+ * Proves by identity that an issue- or run-owned lease's owner is gone: the issue
+ * is missing, hidden or terminal, or the run is missing or terminal. Returns null
+ * while the owner lives, and for agent-scoped or unparseable owners, which have no
+ * identity to prove. The shared ownership reconciler's settle and the claim path
+ * both use it, so the lane is released on the same proof wherever it is checked.
+ */
+export async function proveWorkspaceRuntimeLeaseOwnerGone(
+  tx: Pick<Db, "select">,
+  lease: Pick<ExecutionWorkspaceRuntimeLeaseRow, "ownerKey" | "companyId">,
+): Promise<Exclude<WorkspaceRuntimeLeaseStaleReason, "lease_expired"> | null> {
+  const owner = parseWorkspaceRuntimeLeaseOwnerKey(lease.ownerKey);
   if (owner?.kind === "issue") {
     const ownerIssue = await tx
       .select({ status: issues.status, hiddenAt: issues.hiddenAt })
       .from(issues)
-      .where(
-        and(eq(issues.id, owner.id), eq(issues.companyId, lease.companyId)),
-      )
+      .where(and(eq(issues.id, owner.id), eq(issues.companyId, lease.companyId)))
       .then((rows) => rows[0] ?? null);
     if (!ownerIssue) return "owner_issue_missing";
     if (ownerIssue.hiddenAt) return "owner_issue_hidden";
-    if (!WORKSPACE_RUNTIME_ELIGIBLE_ISSUE_STATUSES.includes(ownerIssue.status))
-      return "owner_issue_terminal";
+    if (!WORKSPACE_RUNTIME_ELIGIBLE_ISSUE_STATUSES.includes(ownerIssue.status)) return "owner_issue_terminal";
     return null;
   }
 
@@ -126,22 +112,31 @@ async function evaluateStaleOwner(
     const ownerRun = await tx
       .select({ status: heartbeatRuns.status })
       .from(heartbeatRuns)
-      .where(
-        and(
-          eq(heartbeatRuns.id, owner.id),
-          eq(heartbeatRuns.companyId, lease.companyId),
-        ),
-      )
+      .where(and(eq(heartbeatRuns.id, owner.id), eq(heartbeatRuns.companyId, lease.companyId)))
       .then((rows) => rows[0] ?? null);
     if (!ownerRun) return "owner_run_missing";
-    if (TERMINAL_HEARTBEAT_RUN_STATUSES.has(ownerRun.status))
-      return "owner_run_terminal";
+    if (TERMINAL_HEARTBEAT_RUN_STATUSES.has(ownerRun.status)) return "owner_run_terminal";
     return null;
   }
 
-  // Agent-scoped and unparseable owners have no lifecycle to inspect, so the TTL
-  // checked above is their only recovery path.
   return null;
+}
+
+async function evaluateStaleOwner(
+  tx: LeaseTx,
+  lease: ExecutionWorkspaceRuntimeLeaseRow,
+  now: Date,
+): Promise<WorkspaceRuntimeLeaseStaleReason | null> {
+  // Ownership proof first: a gone issue or run releases the lane with no age
+  // involved (the same proof the shared reconciler settles on).
+  const gone = await proveWorkspaceRuntimeLeaseOwnerGone(tx, lease);
+  if (gone) return gone;
+  // Idle reclaim: a POLICY, not an ownership proof. A lease untouched for the
+  // TTL is handed to the next claimant even when its issue or run still lives
+  // (fairness between issues sharing a workspace). For agent-scoped owners,
+  // which no identity can prove gone, expiry plus this locked takeover is the
+  // fenced handoff. The reconciler never releases a lease on this rule.
+  return lease.expiresAt.getTime() <= now.getTime() ? "lease_expired" : null;
 }
 
 function throwLeaseConflict(input: {
@@ -177,12 +172,7 @@ export function workspaceRuntimeLeaseService(db: Db) {
       return await db
         .select()
         .from(executionWorkspaceRuntimeLeases)
-        .where(
-          eq(
-            executionWorkspaceRuntimeLeases.executionWorkspaceId,
-            executionWorkspaceId,
-          ),
-        )
+        .where(eq(executionWorkspaceRuntimeLeases.executionWorkspaceId, executionWorkspaceId))
         .then((rows) => rows[0] ?? null);
     },
 
@@ -204,28 +194,16 @@ export function workspaceRuntimeLeaseService(db: Db) {
       ttlMs?: number;
     }): Promise<WorkspaceRuntimeLeaseClaim> {
       if (input.owner.actorType !== "agent") {
-        return {
-          outcome: "bypassed",
-          ownerKey: null,
-          lease: null,
-          reclaimedFrom: null,
-        };
+        return { outcome: "bypassed", ownerKey: null, lease: null, reclaimedFrom: null };
       }
 
       const ownerKey = buildWorkspaceRuntimeLeaseOwnerKey(input.owner);
       if (!ownerKey) {
-        return {
-          outcome: "bypassed",
-          ownerKey: null,
-          lease: null,
-          reclaimedFrom: null,
-        };
+        return { outcome: "bypassed", ownerKey: null, lease: null, reclaimedFrom: null };
       }
 
       const now = input.now ?? new Date();
-      const expiresAt = new Date(
-        now.getTime() + (input.ttlMs ?? WORKSPACE_RUNTIME_LEASE_TTL_MS),
-      );
+      const expiresAt = new Date(now.getTime() + (input.ttlMs ?? WORKSPACE_RUNTIME_LEASE_TTL_MS));
       const ownerColumns = {
         ownerKey,
         ownerIssueId: input.owner.issueId ?? null,
@@ -247,18 +225,11 @@ export function workspaceRuntimeLeaseService(db: Db) {
             createdAt: now,
             updatedAt: now,
           })
-          .onConflictDoNothing({
-            target: executionWorkspaceRuntimeLeases.executionWorkspaceId,
-          })
+          .onConflictDoNothing({ target: executionWorkspaceRuntimeLeases.executionWorkspaceId })
           .returning()
           .then((rows) => rows[0] ?? null);
         if (created) {
-          return {
-            outcome: "created" as const,
-            ownerKey,
-            lease: created,
-            reclaimedFrom: null,
-          };
+          return { outcome: "created" as const, ownerKey, lease: created, reclaimedFrom: null };
         }
 
         // The insert above conflicted, so a row exists (and, if a competing claim was
@@ -267,26 +238,18 @@ export function workspaceRuntimeLeaseService(db: Db) {
         const current = await tx
           .select()
           .from(executionWorkspaceRuntimeLeases)
-          .where(
-            eq(
-              executionWorkspaceRuntimeLeases.executionWorkspaceId,
-              input.executionWorkspaceId,
-            ),
-          )
+          .where(eq(executionWorkspaceRuntimeLeases.executionWorkspaceId, input.executionWorkspaceId))
           .for("update")
           .then((rows) => rows[0] ?? null);
         if (!current) {
           // The holder released between the conflict and the lock; the caller can retry
           // immediately rather than mutating a workspace it does not own.
-          throw conflict(
-            "The execution workspace runtime lease changed while it was being claimed.",
-            {
-              code: "workspace_runtime_lease_contended",
-              executionWorkspaceId: input.executionWorkspaceId,
-              requestedAction: input.action,
-              remediation: "Retry the runtime control request.",
-            },
-          );
+          throw conflict("The execution workspace runtime lease changed while it was being claimed.", {
+            code: "workspace_runtime_lease_contended",
+            executionWorkspaceId: input.executionWorkspaceId,
+            requestedAction: input.action,
+            remediation: "Retry the runtime control request.",
+          });
         }
 
         if (current.ownerKey === ownerKey) {
@@ -302,21 +265,12 @@ export function workspaceRuntimeLeaseService(db: Db) {
             .where(eq(executionWorkspaceRuntimeLeases.id, current.id))
             .returning()
             .then((rows) => rows[0] ?? current);
-          return {
-            outcome: "renewed" as const,
-            ownerKey,
-            lease: renewed,
-            reclaimedFrom: null,
-          };
+          return { outcome: "renewed" as const, ownerKey, lease: renewed, reclaimedFrom: null };
         }
 
         const staleReason = await evaluateStaleOwner(tx, current, now);
         if (!staleReason) {
-          throwLeaseConflict({
-            lease: current,
-            requestedAction: input.action,
-            requestedOwnerKey: ownerKey,
-          });
+          throwLeaseConflict({ lease: current, requestedAction: input.action, requestedOwnerKey: ownerKey });
         }
 
         const reclaimed = await tx
@@ -339,11 +293,7 @@ export function workspaceRuntimeLeaseService(db: Db) {
           .returning()
           .then((rows) => rows[0] ?? null);
         if (!reclaimed) {
-          throwLeaseConflict({
-            lease: current,
-            requestedAction: input.action,
-            requestedOwnerKey: ownerKey,
-          });
+          throwLeaseConflict({ lease: current, requestedAction: input.action, requestedOwnerKey: ownerKey });
         }
 
         return {
@@ -364,21 +314,13 @@ export function workspaceRuntimeLeaseService(db: Db) {
       owner?: WorkspaceRuntimeLeaseOwner;
       force?: boolean;
     }): Promise<{ released: boolean; ownerKey: string | null }> {
-      const ownerKey = input.owner
-        ? buildWorkspaceRuntimeLeaseOwnerKey(input.owner)
-        : null;
+      const ownerKey = input.owner ? buildWorkspaceRuntimeLeaseOwnerKey(input.owner) : null;
       if (!input.force && !ownerKey) return { released: false, ownerKey: null };
 
       const condition = input.force
-        ? eq(
-            executionWorkspaceRuntimeLeases.executionWorkspaceId,
-            input.executionWorkspaceId,
-          )
+        ? eq(executionWorkspaceRuntimeLeases.executionWorkspaceId, input.executionWorkspaceId)
         : and(
-            eq(
-              executionWorkspaceRuntimeLeases.executionWorkspaceId,
-              input.executionWorkspaceId,
-            ),
+            eq(executionWorkspaceRuntimeLeases.executionWorkspaceId, input.executionWorkspaceId),
             eq(executionWorkspaceRuntimeLeases.ownerKey, ownerKey!),
           );
 
@@ -388,14 +330,9 @@ export function workspaceRuntimeLeaseService(db: Db) {
         .returning({ ownerKey: executionWorkspaceRuntimeLeases.ownerKey })
         .then((rows) => rows[0] ?? null);
 
-      return {
-        released: Boolean(deleted),
-        ownerKey: deleted?.ownerKey ?? null,
-      };
+      return { released: Boolean(deleted), ownerKey: deleted?.ownerKey ?? null };
     },
   };
 }
 
-export type WorkspaceRuntimeLeaseService = ReturnType<
-  typeof workspaceRuntimeLeaseService
->;
+export type WorkspaceRuntimeLeaseService = ReturnType<typeof workspaceRuntimeLeaseService>;
