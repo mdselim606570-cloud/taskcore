@@ -8,15 +8,7 @@
 // plugin's own package.json so the published tarballs cannot carry a lifecycle
 // script that escapes their package directory at install time.
 
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readlinkSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,16 +20,8 @@ const sdkDir = join(repoRoot, "packages", "plugins", "sdk");
 // linked in for local dev. Keep in sync with pnpm-workspace.yaml exclusions.
 function excludedPluginDirs() {
   return [
-    ...readPluginsUnder(
-      join(repoRoot, "packages", "plugins", "sandbox-providers"),
-    ),
-    join(
-      repoRoot,
-      "packages",
-      "plugins",
-      "examples",
-      "plugin-orchestration-smoke-example",
-    ),
+    ...readPluginsUnder(join(repoRoot, "packages", "plugins", "sandbox-providers")),
+    join(repoRoot, "packages", "plugins", "examples", "plugin-orchestration-smoke-example"),
   ];
 }
 
@@ -58,14 +42,9 @@ export function linkExcludedPlugins() {
 // Run as a CLI (root postinstall) when invoked directly, but stay importable so
 // repo-internal scripts (e.g. the standalone package builder) can relink a
 // single package after a fresh install.
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { linked, skipped } = linkExcludedPlugins();
-  console.log(
-    `  ✓ Linked @taskcore/plugin-sdk into ${linked} excluded plugin(s) (skipped ${skipped})`,
-  );
+  console.log(`  ✓ Linked @taskcore/plugin-sdk into ${linked} excluded plugin(s) (skipped ${skipped})`);
 }
 
 // Recursively collect package directories (those containing a package.json)
@@ -78,12 +57,7 @@ export function readPluginsUnder(parentDir) {
   for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
     // Skip symlinked directories so discovery can't be steered outside the
     // intended plugin subtree, and skip node_modules.
-    if (
-      !entry.isDirectory() ||
-      entry.isSymbolicLink() ||
-      entry.name === "node_modules"
-    )
-      continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name === "node_modules") continue;
     const childDir = join(parentDir, entry.name);
     if (existsSync(join(childDir, "package.json"))) {
       found.push(childDir);
@@ -95,7 +69,7 @@ export function readPluginsUnder(parentDir) {
 }
 
 export function linkSdkInto(packageDir) {
-  const scopeDir = join(packageDir, "node_modules", "@taskcore");
+  const scopeDir = join(packageDir, "node_modules", "@khulnasoft");
   const linkTarget = join(scopeDir, "plugin-sdk");
   const relativeSdkDir = relative(scopeDir, sdkDir);
 
