@@ -1,6 +1,7 @@
 import type { ReleaseRecoveryBlockedNoticeKind } from "../domain/policy.js";
 import type {
   InvokableAgentSnapshot,
+  IssueAttributionSnapshot,
   IssueSnapshot,
   PostCommitEffect,
   ReleaseOutcome,
@@ -8,18 +9,19 @@ import type {
   RunSummary,
 } from "./types.js";
 
-export type {
-  InvokableAgentSnapshot,
-  IssueSnapshot,
-  ReleaseRecoveryBlockedNoticeKind,
-  RunSnapshot,
-  RunSummary,
-};
+export type { InvokableAgentSnapshot, IssueSnapshot, ReleaseRecoveryBlockedNoticeKind, RunSnapshot, RunSummary };
 
 /** The primary issue a locked release resolves to, plus the finishing run the lock step already loaded. */
 export type LockedIssueExecution = {
   /** Plan bounded recovery without draining messages while the finishing owner cleans up. */
   recoveryOnly?: boolean;
+  /**
+   * The finishing run was deliberately stopped, and the issue now belongs to
+   * this other agent (a reassignment committed while that stop was settling).
+   * Promote only that assignee's deferred wake; the stopped run's own queued
+   * work stays put and no recovery is planned for it.
+   */
+  handoffAssigneeAgentId?: string;
   primaryIssue: IssueSnapshot;
   run: RunSnapshot;
 };
@@ -43,13 +45,9 @@ export interface WakeQueueHost {
   resolveResponsibleUserId(input: {
     companyId: string;
     contextSnapshot: Record<string, unknown>;
-    issue: IssueSnapshot;
+    issue: IssueAttributionSnapshot;
     /** From a prior `getRoutineEnv` call against the same issue; pass `{ routineId: null, env: null, responsibleUserId: null }` when the issue is not a routine execution. */
-    routineEnvContext: {
-      routineId: string | null;
-      env: unknown;
-      responsibleUserId: string | null;
-    };
+    routineEnvContext: { routineId: string | null; env: unknown; responsibleUserId: string | null };
     requestedByActorType: "user" | "agent" | "system" | null;
     requestedByActorId: string | null;
     source: string;
@@ -61,11 +59,10 @@ export interface WakeQueueHost {
    * port never re-reads the issue on a separate connection while the
    * module's own transaction is open.
    */
-  getRoutineEnv(input: { companyId: string; issue: IssueSnapshot }): Promise<{
-    routineId: string | null;
-    env: unknown;
-    responsibleUserId: string | null;
-  }>;
+  getRoutineEnv(input: {
+    companyId: string;
+    issue: IssueAttributionSnapshot;
+  }): Promise<{ routineId: string | null; env: unknown; responsibleUserId: string | null }>;
   resolveSessionBeforeForWakeup(input: {
     companyId: string;
     agentId: string;
@@ -120,15 +117,8 @@ export type PromoteDeferredWakeInput = {
  * the deferred-wake queue.
  */
 export interface WakeQueueTransaction {
-  findInvokableAgent(input: {
-    companyId: string;
-    agentId: string;
-  }): Promise<InvokableAgentSnapshot | null>;
-  findNextDeferredWake(input: {
-    companyId: string;
-    issueId: string;
-    excludedWakeIds?: string[];
-  }): Promise<DeferredWakeCandidate | null>;
+  findInvokableAgent(input: { companyId: string; agentId: string }): Promise<InvokableAgentSnapshot | null>;
+  findNextDeferredWake(input: { companyId: string; issueId: string; excludedWakeIds?: string[] }): Promise<DeferredWakeCandidate | null>;
   getQueuedCommentLiveness(input: {
     companyId: string;
     issueId: string;
@@ -136,14 +126,19 @@ export interface WakeQueueTransaction {
     finishingRunId: string;
     finishingRunAgentId: string;
     queuedCommentIds: string[];
+    /** A resolved card still needs its live message edge for chat authorization. */
+    retainDeliveredCommentBindings?: boolean;
   }): Promise<{
     liveNonSelfCommentIds: string[];
     containedSelfAuthoredComment: boolean;
+    /** Live comment ids a succeeded run of the wake's agent already received in its prompt. */
+    deliveredCommentIds?: string[];
   }>;
   /** Cancels the wake with `status = 'deferred_issue_execution'` as an atomic compare-and-set guard. */
   cancelDeferredWake(input: {
     companyId: string;
     wakeId: string;
+    agentId: string;
     reason: string;
     now: Date;
   }): Promise<boolean>;
@@ -156,11 +151,7 @@ export interface WakeQueueTransaction {
     now: Date;
   }): Promise<DeferredWakeCandidate | null>;
   /** Sets `status = 'failed'` guarded by the current `deferred_issue_execution` status. */
-  failDeferredWake(input: {
-    companyId: string;
-    wakeId: string;
-    now: Date;
-  }): Promise<boolean>;
+  failDeferredWake(input: { companyId: string; wakeId: string; agentId: string; now: Date }): Promise<boolean>;
   getPauseHoldFacts(input: {
     companyId: string;
     issueId: string;
@@ -177,12 +168,18 @@ export interface WakeQueueTransaction {
     reason: string | null;
     releasePolicy: unknown;
   }>;
+  /**
+   * Whether the wake carries a person's saved answer to an interaction on this task that no run has received yet and
+   * that was saved before the task was completed. Such an answer is owed input, like the person's own queued message.
+   * "deliver" when the task can run now; "blocked" when unresolved blockers keep it from in_progress; null otherwise.
+   */
+  owedInteractionAnswer(input: { companyId: string; issueId: string; payload: Record<string, unknown> }): Promise<"deliver" | "blocked" | null>;
   getCommentSelfAuthorship(input: {
     companyId: string;
     issueId: string;
     finishingRunId: string;
     commentIds: string[];
-  }): Promise<{ allSelfAuthored: boolean }>;
+  }): Promise<{ allSelfAuthored: boolean; includesPersonComment: boolean }>;
   /** Proves all candidate comments only report completed child work in the finishing parent's own run. */
   isCompletedDelegationMention(input: {
     companyId: string;
@@ -191,19 +188,30 @@ export interface WakeQueueTransaction {
     wakeAgentId: string;
     commentIds: string[];
   }): Promise<boolean>;
-  reopenIssue(input: {
+  /**
+   * True when every comment was posted by the agent watching the task (its
+   * creator or its parent's assignee) while the finishing run was active. That
+   * agent receives the completed result and can follow up; its comment does
+   * not need to reopen the task the run just closed.
+   */
+  isWatcherCommentDuringFinishingRun(input: {
     companyId: string;
     issueId: string;
-    runId: string;
-  }): Promise<IssueSnapshot | null>;
-  /** Verifies a Done onboarding parent's completion wake against its own completed children. */
-  isCompletedOnboardingHandoffWake(input: {
-    companyId: string;
-    issueId: string;
-    agentId: string;
-    reason: string | null;
-    contextSnapshot: Record<string, unknown>;
+    finishingRunId: string;
+    commentIds: string[];
   }): Promise<boolean>;
+  /** Reopens to todo, or straight to in_progress for an owed answer, which continues the assignee's own execution. */
+  reopenIssue(input: { companyId: string; issueId: string; runId: string; status?: "todo" | "in_progress" }): Promise<IssueSnapshot | null>;
+  /**
+   * Settles a deferred chat wake whose only news an earlier reply in the same conversation
+   * already reported (a delegated task's completion, or a declined tool action), so it ends
+   * with no run. Marks reported completions delivered by that reply and the wake `skipped`.
+   * Returns `false`, with no write to the wake, when anything is still owed to the person.
+   */
+  skipAlreadyReportedChatWake(input: { companyId: string; issueId: string; wake: DeferredWakeCandidate; now: Date }): Promise<boolean>;
+  /** Verifies a Done onboarding parent's completion wake against its own completed children. */
+  isCompletedOnboardingHandoffWake(input: { companyId: string; issueId: string; agentId: string;
+    reason: string | null; contextSnapshot: Record<string, unknown> }): Promise<boolean>;
   /**
    * Atomically claims the wake for promotion, guarded on its current
    * `deferred_issue_execution` status. Call this before any other write in
@@ -211,11 +219,7 @@ export interface WakeQueueTransaction {
    * leave another write committed underneath it. Returns `false` when a
    * concurrent writer already changed the wake's status.
    */
-  claimDeferredWakeForPromotion(input: {
-    companyId: string;
-    wakeId: string;
-    now: Date;
-  }): Promise<boolean>;
+  claimDeferredWakeForPromotion(input: { companyId: string; wakeId: string; now: Date }): Promise<boolean>;
   /**
    * Finalizes a wake that `claimDeferredWakeForPromotion` already claimed:
    * inserts the queued run, links it back onto the wake row, and takes the
@@ -230,19 +234,10 @@ export interface WakeQueueTransaction {
     agentId: string | null;
   }): Promise<boolean>;
   /** An open, non-hidden issue that still lists this issue as a `blocks` predecessor. */
-  hasExplicitBlockerPath(input: {
-    companyId: string;
-    issueId: string;
-  }): Promise<boolean>;
-  isAutomaticRecoverySuppressedByPauseHold(input: {
-    companyId: string;
-    issueId: string;
-  }): Promise<boolean>;
+  hasExplicitBlockerPath(input: { companyId: string; issueId: string }): Promise<boolean>;
+  isAutomaticRecoverySuppressedByPauseHold(input: { companyId: string; issueId: string }): Promise<boolean>;
   /** Deny-only facts from the exact finishing run and its durable chat wake owner. */
-  isImmediateRecoverySourceBlocked(input: {
-    companyId: string;
-    runId: string;
-  }): Promise<boolean>;
+  isImmediateRecoverySourceBlocked(input: { companyId: string; runId: string }): Promise<boolean>;
   queueReviewParticipantRecoveryRun(input: {
     companyId: string;
     issue: IssueSnapshot;
@@ -282,7 +277,7 @@ export interface WakeQueueTransaction {
  */
 export interface IssueLockWriter {
   withIssueExecutionLock(
-    input: { companyId: string; runId: string; now: Date },
+    input: { companyId: string; runId: string; now: Date; resumeStrandedQueue?: boolean },
     fn: (
       locked: LockedIssueExecution,
       ports: { host: WakeQueueHost; transaction: WakeQueueTransaction },
@@ -305,58 +300,11 @@ export type StrandedRecoveryInPlaceEscalationInput = {
 
 /** Wraps `services/recovery`'s stranded-issue escalation, called only after the release transaction commits. */
 export interface RecoveryEscalationPort {
-  escalateStrandedAssignedIssue(
-    input: StrandedAssignedIssueEscalationInput,
-  ): Promise<void>;
-  escalateStrandedRecoveryIssueInPlace(
-    input: StrandedRecoveryInPlaceEscalationInput,
-  ): Promise<void>;
+  escalateStrandedAssignedIssue(input: StrandedAssignedIssueEscalationInput): Promise<void>;
+  escalateStrandedRecoveryIssueInPlace(input: StrandedRecoveryInPlaceEscalationInput): Promise<void>;
 }
 
 export type { PostCommitEffect, ReleaseOutcome };
-
-/**
- * Temporary port: `heartbeat.ts` still opens and owns the transaction that
- * admits a wake behind an active issue execution; the module does not own
- * that transaction yet. A later change will decompose `enqueueWakeup` so
- * the module owns the transaction itself. That change removes this handle
- * and replaces it with a transaction the module opens on its own.
- *
- * Only this module builds a scope. `createWakeQueue` exposes a method that
- * builds one for a caller outside the module. That caller receives an
- * opaque handle back and never touches this class directly.
- */
-export class TransactionScope {
-  private constructor(
-    private readonly companyId: string,
-    private readonly rawTx: unknown,
-  ) {}
-
-  static create(companyId: string, rawTx: unknown): TransactionScope {
-    return new TransactionScope(companyId, rawTx);
-  }
-
-  /** Returns the bound transaction only when `companyId` matches the scope's own company. */
-  requireTx(companyId: string): unknown {
-    if (companyId !== this.companyId) {
-      throw new Error(
-        "wake-queue: the transaction scope belongs to a different company than the requested write",
-      );
-    }
-    return this.rawTx;
-  }
-}
-
-/** Reads a scope's bound transaction. Rejects a missing scope with the same clear error as a mismatched one; never falls back to any other executor. */
-export function requireTransactionScopeTx(
-  scope: TransactionScope | null | undefined,
-  companyId: string,
-): unknown {
-  if (!scope) {
-    throw new Error("wake-queue: this call carries no transaction scope");
-  }
-  return scope.requireTx(companyId);
-}
 
 /** The active execution run a new wake arrives behind. */
 export type WakeAdmissionActiveExecutionRun = {
@@ -373,7 +321,20 @@ export type DurableWakeAdmissionReceipt = {
   requestedAt: Date;
 };
 
-export type CoalescedDeferredAdmissionReceipt = DurableWakeAdmissionReceipt & {
+export type WakeReceiptSeed = {
+  agentId: string;
+  source: string;
+  triggerDetail: string | null;
+  reason: string | null;
+  payload: Record<string, unknown> | null;
+  requestedByActorType: string | null;
+  requestedByActorId: string | null;
+  idempotencyKey: string | null;
+};
+
+export type CoalescedDeferredAdmissionReceipt =
+  Omit<DurableWakeAdmissionReceipt, "id" | "requestedAt"> &
+  Partial<Pick<DurableWakeAdmissionReceipt, "id" | "requestedAt">> & {
   agentId: string;
   source: string;
   triggerDetail: string | null;
@@ -430,11 +391,10 @@ export type AdmitWakeBehindIssueExecutionResult =
   | { kind: "coalesced"; run: Record<string, unknown> }
   | { kind: "deferred" };
 
-/** Read-only lookups the admission use case needs, each scoped to a company. */
+/** Read-only admission lookups bound to the issue admission transaction. */
 export interface WakeAdmissionReader {
   /** A durable incoming request may share an active run only with the exact actor on its persisted wake receipt. */
   matchesActiveWakeActor(
-    scope: TransactionScope,
     input: {
       companyId: string;
       wakeupRequestId: string | null;
@@ -444,7 +404,6 @@ export interface WakeAdmissionReader {
   ): Promise<boolean>;
   /** True when the active execution run's agent and this wake's own agent share an execution-agent-name key. */
   isSameExecutionAgent(
-    scope: TransactionScope,
     input: {
       companyId: string;
       activeExecutionRunAgentId: string;
@@ -453,11 +412,12 @@ export interface WakeAdmissionReader {
     },
   ): Promise<boolean>;
   findExistingDeferredWake(
-    scope: TransactionScope,
     input: {
       companyId: string;
       agentId: string;
       issueId: string;
+      /** Matches only deferred wakes for this chat conversation or for no conversation. */
+      chatConversationId?: string | null;
       durableActor?: { type: string | null; id: string | null };
     },
   ): Promise<ExistingDeferredWake | null>;
@@ -467,10 +427,10 @@ export interface WakeAdmissionReader {
 export interface WakeAdmissionWriter {
   /** Merges the wake's context into the active execution run and records the wake as coalesced. Returns the updated run row. */
   coalesceIntoActiveExecutionRun(
-    scope: TransactionScope,
     input: {
       companyId: string;
       activeExecutionRunId: string;
+      activeExecutionRunStatus: WakeAdmissionActiveExecutionRun["status"];
       mergedContextSnapshot: Record<string, unknown>;
       durableReceipt?: DurableWakeAdmissionReceipt;
       agentId: string;
@@ -481,10 +441,9 @@ export interface WakeAdmissionWriter {
       requestedByActorId: string | null;
       idempotencyKey: string | null;
     },
-  ): Promise<Record<string, unknown>>;
+  ): Promise<Record<string, unknown> | null>;
   /** Merges the wake's context into an already-queued deferred wake, guarded by its current status. */
   mergeIntoExistingDeferredWake(
-    scope: TransactionScope,
     input: {
       companyId: string;
       existingDeferredWakeId: string;
@@ -498,7 +457,6 @@ export interface WakeAdmissionWriter {
   ): Promise<void>;
   /** Queues a new deferred wake behind the active execution run. */
   insertNewDeferredWake(
-    scope: TransactionScope,
     input: {
       companyId: string;
       agentId: string;
