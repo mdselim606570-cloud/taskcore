@@ -138,7 +138,7 @@ describe("chat provider inventory", () => {
               id: 101,
               name: "repo",
               full_name: "taskcore/repo",
-              html_url: "https://github.com/khulnasoft/repo",
+              html_url: "https://github.com/taskcore/repo",
               owner: { id: 12, login: "taskcore" },
               private: true,
             },
@@ -155,7 +155,7 @@ describe("chat provider inventory", () => {
         providerResourceId: "101",
         parentProviderResourceId: "12",
         label: "taskcore/repo",
-        providerUrl: "https://github.com/khulnasoft/repo",
+        providerUrl: "https://github.com/taskcore/repo",
       }),
     ]);
     expect(JSON.stringify(result)).not.toContain("installation-secret");
