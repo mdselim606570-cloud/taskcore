@@ -1,14 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readlinkSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -68,7 +59,7 @@ test("linkSdkInto creates the plugin-sdk symlink and is idempotent", () => {
 
   assert.equal(linkSdkInto(pkg), true);
 
-  const link = join(pkg, "node_modules", "@taskcore", "plugin-sdk");
+  const link = join(pkg, "node_modules", "@khulnasoft", "plugin-sdk");
   assert.ok(lstatSync(link).isSymbolicLink());
 
   // Second call is a no-op because the link already points at the in-repo SDK.
@@ -77,7 +68,7 @@ test("linkSdkInto creates the plugin-sdk symlink and is idempotent", () => {
 
 test("linkSdkInto leaves a real (non-symlink) install in place", () => {
   const pkg = makePackage(join(workDir, "real-install"));
-  const scopeDir = join(pkg, "node_modules", "@taskcore");
+  const scopeDir = join(pkg, "node_modules", "@khulnasoft");
   mkdirSync(scopeDir, { recursive: true });
   // Simulate a published-tarball install: a real directory, not a symlink.
   makePackage(join(scopeDir, "plugin-sdk"));
@@ -88,14 +79,11 @@ test("linkSdkInto leaves a real (non-symlink) install in place", () => {
 
 test("linkSdkInto replaces a symlink that points somewhere else", () => {
   const pkg = makePackage(join(workDir, "stale-link"));
-  const scopeDir = join(pkg, "node_modules", "@taskcore");
+  const scopeDir = join(pkg, "node_modules", "@khulnasoft");
   mkdirSync(scopeDir, { recursive: true });
   symlinkSync("../somewhere-else", join(scopeDir, "plugin-sdk"), "dir");
 
   assert.equal(linkSdkInto(pkg), true);
-  assert.notEqual(
-    readlinkSync(join(scopeDir, "plugin-sdk")),
-    "../somewhere-else",
-  );
+  assert.notEqual(readlinkSync(join(scopeDir, "plugin-sdk")), "../somewhere-else");
   assert.ok(existsSync(scopeDir));
 });
