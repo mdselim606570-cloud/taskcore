@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolveCodexCommand } from "../drivers/codex/codex-command.js";
 
 import type { CapabilityRunnerdCodexTransportOptions } from "../live/runnerd-codex-transport.js";
 
@@ -8,12 +6,9 @@ import type { CapabilityRunnerdCodexTransportOptions } from "../live/runnerd-cod
 export function evalProviderTransportOptions(
   provider: "codex" | "opencode" | "acpx" | "claude_managed" | "aws_agentcore",
   turnTimeoutMs = 120_000,
-): Pick<
-  CapabilityRunnerdCodexTransportOptions,
-  | "codexCommand"
-  | "acpxPermissionMode"
-  | "acpxPermissionModePinned"
-  | "turnStartTimeoutMs"
+  workingDirectory = process.cwd(),
+): Pick<CapabilityRunnerdCodexTransportOptions,
+  "codexCommand" | "acpxPermissionMode" | "acpxPermissionModePinned" | "turnStartTimeoutMs"
 > {
   if (provider === "aws_agentcore") {
     // AgentCore's worker permits 120 seconds for invocation delivery. Cold
@@ -23,23 +18,8 @@ export function evalProviderTransportOptions(
   if (provider === "acpx") {
     // The operator requested this isolated mock-control-plane campaign. This
     // is an eval policy, not a change to production permission defaults.
-    return {
-      acpxPermissionMode: "approve-all",
-      acpxPermissionModePinned: true,
-    };
+    return { acpxPermissionMode: "approve-all", acpxPermissionModePinned: true };
   }
   if (provider !== "codex") return {};
-  const runnerRequire = createRequire(import.meta.url);
-  const codexRequire = createRequire(
-    runnerRequire.resolve("@agentclientprotocol/codex-acp/package.json"),
-  );
-  const manifestPath = codexRequire.resolve("@openai/codex/package.json");
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-    bin?: string | Record<string, string>;
-  };
-  const executable =
-    typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.codex;
-  if (!executable)
-    throw new Error("Pinned Codex dependency does not expose its executable");
-  return { codexCommand: resolve(dirname(manifestPath), executable) };
+  return { codexCommand: resolveCodexCommand(undefined, undefined, workingDirectory) };
 }
