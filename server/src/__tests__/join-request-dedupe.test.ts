@@ -28,13 +28,13 @@ describe("findReusableHumanJoinRequest", () => {
         requestingUserId: "user-2",
         requestEmailSnapshot: "other@example.com",
       },
-    ] as const;
+    ];
 
     expect(
       findReusableHumanJoinRequest(rows, {
         requestingUserId: "user-1",
         requestEmailSnapshot: "person@example.com",
-      })?.id,
+      })?.id
     ).toBe("pending-new");
   });
 
@@ -54,13 +54,13 @@ describe("findReusableHumanJoinRequest", () => {
         requestingUserId: null,
         requestEmailSnapshot: null,
       },
-    ] as const;
+    ];
 
     expect(
       findReusableHumanJoinRequest(rows, {
         requestingUserId: null,
         requestEmailSnapshot: "person@example.com",
-      })?.id,
+      })?.id
     ).toBe("approved-existing");
   });
 });
@@ -96,10 +96,9 @@ describe("collapseDuplicatePendingHumanJoinRequests", () => {
         requestingUserId: null,
         requestEmailSnapshot: null,
       },
-    ] as const;
+    ];
 
-    expect(
-      collapseDuplicatePendingHumanJoinRequests(rows).map((row) => row.id),
-    ).toEqual(["human-new", "approved-history", "agent-pending"]);
+    expect(collapseDuplicatePendingHumanJoinRequests(rows).map((row) => row.id))
+      .toEqual(["human-new", "approved-history", "agent-pending"]);
   });
 });
