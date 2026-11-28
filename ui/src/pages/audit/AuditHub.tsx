@@ -10,6 +10,7 @@ import { Costs } from "@/pages/Costs";
 import { Timeline } from "@/pages/Timeline";
 import { AuditFeed, type AuditFeedMode } from "./AuditFeed";
 import { AuditRuns } from "./AuditRuns";
+import { AgentCommentary } from "./AgentCommentary";
 import { RoutineAuditActivity } from "./RoutineAuditActivity";
 import {
   AUDIT_SECTIONS,
@@ -25,11 +26,11 @@ export function AuditHub({ section }: { section: AuditSection }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const scope = auditScopeFromSearchParams(searchParams);
   const mode: AuditFeedMode = scope.mode === "agents" ? "agents" : "all";
-  const routineId =
-    scope.entityType === "routine" ? (scope.entityId ?? undefined) : undefined;
+  const routineId = scope.entityType === "routine" ? scope.entityId ?? undefined : undefined;
   const actionParam = searchParams.get("action");
   const actionDomain = [
     "issue.",
+    "case.",
     "agent.",
     "heartbeat.",
     "approval.",
@@ -38,19 +39,12 @@ export function AuditHub({ section }: { section: AuditSection }) {
     "tool_",
     "cost.",
     "company.",
-  ].includes(actionParam ?? "")
-    ? actionParam!
-    : "__all";
+  ].includes(actionParam ?? "") ? actionParam! : "__all";
 
   useEffect(() => {
-    const current = AUDIT_SECTIONS.find(
-      (candidate) => candidate.value === section,
-    );
+    const current = AUDIT_SECTIONS.find((candidate) => candidate.value === section);
     setBreadcrumbs([
-      {
-        label: "Audit",
-        href: section === "activity" ? undefined : "/activity",
-      },
+      { label: "Audit", href: section === "activity" ? undefined : "/activity" },
       ...(section === "activity" || !current ? [] : [{ label: current.label }]),
     ]);
   }, [section, setBreadcrumbs]);
@@ -85,38 +79,64 @@ export function AuditHub({ section }: { section: AuditSection }) {
     [setSearchParams],
   );
 
+  const handleEntityTypeChange = useCallback((next: string) => {
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      if (next === "__all") params.delete("entityType");
+      else params.set("entityType", next);
+      params.delete("entityId");
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const handleEntityIdChange = useCallback((next: string) => {
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      if (next.trim()) params.set("entityId", next);
+      else params.delete("entityId");
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const handleClearFilters = useCallback(() => {
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      params.delete("action");
+      params.delete("entityType");
+      params.delete("entityId");
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const handleSectionChange = useCallback(
+    (value: string) => {
+      const next = value as AuditSection;
+      navigate(auditSectionHref(next, scope));
+    },
+    [navigate, scope],
+  );
+
   if (!selectedCompanyId) {
-    return (
-      <EmptyState
-        icon={History}
-        message="Select an organization to view Audit."
-      />
-    );
+    return <EmptyState icon={History} message="Select an organization to view Audit." />;
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-6">
       <div>
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground">
-          Audit
-        </h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-foreground">Audit</h1>
       </div>
 
       <Tabs
         value={section}
-        onValueChange={(value) => {
-          const next = value as AuditSection;
-          navigate(auditSectionHref(next, scope));
-        }}
+        onValueChange={handleSectionChange}
       >
-        <PageTabBar items={AUDIT_SECTIONS} value={section} align="start" />
+        <PageTabBar items={AUDIT_SECTIONS} value={section} onValueChange={handleSectionChange} align="start" />
       </Tabs>
 
-      {section === "activity" && routineId ? (
-        <RoutineAuditActivity
-          companyId={selectedCompanyId}
-          routineId={routineId}
-        />
+      {section === "commentary" ? (
+        <AgentCommentary key={selectedCompanyId} companyId={selectedCompanyId} />
+      ) : section === "activity" && routineId ? (
+        <RoutineAuditActivity companyId={selectedCompanyId} routineId={routineId} />
       ) : section === "activity" ? (
         <AuditFeed
           companyId={selectedCompanyId}
@@ -125,6 +145,11 @@ export function AuditHub({ section }: { section: AuditSection }) {
           onModeChange={handleModeChange}
           actionDomain={actionDomain}
           onActionDomainChange={handleActionDomainChange}
+          entityType={scope.entityType ?? "__all"}
+          onEntityTypeChange={handleEntityTypeChange}
+          entityId={scope.entityId ?? ""}
+          onEntityIdChange={handleEntityIdChange}
+          onClearFilters={handleClearFilters}
           lockedAgentId={scope.agentId ?? undefined}
           lockedRunId={scope.runId ?? undefined}
           lockedEntity={
