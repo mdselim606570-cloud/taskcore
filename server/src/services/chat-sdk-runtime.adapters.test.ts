@@ -373,7 +373,7 @@ describe("Chat SDK published adapter integration", () => {
             { status: 201 },
           );
         }
-        if (url.endsWith("/repos/taskcore/chat-e2e/issues/42/comments")) {
+        if (url.endsWith("/repos/khulnasoft/chat-e2e/issues/42/comments")) {
           commentAuthorizations.push(headers.get("authorization") ?? "");
           return Response.json(
             {
@@ -413,11 +413,11 @@ describe("Chat SDK published adapter integration", () => {
       ): Promise<{ id: string }>;
     };
     try {
-      await adapter.postMessage("github:taskcore/chat-e2e:issue:42", {
+      await adapter.postMessage("github:khulnasoft/chat-e2e:issue:42", {
         markdown: "first safe reply",
       });
       vi.setSystemTime(new Date(start.getTime() + 61 * 60_000));
-      await adapter.postMessage("github:taskcore/chat-e2e:issue:42", {
+      await adapter.postMessage("github:khulnasoft/chat-e2e:issue:42", {
         markdown: "delayed safe reply",
       });
 
@@ -475,15 +475,18 @@ describe("Chat SDK published adapter integration", () => {
     try {
       await runtime.initialize();
       const response = await runtime.handleWebhook(
-        new Request("https://taskcore.example/api/chat-webhooks/public/slack", {
-          method: "POST",
-          headers: {
-            "content-type": "application/x-www-form-urlencoded",
-            "x-slack-request-timestamp": timestamp,
-            "x-slack-signature": signature,
+        new Request(
+          "https://taskcore.example/api/chat-webhooks/public/slack",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              "x-slack-request-timestamp": timestamp,
+              "x-slack-signature": signature,
+            },
+            body,
           },
-          body,
-        }),
+        ),
       );
       expect(response.status).toBe(200);
       expect(onAction).toHaveBeenCalledWith(
@@ -1133,11 +1136,15 @@ describe("Chat SDK published adapter integration", () => {
         yield "Second safe paragraph.";
       };
 
-      const sent = await adapter.stream("slack:D-TASKCORE:1788.400", chunks(), {
-        recipientTeamId: "T-TASKCORE",
-        recipientUserId: "U-OPERATOR",
-        updateIntervalMs: 0,
-      });
+      const sent = await adapter.stream(
+        "slack:D-TASKCORE:1788.400",
+        chunks(),
+        {
+          recipientTeamId: "T-TASKCORE",
+          recipientUserId: "U-OPERATOR",
+          updateIntervalMs: 0,
+        },
+      );
 
       expect(sent?.id).toBe("1788.901");
       expect(chatStream).toHaveBeenCalledOnce();
@@ -2889,7 +2896,7 @@ describe("Chat SDK published adapter integration", () => {
       repository: {
         id: 202,
         name: "chat-e2e",
-        owner: { id: 303, login: "taskcore", type: "Organization" },
+        owner: { id: 303, login: "khulnasoft", type: "Organization" },
       },
       sender: { id: 101, login: "operator", type: "User" },
     };
@@ -2955,7 +2962,7 @@ describe("Chat SDK published adapter integration", () => {
         payload.comment,
         payload.repository,
         42,
-        "github:taskcore/chat-e2e:42:rc:4242",
+        "github:khulnasoft/chat-e2e:42:rc:4242",
       );
       expect(review.text).toContain(safeLink);
       expect(review.text).toContain(safeImage);
