@@ -1,5 +1,6 @@
 import express from "express";
 import request from "supertest";
+import { getTableName } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const AGENT_ACTOR_ID = "11111111-1111-4111-8111-111111111111";
@@ -37,22 +38,16 @@ const mockHeartbeatService = vi.hoisted(() => ({
   reportRunActivity: vi.fn(async () => undefined),
   getRun: vi.fn(async () => null),
   getActiveRunForAgent: vi.fn(async () => null),
+  getQueuedAssignmentRunForIssue: vi.fn(async () => null),
   cancelRun: vi.fn(async () => null),
 }));
 
-const mockObserveCrossIssueInfluence = vi.hoisted(() =>
-  vi.fn(async () => null),
-);
+const mockObserveCrossIssueInfluence = vi.hoisted(() => vi.fn(async () => null));
 
-vi.mock(
-  "../services/cross-issue-influence-limit.js",
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import("../services/cross-issue-influence-limit.js")
-    >()),
-    observeCrossIssueInfluence: mockObserveCrossIssueInfluence,
-  }),
-);
+vi.mock("../services/cross-issue-influence-limit.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../services/cross-issue-influence-limit.js")>(),
+  observeCrossIssueInfluence: mockObserveCrossIssueInfluence,
+}));
 
 vi.mock("../services/index.js", () => ({
   companyService: () => ({
@@ -87,18 +82,12 @@ vi.mock("../services/index.js", () => ({
   companySkillService: () => ({
     completeTestRunForIssue: vi.fn(async () => null),
   }),
-  documentAnnotationService: () => ({
-    remapOpenThreadsForDocument: async () => [],
-  }),
+  documentAnnotationService: () => ({ remapOpenThreadsForDocument: async () => [] }),
   documentService: () => ({}),
   executionWorkspaceService: () => ({}),
   feedbackService: () => ({
     listIssueVotesForUser: vi.fn(async () => []),
-    saveIssueVote: vi.fn(async () => ({
-      vote: null,
-      consentEnabledNow: false,
-      sharingEnabled: false,
-    })),
+    saveIssueVote: vi.fn(async () => ({ vote: null, consentEnabledNow: false, sharingEnabled: false })),
   }),
   goalService: () => ({}),
   heartbeatService: () => mockHeartbeatService,
@@ -134,9 +123,7 @@ vi.mock("../services/index.js", () => ({
   issueThreadInteractionService: () => ({
     expireRequestConfirmationsSupersededByComment: vi.fn(async () => []),
     expireStaleRequestConfirmationsForIssueDocument: vi.fn(async () => []),
-    expireRequestConfirmationsSupersededByHistoricalComments: vi.fn(
-      async () => [],
-    ),
+    expireRequestConfirmationsSupersededByHistoricalComments: vi.fn(async () => []),
   }),
   logActivity: vi.fn(async () => undefined),
   projectService: () => ({}),
@@ -171,26 +158,28 @@ function agentActor(): Actor {
   };
 }
 
-// Minimal chainable/thenable db stub: any query resolves to an empty row set.
-// Run containment is mocked because this suite targets assignee invokability.
 function stubDb(): any {
   const query: any = {};
-  for (const method of [
-    "select",
-    "from",
-    "where",
-    "innerJoin",
-    "leftJoin",
-    "orderBy",
-    "limit",
-    "groupBy",
-    "for",
-  ]) {
+  for (const method of ["select", "from", "where", "innerJoin", "leftJoin", "orderBy", "limit", "groupBy", "for"]) {
     query[method] = () => query;
   }
-  query.then = (resolve: (rows: unknown[]) => unknown) =>
-    Promise.resolve(resolve([]));
-  return { select: () => query };
+  query.then = (resolve: (rows: unknown[]) => unknown) => Promise.resolve(resolve([]));
+  return { select: () => ({ from: (table: Parameters<typeof getTableName>[0]) => {
+    const name = getTableName(table);
+    if (name !== "issues" && name !== "agents") return query;
+    const rows = async () => name === "issues"
+      ? [await mockIssueService.getById()].filter(Boolean)
+      : Object.entries(agentStatusById).map(([id, status]) => ({ id, status, companyId: "company-1", permissions: null }));
+    const result = {
+      where: () => result,
+      orderBy: () => result,
+      limit: () => result,
+      for: () => result,
+      then: (resolve: (rows: unknown[]) => unknown, reject?: (reason: unknown) => unknown) =>
+        rows().then(resolve, reject),
+    };
+    return result;
+  } }) };
 }
 
 function createApp(actor: Actor) {
@@ -281,7 +270,7 @@ describe("issue assignee invokability guard", () => {
       .patch(`/api/issues/${existing.id}`)
       .send({ assigneeAgentId: IDLE_AGENT_ID });
 
-    expect(res.status).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockIssueService.update).toHaveBeenCalled();
   });
 
@@ -295,7 +284,7 @@ describe("issue assignee invokability guard", () => {
       .patch(`/api/issues/${existing.id}`)
       .send({ assigneeAgentId: PAUSED_AGENT_ID });
 
-    expect(res.status).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockIssueService.update).toHaveBeenCalled();
   });
 });
@@ -332,20 +321,14 @@ describe("agent delegation cycle guard", () => {
     expect(res.body.error).toContain("Delegation cycle");
     expect(res.body.details).toMatchObject({ code: "delegation_cycle" });
     expect(mockIssueService.createChild).not.toHaveBeenCalled();
-    expect(
-      mockIssueService.findOpenAncestorCreatedByAgent,
-    ).toHaveBeenCalledWith(parent.id, IDLE_AGENT_ID);
+    expect(mockIssueService.findOpenAncestorCreatedByAgent).toHaveBeenCalledWith(parent.id, IDLE_AGENT_ID);
   });
 
   it("allows the same child when no open ancestor was created by the assignee", async () => {
     const parent = makeIssue();
     mockIssueService.getById.mockResolvedValue(parent);
     mockIssueService.createChild.mockResolvedValue({
-      issue: makeIssue({
-        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-        parentId: parent.id,
-        assigneeAgentId: IDLE_AGENT_ID,
-      }),
+      issue: makeIssue({ id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", parentId: parent.id, assigneeAgentId: IDLE_AGENT_ID }),
       parentBlockerAdded: false,
     });
 
@@ -365,11 +348,7 @@ describe("agent delegation cycle guard", () => {
     const parent = makeIssue({ assigneeAgentId: null });
     mockIssueService.getById.mockResolvedValue(parent);
     mockIssueService.createChild.mockResolvedValue({
-      issue: makeIssue({
-        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-        parentId: parent.id,
-        assigneeAgentId: IDLE_AGENT_ID,
-      }),
+      issue: makeIssue({ id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", parentId: parent.id, assigneeAgentId: IDLE_AGENT_ID }),
       parentBlockerAdded: false,
     });
 
@@ -382,8 +361,6 @@ describe("agent delegation cycle guard", () => {
       });
 
     expect(res.status).toBe(201);
-    expect(
-      mockIssueService.findOpenAncestorCreatedByAgent,
-    ).not.toHaveBeenCalled();
+    expect(mockIssueService.findOpenAncestorCreatedByAgent).not.toHaveBeenCalled();
   });
 });
