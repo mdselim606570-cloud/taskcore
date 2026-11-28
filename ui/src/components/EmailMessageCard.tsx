@@ -1,7 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Mail } from "lucide-react";
-import { TaskcoreIcon } from "./icons/taskcore-icon";
+import { Mail, Taskcore } from "lucide-react";
 import type {
   EmailMessage,
   EmailPublicationSummary,
@@ -9,6 +8,8 @@ import type {
 } from "@taskcore/shared";
 import { useEmailThread } from "@/hooks/useEmailThread";
 import { issuesApi } from "@/api/issues";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { cn } from "@/lib/utils";
 const EmailContext = createContext<EmailThreadSummary | null>(null);
 export function EmailThreadProvider({
   companyId,
@@ -43,7 +44,9 @@ export function EmailMessageCard({
   message,
   publication,
   issueId,
+  contextNotice = false,
 }: {
+  contextNotice?: boolean;
   message: EmailMessage;
   publication?: EmailPublicationSummary;
   issueId: string;
@@ -58,7 +61,7 @@ export function EmailMessageCard({
       aria-label={
         message.direction === "inbound" ? "Email received" : "Email sent"
       }
-      className="space-y-4 rounded-xl border border-border bg-card p-5"
+      className={cn(contextNotice ? "task-context-notice space-y-3" : "space-y-4 rounded-xl border border-border bg-card p-5", ANALYTICS_MASK_CLASS)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-sm font-semibold">
@@ -103,7 +106,7 @@ export function EmailMessageCard({
                 rel="noreferrer"
                 className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs"
               >
-                <TaskcoreIcon className="size-3.5" />
+                <Taskcore className="size-3.5" />
                 {attachment?.originalFilename ?? "Open attachment"}
               </a>
             );
