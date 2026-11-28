@@ -3,14 +3,9 @@ import {
   normalizeCompanyPrefix,
   toCompanyRelativePath,
 } from "./company-routes";
+import { DASHBOARD_HOME_PATH } from "./company-home";
 
-const GLOBAL_SEGMENTS = new Set([
-  "auth",
-  "invite",
-  "board-claim",
-  "cli-auth",
-  "docs",
-]);
+const GLOBAL_SEGMENTS = new Set(["auth", "invite", "board-claim", "cli-auth", "docs"]);
 
 export function isRememberableCompanyPath(path: string): boolean {
   const pathname = path.split("?")[0] ?? "";
@@ -21,21 +16,15 @@ export function isRememberableCompanyPath(path: string): boolean {
   return true;
 }
 
-function findCompanyByPrefix<
-  T extends { id: string; issuePrefix: string },
->(params: { companies: T[]; companyPrefix: string }): T | null {
+function findCompanyByPrefix<T extends { id: string; issuePrefix: string }>(params: {
+  companies: T[];
+  companyPrefix: string;
+}): T | null {
   const normalizedPrefix = normalizeCompanyPrefix(params.companyPrefix);
-  return (
-    params.companies.find(
-      (company) =>
-        normalizeCompanyPrefix(company.issuePrefix) === normalizedPrefix,
-    ) ?? null
-  );
+  return params.companies.find((company) => normalizeCompanyPrefix(company.issuePrefix) === normalizedPrefix) ?? null;
 }
 
-export function getRememberedPathOwnerCompanyId<
-  T extends { id: string; issuePrefix: string },
->(params: {
+export function getRememberedPathOwnerCompanyId<T extends { id: string; issuePrefix: string }>(params: {
   companies: T[];
   pathname: string;
   fallbackCompanyId: string | null;
@@ -45,23 +34,22 @@ export function getRememberedPathOwnerCompanyId<
     return params.fallbackCompanyId;
   }
 
-  return (
-    findCompanyByPrefix({
-      companies: params.companies,
-      companyPrefix: routeCompanyPrefix,
-    })?.id ?? null
-  );
+  return findCompanyByPrefix({
+    companies: params.companies,
+    companyPrefix: routeCompanyPrefix,
+  })?.id ?? null;
 }
 
 export function sanitizeRememberedPathForCompany(params: {
   path: string | null | undefined;
   companyPrefix: string;
+  /** Company-relative fallback when nothing usable was remembered (see `lib/company-home`). */
+  homePath?: string;
 }): string {
-  const relativePath = params.path
-    ? toCompanyRelativePath(params.path)
-    : "/dashboard";
+  const homePath = params.homePath ?? DASHBOARD_HOME_PATH;
+  const relativePath = params.path ? toCompanyRelativePath(params.path) : homePath;
   if (!isRememberableCompanyPath(relativePath)) {
-    return "/dashboard";
+    return homePath;
   }
 
   const pathname = relativePath.split("?")[0] ?? "";
@@ -71,10 +59,9 @@ export function sanitizeRememberedPathForCompany(params: {
     const identifierMatch = /^([A-Za-z]+)-\d+$/.exec(entityId);
     if (
       identifierMatch &&
-      normalizeCompanyPrefix(identifierMatch[1] ?? "") !==
-        normalizeCompanyPrefix(params.companyPrefix)
+      normalizeCompanyPrefix(identifierMatch[1] ?? "") !== normalizeCompanyPrefix(params.companyPrefix)
     ) {
-      return "/dashboard";
+      return homePath;
     }
   }
 
