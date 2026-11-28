@@ -90,7 +90,7 @@ Useful commands:
 ```bash
 git tag --list 'v*' --sort=-version:refname | head -1
 git log --oneline --no-merges
-npm view taskcore@canary version
+npm view khulnasoft@canary version
 ```
 
 ## Step 2 — Draft the Stable Changelog
@@ -137,7 +137,7 @@ Confirm:
 Useful checks:
 
 ```bash
-npm view taskcore@canary version
+npm view khulnasoft@canary version
 git tag --list 'canary/v*' --sort=-version:refname | head -5
 ```
 
@@ -146,13 +146,13 @@ git tag --list 'canary/v*' --sort=-version:refname | head -5
 Run:
 
 ```bash
-TASKCORE_VERSION=canary ./scripts/docker-onboard-smoke.sh
+KHULNASOFT_VERSION=canary ./scripts/docker-onboard-smoke.sh
 ```
 
 Useful isolated variant:
 
 ```bash
-HOST_PORT=3232 DATA_DIR=./data/release-smoke-canary TASKCORE_VERSION=canary ./scripts/docker-onboard-smoke.sh
+HOST_PORT=3232 DATA_DIR=./data/release-smoke-canary KHULNASOFT_VERSION=canary ./scripts/docker-onboard-smoke.sh
 ```
 
 Confirm:
