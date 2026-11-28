@@ -5,35 +5,35 @@ summary: Onboard, run, doctor, and configure
 
 Instance setup and diagnostics commands.
 
-## `taskcore run`
+## `khulnasoft run`
 
 One-command bootstrap and start:
 
 ```sh
-pnpm taskcore run
+pnpm khulnasoft run
 ```
 
 Does:
 
 1. Auto-onboards if config is missing
-2. Runs `taskcore doctor` with repair enabled
+2. Runs `khulnasoft doctor` with repair enabled
 3. Starts the server when checks pass
 
 Choose a specific instance:
 
 ```sh
-npx taskcore run --instance dev
+npx khulnasoft run --instance dev
 ```
 
-## `taskcore onboard`
+## `khulnasoft onboard`
 
 Interactive first-time setup:
 
 ```sh
-pnpm taskcore onboard
+pnpm khulnasoft onboard
 ```
 
-If Taskcore is already configured, rerunning `onboard` keeps the existing config in place. Use `taskcore configure` to change settings on an existing install.
+If Taskcore is already configured, rerunning `onboard` keeps the existing config in place. Use `khulnasoft configure` to change settings on an existing install.
 
 First prompt:
 
@@ -43,13 +43,13 @@ First prompt:
 Start immediately after onboarding:
 
 ```sh
-pnpm taskcore onboard --run
+pnpm khulnasoft onboard --run
 ```
 
 Quickstart defaults + immediate start:
 
 ```sh
-pnpm taskcore onboard --yes
+pnpm khulnasoft onboard --yes
 ```
 
 When onboarding starts Taskcore from an interactive terminal, it opens the
@@ -58,19 +58,19 @@ Suppress browser opening explicitly for headless or automated runs with either
 environment variable:
 
 ```sh
-TASKCORE_NO_BROWSER=1 pnpm taskcore onboard --yes
-TASKCORE_OPEN_ON_LISTEN=false pnpm taskcore onboard --yes
+TASKCORE_NO_BROWSER=1 pnpm khulnasoft onboard --yes
+TASKCORE_OPEN_ON_LISTEN=false pnpm khulnasoft onboard --yes
 ```
 
 On an existing install, `--yes` now preserves the current config and just starts Taskcore with that setup.
 
-## `taskcore doctor`
+## `khulnasoft doctor`
 
 Health checks with optional auto-repair:
 
 ```sh
-pnpm taskcore doctor
-pnpm taskcore doctor --repair
+pnpm khulnasoft doctor
+pnpm khulnasoft doctor --repair
 ```
 
 Validates:
@@ -82,14 +82,14 @@ Validates:
 - Storage configuration
 - Missing key files
 
-## `taskcore configure`
+## `khulnasoft configure`
 
 Update configuration sections:
 
 ```sh
-pnpm taskcore configure --section server
-pnpm taskcore configure --section secrets
-pnpm taskcore configure --section storage
+pnpm khulnasoft configure --section server
+pnpm khulnasoft configure --section secrets
+pnpm khulnasoft configure --section storage
 ```
 
 `--section secrets` updates the deployment-level provider used as the fallback
@@ -99,43 +99,43 @@ coming-soon GCP/Vault) live in the board UI under
 `Company Settings → Secrets → Provider vaults` and the
 `/api/companies/{companyId}/secret-provider-configs` API.
 
-## `taskcore env`
+## `khulnasoft env`
 
 Show resolved environment configuration:
 
 ```sh
-pnpm taskcore env
+pnpm khulnasoft env
 ```
 
 This now includes bind-oriented deployment settings such as `TASKCORE_BIND` and `TASKCORE_BIND_HOST` when configured.
 
-## `taskcore allowed-hostname`
+## `khulnasoft allowed-hostname`
 
 Allow a private hostname for authenticated/private mode:
 
 ```sh
-npx taskcore allowed-hostname my-tailscale-host
+npx khulnasoft allowed-hostname my-tailscale-host
 ```
 
 ## Local Storage Paths
 
-| Data        | Default Path                                       |
-| ----------- | -------------------------------------------------- |
-| Config      | `~/.taskcore/instances/default/config.json`        |
-| Database    | `~/.taskcore/instances/default/db`                 |
-| Logs        | `~/.taskcore/instances/default/logs`               |
-| Storage     | `~/.taskcore/instances/default/data/storage`       |
+| Data | Default Path |
+|------|-------------|
+| Config | `~/.taskcore/instances/default/config.json` |
+| Database | `~/.taskcore/instances/default/db` |
+| Logs | `~/.taskcore/instances/default/logs` |
+| Storage | `~/.taskcore/instances/default/data/storage` |
 | Secrets key | `~/.taskcore/instances/default/secrets/master.key` |
 
 Override with:
 
 ```sh
-TASKCORE_HOME=/custom/home TASKCORE_INSTANCE_ID=dev pnpm taskcore run
+TASKCORE_HOME=/custom/home TASKCORE_INSTANCE_ID=dev pnpm khulnasoft run
 ```
 
 Or pass `--data-dir` directly on any command:
 
 ```sh
-npx taskcore run --data-dir ./tmp/taskcore-dev
-npx taskcore doctor --data-dir ./tmp/taskcore-dev
+npx khulnasoft run --data-dir ./tmp/taskcore-dev
+npx khulnasoft doctor --data-dir ./tmp/taskcore-dev
 ```
