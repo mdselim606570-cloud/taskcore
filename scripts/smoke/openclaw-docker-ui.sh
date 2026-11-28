@@ -278,7 +278,7 @@ EOF
   Auto-detect failed. Try: http://host.docker.internal:${TASKCORE_HOST_PORT}
   (Do not use http://127.0.0.1:${TASKCORE_HOST_PORT} inside the container.)
   If Taskcore rejects the host, run on host machine:
-    pnpm taskcore allowed-hostname host.docker.internal
+    pnpm khulnasoft allowed-hostname host.docker.internal
   Then restart Taskcore and re-run this script.
 EOF
   fi
@@ -311,7 +311,7 @@ EOF
   Auto-detect failed. Try: http://host.docker.internal:${TASKCORE_HOST_PORT}
   (Do not use http://127.0.0.1:${TASKCORE_HOST_PORT} inside the container.)
   If Taskcore rejects the host, run on host machine:
-    pnpm taskcore allowed-hostname host.docker.internal
+    pnpm khulnasoft allowed-hostname host.docker.internal
   Then restart Taskcore and re-run this script.
 EOF
   fi
