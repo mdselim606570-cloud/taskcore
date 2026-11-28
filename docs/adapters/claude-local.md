@@ -26,16 +26,20 @@ subscription quota exhaustion merely because ACP labels them `limit`.
 
 ## Configuration Fields
 
-| Field                        | Type    | Required | Description                                                                                                      |
-| ---------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------- |
-| `cwd`                        | string  | Yes      | Working directory for the agent process (absolute path; created automatically if missing when permissions allow) |
-| `model`                      | string  | No       | Claude model to use (default: `claude-opus-5`)                                                                   |
-| `promptTemplate`             | string  | No       | Prompt used for all runs                                                                                         |
-| `env`                        | object  | No       | Environment variables (supports secret refs)                                                                     |
-| `timeoutSec`                 | number  | No       | Process timeout (0 = no timeout)                                                                                 |
-| `graceSec`                   | number  | No       | Grace period before force-kill                                                                                   |
-| `maxTurnsPerRun`             | number  | No       | Max agentic turns per heartbeat (defaults to `300`)                                                              |
-| `dangerouslySkipPermissions` | boolean | No       | Skip permission prompts (default: `true`); required for headless runs where interactive approval is impossible   |
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `cwd` | string | Yes | Working directory for the agent process (absolute path; created automatically if missing when permissions allow) |
+| `model` | string | No | Claude model to use (default: `claude-opus-5`) |
+| `promptTemplate` | string | No | Prompt used for all runs |
+| `env` | object | No | Environment variables (supports secret refs) |
+| `timeoutSec` | number | No | Process timeout (0 = no timeout) |
+| `graceSec` | number | No | Grace period before force-kill |
+| `maxTurnsPerRun` | number | No | Max agentic turns per heartbeat (defaults to `300`) |
+| `dangerouslySkipPermissions` | boolean | No | Skip permission prompts (default: `true`); required for headless runs where interactive approval is impossible |
+
+On the CLI engine, version and `--effort` capability probes have a bounded
+20-second budget when `timeoutSec` is zero or unset. A positive run timeout below
+20 seconds also limits these probes, with a minimum probe budget of one second.
 
 ## Default model
 
@@ -58,13 +62,13 @@ Taskcore Runner's qualified provider profiles.
 
 Templates support `{{variable}}` substitution:
 
-| Variable           | Value          |
-| ------------------ | -------------- |
-| `{{agentId}}`      | Agent's ID     |
-| `{{companyId}}`    | Company ID     |
-| `{{runId}}`        | Current run ID |
-| `{{agent.name}}`   | Agent's name   |
-| `{{company.name}}` | Company name   |
+| Variable | Value |
+|----------|-------|
+| `{{agentId}}` | Agent's ID |
+| `{{companyId}}` | Company ID |
+| `{{runId}}` | Current run ID |
+| `{{agent.name}}` | Agent's name |
+| `{{company.name}}` | Company name |
 
 ## Session Persistence
 
@@ -93,7 +97,7 @@ What the adapter does automatically:
 On-call checklist if you see this in production:
 
 - Confirm `errorCode` is `claude_poisoned_previous_message_id` in the run row — that means the guards fired correctly and the issue auto-recovers on the next heartbeat.
-- If the same issue still loops after one heartbeat, check that `agentTaskSessions` for that `(agentId, taskKey)` was cleared. If not, the adapter return value was lost (e.g. a malformed run finalization) — escalate; do **not** manually edit the row, file a child issue with the run id.
+- If the same issue still loops after one heartbeat, check that `agentTaskSessions` for that `(agentId, taskKey)` was cleared. If not, the adapter return value was lost (e.g. a malformed run finalization) — escalate; do **not** manually edit the row, include the run id in the escalation.
 - For remote execution targets (sandbox/SSH), the poisoned JSONL is on the remote and the adapter only logs the cleanup intent. The fresh-session retry still succeeds because it uses a new session id, and the server-side `clearSession: true` is authoritative regardless of remote disk state.
 
 ## Skills Injection
@@ -128,10 +132,27 @@ This differs from [`codex_local`](/adapters/codex-local), where a
 Taskcore-managed sandbox run uploads a host-owned `CODEX_HOME/auth.json` and
 therefore shadows any Codex login already present inside the sandbox image.
 
+## Sandbox memory limits
+
+A sandbox has a fixed memory limit. When a tool command (for example a type
+check or a dependency install) uses most of that memory, the kernel kills one
+process. Without help it can kill the Claude Code process, and the run fails
+with "The connection to Claude was lost."
+
+For managed sandbox runs, the same materialization step installs a
+`tool-shell-prefix.sh` script in the run's Claude runtime directory and sets
+`CLAUDE_CODE_SHELL_PREFIX` to it. Claude Code runs each Bash tool command and
+hook through that script. The script raises the command's `oom_score_adj` to
+1000 and then runs the command in the shell that Claude Code selects. The
+kernel then kills the tool command first, and Claude sees a failed command
+(exit 137) that it can recover from. Taskcore sets the variable only after the
+sandbox confirms the install. An operator `CLAUDE_CODE_SHELL_PREFIX` in the
+adapter env is kept, and no script is installed.
+
 For manual local CLI usage outside heartbeat runs (for example running as `claudecoder` directly), use:
 
 ```sh
-npx taskcore agent local-cli claudecoder --company-id <company-id>
+npx khulnasoft agent local-cli claudecoder --company-id <company-id>
 ```
 
 This installs Taskcore skills in `~/.claude/skills`, creates an agent API key, and prints shell exports to run as that agent.
