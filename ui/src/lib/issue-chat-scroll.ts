@@ -1,5 +1,6 @@
 export type IssueChatScrollTarget =
-  { type: "element"; element: HTMLElement } | { type: "window" };
+  | { type: "element"; element: HTMLElement }
+  | { type: "window" };
 
 export interface ComposerViewportSnapshot {
   composerViewportTop: number;
@@ -10,7 +11,7 @@ export interface ComposerViewportSnapshot {
  * scroll. The desktop app shell pins the body to `overflow: hidden` and renders
  * a fixed-height (`h-dvh`) flex column, so scrolling the window there does not
  * move content — it translates the entire shell (sidebar included) out of the
- * viewport, the regression reported in taskcore/taskcore#7972. The mobile
+ * viewport, the regression reported in khulnasoft/taskcore#7972. The mobile
  * shell and the auth-free perf fixture leave the body scrollable, where window
  * scrolling is the correct behaviour.
  */
@@ -42,10 +43,8 @@ export function resolveIssueChatScrollTarget(
   if (mainContent instanceof HTMLElement) {
     const overflowY = win.getComputedStyle(mainContent).overflowY;
     const usesOwnScroll =
-      (overflowY === "auto" ||
-        overflowY === "scroll" ||
-        overflowY === "overlay") &&
-      mainContent.scrollHeight > mainContent.clientHeight + 1;
+      (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay")
+      && mainContent.scrollHeight > mainContent.clientHeight + 1;
 
     if (usesOwnScroll) {
       return { type: "element", element: mainContent };
@@ -72,10 +71,7 @@ export function shouldPreserveComposerViewport(
   if (!composerElement) return false;
 
   const activeElement = doc.activeElement;
-  if (
-    activeElement instanceof Node &&
-    composerElement.contains(activeElement)
-  ) {
+  if (activeElement instanceof Node && composerElement.contains(activeElement)) {
     return true;
   }
   return false;
@@ -89,8 +85,7 @@ export function restoreComposerViewportSnapshot(
 ) {
   if (!snapshot || !composerElement) return;
 
-  const delta =
-    composerElement.getBoundingClientRect().top - snapshot.composerViewportTop;
+  const delta = composerElement.getBoundingClientRect().top - snapshot.composerViewportTop;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1) return;
 
   const target = resolveIssueChatScrollTarget(doc, win);
@@ -102,7 +97,7 @@ export function restoreComposerViewportSnapshot(
   // Falling back to the window is only safe when the page itself scrolls. In
   // the fixed-height desktop shell the body is `overflow: hidden`, so a window
   // scroll would shift the whole app shell — sidebar included — off-screen
-  // (taskcore/taskcore#7972). There is nothing to restore in that case.
+  // (khulnasoft/taskcore#7972). There is nothing to restore in that case.
   if (!isWindowScrollable(doc, win)) return;
 
   win.scrollBy({ top: delta, left: 0, behavior: "auto" });
