@@ -24,21 +24,23 @@ describe("chat provider conversation links", () => {
     expect(
       chatProviderConversationUrl({
         provider: "github",
-        threadId: "github:taskcore/taskcore:issue:42",
+        threadId: "github:khulnasoft/taskcore:issue:42",
         providerMessageId: "99",
       }),
-    ).toBe("https://github.com/khulnasoft/taskcore/issues/42#issuecomment-99");
+    ).toBe(
+      "https://github.com/khulnasoft/taskcore/issues/42#issuecomment-99",
+    );
     expect(
       chatProviderConversationUrl({
         provider: "github",
-        threadId: "github:taskcore/taskcore:43",
+        threadId: "github:khulnasoft/taskcore:43",
         providerMessageId: "100",
       }),
     ).toBe("https://github.com/khulnasoft/taskcore/pull/43#issuecomment-100");
     expect(
       chatProviderConversationUrl({
         provider: "github",
-        threadId: "github:taskcore/taskcore:43:rc:101",
+        threadId: "github:khulnasoft/taskcore:43:rc:101",
         providerMessageId: "102",
       }),
     ).toBe("https://github.com/khulnasoft/taskcore/pull/43#discussion_r101");
