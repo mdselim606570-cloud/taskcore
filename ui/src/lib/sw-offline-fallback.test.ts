@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { embedServiceWorkerOfflineStyles } from "./vite-sw-build-id";
 
 const uiRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -31,10 +32,11 @@ function loadServiceWorkerFetchListener(overrides: {
   };
   // Offline fallback belongs to a stamped production build. Development
   // leaves Vite requests to the browser instead of intercepting them.
-  const code = readFileSync(resolve(uiRoot, "public/sw.js"), "utf8").replace(
-    "__TASKCORE_BUILD_ID__",
-    "fixture-production",
-  );
+  const code = embedServiceWorkerOfflineStyles(
+    readFileSync(resolve(uiRoot, "public/sw.js"), "utf8"),
+    readFileSync(resolve(uiRoot, "src/index.css"), "utf8"),
+  )
+    .replace("__TASKCORE_BUILD_ID__", "fixture-production");
   new Function("self", "caches", "fetch", "Response", "URL", code)(
     swSelf,
     caches,
@@ -78,13 +80,15 @@ describe("sw.js offline fallback", () => {
     // fails the navigation with "Failed to convert value to 'Response'".
     expect(response).toBeInstanceOf(Response);
     expect(response!.status).toBe(503);
-    expect(response!.headers.get("content-type")).toBe(
-      "text/html; charset=utf-8",
-    );
+    expect(response!.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(response!.headers.get("cache-control")).toBe("no-store");
     const body = await response!.text();
     expect(body).toContain("Taskcore is offline");
     expect(body).toContain("Reload page");
+    expect(body).toContain("<style>");
+    expect(body).toContain(".taskcore-offline");
+    expect(body).toContain("<svg");
+    expect(body).not.toMatch(/__TASKCORE_|<link|\bsrc=/);
     expect(body).not.toContain("<html>app shell</html>");
   });
 
@@ -102,9 +106,7 @@ describe("sw.js offline fallback", () => {
     });
 
     expect(response!.status).toBe(503);
-    expect(response!.headers.get("content-type")).toBe(
-      "text/html; charset=utf-8",
-    );
+    expect(response!.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(response!.headers.get("cache-control")).toBe("no-store");
     const body = await response!.text();
     expect(body).toContain("Taskcore is offline");
