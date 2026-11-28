@@ -85,17 +85,10 @@ export function resetOnboardingFixtureState(): void {
  */
 export function storybookEnvironments(): unknown[] {
   if (onboardingFixtureState.environments === "none") return [];
-  if (onboardingFixtureState.environments === "local")
-    return [
-      {
-        id: "environment-storybook-local",
-        name: "This computer",
-        driver: "local",
-        status: "active",
-        config: {},
-        metadata: { defaultForInstance: true },
-      },
-    ];
+  if (onboardingFixtureState.environments === "local") return [{
+    id: "environment-storybook-local", name: "This computer", driver: "local",
+    status: "active", config: {}, metadata: { defaultForInstance: true },
+  }];
   return [
     {
       id: STORYBOOK_SANDBOX_ENVIRONMENT_ID,
