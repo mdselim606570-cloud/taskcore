@@ -1,7 +1,7 @@
 FROM ubuntu:24.04
 
 ARG NODE_MAJOR=24
-ARG TASKCORE_VERSION=latest
+ARG KHULNASOFT_VERSION=latest
 ARG HOST_UID=10001
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -14,7 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
   LC_ALL=en_US.UTF-8 \
   NPM_CONFIG_UPDATE_NOTIFIER=false \
   NODE_MAJOR=${NODE_MAJOR} \
-  TASKCORE_VERSION=${TASKCORE_VERSION}
+  KHULNASOFT_VERSION=${KHULNASOFT_VERSION}
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl gnupg locales \
@@ -42,4 +42,4 @@ USER taskcore
 # and ignore the deployment env vars. A loopback listener inside the container
 # is unreachable through Docker's port mapping, so the smoke health check can
 # never pass without this flag.
-CMD ["bash", "-lc", "set -euo pipefail; mkdir -p \"$TASKCORE_HOME\"; npx --yes \"taskcore@${TASKCORE_VERSION}\" onboard --yes --bind lan --data-dir \"$TASKCORE_HOME\""]
+CMD ["bash", "-lc", "set -euo pipefail; mkdir -p \"$TASKCORE_HOME\"; npx --yes \"khulnasoft@${KHULNASOFT_VERSION}\" onboard --yes --bind lan --data-dir \"$TASKCORE_HOME\""]
