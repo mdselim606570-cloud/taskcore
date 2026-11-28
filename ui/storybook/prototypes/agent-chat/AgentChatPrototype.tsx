@@ -31,22 +31,9 @@ import {
   storybookIssueDocuments,
 } from "../../fixtures/taskcoreData";
 import { chatAgents, chatIdentifier } from "./AgentChatSidebar";
-import {
-  AgentChatSidebarReviewLayout,
-  AgentChatSidebarLanding,
-} from "../agent-chat-sidebar/AgentChatSidebarReview";
-import {
-  sidebarAgents,
-  sidebarRoster,
-  type SidebarScenario,
-} from "../agent-chat-sidebar/fixtures";
-import {
-  ChatEntryReviewProvider,
-  ChatEntrySidebar,
-  ChatEntryLanding,
-  reviewRoster,
-  type EntryScenario,
-} from "../chat-entry/ChatEntryReview";
+import { AgentChatSidebarReviewLayout, AgentChatSidebarLanding } from "../agent-chat-sidebar/AgentChatSidebarReview";
+import { sidebarAgents, sidebarRoster, type SidebarScenario } from "../agent-chat-sidebar/fixtures";
+import { ChatEntryReviewProvider, ChatEntrySidebar, ChatEntryLanding, reviewRoster, type EntryScenario } from "../chat-entry/ChatEntryReview";
 
 const agent = storybookAgents.find((agent) => agent.id === "agent-codex")!;
 const issue = {
@@ -69,9 +56,7 @@ const issue = {
 };
 function chatIssueId(agentId: string, roster = reviewRoster("large-team")) {
   const index = roster.findIndex((item) => item.id === agentId);
-  return agentId === agent.id
-    ? issue.id
-    : `00000000-0000-4000-8000-${String(index + 2).padStart(12, "0")}`;
+  return agentId === agent.id ? issue.id : `00000000-0000-4000-8000-${String(index + 2).padStart(12, "0")}`;
 }
 const child = {
   ...storybookIssues[0],
@@ -230,6 +215,8 @@ export interface AgentChatPrototypeProps {
   taskComparison?: boolean;
   entryScenario?: EntryScenario;
   sidebarScenario?: SidebarScenario;
+  coordinator?: boolean;
+  unreadMessageCounts?: Record<string, number>;
 }
 
 /** Production pages with an in-memory API. No alternate chat controller. */
@@ -239,6 +226,8 @@ export function AgentChatPrototype({
   taskComparison = false,
   entryScenario,
   sidebarScenario,
+  coordinator = false,
+  unreadMessageCounts,
 }: AgentChatPrototypeProps) {
   const [ready, setReady] = useState(false);
   const navigate = useNavigate();
@@ -253,14 +242,10 @@ export function AgentChatPrototype({
     const originalFetch = window.fetch;
     const recentKey = `taskcore.recentAgentChats:${issue.companyId}:user-board`;
     const previousRecents = localStorage.getItem(recentKey);
-    const recentTasksKey = getRecentTasksStorageKey(
-      issue.companyId,
-      "user-board",
-    );
+    const recentTasksKey = getRecentTasksStorageKey(issue.companyId, "user-board");
     const previousRecentTasks = localStorage.getItem(recentTasksKey);
     if (sidebarScenario) localStorage.setItem(recentTasksKey, "[]");
-    const hasPlan =
-      scenario !== "empty" && (!sidebarScenario || contextInitiallyOpen);
+    const hasPlan = scenario !== "empty" && (!sidebarScenario || contextInitiallyOpen);
     if (entryScenario) localStorage.setItem(recentKey, "[]");
     const chats = new Map<
       string,
@@ -268,6 +253,8 @@ export function AgentChatPrototype({
         conversationAgentId?: string | null;
         conversationUserId?: string | null;
         conversationState?: "waiting";
+        isUnreadForMe?: boolean;
+        unreadMessageCount?: number;
       }
     >();
     const messages = new Map<string, IssueChatComment[]>();
@@ -284,13 +271,7 @@ export function AgentChatPrototype({
     };
     let failSend = scenario === "error";
     let active = scenario === "working";
-    const fixtureAgents = (
-      sidebarScenario
-        ? sidebarRoster(sidebarScenario)
-        : entryScenario
-          ? reviewRoster(entryScenario)
-          : chatAgents
-    ).map((a) => ({
+    const fixtureAgents = (sidebarScenario ? sidebarRoster(sidebarScenario) : entryScenario ? reviewRoster(entryScenario) : chatAgents).map((a) => ({
       ...a,
       status:
         scenario === "paused" && a.id === agent.id
@@ -301,24 +282,18 @@ export function AgentChatPrototype({
       const task = {
         ...issue,
         id: chatIssueId(a.id, fixtureAgents),
-        identifier: sidebarScenario
-          ? `PAP-${500 + fixtureAgents.findIndex((item) => item.id === a.id)}`
-          : entryScenario
-            ? `PAP-${400 + fixtureAgents.findIndex((item) => item.id === a.id)}`
-            : chatIdentifier(a.id),
+        identifier: sidebarScenario ? `PAP-${500 + fixtureAgents.findIndex((item) => item.id === a.id)}` : entryScenario ? `PAP-${400 + fixtureAgents.findIndex((item) => item.id === a.id)}` : chatIdentifier(a.id),
         assigneeAgentId: a.id,
         title: `Chat with ${a.name}`,
         conversationAgentId: taskComparison ? null : a.id,
         conversationUserId: taskComparison ? null : "user-board",
         conversationState: "waiting" as const,
+        isUnreadForMe: (unreadMessageCounts?.[a.id] ?? 0) > 0,
+        unreadMessageCount: unreadMessageCounts?.[a.id] ?? 0,
       };
       const hasExistingChat = sidebarScenario
-        ? (sidebarScenario === "large-team" ||
-            sidebarAgents.some((initial) => initial.id === a.id)) &&
-          (scenario !== "empty" || a.id !== agent.id)
-        : entryScenario
-          ? entryScenario !== "first-use" && a.id === agent.id
-          : scenario !== "empty" || a.id !== agent.id;
+        ? (sidebarScenario === "large-team" || sidebarAgents.some(initial => initial.id === a.id)) && (scenario !== "empty" || a.id !== agent.id)
+        : entryScenario ? entryScenario !== "first-use" && a.id === agent.id : scenario !== "empty" || a.id !== agent.id;
       if (hasExistingChat) chats.set(a.id, task);
       let history =
         a.id === agent.id && scenario !== "empty"
@@ -328,22 +303,8 @@ export function AgentChatPrototype({
           : [];
       if (sidebarScenario && a.id === agent.id && scenario !== "empty") {
         history = [
-          {
-            ...comment(
-              "briefing-request",
-              "Can you prepare a customer briefing for my Acme meeting on Thursday?",
-            ),
-            issueId: task.id,
-          },
-          {
-            ...comment(
-              "briefing-response",
-              "Absolutely. What should I focus on—renewal risks, expansion opportunities, or a general account overview?\n\nI can have a one-page briefing ready for you to review on Wednesday.",
-              true,
-            ),
-            issueId: task.id,
-            runId: null,
-          },
+          { ...comment("briefing-request", "Can you prepare a customer briefing for my Acme meeting on Thursday?"), issueId: task.id },
+          { ...comment("briefing-response", "Absolutely. What should I focus on—renewal risks, expansion opportunities, or a general account overview?\n\nI can have a one-page briefing ready for you to review on Wednesday.", true), issueId: task.id, runId: null },
         ];
       }
       if (scenario === "long" && a.id === agent.id)
@@ -367,36 +328,24 @@ export function AgentChatPrototype({
           conversationSessionGeneration: 1,
           createdAt: new Date("2026-09-10T15:45:00Z"),
         });
-      if (scenario.startsWith("project-") && a.id === agent.id)
-        history[history.length - 1] = {
-          ...history[history.length - 1],
-          body:
-            scenario === "project-failed"
-              ? "Project creation failed because repository access is unavailable. I kept the plan here; no execution task was created."
-              : scenario === "project-reused"
-                ? "I copied the relevant plan to [PAP-248](/PAP/issues/PAP-248) in the existing Launch project and assigned CodexCoder. The original plan remains here."
-                : "I saved the plan here and copied it to [PAP-248](/PAP/issues/PAP-248) in the new project. The assigned task can now begin; we can continue the discussion here.",
-        };
+      if (scenario.startsWith("project-") && a.id === agent.id) history[history.length - 1] = {
+        ...history[history.length - 1], body: scenario === "project-failed"
+          ? "Project creation failed because repository access is unavailable. I kept the plan here; no execution task was created."
+          : scenario === "project-reused"
+          ? "I copied the relevant plan to [PAP-248](/PAP/issues/PAP-248) in the existing Launch project and assigned CodexCoder. The original plan remains here."
+          : "I saved the plan here and copied it to [PAP-248](/PAP/issues/PAP-248) in the new project. The assigned task can now begin; we can continue the discussion here.",
+      };
       messages.set(task.id, history);
       writeTaskSidePanelState("user-board", task.companyId, task.id, {
         state: {
           tabs: taskComparison
             ? [taskPanelPropertiesTab()]
-            : sidebarScenario && !hasPlan
-              ? [taskPanelSubtasksTab()]
-              : [
-                  taskPanelDocumentTab(
-                    "plan",
-                    sidebarScenario ? "Customer briefing" : "Launch plan",
-                  ),
-                  taskPanelArtifactsTab(),
-                  taskPanelSubtasksTab(),
-                ],
-          activeTabId: taskComparison
-            ? "properties"
-            : sidebarScenario && !hasPlan
-              ? "subtasks"
-              : "document:plan",
+            : sidebarScenario && !hasPlan ? [taskPanelSubtasksTab()] : [
+                taskPanelDocumentTab("plan", sidebarScenario ? "Customer briefing" : "Launch plan"),
+                taskPanelArtifactsTab(),
+                taskPanelSubtasksTab(),
+              ],
+          activeTabId: taskComparison ? "properties" : sidebarScenario && !hasPlan ? "subtasks" : "document:plan",
         },
         launcherOpen: false,
         userInteracted: true,
@@ -404,9 +353,7 @@ export function AgentChatPrototype({
         updatedAt: Date.now(),
       });
     }
-    for (const id of entryScenario === "first-use"
-      ? []
-      : ["chat-design", "agent-qa", "agent-codex"])
+    for (const id of entryScenario === "first-use" ? [] : ["chat-design", "agent-qa", "agent-codex"])
       recordAgentChatVisit(issue.companyId, "user-board", id);
     window.fetch = async (input, init) => {
       const url = new URL(
@@ -426,8 +373,7 @@ export function AgentChatPrototype({
         init?.body && typeof init.body === "string"
           ? JSON.parse(init.body)
           : {};
-      if (/\/companies\/[^/]+\/chats$/.test(path))
-        return Response.json([...chats.values()]);
+      if (/\/companies\/[^/]+\/chats$/.test(path)) return Response.json([...chats.values()]);
       const chatRef = path.match(/\/chats\/([^/]+)$/)?.[1];
       if (chatRef) {
         const a = fixtureAgents.find(
@@ -442,11 +388,7 @@ export function AgentChatPrototype({
             conversationUserId: "user-board",
             conversationState: "waiting",
             id: chatIssueId(a.id, fixtureAgents),
-            identifier: sidebarScenario
-              ? `PAP-${500 + fixtureAgents.findIndex((item) => item.id === a.id)}`
-              : entryScenario
-                ? `PAP-${400 + fixtureAgents.findIndex((item) => item.id === a.id)}`
-                : chatIdentifier(a.id),
+            identifier: sidebarScenario ? `PAP-${500 + fixtureAgents.findIndex((item) => item.id === a.id)}` : entryScenario ? `PAP-${400 + fixtureAgents.findIndex((item) => item.id === a.id)}` : chatIdentifier(a.id),
             assigneeAgentId: a.id,
             title: `Chat with ${a.name}`,
           });
@@ -465,9 +407,7 @@ export function AgentChatPrototype({
           ? [...new Set([...members.starredAgentIds, id])]
           : members.starredAgentIds.filter((i) => i !== id);
         return Response.json({
-          resourceId: id,
-          state: "joined",
-          starredAt: body.starred ? new Date().toISOString() : null,
+          resourceId: id, state: "joined", starredAt: body.starred ? new Date().toISOString() : null,
         });
       }
       if (method === "POST" && path.endsWith("/comments")) {
@@ -495,7 +435,11 @@ export function AgentChatPrototype({
         messages.set(task.id, [...(messages.get(task.id) ?? []), row]);
         return Response.json(row);
       }
-      if (method === "POST" && path.endsWith("/read")) return Response.json({});
+      if (method === "POST" && path.endsWith("/read")) {
+        const conversation = [...chats.values()].find(chat => chat.id === task.id);
+        if (conversation) { conversation.isUnreadForMe = false; conversation.unreadMessageCount = 0; }
+        return Response.json({});
+      }
       if (method === "PATCH" && /\/issues\/[^/]+$/.test(path)) {
         Object.assign(task, body);
         return Response.json(task);
@@ -518,6 +462,12 @@ export function AgentChatPrototype({
           companyIds: [issue.companyId],
           memberships: [],
         });
+      if (path === "/api/workspace-preferences/me")
+        return Response.json({ userId: "user-board", coordinatorWorkspaceEnabled: coordinator, updatedAt: null });
+      if (/\/issues\/[^/]+\/(decision-receipts|chat-handoffs)$/.test(path))
+        return Response.json({ items: [], nextCursor: null });
+      if (/\/companies\/[^/]+\/email\/tasks\/[^/]+$/.test(path))
+        return Response.json(null);
       if (path === "/api/instance/settings/experimental")
         return Response.json({
           enableAgentChat: scenario !== "disabled",
@@ -528,6 +478,16 @@ export function AgentChatPrototype({
       if (path === "/api/instance/settings")
         return Response.json({ experimental: {} });
       if (path === "/api/instance/settings/general") return Response.json({});
+      if (path.endsWith("/recent-comments")) {
+        const history = messages.get(task.id) ?? [];
+        const recent = history.slice(-20);
+        return Response.json({
+          comments: recent,
+          latestCommentId: recent.at(-1)?.id ?? null,
+          oldestCommentId: recent[0]?.id ?? null,
+          hasMore: history.length > recent.length,
+        });
+      }
       if (path.endsWith("/comments"))
         return Response.json([...(messages.get(task.id) ?? [])].reverse());
       if (path.endsWith("/queued-comments"))
@@ -574,60 +534,19 @@ export function AgentChatPrototype({
             ? [{ ...run, id: runId, issueId: issue.id, status: "running" }]
             : [],
         );
-      if (
-        path.endsWith("/activity") &&
-        scenario.startsWith("project-") &&
-        scenario !== "project-failed" &&
-        scenario !== "project-reused"
-      )
-        return Response.json([
-          {
-            id: "created-project-event",
-            companyId: issue.companyId,
-            actorType: "agent",
-            actorId: agent.id,
-            agentId: agent.id,
-            runId,
-            entityType: "project",
-            entityId: "launch-project",
-            action: "project.created",
-            createdAt: "2026-09-10T15:42:30Z",
-            details: {
-              name:
-                scenario === "project-multi-repo"
-                  ? "First agent handoff across the application, documentation, and onboarding service"
-                  : "First agent handoff",
-              description: "Help new teams get their first useful result.",
-              sourceIssueId: issue.id,
-              repositories:
-                scenario === "project-no-repo"
-                  ? []
-                  : [
-                      {
-                        id: "1",
-                        name: "khulnasoft/taskcore",
-                        url: "https://github.com/khulnasoft/taskcore",
-                      },
-                      ...(scenario === "project-multi-repo"
-                        ? [
-                            {
-                              id: "2",
-                              name: "taskcore/onboarding",
-                              url: "https://github.com/khulnasoft/onboarding",
-                            },
-                          ]
-                        : []),
-                    ],
-            },
-          },
-        ]);
-      const currentPlan = sidebarScenario
-        ? {
-            ...plan,
-            title: "Customer briefing",
-            body: "# Acme customer briefing\n\nPrepare a one-page briefing for Thursday’s meeting.\n\n## Confirm the focus\nClarify whether to prioritize renewal risks, expansion opportunities, or a general account overview.\n\n## Gather context\nReview customer notes, product usage, and recent feedback. Link the sources.\n\n## Draft for review\nHave the briefing ready on Wednesday, with clear next steps for the meeting.",
-          }
-        : plan;
+      if (path.endsWith("/activity") && scenario.startsWith("project-") && scenario !== "project-failed" && scenario !== "project-reused") return Response.json([{
+        id: "created-project-event", companyId: issue.companyId, actorType: "agent", actorId: agent.id,
+        agentId: agent.id, runId, entityType: "project", entityId: "launch-project", action: "project.created",
+        createdAt: "2026-09-10T15:42:30Z", details: {
+          name: scenario === "project-multi-repo" ? "First agent handoff across the application, documentation, and onboarding service" : "First agent handoff",
+          description: "Help new teams get their first useful result.", sourceIssueId: issue.id,
+          repositories: scenario === "project-no-repo" ? [] : [
+            { id: "1", name: "khulnasoft/taskcore", url: "https://github.com/khulnasoft/taskcore" },
+            ...(scenario === "project-multi-repo" ? [{ id: "2", name: "khulnasoft/onboarding", url: "https://github.com/khulnasoft/onboarding" }] : []),
+          ],
+        },
+      }]);
+      const currentPlan = sidebarScenario ? { ...plan, title: "Customer briefing", body: "# Acme customer briefing\n\nPrepare a one-page briefing for Thursday’s meeting.\n\n## Confirm the focus\nClarify whether to prioritize renewal risks, expansion opportunities, or a general account overview.\n\n## Gather context\nReview customer notes, product usage, and recent feedback. Link the sources.\n\n## Draft for review\nHave the briefing ready on Wednesday, with clear next steps for the meeting." } : plan;
       if (path.endsWith("/documents/plan"))
         return task.id === issue.id && hasPlan
           ? Response.json(currentPlan)
@@ -635,11 +554,7 @@ export function AgentChatPrototype({
       if (path.endsWith("/documents/notes")) return Response.json(notes);
       if (path.endsWith("/documents"))
         return Response.json(
-          task.id === issue.id && hasPlan
-            ? sidebarScenario
-              ? [currentPlan]
-              : [plan, notes]
-            : [],
+          task.id === issue.id && hasPlan ? (sidebarScenario ? [currentPlan] : [plan, notes]) : [],
         );
       if (/\/issues\/[^/]+$/.test(path))
         return Response.json(
@@ -647,12 +562,9 @@ export function AgentChatPrototype({
         );
       if (
         /\/companies\/[^/]+\/issues$/.test(path) &&
-        (url.searchParams.has("parentId") ||
-          url.searchParams.has("descendantOf"))
+        (url.searchParams.has("parentId") || url.searchParams.has("descendantOf"))
       )
-        return Response.json(
-          scenario === "empty" || sidebarScenario ? [] : [child],
-        );
+        return Response.json(scenario === "empty" || sidebarScenario ? [] : [child]);
       if (/\/companies\/[^/]+\/agents$/.test(path))
         return Response.json(fixtureAgents);
       if (/\/agents\/[^/]+$/.test(path))
@@ -680,37 +592,20 @@ export function AgentChatPrototype({
     if (sidebarScenario) {
       // These stories review a settled page, not a chain of loading screens.
       // Seed the same query keys and shapes consumed by the production chat.
-      queryClient.setQueryData(
-        queryKeys.agentChats.list(issue.companyId, "user-board"),
-        [...chats.values()],
-      );
+      queryClient.setQueryData(queryKeys.agentChats.list(issue.companyId, "user-board"), [...chats.values()]);
       queryClient.setQueryData(queryKeys.auth.session, storybookAuthSession);
-      queryClient.setQueryData(queryKeys.companies.list("user-board"), {
-        companies: storybookCompanies,
-        unauthorized: false,
-      });
-      queryClient.setQueryData(
-        queryKeys.agents.list(issue.companyId),
-        fixtureAgents,
-      );
+      queryClient.setQueryData(queryKeys.companies.list("user-board"), { companies: storybookCompanies, unauthorized: false });
+      queryClient.setQueryData(queryKeys.agents.list(issue.companyId), fixtureAgents);
       queryClient.setQueryData(queryKeys.instance.experimentalSettings, {
-        enableAgentChat: scenario !== "disabled",
-        enableStreamlinedUi: true,
-        enableClassicTaskInterface: false,
-        enableExperimentalFileViewer: true,
+        enableAgentChat: scenario !== "disabled", enableStreamlinedUi: true,
+        enableClassicTaskInterface: false, enableExperimentalFileViewer: true,
       });
       for (const a of fixtureAgents) {
         const task = chats.get(a.id) ?? null;
-        queryClient.setQueryData(
-          queryKeys.agentChats.detail(issue.companyId, "user-board", a.id),
-          task,
-        );
+        queryClient.setQueryData(queryKeys.agentChats.detail(issue.companyId, "user-board", a.id), task);
         if (task) {
           queryClient.setQueryData(queryKeys.issues.detail(task.id), task);
-          queryClient.setQueryData(queryKeys.issues.comments(task.id), {
-            pages: [[...(messages.get(task.id) ?? [])].reverse()],
-            pageParams: [null],
-          });
+          queryClient.setQueryData(queryKeys.issues.comments(task.id), { pages: [[...(messages.get(task.id) ?? [])].reverse()], pageParams: [null] });
         }
       }
     }
@@ -718,8 +613,7 @@ export function AgentChatPrototype({
     return () => {
       window.fetch = originalFetch;
       if (sidebarScenario) {
-        if (previousRecentTasks === null)
-          localStorage.removeItem(recentTasksKey);
+        if (previousRecentTasks === null) localStorage.removeItem(recentTasksKey);
         else localStorage.setItem(recentTasksKey, previousRecentTasks);
       }
       if (entryScenario) {
@@ -729,14 +623,7 @@ export function AgentChatPrototype({
       }
       queryClient.clear();
     };
-  }, [
-    scenario,
-    taskComparison,
-    entryScenario,
-    sidebarScenario,
-    contextInitiallyOpen,
-    queryClient,
-  ]);
+  }, [scenario, taskComparison, entryScenario, sidebarScenario, coordinator, unreadMessageCounts, contextInitiallyOpen, queryClient]);
   useLayoutEffect(() => {
     if (ready && !initialRouteSet.current) {
       initialRouteSet.current = true;
@@ -748,45 +635,21 @@ export function AgentChatPrototype({
   }, [ready, navigate, taskComparison, entryScenario, sidebarScenario]);
   if (!ready || pathname === "/PAP/storybook") return null;
   const routes = (
-    <Routes>
-      <Route
-        path="/:companyPrefix"
-        element={
-          sidebarScenario ? (
-            <AgentChatSidebarReviewLayout scenario={sidebarScenario} />
-          ) : (
-            <Layout
-              sidebarSections={entryScenario ? <ChatEntrySidebar /> : undefined}
-            />
-          )
-        }
-      >
-        <Route
-          path="chats"
-          element={
-            sidebarScenario ? <AgentChatSidebarLanding /> : <ChatEntryLanding />
-          }
-        />
-        <Route path="chats/:agentRef" element={<AgentChat />} />
-        <Route path="issues/:issueId" element={<IssueDetail />} />
-        <Route path="agents" element={<Agents />} />
-        {AGENT_FILTER_TABS.map((tab) => (
-          <Route key={tab} path={`agents/${tab}`} element={<Agents />} />
-        ))}
-        <Route path="agents/:agentId/:tab" element={<AgentDetail />} />
-        <Route path="agents/:agentId" element={<AgentDetail />} />
-      </Route>
-    </Routes>
+      <Routes>
+        <Route path="/:companyPrefix" element={sidebarScenario ? <AgentChatSidebarReviewLayout scenario={sidebarScenario} /> : <Layout sidebarSections={entryScenario ? <ChatEntrySidebar /> : undefined} />}>
+          <Route path="chats" element={sidebarScenario ? <AgentChatSidebarLanding /> : <ChatEntryLanding />} />
+          <Route path="chats/:agentRef" element={<AgentChat />} />
+          <Route path="issues/:issueId" element={<IssueDetail />} />
+          <Route path="agents" element={<Agents />} />
+          {AGENT_FILTER_TABS.map((tab) => (
+            <Route key={tab} path={`agents/${tab}`} element={<Agents />} />
+          ))}
+          <Route path="agents/:agentId/:tab" element={<AgentDetail />} />
+          <Route path="agents/:agentId" element={<AgentDetail />} />
+        </Route>
+      </Routes>
   );
-  return (
-    <PluginLauncherProvider>
-      {entryScenario ? (
-        <ChatEntryReviewProvider scenario={entryScenario}>
-          {routes}
-        </ChatEntryReviewProvider>
-      ) : (
-        routes
-      )}
-    </PluginLauncherProvider>
-  );
+  return <PluginLauncherProvider>{entryScenario
+    ? <ChatEntryReviewProvider scenario={entryScenario}>{routes}</ChatEntryReviewProvider>
+    : routes}</PluginLauncherProvider>;
 }
