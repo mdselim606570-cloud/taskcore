@@ -1,3 +1,4 @@
+import type { SlackSetupOptions, SlackManagedProvisionInput, SlackManagedResult } from "@taskcore/shared";
 import { api } from "./client";
 import type {
   SlackAppConfiguration,
@@ -21,13 +22,7 @@ export type {
 } from "@taskcore/shared";
 
 export type ChatProvider =
-  | "slack"
-  | "github"
-  | "discord"
-  | "microsoft-teams"
-  | "telegram"
-  | "agentmail"
-  | "imessage-photon";
+  "slack" | "github" | "discord" | "microsoft-teams" | "telegram" | "agentmail" | "imessage-photon" | "speko";
 export type ChatEndpointStatus =
   | "draft"
   | "verifying"
@@ -41,6 +36,7 @@ export type ChatEndpointSetupAction =
   "configure" | "verify" | "pause" | "resume" | "reconnect" | "remove";
 
 export interface ChatEndpointResource {
+  executionDefaults?: import("@taskcore/shared").ChatExecutionDefaults | null;
   metadata?: Record<string, unknown>;
   id: string;
   type: string;
@@ -63,6 +59,7 @@ export interface ChatIdentityLink {
   externalDetail?: string | null;
   taskcoreUserId?: string | null;
   taskcoreUserLabel?: string | null;
+  taskcoreUserImage?: string | null;
   status: "linked" | "pending" | "revoked";
 }
 
@@ -106,6 +103,7 @@ export interface ChatIdentityLinkPreview {
 }
 
 export interface ChatEndpoint {
+  executionDefaults?: import("@taskcore/shared").ChatExecutionDefaults | null;
   communicationInstructions?: string;
   publicationMode?: "automatic" | "explicit";
   externalExecutionPolicy?: "restricted" | "agent";
@@ -124,6 +122,7 @@ export interface ChatEndpoint {
   botExternalId?: string | null;
   photonAllocation?: "dedicated" | "shared";
   allowDirectMessages?: boolean;
+  requireAtMention?: boolean;
   allowGroupChats?: boolean;
   allowUnlinkedPeople: boolean;
   replyMode?: "subscribed" | "mention_each_reply" | null;
@@ -145,12 +144,14 @@ export interface ChatEndpoint {
     messagingEndpoint?: string | null;
     command?: string | null;
     slackApp?: SlackAppConfiguration;
-    slackSetupMethod?: "automatic" | "manual" | "existing";
+    slackSetupMethod?: "managed" | "automatic" | "manual" | "existing";
+    slackManagerError?: string;
     slackRegistration?: SlackRegistrationState;
     slackAvatar?: SlackAvatarState;
     slackAccount?: SlackAccountState;
     slackOAuthCallbackUri?: string | null;
     webhookVerifiedAt?: string | null;
+    credentialRotationId?: string | null;
     webhookSecretConfigured?: boolean;
     callbackSurfaces?: {
       events: ChatCallbackSurfaceState;
@@ -168,6 +169,7 @@ export interface ChatCallbackSurfaceState {
 
 export interface ChatEndpointSetupSecret {
   webhookSecret: string;
+  credentialRotationId?: string;
 }
 
 type ListResponse<T> =
@@ -207,14 +209,12 @@ export const chatEndpointsApi = {
     api.get<ChatEndpoint>(`/chat-endpoints/${endpointId}`),
   create: (
     companyId: string,
-    input: {
-      provider: ChatProvider;
-      assignedAgentId: string;
-      slackApp?: SlackAppConfiguration;
-    },
+    input: { provider: ChatProvider; assignedAgentId: string; slackApp?: SlackAppConfiguration; slackSetupMethod?: "managed" | "automatic" | "manual" | "existing" },
   ) => api.post<ChatEndpoint>(`/companies/${companyId}/chat-endpoints`, input),
-  update: (endpointId: string, input: UpdateChatEndpointInput) =>
-    api.patch<ChatEndpoint>(`/chat-endpoints/${endpointId}`, input),
+  update: (
+    endpointId: string,
+    input: UpdateChatEndpointInput,
+  ) => api.patch<ChatEndpoint>(`/chat-endpoints/${endpointId}`, input),
   setup: (
     endpointId: string,
     input: {
@@ -223,26 +223,19 @@ export const chatEndpointsApi = {
       photon?: PhotonChannelConfiguration;
     },
   ) => api.post<ChatEndpoint>(`/chat-endpoints/${endpointId}/setup`, input),
+  sendSlackTestMessage: (endpointId: string, input: import("@taskcore/shared").SlackTestMessageInput) =>
+    api.post<import("@taskcore/shared").SlackTestMessageResult>(`/chat-endpoints/${endpointId}/slack/test-message`, input),
+  slackSetupOptions: (companyId: string) => api.get<SlackSetupOptions>(`/companies/${companyId}/chat-slack/setup-options`),
+  authorizeSlackManager: (endpointId: string) => api.post<import("@taskcore/shared").SlackManagerAuthorization>(`/chat-endpoints/${endpointId}/slack/managed/authorize`, {}),
+  provisionManagedSlack: (endpointId: string, input: SlackManagedProvisionInput) => api.post<SlackManagedResult>(`/chat-endpoints/${endpointId}/slack/managed/provision`, input),
   createSlackApp: (endpointId: string, input: SlackRegistrationInput) =>
-    api.post<ChatEndpoint>(
-      `/chat-endpoints/${endpointId}/slack/registration`,
-      input,
-    ),
+    api.post<ChatEndpoint>(`/chat-endpoints/${endpointId}/slack/registration`, input),
   installSlackApp: (endpointId: string) =>
-    api.post<SlackInstallAuthorization>(
-      `/chat-endpoints/${endpointId}/slack/install`,
-      {},
-    ),
+    api.post<SlackInstallAuthorization>(`/chat-endpoints/${endpointId}/slack/install`, {}),
   resumeSlackInstallation: (endpointId: string) =>
     api.post<ChatEndpoint>(`/chat-endpoints/${endpointId}/slack/resume`, {}),
-  inspectPhoton: (
-    endpointId: string,
-    input: { projectId: string; projectSecret: string },
-  ) =>
-    api.post<PhotonProjectInspection>(
-      `/chat-endpoints/${endpointId}/photon/inspect`,
-      input,
-    ),
+  inspectPhoton: (endpointId: string, input: { projectId: string; projectSecret: string }) =>
+    api.post<PhotonProjectInspection>(`/chat-endpoints/${endpointId}/photon/inspect`, input),
   generateSetupSecret: (endpointId: string) =>
     api.post<ChatEndpointSetupSecret>(
       `/chat-endpoints/${endpointId}/setup-secret`,
@@ -250,17 +243,9 @@ export const chatEndpointsApi = {
     ),
   test: (endpointId: string) =>
     api.post<ChatEndpoint>(`/chat-endpoints/${endpointId}/test`, {}),
-  finishSlackSetup: (endpointId: string) =>
-    api.post<ChatEndpoint>(`/chat-endpoints/${endpointId}/finish`, {}),
-  setupTestStatus: (endpointId: string) =>
-    api.get<{ messageReceivedAt: string | null }>(
-      `/chat-endpoints/${endpointId}/test-status`,
-    ),
-  requestIdentityAccess: (token: string) =>
-    api.post<{ status: "member" | "pending_approval" }>(
-      "/chat-identity-links/request-access",
-      { token },
-    ),
+  finishSlackSetup: (endpointId: string) => api.post<ChatEndpoint>(`/chat-endpoints/${endpointId}/finish`, {}),
+  setupTestStatus: (endpointId: string) => api.get<{ messageReceivedAt: string | null }>(`/chat-endpoints/${endpointId}/test-status`),
+  requestIdentityAccess: (token: string) => api.post<{ status: "member" | "pending_approval" }>("/chat-identity-links/request-access", { token }),
   listResources: async (endpointId: string) =>
     rows(
       await api.get<ListResponse<ChatEndpointResource>>(
@@ -269,7 +254,7 @@ export const chatEndpointsApi = {
     ),
   updateResources: (
     endpointId: string,
-    resources: Array<{ id: string; enabled: boolean }>,
+    resources: Array<{ id: string; enabled?: boolean; executionDefaults?: import("@taskcore/shared").ChatExecutionDefaults | null }>,
   ) =>
     api.put<ChatEndpointResource[]>(`/chat-endpoints/${endpointId}/resources`, {
       resources,
