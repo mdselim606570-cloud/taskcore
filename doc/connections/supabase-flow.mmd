@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant User
+    participant Taskcore
+    participant Vault
+    participant Supabase
+    User->>Taskcore: Select Supabase method and agent access
+    alt Hosted MCP browser sign-in
+        Taskcore->>Supabase: Read protected resource and issuer metadata
+        Taskcore->>Supabase: Register instance OAuth client
+        Taskcore->>User: Open authorization URL
+        User->>Supabase: Choose organization and consent
+        Supabase->>Taskcore: Instance callback with authorization code
+        Taskcore->>Supabase: Exchange code with PKCE
+    else Personal access token
+        User->>Taskcore: Enter token and optional or required project reference
+    end
+    Taskcore->>Vault: Store selected grant credential
+    Taskcore->>Supabase: MCP discovery or native project probe
+    User->>Taskcore: Set action permissions
+    Taskcore->>Taskcore: Authorize agent run and selected grant
+    Taskcore->>Vault: Resolve selected invocation credential
+    Taskcore->>Supabase: Invoke permitted action
+    Taskcore->>Taskcore: Record bounded result and audit
