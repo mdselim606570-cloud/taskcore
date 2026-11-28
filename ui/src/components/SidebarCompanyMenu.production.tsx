@@ -18,12 +18,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import {
-  SortableContext,
-  arrayMove,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { hidesCompanyPage, type Company } from "@taskcore/shared";
 import { Link, useLocation, useNavigate } from "@/lib/router";
@@ -43,7 +38,8 @@ import { useHiddenSettings } from "@/hooks/useHiddenSettings";
 import { useCompanyOrder } from "@/hooks/useCompanyOrder";
 import { useSignOut } from "@/hooks/useSignOut";
 import { queryKeys } from "@/lib/queryKeys";
-import { cn, SIDEBAR_RAIL_HIDDEN_LABEL } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { useSidebar } from "../context/SidebarContext";
 import { CompanyPatternIcon } from "./CompanyPatternIcon";
 
@@ -54,8 +50,7 @@ interface SidebarCompanyMenuProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-const TRIGGER_WORKSPACE_ICON_CLASS =
-  "size-5 shrink-0 rounded-md text-(length:--text-micro)";
+const TRIGGER_WORKSPACE_ICON_CLASS = "size-5 shrink-0 rounded-md text-(length:--text-micro)";
 const POPOVER_WORKSPACE_ICON_CLASS =
   "size-(--organization-popover-avatar-size) shrink-0 rounded-lg text-(length:--text-micro)";
 const ORGANIZATION_ROW_CLASS =
@@ -63,20 +58,12 @@ const ORGANIZATION_ROW_CLASS =
 const ORGANIZATION_ACTION_CLASS =
   "h-(--organization-popover-action-row-height) gap-(--organization-popover-row-gap) rounded-lg px-2.5 py-0 text-(length:--text-compact) font-medium leading-(--organization-popover-action-line-height) text-foreground focus:bg-accent/50 focus:text-foreground";
 
-function WorkspaceIcon({
-  company,
-  inPopover = false,
-}: {
-  company: Company;
-  inPopover?: boolean;
-}) {
+function WorkspaceIcon({ company, inPopover = false }: { company: Company; inPopover?: boolean }) {
   return (
     <CompanyPatternIcon
       companyName={company.name}
       logoUrl={company.logoUrl}
-      className={
-        inPopover ? POPOVER_WORKSPACE_ICON_CLASS : TRIGGER_WORKSPACE_ICON_CLASS
-      }
+      className={inPopover ? POPOVER_WORKSPACE_ICON_CLASS : TRIGGER_WORKSPACE_ICON_CLASS}
     />
   );
 }
@@ -166,22 +153,13 @@ export function SidebarCompanyMenu(props: SidebarCompanyMenuProps = {}) {
   );
 }
 
-function BuiltinCompanyMenu({
-  open: controlledOpen,
-  onOpenChange,
-}: SidebarCompanyMenuProps) {
+function BuiltinCompanyMenu({ open: controlledOpen, onOpenChange }: SidebarCompanyMenuProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const [isEditingOrder, setIsEditingOrder] = useState(false);
-  const {
-    companies,
-    selectedCompany,
-    setSelectedCompanyId,
-    companyListUnavailable,
-    retryCompanies,
-  } = useCompany();
+  const { companies, selectedCompany, setSelectedCompanyId, companyListUnavailable, retryCompanies } =
+    useCompany();
   const { openOnboarding } = useDialogActions();
-  const { isMobile, setSidebarOpen, collapsed, peeking } = useSidebar();
-  const rail = collapsed && !peeking;
+  const { isMobile, setSidebarOpen } = useSidebar();
   const location = useLocation();
   const navigate = useNavigate();
   const open = controlledOpen ?? internalOpen;
@@ -201,7 +179,6 @@ function BuiltinCompanyMenu({
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
-    retry: false,
   });
   const currentUserId = session?.user?.id ?? session?.session?.userId ?? null;
   const { orderedCompanies, persistOrder } = useCompanyOrder({
@@ -210,8 +187,7 @@ function BuiltinCompanyMenu({
   });
 
   // Keep invitation links hidden until the operator policy is known.
-  const { hidden: hiddenSettings, loaded: hiddenSettingsLoaded } =
-    useHiddenSettings();
+  const { hidden: hiddenSettings, loaded: hiddenSettingsLoaded } = useHiddenSettings();
   const showInvitePeople =
     hiddenSettingsLoaded &&
     !hidesCompanyPage(hiddenSettings, "company.members") &&
@@ -236,13 +212,11 @@ function BuiltinCompanyMenu({
 
   function selectCompany(company: Company) {
     const pathPrefix = location.pathname.split("/")[1]?.toUpperCase();
-    const isCompanyRoute = sidebarCompanies.some(
-      (sidebarCompany) =>
-        sidebarCompany.issuePrefix.toUpperCase() === pathPrefix,
-    );
-    const shouldLeaveCurrentRoute =
-      company.id !== selectedCompany?.id &&
-      (location.pathname.startsWith("/instance/") || isCompanyRoute);
+    const isCompanyRoute = sidebarCompanies.some((sidebarCompany) => (
+      sidebarCompany.issuePrefix.toUpperCase() === pathPrefix
+    ));
+    const shouldLeaveCurrentRoute = company.id !== selectedCompany?.id
+      && (location.pathname.startsWith("/instance/") || isCompanyRoute);
 
     setSelectedCompanyId(company.id);
     setOpen(false);
@@ -297,27 +271,21 @@ function BuiltinCompanyMenu({
               : `Open ${switcherNoun} switcher`
           }
         >
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            {selectedCompany ? (
-              <WorkspaceIcon company={selectedCompany} />
-            ) : null}
+          {/* Customer data: the organization name stays masked in session replay. */}
+          <span className={cn("flex min-w-0 flex-1 items-center gap-2", ANALYTICS_MASK_CLASS)}>
+            {selectedCompany ? <WorkspaceIcon company={selectedCompany} /> : null}
             {/* The header has room for ~110px of name beside the collapse
                 control (~142px on mobile, which hides it) — search moved to
                 the nav to buy that width. A name that still
                 truncates stays hover-recoverable via title. */}
             <span
-              className={cn(
-                "min-w-0 truncate text-sm font-bold text-foreground",
-                rail && SIDEBAR_RAIL_HIDDEN_LABEL,
-              )}
+              className="min-w-0 truncate text-sm font-bold text-foreground"
               title={currentName ?? undefined}
             >
               {currentName ?? `Select ${switcherNoun}`}
             </span>
           </span>
-          {!rail && (
-            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-          )}
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -369,9 +337,7 @@ function BuiltinCompanyMenu({
             // offer the way back.
             companyListUnavailable ? (
               <>
-                <DropdownMenuItem disabled>
-                  Couldn&apos;t load companies
-                </DropdownMenuItem>
+                <DropdownMenuItem disabled>Couldn&apos;t load companies</DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={(event) => {
                     // Keep the menu open so the result of the retry is visible.
@@ -398,9 +364,7 @@ function BuiltinCompanyMenu({
               <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
                 <Plus className="size-4" />
               </span>
-              <span className="min-w-0 flex-1 truncate">
-                Create organization
-              </span>
+              <span className="min-w-0 flex-1 truncate">Create organization</span>
             </DropdownMenuItem>
           )}
           {showInvitePeople ? (
