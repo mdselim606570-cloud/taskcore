@@ -1,17 +1,11 @@
+import { assertLoginEnvironmentTarget } from "./login-environment.js";
+import { writeLoginCleanup } from "./login-cleanup-notifications.js";
+import { DELIVERY_QUEUES } from "./delivery-work-notifications.js";
+import type { ConnectionManagementContext } from "./connection-management.js";
 import { randomUUID } from "node:crypto";
-import {
-  and,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  lte,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
-import { adapterAuthSessions } from "@taskcore/db";
+import { adapterAuthSessions, environmentLeases } from "@taskcore/db";
 import type {
   AdapterAuthSessionFailure,
   AdapterAuthSessionInternalStatus,
@@ -41,7 +35,7 @@ import {
   type LoginPtySessionOpener,
 } from "@taskcore/adapter-utils/login-pty-transport";
 import type { EnvironmentRuntimeService } from "./environment-runtime.js";
-import { buildLoginLeaseAcquireArgs } from "./adapter-login-lease.js";
+import { buildLoginLeaseAcquireArgs, loginLeaseBoundsDeadline } from "./adapter-login-lease.js";
 import { environmentService } from "./environments.js";
 import { runDescriptorBoundAuthRead } from "./device-login-credential-read.js";
 import {
@@ -139,6 +133,8 @@ export interface LoginSessionLease {
 }
 
 export interface AcquireLoginLeaseInput {
+  agentId?: string;
+  expiresAt: Date;
   companyId: string;
   environmentId: string;
   adapterType: AgentAdapterType;
@@ -156,6 +152,7 @@ export interface LoginSessionRuntime {
  *  session, the company, the owner, and the adapter, so the promotion resolves
  *  the company slot and the sole-active-owner check for this exact session. */
 export interface CredentialPromotionContext {
+  managementContext?: ConnectionManagementContext;
   sessionId: string;
   companyId: string;
   startedByUserId: string;
@@ -172,10 +169,7 @@ export interface CredentialPromotionContext {
  * the service writes nothing and still deletes the sandbox.
  */
 export interface CredentialPromotion {
-  promote(
-    authBytes: Buffer,
-    context: CredentialPromotionContext,
-  ): void | Promise<void>;
+  promote(authBytes: Buffer, context: CredentialPromotionContext): void | Promise<void>;
   /**
    * Wraps the service's terminal "authenticated" commit, immediately before
    * the service runs it. A promotion that already bound and validated a
@@ -218,11 +212,11 @@ export interface LoginSessionActivityEvent {
   phase: LoginSessionActivityPhase;
 }
 
-export type LoginSessionActivityRecorder = (
-  event: LoginSessionActivityEvent,
-) => void;
+export type LoginSessionActivityRecorder = (event: LoginSessionActivityEvent) => void;
 
 export interface StartDeviceLoginInput {
+  agentId?: string;
+  managementContext?: ConnectionManagementContext;
   aiConnection?: import("@taskcore/shared").AiConnectionLoginIntent;
   companyId: string;
   environmentId: string;
@@ -341,7 +335,8 @@ export interface SetAdapterAuthSessionStatusInput {
  * the current status is one of `expectedStatuses`. The method reports whether it
  * changed a row, so the caller can detect a lost race.
  */
-export interface CompareAndSetAdapterAuthSessionStatusInput extends SetAdapterAuthSessionStatusInput {
+export interface CompareAndSetAdapterAuthSessionStatusInput
+  extends SetAdapterAuthSessionStatusInput {
   /** The write succeeds only when the current status is one of these. */
   expectedStatuses: readonly AdapterAuthSessionInternalStatus[];
 }
@@ -349,6 +344,7 @@ export interface CompareAndSetAdapterAuthSessionStatusInput extends SetAdapterAu
 /** The store for the login-session rows. The service inserts, transitions, and
  *  reads through it. The insert maps the active-slot conflict to a `409`. */
 export interface AdapterAuthSessionStore {
+  getLoginAgentId?(providerLeaseId: string, companyId: string, environmentId: string, sessionId: string): Promise<string | undefined>;
   insert(input: InsertAdapterAuthSessionInput): Promise<void>;
   recordLeaseAcquired(input: {
     sessionId: string;
@@ -357,9 +353,7 @@ export interface AdapterAuthSessionStore {
   }): Promise<void>;
   setStatus(input: SetAdapterAuthSessionStatusInput): Promise<void>;
   /** A conditional status write. It returns true only when it changed one row. */
-  compareAndSetStatus(
-    input: CompareAndSetAdapterAuthSessionStatusInput,
-  ): Promise<boolean>;
+  compareAndSetStatus(input: CompareAndSetAdapterAuthSessionStatusInput): Promise<boolean>;
   get(sessionId: string): Promise<AdapterAuthSessionRow | null>;
   /**
    * Read a session by its public session id, scoped to the company. The
@@ -429,23 +423,20 @@ export async function withAdapterLoginPromotionLock<T>(
   adapterType: AgentAdapterType,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const key = adapterLoginPromotionLockKey(
-    companyId,
-    startedByUserId,
-    adapterType,
-  );
+  const key = adapterLoginPromotionLockKey(companyId, startedByUserId, adapterType);
   return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
-    );
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
     return fn();
   });
 }
 
 /** The three active statuses. A row in one of these states holds the company
  *  credential slot, so it is non-terminal and can time out. */
-export const ADAPTER_AUTH_ACTIVE_STATUSES: readonly AdapterAuthSessionInternalStatus[] =
-  ["starting", "waiting_for_user", "promoting"];
+export const ADAPTER_AUTH_ACTIVE_STATUSES: readonly AdapterAuthSessionInternalStatus[] = [
+  "starting",
+  "waiting_for_user",
+  "promoting",
+];
 
 /**
  * The promotion claim window. The service sets `promotion_expires_at` to this
@@ -463,18 +454,22 @@ export const ADAPTER_AUTH_PROMOTION_CLAIM_MS = 60_000;
  * provider leases that no live session references. The db-backed store
  * implements this next to {@link AdapterAuthSessionStore}.
  */
+export interface AdapterLoginLeaseReference {
+  sessionId: string;
+  environmentId: string;
+  providerLeaseId: string;
+}
+
 export interface AdapterAuthReaperStore {
   /** The non-terminal sessions with an `expiresAt` at or before `now`. */
   listExpiredActiveSessions(now: Date): Promise<AdapterAuthSessionRow[]>;
   /** The terminal sessions left in the internal `cleanup_pending` state. */
   listCleanupPendingSessions(): Promise<AdapterAuthSessionRow[]>;
-  /** Every provider lease reference a session row still holds. */
-  listLeaseReferences(): Promise<string[]>;
+  /** The exact session/environment/provider references that rows still hold. */
+  listLeaseReferences(): Promise<AdapterLoginLeaseReference[]>;
   setStatus(input: SetAdapterAuthSessionStatusInput): Promise<void>;
   /** A conditional status write. It returns true only when it changed one row. */
-  compareAndSetStatus(
-    input: CompareAndSetAdapterAuthSessionStatusInput,
-  ): Promise<boolean>;
+  compareAndSetStatus(input: CompareAndSetAdapterAuthSessionStatusInput): Promise<boolean>;
   get(sessionId: string): Promise<AdapterAuthSessionRow | null>;
   /** Run `fn` while the process holds the promotion critical-section lock for the
    *  company, owner, and adapter slot. The reaper reclaims a stale `promoting`
@@ -507,9 +502,7 @@ function isUniqueViolation(error: unknown): boolean {
   return false;
 }
 
-function toRow(
-  row: typeof adapterAuthSessions.$inferSelect,
-): AdapterAuthSessionRow {
+function toRow(row: typeof adapterAuthSessions.$inferSelect): AdapterAuthSessionRow {
   return {
     id: row.id,
     ...(row.aiConnection ? { aiConnection: row.aiConnection } : {}),
@@ -537,16 +530,12 @@ function buildStatusPatch(input: SetAdapterAuthSessionStatusInput) {
   return {
     status: input.status,
     updatedAt: input.at,
-    ...(input.failureReason !== undefined
-      ? { failureReason: input.failureReason }
-      : {}),
+    ...(input.failureReason !== undefined ? { failureReason: input.failureReason } : {}),
     ...(input.finishedAt !== undefined ? { finishedAt: input.finishedAt } : {}),
     ...(input.promotionExpiresAt !== undefined
       ? { promotionExpiresAt: input.promotionExpiresAt }
       : {}),
-    ...(input.resultClaim !== undefined
-      ? { resultClaim: input.resultClaim }
-      : {}),
+    ...(input.resultClaim !== undefined ? { resultClaim: input.resultClaim } : {}),
   };
 }
 
@@ -559,7 +548,7 @@ export function createDbAdapterAuthSessionStore(
   return {
     async insert(input) {
       try {
-        await db.insert(adapterAuthSessions).values({
+        await writeLoginCleanup(db, DELIVERY_QUEUES.adapterLoginCleanup, tx => tx.insert(adapterAuthSessions).values({
           id: input.id,
           companyId: input.companyId,
           environmentId: input.environmentId,
@@ -575,7 +564,7 @@ export function createDbAdapterAuthSessionStore(
           expiresAt: input.expiresAt,
           createdAt: input.at,
           updatedAt: input.at,
-        });
+        }));
       } catch (error) {
         if (isUniqueViolation(error)) {
           throw new AdapterAuthSessionConflictError();
@@ -584,23 +573,23 @@ export function createDbAdapterAuthSessionStore(
       }
     },
     async recordLeaseAcquired(input) {
-      await db
+      await writeLoginCleanup(db, DELIVERY_QUEUES.adapterLoginCleanup, tx => tx
         .update(adapterAuthSessions)
         .set({ providerLeaseId: input.providerLeaseId, updatedAt: input.at })
-        .where(eq(adapterAuthSessions.id, input.sessionId));
+        .where(eq(adapterAuthSessions.id, input.sessionId)));
     },
     async setStatus(input) {
-      await db
+      await writeLoginCleanup(db, DELIVERY_QUEUES.adapterLoginCleanup, tx => tx
         .update(adapterAuthSessions)
         .set(buildStatusPatch(input))
-        .where(eq(adapterAuthSessions.id, input.sessionId));
+        .where(eq(adapterAuthSessions.id, input.sessionId)));
     },
     async compareAndSetStatus(input) {
       // The conditional write. It changes the row only when the current status is
       // one of `expectedStatuses`. The `returning` clause reports the changed
       // rows, so a lost race returns an empty array. The active-slot partial
       // unique index still serializes the company slot on the write.
-      const changed = await db
+      const changed = await writeLoginCleanup(db, DELIVERY_QUEUES.adapterLoginCleanup, tx => tx
         .update(adapterAuthSessions)
         .set(buildStatusPatch(input))
         .where(
@@ -609,7 +598,7 @@ export function createDbAdapterAuthSessionStore(
             inArray(adapterAuthSessions.status, [...input.expectedStatuses]),
           ),
         )
-        .returning({ id: adapterAuthSessions.id });
+        .returning({ id: adapterAuthSessions.id }));
       return changed.length > 0;
     },
     async get(sessionId) {
@@ -636,15 +625,16 @@ export function createDbAdapterAuthSessionStore(
             eq(adapterAuthSessions.companyId, companyId),
             adapterType
               ? eq(adapterAuthSessions.adapterType, adapterType)
-              : inArray(
-                  adapterAuthSessions.adapterType,
-                  DISPLAYED_CODE_ADAPTER_TYPES,
-                ),
+              : inArray(adapterAuthSessions.adapterType, DISPLAYED_CODE_ADAPTER_TYPES),
           ),
         )
         .limit(1);
       const row = rows[0];
       return row ? toRow(row) : null;
+    },
+    async getLoginAgentId(providerLeaseId, companyId, environmentId, sessionId) {
+      const [lease] = await db.select({ companyId: environmentLeases.companyId, metadata: environmentLeases.metadata }).from(environmentLeases).where(and(eq(environmentLeases.providerLeaseId, providerLeaseId), eq(environmentLeases.companyId, companyId), eq(environmentLeases.environmentId, environmentId), sql`${environmentLeases.metadata}->>${LOGIN_LEASE_SESSION_TAG_KEY} = ${sessionId}`)).limit(1);
+      return lease?.companyId === companyId && lease.metadata?.purpose === "login" ? (typeof lease.metadata.agentId === "string" ? lease.metadata.agentId : undefined) : undefined;
     },
     async getActiveByOwner(companyId, startedByUserId, adapterType) {
       // The predicate matches the same three columns as the active-slot partial
@@ -657,9 +647,7 @@ export function createDbAdapterAuthSessionStore(
             eq(adapterAuthSessions.companyId, companyId),
             eq(adapterAuthSessions.startedByUserId, startedByUserId),
             eq(adapterAuthSessions.adapterType, adapterType),
-            inArray(adapterAuthSessions.status, [
-              ...ADAPTER_AUTH_ACTIVE_STATUSES,
-            ]),
+            inArray(adapterAuthSessions.status, [...ADAPTER_AUTH_ACTIVE_STATUSES]),
           ),
         )
         .limit(1);
@@ -680,13 +668,9 @@ export function createDbAdapterAuthSessionStore(
           and(
             // The shared table also holds the setup-token rows, so every reaper
             // scan filters by the closed set of displayed-code adapter types.
-            inArray(
-              adapterAuthSessions.adapterType,
-              DISPLAYED_CODE_ADAPTER_TYPES,
-            ),
-            inArray(adapterAuthSessions.status, [
-              ...ADAPTER_AUTH_ACTIVE_STATUSES,
-            ]),
+            inArray(adapterAuthSessions.adapterType, DISPLAYED_CODE_ADAPTER_TYPES),
+            sql`${adapterAuthSessions.connectionMethod} is distinct from 'local_subscription'`,
+            inArray(adapterAuthSessions.status, [...ADAPTER_AUTH_ACTIVE_STATUSES]),
             isNotNull(adapterAuthSessions.expiresAt),
             lte(adapterAuthSessions.expiresAt, nowAt),
             or(
@@ -704,10 +688,8 @@ export function createDbAdapterAuthSessionStore(
         .from(adapterAuthSessions)
         .where(
           and(
-            inArray(
-              adapterAuthSessions.adapterType,
-              DISPLAYED_CODE_ADAPTER_TYPES,
-            ),
+            inArray(adapterAuthSessions.adapterType, DISPLAYED_CODE_ADAPTER_TYPES),
+            sql`${adapterAuthSessions.connectionMethod} is distinct from 'local_subscription'`,
             eq(adapterAuthSessions.status, "cleanup_pending"),
           ),
         );
@@ -715,34 +697,18 @@ export function createDbAdapterAuthSessionStore(
     },
     async listLeaseReferences() {
       const rows = await db
-        .select({ providerLeaseId: adapterAuthSessions.providerLeaseId })
+        .select({ sessionId: adapterAuthSessions.id, environmentId: adapterAuthSessions.environmentId, providerLeaseId: adapterAuthSessions.providerLeaseId })
         .from(adapterAuthSessions)
         .where(
           and(
-            inArray(
-              adapterAuthSessions.adapterType,
-              DISPLAYED_CODE_ADAPTER_TYPES,
-            ),
+            inArray(adapterAuthSessions.adapterType, DISPLAYED_CODE_ADAPTER_TYPES),
             isNotNull(adapterAuthSessions.providerLeaseId),
           ),
         );
-      return rows
-        .map((row) => row.providerLeaseId)
-        .filter((value): value is string => value != null);
+      return rows.flatMap(row => row.providerLeaseId ? [{ ...row, providerLeaseId: row.providerLeaseId }] : []);
     },
-    async withCompanyAdapterPromotionLock(
-      companyId,
-      startedByUserId,
-      adapterType,
-      fn,
-    ) {
-      return withAdapterLoginPromotionLock(
-        db,
-        companyId,
-        startedByUserId,
-        adapterType,
-        fn,
-      );
+    async withCompanyAdapterPromotionLock(companyId, startedByUserId, adapterType, fn) {
+      return withAdapterLoginPromotionLock(db, companyId, startedByUserId, adapterType, fn);
     },
   };
 }
@@ -837,10 +803,7 @@ export function terminalCleanupWrite(
 ): TerminalCleanupWrite {
   return confirmed
     ? { status: terminal, failureReason: reason }
-    : {
-        status: "cleanup_pending",
-        failureReason: encodePendingTerminal(terminal, reason),
-      };
+    : { status: "cleanup_pending", failureReason: encodePendingTerminal(terminal, reason) };
 }
 
 // ---------------------------------------------------------------------------
@@ -875,9 +838,7 @@ export interface DisplayedCodeLoginProfile {
  *  runs a login, so this value never runs in production. */
 const UNCONFIGURED_PROMOTION: CredentialPromotion = {
   promote() {
-    throw new Error(
-      "device login: no credential promotion is configured for this adapter.",
-    );
+    throw new Error("device login: no credential promotion is configured for this adapter.");
   },
 };
 
@@ -932,9 +893,7 @@ export interface DeviceLoginServiceDeps {
    * runs the Codex promotion, and a `codex_local` login never runs the Grok
    * one.
    */
-  promotionByAdapterType: Partial<
-    Record<AgentAdapterType, CredentialPromotion>
-  >;
+  promotionByAdapterType: Partial<Record<AgentAdapterType, CredentialPromotion>>;
   recordActivity?: LoginSessionActivityRecorder;
   now?: () => Date;
 }
@@ -955,12 +914,8 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
    * gate today; the fallback stays in place for a future adapter type with no
    * profile entry.
    */
-  function resolveProfile(
-    adapterType: AgentAdapterType,
-  ): DisplayedCodeLoginProfile {
-    const staticProfile =
-      DISPLAYED_CODE_PROFILES[adapterType] ??
-      DISPLAYED_CODE_PROFILES.codex_local!;
+  function resolveProfile(adapterType: AgentAdapterType): DisplayedCodeLoginProfile {
+    const staticProfile = DISPLAYED_CODE_PROFILES[adapterType] ?? DISPLAYED_CODE_PROFILES.codex_local!;
     const promotion =
       promotionByAdapterType[adapterType] ??
       promotionByAdapterType.codex_local ??
@@ -976,14 +931,15 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
   async function start(
     input: StartDeviceLoginInput,
   ): Promise<StartDeviceLoginResult> {
+    await input.managementContext?.reauthorize();
     const sessionId = randomUUID();
     // The public session identifier the API returns and looks up. It is an
     // independent CSPRNG value, so it never equals the internal `sessionId` and a
     // caller cannot address the row by the internal id.
     const publicSessionId = randomUUID();
     const startedAt = now();
-    const ttlSeconds =
-      input.ttlSeconds ?? resolveProfile(input.adapterType).timeoutMs / 1000;
+    const requestedTtlSeconds = input.ttlSeconds ?? resolveProfile(input.adapterType).timeoutMs / 1000;
+    const ttlSeconds = input.agentId ? Math.min(requestedTtlSeconds, DEVICE_LOGIN_TIMEOUT_MS / 1000) : requestedTtlSeconds;
     const expiresAt = new Date(startedAt.getTime() + ttlSeconds * 1000);
     const base = {
       sessionId,
@@ -1022,6 +978,8 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
         environmentId: input.environmentId,
         adapterType: input.adapterType,
         sessionId,
+        agentId: input.agentId,
+        expiresAt,
         startedByUserId: input.startedByUserId,
       });
     } catch (error) {
@@ -1109,21 +1067,9 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
     ): Promise<boolean> {
       const run = statusTail.then(
         () =>
-          store.compareAndSetStatus({
-            sessionId,
-            expectedStatuses,
-            status,
-            at: now(),
-            ...patch,
-          }),
+          store.compareAndSetStatus({ sessionId, expectedStatuses, status, at: now(), ...patch }),
         () =>
-          store.compareAndSetStatus({
-            sessionId,
-            expectedStatuses,
-            status,
-            at: now(),
-            ...patch,
-          }),
+          store.compareAndSetStatus({ sessionId, expectedStatuses, status, at: now(), ...patch }),
       );
       statusTail = run.then(
         () => {},
@@ -1145,9 +1091,7 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
         // this is a no-op today.
         parsePrompt: (output) => {
           const prompt = profile.parsePrompt(output);
-          return prompt && prompt.code !== undefined
-            ? { url: prompt.url, code: prompt.code }
-            : null;
+          return prompt && prompt.code !== undefined ? { url: prompt.url, code: prompt.code } : null;
         },
         signal: input.signal,
         authPath: lease.authPath,
@@ -1157,13 +1101,11 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
           // when the write wins. A lost write means the reaper already reclaimed
           // the expired row, so the service never resurrects a reaped session and
           // never surfaces a prompt for a slot it no longer owns.
-          void conditionalTransition(["starting"], "waiting_for_user").then(
-            (won) => {
-              if (!won) return;
-              promptsBySession.set(sessionId, prompt);
-              activity("prompt_surfaced");
-            },
-          );
+          void conditionalTransition(["starting"], "waiting_for_user").then((won) => {
+            if (!won) return;
+            promptsBySession.set(sessionId, prompt);
+            activity("prompt_surfaced");
+          });
         },
         onCredential: (bytes) => {
           authBytes = bytes;
@@ -1184,16 +1126,10 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
       // finishes without a race. A lost claim means the reaper already reclaimed
       // an expired row; the service then promotes nothing and authenticates
       // nothing.
-      const claimDeadline = new Date(
-        now().getTime() + ADAPTER_AUTH_PROMOTION_CLAIM_MS,
-      );
-      const claimed = await conditionalTransition(
-        ["starting", "waiting_for_user"],
-        "promoting",
-        {
-          promotionExpiresAt: claimDeadline,
-        },
-      );
+      const claimDeadline = new Date(now().getTime() + ADAPTER_AUTH_PROMOTION_CLAIM_MS);
+      const claimed = await conditionalTransition(["starting", "waiting_for_user"], "promoting", {
+        promotionExpiresAt: claimDeadline,
+      });
       if (!claimed) {
         return await abandonAfterLostClaim({ sessionId, lease, activity });
       }
@@ -1208,7 +1144,9 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
         if (!credential || credential.length === 0) {
           throw new Error("missing_credential");
         }
+        await input.managementContext?.reauthorize();
         await profile.promotion.promote(credential, {
+          managementContext: input.managementContext,
           sessionId,
           companyId: input.companyId,
           startedByUserId: input.startedByUserId,
@@ -1243,17 +1181,16 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
           resultClaim: resultClaim ?? null,
         });
       const promotionContext: CredentialPromotionContext = {
+        managementContext: input.managementContext,
         sessionId,
         companyId: input.companyId,
         startedByUserId: input.startedByUserId,
         adapterType: input.adapterType,
       };
       try {
+        await input.managementContext?.reauthorize();
         return profile.promotion.runTerminalCommit
-          ? await profile.promotion.runTerminalCommit(
-              commitAuthenticated,
-              promotionContext,
-            )
+          ? await profile.promotion.runTerminalCommit(commitAuthenticated, promotionContext)
           : await commitAuthenticated();
       } catch {
         // The wrapped final check rejected the value `promote` bound earlier
@@ -1339,15 +1276,8 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
     /** The non-secret claim to record atomically with a terminal success. */
     resultClaim?: Record<string, unknown> | null;
   }): Promise<DeviceLoginOutcome> {
-    const {
-      sessionId,
-      lease,
-      terminal,
-      reason,
-      expectedStatuses,
-      conditionalTransition,
-      activity,
-    } = ctx;
+    const { sessionId, lease, terminal, reason, expectedStatuses, conditionalTransition, activity } =
+      ctx;
 
     // Delete the in-memory prompt on every terminal transition this function
     // handles: an authenticated success, a failure, a timeout, and a
@@ -1369,18 +1299,12 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
     // records the terminal public status and releases the active claim. The write
     // is conditional and clears the promotion claim, so a lost race leaves the
     // reaper terminal in place.
-    const committed = await conditionalTransition(
-      expectedStatuses,
-      write.status,
-      {
-        finishedAt,
-        failureReason: write.failureReason,
-        promotionExpiresAt: null,
-        ...(ctx.resultClaim !== undefined
-          ? { resultClaim: ctx.resultClaim }
-          : {}),
-      },
-    );
+    const committed = await conditionalTransition(expectedStatuses, write.status, {
+      finishedAt,
+      failureReason: write.failureReason,
+      promotionExpiresAt: null,
+      ...(ctx.resultClaim !== undefined ? { resultClaim: ctx.resultClaim } : {}),
+    });
     if (!committed) {
       // The reaper already terminated the row. Leave its terminal in place. The
       // sandbox delete above is idempotent, so no sandbox survives.
@@ -1392,11 +1316,7 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
         sandboxDeleteObserved: observation.observed,
       };
     }
-    activity(
-      observation.confirmed
-        ? (terminal as LoginSessionActivityPhase)
-        : "cleanup_pending",
-    );
+    activity(observation.confirmed ? (terminal as LoginSessionActivityPhase) : "cleanup_pending");
     return {
       sessionId,
       status: terminal,
@@ -1410,20 +1330,20 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
   // terminal transition deletes the prompt at its own write site instead (see
   // `terminate`, `abandonAfterLostClaim`, and `cancelOwnerSession`), so a
   // terminal response always carries a null prompt.
-  function buildOwnerResponse(
+  async function buildOwnerResponse(
     row: AdapterAuthSessionRow,
     requestingUserId: string,
-  ): AdapterAuthSessionOwnerResponse {
+  ): Promise<AdapterAuthSessionOwnerResponse> {
     const isOwner = row.startedByUserId === requestingUserId;
     const status = resolvePublicStatus(row);
     // The prompt map keys on the internal id, so read it by `row.id`, not the
     // public id. Only the owner principal ever reads the prompt.
-    const prompt = isOwner ? (promptsBySession.get(row.id) ?? null) : null;
+    const prompt = isOwner ? promptsBySession.get(row.id) ?? null : null;
+    const agentId = isOwner && row.providerLeaseId ? await store.getLoginAgentId?.(row.providerLeaseId, row.companyId, row.environmentId, row.id) : undefined;
     return {
       sessionId: row.publicSessionId,
-      ...(isOwner && row.aiConnection
-        ? { aiConnection: row.aiConnection }
-        : {}),
+      ...(agentId ? { agentId } : {}),
+      ...(isOwner && row.aiConnection ? { aiConnection: row.aiConnection } : {}),
       environmentId: row.environmentId,
       status,
       expiresAt: row.expiresAt?.toISOString() ?? null,
@@ -1453,11 +1373,7 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
     adapterType: AgentAdapterType,
     requestingUserId: string,
   ): Promise<AdapterAuthSessionOwnerResponse | null> {
-    const row = await store.getActiveByOwner(
-      companyId,
-      requestingUserId,
-      adapterType,
-    );
+    const row = await store.getActiveByOwner(companyId, requestingUserId, adapterType);
     if (!row) return null;
     return buildOwnerResponse(row, requestingUserId);
   }
@@ -1501,21 +1417,14 @@ export function createDeviceLoginService(deps: DeviceLoginServiceDeps) {
     return readOwnerSession(publicSessionId, companyId, requestingUserId);
   }
 
-  return {
-    start,
-    readOwnerSession,
-    readActiveOwnerSession,
-    cancelOwnerSession,
-  };
+  return { start, readOwnerSession, readActiveOwnerSession, cancelOwnerSession };
 }
 
 export type DeviceLoginService = ReturnType<typeof createDeviceLoginService>;
 
 /** Resolve the public status of a row. A `cleanup_pending` row resolves the
  *  retained terminal status; every other status maps through the shared helper. */
-function resolvePublicStatus(
-  row: AdapterAuthSessionRow,
-): AdapterAuthSessionStatus {
+function resolvePublicStatus(row: AdapterAuthSessionRow): AdapterAuthSessionStatus {
   if (row.status === "cleanup_pending") {
     return decodePendingTerminal(row.failureReason).terminal;
   }
@@ -1581,15 +1490,9 @@ export function buildSandboxLoginDriver(deps: {
   lease: EnvironmentLease;
   sessionHome: string;
   timeoutMs: number;
+  readCredential?: () => Promise<Buffer>;
 }): SandboxLoginDriver {
-  const {
-    openPtySession,
-    environmentRuntime,
-    environment,
-    lease,
-    sessionHome,
-    timeoutMs,
-  } = deps;
+  const { openPtySession, environmentRuntime, environment, lease, sessionHome, timeoutMs } = deps;
   const transport = createLoginPtyTransport(openPtySession);
   return {
     async start(command, onData) {
@@ -1599,6 +1502,7 @@ export function buildSandboxLoginDriver(deps: {
       // The read ignores the runner path. It runs one fixed, server-controlled,
       // descriptor-bound operation against the verified session home. So a swap of
       // the credential file between a check and the read cannot steer the read.
+      if (deps.readCredential) return deps.readCredential();
       return runDescriptorBoundAuthRead({
         environmentRuntime,
         environment,
@@ -1629,6 +1533,7 @@ export interface LoginPtySessionBinding {
   providerLeaseId: string;
   /** The server-controlled session home. The opener sets `CODEX_HOME` to it. */
   sessionHome: string;
+  expiresAt?: string;
   /** The resolved environment for the acquired lease. */
   environment: Environment;
   /** The acquired environment lease. */
@@ -1659,9 +1564,7 @@ export interface WorkerBoundLoginPtyOpenerDeps {
 }
 
 function readLeaseMetaString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 /**
@@ -1690,12 +1593,9 @@ export function createWorkerBoundLoginPtyOpener(
         : {};
     const pluginId = readLeaseMetaString(metadata.pluginId);
     const driverKey =
-      readLeaseMetaString(metadata.provider) ??
-      readLeaseMetaString(metadata.driver);
+      readLeaseMetaString(metadata.driverKey) ?? readLeaseMetaString(metadata.provider) ?? readLeaseMetaString(metadata.driver);
     if (!binding.providerLeaseId || !pluginId || !driverKey) {
-      log(
-        "[taskcore] Device login: the lease carries no sandbox worker binding.",
-      );
+      log("[taskcore] Device login: the lease carries no sandbox worker binding.");
       throw new Error(CODEX_LOGIN_PTY_BIND_FAILED);
     }
     // Resolve the closed command key from the trusted adapter type. An unmapped
@@ -1704,9 +1604,7 @@ export function createWorkerBoundLoginPtyOpener(
     try {
       loginCommandKey = resolveLoginCommandKey(binding.adapterType);
     } catch {
-      log(
-        "[taskcore] Device login: the adapter type has no login command key.",
-      );
+      log("[taskcore] Device login: the adapter type has no login command key.");
       throw new Error(CODEX_LOGIN_PTY_BIND_FAILED);
     }
     // Validate the server-controlled session home shape before the worker RPC.
@@ -1722,6 +1620,7 @@ export function createWorkerBoundLoginPtyOpener(
         providerLeaseId: binding.providerLeaseId,
         loginCommandKey,
         sessionHome: binding.sessionHome,
+        expiresAt: binding.expiresAt,
       });
   };
 }
@@ -1749,8 +1648,7 @@ export interface ProductionLoginSessionRuntimeDeps {
 
 /** The fixed, non-secret error the fail-closed opener throws when no live
  *  pseudo-terminal opener is bound. */
-const LOGIN_PTY_OPENER_UNBOUND =
-  "device login failed: the sandbox pseudo-terminal transport is not bound.";
+const LOGIN_PTY_OPENER_UNBOUND = "device login failed: the sandbox pseudo-terminal transport is not bound.";
 
 /**
  * Build the production login-session runtime. It acquires a fresh lease with
@@ -1764,7 +1662,7 @@ export function createProductionLoginSessionRuntime(
   const environmentsSvc = environmentService(deps.db);
   return {
     async acquireLoginLease(input) {
-      const environment = await environmentsSvc.getById(input.environmentId);
+      const environment = await assertLoginEnvironmentTarget(deps.db, input);
       if (!environment) {
         throw new Error(`Environment "${input.environmentId}" is not found.`);
       }
@@ -1778,19 +1676,30 @@ export function createProductionLoginSessionRuntime(
       await deps.assertProviderSupportsLoginPty(input.environmentId);
       const record = await deps.environmentRuntime.acquireRunLease(
         buildLoginLeaseAcquireArgs({
+          browserLogin: true,
           metadata: {
             companyId: input.companyId,
             environment,
             adapterType: input.adapterType,
           },
+          targetAgentId: input.agentId,
+          requestedExpiresAt: input.expiresAt,
+          assertCompanyBinding: true,
         }),
       );
       // Tag the lease with the session identifier, so the reaper resolves an
       // orphan lease that no live session references. The tag carries no secret.
-      await environmentsSvc.updateLeaseMetadata(record.lease.id, {
+      await writeLoginCleanup(deps.db, DELIVERY_QUEUES.adapterLoginCleanup, tx => environmentService(tx).updateLeaseMetadata(record.lease.id, {
         ...(record.lease.metadata ?? {}),
         [LOGIN_LEASE_SESSION_TAG_KEY]: input.sessionId,
-      });
+      }));
+      // Keep the tagged cleanup obligation even if release fails. A database
+      // deadline alone cannot stop a provider after this Core process exits.
+      if (!loginLeaseBoundsDeadline(record.lease.expiresAt, input.expiresAt.getTime())) {
+        const runtimeDriver = deps.environmentRuntime.getDriver(record.environment.driver);
+        await runtimeDriver?.releaseRunLease({ environment: record.environment, lease: record.lease, status: "failed" });
+        throw new Error("Device login failed: the acquired lease expiry does not bound the session deadline.");
+      }
       const sessionHome = sessionLoginHomePath(input.sessionId);
       const authPath = sessionCredentialPath(input.sessionId);
       const providerLeaseId = record.lease.providerLeaseId ?? record.lease.id;
@@ -1805,6 +1714,7 @@ export function createProductionLoginSessionRuntime(
             adapterType: input.adapterType,
             providerLeaseId,
             sessionHome,
+            expiresAt: record.lease.expiresAt?.toISOString(),
             environment: record.environment,
             lease: record.lease,
           })
@@ -1816,6 +1726,7 @@ export function createProductionLoginSessionRuntime(
         lease: record.lease,
         sessionHome,
         timeoutMs: DEVICE_LOGIN_TIMEOUT_MS,
+        ...(record.environment.driver === "plugin" ? { readCredential: () => deps.environmentRuntime.readLoginCredential({ environment: record.environment, lease: record.lease }) } : {}),
       });
       const driverKey = record.environment.driver;
       return {
@@ -1825,9 +1736,7 @@ export function createProductionLoginSessionRuntime(
         async deleteSandbox() {
           const runtimeDriver = deps.environmentRuntime.getDriver(driverKey);
           if (!runtimeDriver) {
-            throw new Error(
-              `Environment driver "${driverKey}" is not registered.`,
-            );
+            throw new Error(`Environment driver "${driverKey}" is not registered.`);
           }
           const released = await runtimeDriver.releaseRunLease({
             environment: record.environment,
