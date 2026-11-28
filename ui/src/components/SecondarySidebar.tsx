@@ -1,6 +1,5 @@
 import { type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { SidebarNavExpandedProvider } from "./SidebarNavItem";
 
 /**
  * Content adapter for a contextual sidebar. Depending on the route, Layout
@@ -17,9 +16,12 @@ export function SecondarySidebar({
   return (
     <div
       data-secondary-sidebar=""
-      className={cn("h-full w-full min-w-0 overflow-hidden", className)}
+      className={cn(
+        "h-full w-full min-w-0 overflow-hidden",
+        className,
+      )}
     >
-      <SidebarNavExpandedProvider>{children}</SidebarNavExpandedProvider>
+      {children}
     </div>
   );
 }
