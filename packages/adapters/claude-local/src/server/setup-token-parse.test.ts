@@ -14,10 +14,7 @@ import {
   parseSetupTokenPrompt,
 } from "./setup-token-parse.js";
 
-const fixturesDir = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "__fixtures__",
-);
+const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__");
 
 function readFixture(name: string): string {
   return readFileSync(path.join(fixturesDir, name), "utf8");
@@ -55,8 +52,7 @@ const VALID_URL = CLAUDE_COM_URL;
 
 // The URL preamble line and the browser-code prompt line, exactly as the
 // fixture records them.
-const PREAMBLE_LINE =
-  "Browser didn’t open? Use the url below to sign in (c to copy)";
+const PREAMBLE_LINE = "Browser didn’t open? Use the url below to sign in (c to copy)";
 const PROMPT_LINE = "Paste code here if prompted >";
 
 // Builds a complete, plain-text login output around a URL.
@@ -126,15 +122,43 @@ describe("parseSetupTokenPrompt", () => {
     expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
   });
 
+  it("keeps joining a hard-wrapped URL past a full-width row that already validates", () => {
+    const wrapped = hardWrap(CLAUDE_COM_URL, 64).split("\n");
+    const lastRow = wrapped[wrapped.length - 1];
+    expect(STATE.length - lastRow.length).toBeGreaterThanOrEqual(16);
+    const text = [
+      PREAMBLE_LINE,
+      ...wrapped,
+      "Hold Shift while selecting to use your terminal's native copy",
+      PROMPT_LINE,
+    ].join("\n");
+    const result = parseSetupTokenPrompt(text);
+    expect(result?.url).toBe(CLAUDE_COM_URL);
+    expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
+  });
+
+  it("returns the full URL for every hard-wrap width from 40 to 200 columns", () => {
+    for (const url of [CLAUDE_AI_URL, CLAUDE_COM_URL]) {
+      for (let width = 40; width <= 200; width += 1) {
+        const text = [PREAMBLE_LINE, hardWrap(url, width), PROMPT_LINE].join("\n");
+        expect(parseSetupTokenPrompt(text)?.url, `${url.slice(0, 20)} at ${width}`).toBe(url);
+      }
+    }
+  });
+
+  it("returns null, not a truncated URL, when a two-row wrap leaves the first row valid", () => {
+    const width = CLAUDE_COM_URL.length - 8;
+    const text = [PREAMBLE_LINE, hardWrap(CLAUDE_COM_URL, width), PROMPT_LINE].join("\n");
+    expect(parseSetupTokenPrompt(text)).toBeNull();
+  });
+
   it("returns the URL when the output arrives split across chunks", () => {
     // The streaming caller accumulates chunks and re-parses the whole buffer. The
     // chunk boundary falls inside the URL token with no line break, so the joined
     // buffer holds the whole URL on one line.
-    const chunkA = [
-      "Opening browser to sign in…",
-      PREAMBLE_LINE,
-      CLAUDE_COM_URL.slice(0, 40),
-    ].join("\n");
+    const chunkA = ["Opening browser to sign in…", PREAMBLE_LINE, CLAUDE_COM_URL.slice(0, 40)].join(
+      "\n",
+    );
     const chunkB = [`${CLAUDE_COM_URL.slice(40)}`, PROMPT_LINE, ""].join("\n");
     expect(parseSetupTokenPrompt(chunkA)).toBeNull();
     const joined = parseSetupTokenPrompt(chunkA + chunkB);
@@ -148,8 +172,7 @@ describe("parseSetupTokenPrompt", () => {
     const reset = "\x1b[0m";
     // The display text wraps across two lines and truncates the URL. The parser
     // must ignore it and read the URI field of the hyperlink.
-    const wrappedDisplay =
-      "https://claude.com/cai/oauth/aut\nhorize?client_id=…";
+    const wrappedDisplay = "https://claude.com/cai/oauth/aut\nhorize?client_id=…";
     const text = [
       `${cyan}Opening browser to sign in…${reset}`,
       PREAMBLE_LINE,
@@ -163,36 +186,24 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for a wrong host", () => {
-    const badHost = CLAUDE_COM_URL.replace(
-      "https://claude.com",
-      "https://claude.example.com",
-    );
+    const badHost = CLAUDE_COM_URL.replace("https://claude.com", "https://claude.example.com");
     expect(parseSetupTokenPrompt(completeOutput(badHost))).toBeNull();
   });
 
   it("returns null for a mixed-case host spelling", () => {
     // The raw candidate must start with the exact lowercase host prefix, so a
     // mixed-case host cannot bind even though the URL class lowercases the host.
-    const mixedCase = CLAUDE_AI_URL.replace(
-      "https://claude.ai",
-      "https://Claude.AI",
-    );
+    const mixedCase = CLAUDE_AI_URL.replace("https://claude.ai", "https://Claude.AI");
     expect(parseSetupTokenPrompt(completeOutput(mixedCase))).toBeNull();
   });
 
   it("returns null for an explicit default :443 port on the host", () => {
-    const withPort = CLAUDE_AI_URL.replace(
-      "https://claude.ai/",
-      "https://claude.ai:443/",
-    );
+    const withPort = CLAUDE_AI_URL.replace("https://claude.ai/", "https://claude.ai:443/");
     expect(parseSetupTokenPrompt(completeOutput(withPort))).toBeNull();
   });
 
   it("returns null for a userinfo prefix on the host", () => {
-    const withUserinfo = CLAUDE_AI_URL.replace(
-      "https://claude.ai/",
-      "https://user@claude.ai/",
-    );
+    const withUserinfo = CLAUDE_AI_URL.replace("https://claude.ai/", "https://user@claude.ai/");
     expect(parseSetupTokenPrompt(completeOutput(withUserinfo))).toBeNull();
   });
 
@@ -254,18 +265,12 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for an invalid code_challenge_method", () => {
-    const badMethod = CLAUDE_COM_URL.replace(
-      "code_challenge_method=S256",
-      "code_challenge_method=plain",
-    );
+    const badMethod = CLAUDE_COM_URL.replace("code_challenge_method=S256", "code_challenge_method=plain");
     expect(parseSetupTokenPrompt(completeOutput(badMethod))).toBeNull();
   });
 
   it("returns null for an invalid response_type", () => {
-    const badType = CLAUDE_COM_URL.replace(
-      "response_type=code",
-      "response_type=token",
-    );
+    const badType = CLAUDE_COM_URL.replace("response_type=code", "response_type=token");
     expect(parseSetupTokenPrompt(completeOutput(badType))).toBeNull();
   });
 
@@ -284,10 +289,7 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for a code_challenge that is too short", () => {
-    const shortChallenge = CLAUDE_COM_URL.replace(
-      `code_challenge=${CODE_CHALLENGE}`,
-      "code_challenge=tooshort",
-    );
+    const shortChallenge = CLAUDE_COM_URL.replace(`code_challenge=${CODE_CHALLENGE}`, "code_challenge=tooshort");
     expect(parseSetupTokenPrompt(completeOutput(shortChallenge))).toBeNull();
   });
 
@@ -297,35 +299,24 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for a client_id with an invalid character", () => {
-    const badClientId = CLAUDE_COM_URL.replace(
-      `client_id=${CLIENT_ID}`,
-      "client_id=bad%2Fid",
-    );
+    const badClientId = CLAUDE_COM_URL.replace(`client_id=${CLIENT_ID}`, "client_id=bad%2Fid");
     expect(parseSetupTokenPrompt(completeOutput(badClientId))).toBeNull();
   });
 
   it("returns null for a scope with too many tokens", () => {
     const scope = encodeURIComponent("a b c d e f g h i");
-    const manyScope = CLAUDE_COM_URL.replace(
-      `scope=${encodeURIComponent(SCOPE)}`,
-      `scope=${scope}`,
-    );
+    const manyScope = CLAUDE_COM_URL.replace(`scope=${encodeURIComponent(SCOPE)}`, `scope=${scope}`);
     expect(parseSetupTokenPrompt(completeOutput(manyScope))).toBeNull();
   });
 
   it("returns null for a scope with an invalid token character", () => {
     const scope = encodeURIComponent("user:profile bad/token");
-    const badScope = CLAUDE_COM_URL.replace(
-      `scope=${encodeURIComponent(SCOPE)}`,
-      `scope=${scope}`,
-    );
+    const badScope = CLAUDE_COM_URL.replace(`scope=${encodeURIComponent(SCOPE)}`, `scope=${scope}`);
     expect(parseSetupTokenPrompt(completeOutput(badScope))).toBeNull();
   });
 
   it("returns null for a redirect_uri with a wrong host", () => {
-    const badRedirect = encodeURIComponent(
-      "https://evil.example.com/oauth/code/callback",
-    );
+    const badRedirect = encodeURIComponent("https://evil.example.com/oauth/code/callback");
     const url = CLAUDE_COM_URL.replace(
       `redirect_uri=${encodeURIComponent(SETUP_TOKEN_REDIRECT_URI)}`,
       `redirect_uri=${badRedirect}`,
@@ -334,9 +325,7 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for a redirect_uri with a stray query", () => {
-    const badRedirect = encodeURIComponent(
-      `${SETUP_TOKEN_REDIRECT_URI}?next=/`,
-    );
+    const badRedirect = encodeURIComponent(`${SETUP_TOKEN_REDIRECT_URI}?next=/`);
     const url = CLAUDE_COM_URL.replace(
       `redirect_uri=${encodeURIComponent(SETUP_TOKEN_REDIRECT_URI)}`,
       `redirect_uri=${badRedirect}`,
@@ -350,20 +339,14 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for a raw sk-ant- value in a query value", () => {
-    const withKey = CLAUDE_COM_URL.replace(
-      `code=${CODE}`,
-      "code=sk-ant-oat01-abc12345",
-    );
+    const withKey = CLAUDE_COM_URL.replace(`code=${CODE}`, "code=sk-ant-oat01-abc12345");
     expect(parseSetupTokenPrompt(completeOutput(withKey))).toBeNull();
   });
 
   it("returns null for a percent-encoded sk-ant- value in a query value", () => {
     // The raw candidate hides the prefix behind `%2D`, so only the decoded value
     // check catches it.
-    const withKey = CLAUDE_COM_URL.replace(
-      `code=${CODE}`,
-      "code=sk%2Dant%2Doat01%2Dabc12345",
-    );
+    const withKey = CLAUDE_COM_URL.replace(`code=${CODE}`, "code=sk%2Dant%2Doat01%2Dabc12345");
     expect(parseSetupTokenPrompt(completeOutput(withKey))).toBeNull();
   });
 
@@ -384,15 +367,88 @@ describe("parseSetupTokenPrompt", () => {
     expect(parseSetupTokenPrompt(completeOutput(withKey))).toBeNull();
   });
 
-  it("returns null when a code-like value sits on the line after the URL", () => {
-    // The line right after the URL must hold the browser-code prompt. A code-like
-    // value on that line cannot bind, so the parser returns null.
+  it("skips the 2.1.291 copy hint between the URL and the prompt", () => {
+    const hint = chaSpaced("Hold Shift while selecting to use your terminal's native copy".split(" "));
+    const text = [PREAMBLE_LINE, hardWrap(CLAUDE_COM_URL, 130), "", hint, "", "", PROMPT_LINE].join("\n");
+    const result = parseSetupTokenPrompt(text);
+    expect(result?.url).toBe(CLAUDE_COM_URL);
+    expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
+  });
+
+  it.each([
+    "Fn",
+    "Option",
+    "Shift (Option in iTerm2, Fn in Terminal.app)",
+  ])("skips the copy hint that names the %s key", (key) => {
+    const hint = chaSpaced(`Hold ${key} while selecting to use your terminal's native copy`.split(" "));
+    const text = [PREAMBLE_LINE, CLAUDE_COM_URL, "", hint, "", "", PROMPT_LINE].join("\n");
+    const result = parseSetupTokenPrompt(text);
+    expect(result?.url).toBe(CLAUDE_COM_URL);
+    expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
+  });
+
+  it("skips the long copy hint when it wraps across two rows", () => {
+    const first = chaSpaced("Hold Shift (Option in iTerm2, Fn in Terminal.app) while selecting to use your".split(" "));
+    const second = chaSpaced("terminal's native copy".split(" "));
+    const text = [PREAMBLE_LINE, CLAUDE_COM_URL, "", "", "", first, "", second, "", "", "", "", "", PROMPT_LINE].join("\n");
+    const result = parseSetupTokenPrompt(text);
+    expect(result?.url).toBe(CLAUDE_COM_URL);
+    expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
+  });
+
+  it("skips the 2.1.306 login-method line after the copy hint", () => {
+    const rows = hardWrap(CLAUDE_COM_URL, 78)
+      .split("\n")
+      .map((row) => osc8Hyperlink(CLAUDE_COM_URL, row));
+    const hint = chaSpaced("Hold Shift while selecting to use your terminal's native copy".split(" "));
+    const method = chaSpaced("Login method pre-selected: Subscription Plan (Claude Pro/Max)".split(" "));
+    const text = [PREAMBLE_LINE, ...rows, hint, method, PROMPT_LINE].join("\n");
+    const result = parseSetupTokenPrompt(text);
+    expect(result?.url).toBe(CLAUDE_COM_URL);
+    expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
+  });
+
+  it("skips the login-method line when no copy hint precedes it", () => {
     const text = [
       PREAMBLE_LINE,
       CLAUDE_COM_URL,
-      "ABCD-EFGHJ",
+      "Login method pre-selected: Claude account with subscription",
       PROMPT_LINE,
     ].join("\n");
+    expect(parseSetupTokenPrompt(text)?.url).toBe(CLAUDE_COM_URL);
+  });
+
+  it.each([
+    "Login method pre-selected: https://claude.com.example/x",
+    "Login method pre-selected: ABCD-EFGHJ:code",
+    "Login method pre-selected:",
+    "Login method selected: Subscription Plan",
+  ])("returns null for a malformed login-method line: %s", (line) => {
+    const text = [PREAMBLE_LINE, CLAUDE_COM_URL, line, PROMPT_LINE].join("\n");
+    expect(parseSetupTokenPrompt(text)).toBeNull();
+  });
+
+  it("returns null when a copy hint names an unknown key", () => {
+    const hint = "Hold Ctrl while selecting to use your terminal's native copy";
+    const text = [PREAMBLE_LINE, CLAUDE_COM_URL, hint, PROMPT_LINE].join("\n");
+    expect(parseSetupTokenPrompt(text)).toBeNull();
+  });
+
+  it("returns null when an unrelated line follows a partial copy hint", () => {
+    const text = [
+      PREAMBLE_LINE,
+      CLAUDE_COM_URL,
+      "Hold Shift (Option in iTerm2, Fn in Terminal.app) while selecting to use your",
+      "an unrelated line",
+      PROMPT_LINE,
+    ].join("\n");
+    expect(parseSetupTokenPrompt(text)).toBeNull();
+  });
+
+  it("returns null when a code-like value sits on the line after the URL", () => {
+    // The line right after the URL must hold the browser-code prompt. A code-like
+    // value on that line cannot bind, so the parser returns null.
+    const text = [PREAMBLE_LINE, CLAUDE_COM_URL, "ABCD-EFGHJ", PROMPT_LINE].join("\n");
     expect(parseSetupTokenPrompt(text)).toBeNull();
   });
 
@@ -402,9 +458,7 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null when the login preamble is absent", () => {
-    const text = ["Some unrelated output", CLAUDE_COM_URL, PROMPT_LINE].join(
-      "\n",
-    );
+    const text = ["Some unrelated output", CLAUDE_COM_URL, PROMPT_LINE].join("\n");
     expect(parseSetupTokenPrompt(text)).toBeNull();
   });
 
@@ -437,13 +491,8 @@ describe("parseSetupTokenPrompt", () => {
   });
 
   it("returns null for a URL over the length cap", () => {
-    const added = ["a1", "b2", "c3", "d4"]
-      .map((k) => `${k}=${"a".repeat(256)}`)
-      .join("&");
-    const longCode = CLAUDE_AI_URL.replace(
-      `code=${CODE}`,
-      `code=${"a".repeat(1024)}`,
-    );
+    const added = ["a1", "b2", "c3", "d4"].map((k) => `${k}=${"a".repeat(256)}`).join("&");
+    const longCode = CLAUDE_AI_URL.replace(`code=${CODE}`, `code=${"a".repeat(1024)}`);
     const overLong = `${longCode}&${added}`;
     expect(overLong.length).toBeGreaterThan(2048);
     expect(parseSetupTokenPrompt(completeOutput(overLong))).toBeNull();
@@ -587,10 +636,7 @@ describe("parseSetupTokenCredential", () => {
     // The terminal wraps the token across two physical lines and joins every
     // line with a bare carriage return. The parser canonicalizes the delimiter,
     // then joins the two fragment lines into the full token.
-    const text = successScreenJoined(
-      [TOKEN_FRAGMENT_A, TOKEN_FRAGMENT_B],
-      "\r",
-    );
+    const text = successScreenJoined([TOKEN_FRAGMENT_A, TOKEN_FRAGMENT_B], "\r");
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
@@ -605,18 +651,12 @@ describe("parseSetupTokenCredential", () => {
   it("returns null for junk between the anchors in a bare carriage-return record", () => {
     // A stray prose line between the anchors fails the fragment test, so the
     // parser fails closed after canonicalization.
-    const text = successScreenJoined(
-      [TOKEN_FRAGMENT_A, "a stray note", TOKEN_FRAGMENT_B],
-      "\r",
-    );
+    const text = successScreenJoined([TOKEN_FRAGMENT_A, "a stray note", TOKEN_FRAGMENT_B], "\r");
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 
   it("returns null for a wrong token prefix in a bare carriage-return record", () => {
-    const text = successScreenJoined(
-      ["sk-ant-api03-AAAABBBBCCCCDDDDEEEE1111"],
-      "\r",
-    );
+    const text = successScreenJoined(["sk-ant-api03-AAAABBBBCCCCDDDDEEEE1111"], "\r");
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 
@@ -630,10 +670,7 @@ describe("parseSetupTokenCredential", () => {
   it("reads the token through ANSI color sequences", () => {
     const cyan = "\x1b[36m";
     const reset = "\x1b[0m";
-    const text = successScreen([
-      `${cyan}${TOKEN_FRAGMENT_A}`,
-      `${TOKEN_FRAGMENT_B}${reset}`,
-    ]);
+    const text = successScreen([`${cyan}${TOKEN_FRAGMENT_A}`, `${TOKEN_FRAGMENT_B}${reset}`]);
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
@@ -665,14 +702,7 @@ describe("parseSetupTokenCredential", () => {
       "it",
       "again.",
     ]);
-    const text = [
-      beforeAnchor,
-      "",
-      TOKEN_FRAGMENT_A,
-      TOKEN_FRAGMENT_B,
-      "",
-      afterAnchor,
-    ].join("\n");
+    const text = [beforeAnchor, "", TOKEN_FRAGMENT_A, TOKEN_FRAGMENT_B, "", afterAnchor].join("\n");
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
@@ -710,11 +740,7 @@ describe("parseSetupTokenCredential", () => {
   });
 
   it("returns null when a prose line sits between the anchors", () => {
-    const text = successScreen([
-      TOKEN_FRAGMENT_A,
-      "a stray note",
-      TOKEN_FRAGMENT_B,
-    ]);
+    const text = successScreen([TOKEN_FRAGMENT_A, "a stray note", TOKEN_FRAGMENT_B]);
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 
@@ -755,9 +781,7 @@ describe("parseSetupTokenCredential", () => {
   });
 
   it("returns null for a non-string input", () => {
-    expect(
-      parseSetupTokenCredential(undefined as unknown as string),
-    ).toBeNull();
+    expect(parseSetupTokenCredential(undefined as unknown as string)).toBeNull();
     expect(parseSetupTokenCredential("")).toBeNull();
   });
 
