@@ -10,9 +10,7 @@ import type { TaskChatUsageItem } from "./task-chat-model";
 export function TaskChatUsageReadout({ item }: { item: TaskChatUsageItem }) {
   const { used, size, inputTokens, outputTokens, costUsd } = item.usage;
   const contextWindowSize = typeof size === "number" && size > 0 ? size : null;
-  const pct = contextWindowSize
-    ? Math.min(100, Math.round((used / contextWindowSize) * 100))
-    : 0;
+  const pct = contextWindowSize ? Math.min(100, Math.round((used / contextWindowSize) * 100)) : 0;
   return (
     <div className="flex flex-col gap-1 px-1 py-1 text-(length:--text-micro) text-muted-foreground">
       <div className="flex items-center gap-1.5">
@@ -20,14 +18,12 @@ export function TaskChatUsageReadout({ item }: { item: TaskChatUsageItem }) {
         {item.label ? <span className="font-medium">{item.label}</span> : null}
         {contextWindowSize ? (
           <span>
-            {used.toLocaleString()}/{contextWindowSize.toLocaleString()} ctx (
-            {pct}%)
+            {used.toLocaleString()}/{contextWindowSize.toLocaleString()} ctx ({pct}%)
           </span>
         ) : null}
         {inputTokens != null || outputTokens != null ? (
           <span>
-            · ↑{(inputTokens ?? 0).toLocaleString()} ↓
-            {(outputTokens ?? 0).toLocaleString()}
+            · ↑{(inputTokens ?? 0).toLocaleString()} ↓{(outputTokens ?? 0).toLocaleString()}
           </span>
         ) : null}
         {costUsd != null ? <span>· ${costUsd.toFixed(4)}</span> : null}
