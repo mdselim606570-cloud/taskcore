@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearAllHeartbeatRunRuntimeStatuses,
   clearHeartbeatRunRuntimeStatus,
@@ -12,6 +12,7 @@ import {
 describe("heartbeat run runtime status store", () => {
   afterEach(() => {
     clearAllHeartbeatRunRuntimeStatuses();
+    vi.useRealTimers();
   });
 
   it("stores scoped ephemeral status and expires stale entries", () => {
@@ -30,20 +31,16 @@ describe("heartbeat run runtime status store", () => {
     });
 
     expect(status?.message).toContain("***REDACTED***");
-    expect(status?.message.length).toBeLessThanOrEqual(
-      MAX_HEARTBEAT_RUN_RUNTIME_STATUS_MESSAGE_CHARS,
-    );
+    expect(status?.message.length).toBeLessThanOrEqual(MAX_HEARTBEAT_RUN_RUNTIME_STATUS_MESSAGE_CHARS);
     expect(status?.currentToolName).toContain("***REDACTED***");
     expect(status?.lastAssistantSnippet).toContain("***REDACTED***");
     expect(status?.lastEventAt).toEqual(new Date("2026-06-24T00:00:05.000Z"));
-    expect(
-      getHeartbeatRunRuntimeStatus("run-1", {
-        companyId: "company-1",
-        issueId: "issue-1",
-        agentId: "agent-1",
-        now: new Date("2026-06-24T00:00:30.000Z"),
-      }),
-    ).toMatchObject({
+    expect(getHeartbeatRunRuntimeStatus("run-1", {
+      companyId: "company-1",
+      issueId: "issue-1",
+      agentId: "agent-1",
+      now: new Date("2026-06-24T00:00:30.000Z"),
+    })).toMatchObject({
       companyId: "company-1",
       issueId: "issue-1",
       agentId: "agent-1",
@@ -53,15 +50,11 @@ describe("heartbeat run runtime status store", () => {
       lastAssistantSnippet: expect.stringContaining("***REDACTED***"),
       lastEventAt: new Date("2026-06-24T00:00:05.000Z"),
     });
-    expect(
-      getHeartbeatRunRuntimeStatus("run-1", { companyId: "other-company" }),
-    ).toBeNull();
-    expect(
-      getHeartbeatRunRuntimeStatus("run-1", {
-        companyId: "company-1",
-        now: new Date("2026-06-24T00:02:00.001Z"),
-      }),
-    ).toBeNull();
+    expect(getHeartbeatRunRuntimeStatus("run-1", { companyId: "other-company" })).toBeNull();
+    expect(getHeartbeatRunRuntimeStatus("run-1", {
+      companyId: "company-1",
+      now: new Date("2026-06-24T00:02:00.001Z"),
+    })).toBeNull();
     expect(getHeartbeatRunRuntimeStatus("run-1")).toBeNull();
   });
 
@@ -110,12 +103,10 @@ describe("heartbeat run runtime status store", () => {
       updatedAt: new Date("2026-06-24T00:00:45.000Z"),
       lastEventAt: new Date("2026-06-24T00:00:45.000Z"),
     });
-    expect(
-      getHeartbeatRunRuntimeStatus("run-1", {
-        companyId: "company-1",
-        now: new Date("2026-06-24T00:02:00.000Z"),
-      }),
-    ).toMatchObject({ message: "Using Bash" });
+    expect(getHeartbeatRunRuntimeStatus("run-1", {
+      companyId: "company-1",
+      now: new Date("2026-06-24T00:02:00.000Z"),
+    })).toMatchObject({ message: "Using Bash" });
   });
 
   it("touch does not move timestamps backwards", () => {
@@ -176,6 +167,43 @@ describe("heartbeat run runtime status store", () => {
     });
   });
 
+  it("cleans unread abandoned statuses on later output without polling or expiring fresh context", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = new Date("2026-10-30T00:00:00Z");
+    vi.setSystemTime(start);
+    const write = (runId: string) => setHeartbeatRunRuntimeStatus({
+      companyId: "company-1", issueId: null, agentId: "agent-1", runId,
+      phase: "run_activity", message: "Using Bash",
+    });
+    write("abandoned");
+    write("active");
+    vi.setSystemTime(start.getTime() + 60_000);
+    touchHeartbeatRunRuntimeStatus({
+      companyId: "company-1", issueId: null, agentId: "agent-1", runId: "active",
+    });
+    vi.setSystemTime(start.getTime() + 90_000);
+    write("boundary");
+    expect(getHeartbeatRunRuntimeStatus("abandoned")).toMatchObject({ message: "Using Bash" });
+    expect(clearHeartbeatRunRuntimeStatus("boundary")).toBe(true);
+    vi.setSystemTime(start.getTime() + 90_001);
+    touchHeartbeatRunRuntimeStatus({
+      companyId: "company-1", issueId: null, agentId: "agent-1", runId: "active",
+    });
+    expect(clearHeartbeatRunRuntimeStatus("abandoned")).toBe(false);
+    expect(getHeartbeatRunRuntimeStatus("active")).toMatchObject({ message: "Using Bash" });
+    setHeartbeatRunRuntimeStatus({
+      companyId: "company-1", issueId: null, agentId: "agent-1", runId: "old-output",
+      phase: "run_activity", message: "Delayed output", updatedAt: start,
+    });
+    vi.setSystemTime(start.getTime() + 90_002);
+    write("next-output");
+    expect(clearHeartbeatRunRuntimeStatus("old-output")).toBe(true);
+    vi.setSystemTime(start.getTime() + 180_002);
+    write("new");
+    expect(clearHeartbeatRunRuntimeStatus("active")).toBe(false);
+    expect(getHeartbeatRunRuntimeStatus("new")).toMatchObject({ message: "Using Bash" });
+  });
+
   it("sweeps expired statuses without touching fresh entries", () => {
     setHeartbeatRunRuntimeStatus({
       companyId: "company-1",
@@ -199,8 +227,6 @@ describe("heartbeat run runtime status store", () => {
     const now = new Date("2026-06-24T00:01:31.000Z");
     expect(sweepExpiredHeartbeatRunRuntimeStatuses(now)).toBe(1);
     expect(getHeartbeatRunRuntimeStatus("stale-run")).toBeNull();
-    expect(getHeartbeatRunRuntimeStatus("fresh-run", { now })).toMatchObject({
-      runId: "fresh-run",
-    });
+    expect(getHeartbeatRunRuntimeStatus("fresh-run", { now })).toMatchObject({ runId: "fresh-run" });
   });
 });
