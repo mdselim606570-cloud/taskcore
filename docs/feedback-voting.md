@@ -12,9 +12,9 @@ When you rate an agent's response with **Helpful** (thumbs up) or **Needs work**
 
 Each vote creates two local records:
 
-| Record           | What it contains                                                                                                                                                      |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Vote**         | Your vote (up/down), optional reason text, sharing preference, consent version, timestamp                                                                             |
+| Record | What it contains |
+|--------|-----------------|
+| **Vote** | Your vote (up/down), optional reason text, sharing preference, consent version, timestamp |
 | **Trace bundle** | Full context snapshot: the voted-on comment/revision text, issue title, agent info, your vote, and reason — everything needed to understand the feedback in isolation |
 
 All data lives in your local Taskcore database. Nothing leaves your machine unless you explicitly choose to share.
@@ -26,20 +26,20 @@ When a vote is marked for sharing, Taskcore immediately tries to upload the trac
 ### Quick report (terminal)
 
 ```bash
-pnpm taskcore feedback report
+pnpm khulnasoft feedback report
 ```
 
 Shows a color-coded summary: vote counts, per-trace details with reasons, and export statuses.
 
 ```bash
 # Installed CLI
-taskcore feedback report
+khulnasoft feedback report
 
 # Point to a different server or company
-npx taskcore feedback report --api-base http://127.0.0.1:3000 --company-id <company-id>
+npx khulnasoft feedback report --api-base http://127.0.0.1:3000 --company-id <company-id>
 
 # Include raw payload dumps in the report
-pnpm taskcore feedback report --payloads
+pnpm khulnasoft feedback report --payloads
 ```
 
 ### API endpoints
@@ -47,31 +47,26 @@ pnpm taskcore feedback report --payloads
 All endpoints require board-user access (automatic in local dev).
 
 **List votes for an issue:**
-
 ```bash
 curl http://127.0.0.1:3102/api/issues/<issueId>/feedback-votes
 ```
 
 **List trace bundles for an issue (with full payloads):**
-
 ```bash
 curl 'http://127.0.0.1:3102/api/issues/<issueId>/feedback-traces?includePayload=true'
 ```
 
 **List all traces company-wide:**
-
 ```bash
 curl 'http://127.0.0.1:3102/api/companies/<companyId>/feedback-traces?includePayload=true'
 ```
 
 **Get a single trace envelope record:**
-
 ```bash
 curl http://127.0.0.1:3102/api/feedback-traces/<traceId>
 ```
 
 **Get the full export bundle for a trace:**
-
 ```bash
 curl http://127.0.0.1:3102/api/feedback-traces/<traceId>/bundle
 ```
@@ -80,21 +75,21 @@ curl http://127.0.0.1:3102/api/feedback-traces/<traceId>/bundle
 
 The trace endpoints accept query parameters:
 
-| Parameter        | Values                                     | Description                             |
-| ---------------- | ------------------------------------------ | --------------------------------------- |
-| `vote`           | `up`, `down`                               | Filter by vote direction                |
-| `status`         | `local_only`, `pending`, `sent`, `failed`  | Filter by export status                 |
-| `targetType`     | `issue_comment`, `issue_document_revision` | Filter by what was voted on             |
-| `sharedOnly`     | `true`                                     | Only show votes the user chose to share |
-| `includePayload` | `true`                                     | Include the full context snapshot       |
-| `from` / `to`    | ISO date                                   | Date range filter                       |
+| Parameter | Values | Description |
+|-----------|--------|-------------|
+| `vote` | `up`, `down` | Filter by vote direction |
+| `status` | `local_only`, `pending`, `sent`, `failed` | Filter by export status |
+| `targetType` | `issue_comment`, `issue_document_revision` | Filter by what was voted on |
+| `sharedOnly` | `true` | Only show votes the user chose to share |
+| `includePayload` | `true` | Include the full context snapshot |
+| `from` / `to` | ISO date | Date range filter |
 
 ## Exporting your data
 
 ### Export to files + zip
 
 ```bash
-pnpm taskcore feedback export
+pnpm khulnasoft feedback export
 ```
 
 Creates a timestamped directory with:
@@ -105,7 +100,7 @@ feedback-export-20260331T120000Z/
   votes/
     PAP-123-a1b2c3d4.json      # vote metadata (one per vote)
   traces/
-    PAP-123-e5f6g7h8.json      # TaskCore feedback envelope (one per trace)
+    PAP-123-e5f6g7h8.json      # Taskcore feedback envelope (one per trace)
   full-traces/
     PAP-123-e5f6g7h8/
       bundle.json              # full export manifest for the trace
@@ -115,9 +110,17 @@ feedback-export-20260331T120000Z.zip
 
 Exports are full by default. `traces/` keeps the Taskcore envelope, while `full-traces/` contains the richer per-trace bundle plus any recoverable adapter-native files.
 
+Feedback text redaction preserves hostnames, dotted filenames, public schema IDs,
+and authentication terms such as “bearer tokens.” Dotted text must have an encoded
+JWT header to be masked as a token. Complete three-part signed tokens and
+five-part encrypted tokens are masked, including tokens with short segments
+and direct-encryption tokens with an empty encrypted-key segment.
+Explicit credentials, secret fields, email addresses, and phone numbers remain
+masked. The redaction summary counts text that was actually replaced.
+
 ```bash
 # Custom server and output directory
-npx taskcore feedback export --api-base http://127.0.0.1:3000 --company-id <company-id> --out ./my-export
+npx khulnasoft feedback export --api-base http://127.0.0.1:3000 --company-id <company-id> --out ./my-export
 ```
 
 ### Reading an exported trace
@@ -172,12 +175,12 @@ Your preference is saved per-company. You can change it any time via the feedbac
 
 ## Data lifecycle
 
-| Status       | Meaning                                                                                                                                       |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `local_only` | Vote stored locally, not marked for sharing                                                                                                   |
-| `pending`    | Marked for sharing, saved locally, and waiting for the immediate upload attempt                                                               |
-| `sent`       | Successfully transmitted                                                                                                                      |
-| `failed`     | Transmission attempted but failed (for example the backend is unreachable or not configured); later flushes retry once a backend is available |
+| Status | Meaning |
+|--------|---------|
+| `local_only` | Vote stored locally, not marked for sharing |
+| `pending` | Marked for sharing, saved locally, and waiting for the immediate upload attempt |
+| `sent` | Successfully transmitted |
+| `failed` | Transmission attempted but failed (for example the backend is unreachable or not configured); later flushes retry once a backend is available |
 
 Your local database always retains the full vote and trace data regardless of sharing status.
 
@@ -188,7 +191,7 @@ Votes you choose to share are sent to the Telemetry Backend immediately from the
 - App server responsibility: build the bundle, POST it to Telemetry Backend, update trace status
 - Telemetry Backend responsibility: authenticate the request, validate payload shape, compress/store the bundle, return the final object key
 - Retry behavior: failed uploads move to `failed` with an error message in `failureReason`, and the worker retries them on later ticks
-- Default endpoint: when no feedback export backend URL is configured, Taskcore falls back to `https://telemetry.taskcore.ing`
+- Default endpoint: when no feedback export backend URL is configured, Taskcore falls back to `https://telemetry.taskcore.khulnasoft.com`
 - Important nuance: the uploaded object is a snapshot of the full bundle at vote time. If you fetch a local bundle later and the underlying adapter session file has continued to grow, the local regenerated bundle may be larger than the already-uploaded snapshot for that same trace.
 
 Exported objects use a deterministic key pattern so they are easy to inspect:
