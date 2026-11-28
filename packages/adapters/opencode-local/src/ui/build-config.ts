@@ -1,7 +1,4 @@
-import {
-  buildAdapterEnvConfig,
-  type CreateConfigValues,
-} from "@taskcore/adapter-utils";
+import { buildAdapterEnvConfig, type CreateConfigValues } from "@taskcore/adapter-utils";
 
 function parseCommaArgs(value: string): string[] {
   return value
@@ -10,15 +7,20 @@ function parseCommaArgs(value: string): string[] {
     .filter(Boolean);
 }
 
-export function buildOpenCodeLocalConfig(
-  v: CreateConfigValues,
-): Record<string, unknown> {
+export function buildOpenCodeLocalConfig(v: CreateConfigValues): Record<string, unknown> {
   const ac: Record<string, unknown> = {};
   if (v.cwd) ac.cwd = v.cwd;
   if (v.instructionsFilePath) ac.instructionsFilePath = v.instructionsFilePath;
   if (v.model) ac.model = v.model;
   if (v.thinkingEffort) ac.variant = v.thinkingEffort;
   ac.dangerouslySkipPermissions = v.dangerouslySkipPermissions;
+  const nativeSelected = v.runner === "taskcore"
+    || ((v.runner === undefined || v.runner === "auto") && v.resolvedRunner === "taskcore");
+  if (nativeSelected) {
+    if (v.adapterSchemaValues?.opencodePermissionMode !== undefined) ac.opencodePermissionMode = v.adapterSchemaValues.opencodePermissionMode;
+    if (v.taskcoreRunnerLifecycleMode !== undefined) ac.lifecycleMode = v.taskcoreRunnerLifecycleMode;
+    if (v.taskcoreRunnerIdleTimeoutMs !== undefined) ac.idleTimeoutMs = v.taskcoreRunnerIdleTimeoutMs;
+  }
   // OpenCode sessions can run until the CLI exits naturally; keep timeout disabled (0)
   // and rely on graceSec for termination handling when a timeout is configured elsewhere.
   ac.timeoutSec = 0;
