@@ -1,15 +1,9 @@
 export type TaskcoreRunnerProvider =
-  | "codex"
-  | "opencode"
-  | "claude_managed"
-  | "aws_agentcore"
-  | "acpx"
-  | "openai_dot";
+  "codex" | "opencode" | "claude_managed" | "aws_agentcore" | "acpx" | "openai_dot" | "grok_bot" | "muse" | "cursor_cloud";
 
 export type CodexPermissionMode = "never" | "on-request" | "untrusted";
 export type OpenCodePermissionMode = "allow" | "ask" | "deny";
-export type AcpxPermissionMode =
-  "approve-all" | "approve-taskcore" | "approve-reads" | "deny-all";
+export type AcpxPermissionMode = "approve-all" | "approve-taskcore" | "approve-reads" | "deny-all";
 
 export type TaskcoreRunnerPermissionMode =
   CodexPermissionMode | OpenCodePermissionMode | AcpxPermissionMode;
@@ -17,12 +11,14 @@ export type TaskcoreRunnerPermissionMode =
 export const TASKCORE_RUNNER_IDLE_TIMEOUT_DEFAULT_MS = 300_000;
 export const TASKCORE_RUNNER_IDLE_TIMEOUT_MAX_MS = 86_400_000;
 export const TASKCORE_RUNNER_DEFAULT_MODELS = {
-  codex: "gpt-5.6-sol",
-  acpx: "claude-sonnet-5",
+  codex: "gpt-6.1-sol",
+  acpx: "claude-opus-5-5",
   opencode: "openrouter/deepseek/deepseek-v4-flash-0731",
 } as const;
 
-export interface TaskcoreRunnerPermissionOption<TMode extends string = string> {
+export interface TaskcoreRunnerPermissionOption<
+  TMode extends string = string,
+> {
   value: TMode;
   label: string;
   description: string;
@@ -107,13 +103,10 @@ export const TASKCORE_RUNNER_PERMISSION_CAPABILITIES = {
     description:
       "AWS AgentCore runs non-interactively under its qualified harness profile and Taskcore policy.",
   },
-  openai_dot: {
-    configurable: false,
-    defaultMode: "provider-managed",
-    options: [],
-    description:
-      "Dot uses the admitted Taskcore tool catalog. OpenAI manages its model and other tools; provider usage and global interruption are unavailable.",
-  },
+  grok_bot: { configurable: false, defaultMode: "provider-managed", options: [], description: "Grok Bot uses first-party Taskcore tools and retains its native apps. Grok manages its model; spending, live steering, provider transcript streaming and remote interruption are unavailable." },
+  muse: { configurable: false, defaultMode: "provider-managed", options: [], description: "Muse uses the admitted Taskcore tool catalog and its own approved tools. Provider usage is unavailable and remote stop is best effort." },
+  openai_dot: { configurable: false, defaultMode: "provider-managed", options: [], description: "Dot uses the admitted Taskcore tool catalog. OpenAI manages its model and other tools; provider usage and global interruption are unavailable." },
+  cursor_cloud: { configurable: false, defaultMode: "provider-managed", options: [], description: "Cursor manages commands and files in its cloud environment. Assigned Taskcore tools retain company permissions. Provider command approvals and verified model identity are unavailable." },
   acpx: {
     configurable: true,
     configKey: "acpxPermissionMode",
@@ -158,8 +151,7 @@ export function isTaskcoreRunnerProvider(
     value === "opencode" ||
     value === "claude_managed" ||
     value === "aws_agentcore" ||
-    value === "acpx" ||
-    value === "openai_dot"
+    value === "acpx" || value === "openai_dot" || value === "grok_bot" || value === "muse" || value === "cursor_cloud"
   );
 }
 
@@ -181,8 +173,7 @@ export function resolveTaskcoreRunnerCursorMode(
   value: unknown,
 ): "agent" | "plan" | "ask" | undefined {
   if (provider !== "acpx" || agent !== "cursor") {
-    if (value !== undefined)
-      throw new Error("acpxSessionMode is supported only for Cursor");
+    if (value !== undefined) throw new Error("acpxSessionMode is supported only for Cursor");
     return undefined;
   }
   if (value === undefined) return "agent";
@@ -208,14 +199,27 @@ export function resolveTaskcoreRunnerIdleTimeoutMs(value: unknown): number {
     : TASKCORE_RUNNER_IDLE_TIMEOUT_DEFAULT_MS;
 }
 
+/**
+ * Native providers that store no lifecycle so the server applies the product
+ * default (warm on a local target for Codex and OpenCode; per-turn for Claude
+ * until its follow-up relaunch is removed). Others keep an explicit per_turn.
+ */
+export function taskcoreRunnerFollowsLifecycleDefault(config: Record<string, unknown>): boolean {
+  return config.provider === "codex" || config.provider === "opencode"
+    || (config.provider === "acpx" && config.acpxAgent === "claude");
+}
+
 /** Defaults for converting a local adapter; the operator may override the provider. */
 export function taskcoreRunnerTransitionConfig(
   previousAdapterType: string,
   previousModel: unknown,
   providerOverride?: unknown,
 ): Record<string, unknown> {
+  if (previousAdapterType === "cursor_cloud" && (providerOverride === undefined || providerOverride === "cursor_cloud")) {
+    return { provider: "cursor_cloud", model: typeof previousModel === "string" ? previousModel.trim() : "", lifecycleMode: "per_turn" };
+  }
   const previousProvider =
-    previousAdapterType === "claude_local"
+    (["claude_local", "pi_local", "grok_local"].includes(previousAdapterType))
       ? "acpx"
       : previousAdapterType === "opencode_local"
         ? "opencode"
@@ -226,17 +230,21 @@ export function taskcoreRunnerTransitionConfig(
     providerOverride === "acpx"
       ? providerOverride
       : previousProvider;
-  return {
+  const converted: Record<string, unknown> = {
     provider,
-    model: resolveTaskcoreRunnerModel(
+    model: provider === "acpx" && previousAdapterType === "grok_local"
+      ? typeof previousModel === "string" && previousModel.trim() && previousModel.trim() !== "grok-build" ? previousModel.trim() : "grok-4.7"
+      : provider === "acpx" && previousAdapterType === "pi_local"
+      ? typeof previousModel === "string" ? previousModel.trim() : ""
+      : resolveTaskcoreRunnerModel(
       provider,
       provider === previousProvider ? previousModel : undefined,
     ),
-    ...(provider === "acpx" ? { acpxAgent: "claude" } : {}),
+    ...(provider === "acpx" ? { acpxAgent: previousAdapterType === "grok_local" ? "grok" : previousAdapterType === "pi_local" ? "pi" : "claude" } : {}),
     [TASKCORE_RUNNER_PERMISSION_CAPABILITIES[provider].configKey]:
       TASKCORE_RUNNER_PERMISSION_CAPABILITIES[provider].defaultMode,
-    lifecycleMode: "per_turn",
   };
+  return taskcoreRunnerFollowsLifecycleDefault(converted) ? converted : { ...converted, lifecycleMode: "per_turn" };
 }
 
 /** Old ACPX Codex agent settings use native Codex on their next configuration write. */
@@ -254,34 +262,23 @@ export function normalizeLegacyRunnerProvider(
 
 /** Qualification is a release property, never an operator-configurable bypass. */
 export const TASKCORE_RUNNER_ACPX_PROFILES = Object.freeze([
-  {
-    value: "grok",
-    label: "Grok Build",
-    qualified: true,
-    credentialEnvironment: ["XAI_API_KEY"],
-  },
-  {
-    value: "claude",
-    label: "Claude",
-    qualified: true,
-    credentialEnvironment: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
-  },
-  {
-    value: "cursor",
-    label: "Cursor",
-    qualified: true,
-    credentialEnvironment: ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"],
-  },
-  {
-    value: "copilot",
-    label: "GitHub Copilot",
-    qualified: false,
-    credentialEnvironment: ["COPILOT_GITHUB_TOKEN"],
-  },
-  {
-    value: "pi",
-    label: "Pi",
-    qualified: false,
-    credentialEnvironment: ["OPENROUTER_API_KEY"],
-  },
+  { value: "grok", label: "Grok Build", qualified: true, credentialEnvironment: ["XAI_API_KEY"] },
+  { value: "claude", label: "Claude", qualified: true, credentialEnvironment: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] },
+  { value: "cursor", label: "Cursor", qualified: true, credentialEnvironment: ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"] },
+  { value: "copilot", label: "GitHub Copilot", qualified: true, credentialEnvironment: ["COPILOT_GITHUB_TOKEN"] },
+  { value: "pi", label: "Pi", qualified: true, credentialEnvironment: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] },
+  { value: "kimi", label: "Kimi Code", qualified: true, credentialEnvironment: ["KIMI_API_KEY"] },
+  { value: "antigravity", label: "Google Antigravity", qualified: true, credentialEnvironment: ["GEMINI_API_KEY"] },
 ] as const);
+
+/** Exact Pi native thinking levels; aliases that silently clamp are not configuration. */
+export type TaskcoreRunnerPiThinkingLevel = "off" | "low" | "high" | "max";
+export function resolveTaskcoreRunnerPiThinkingLevel(provider: unknown, agent: unknown, value: unknown): TaskcoreRunnerPiThinkingLevel | undefined {
+  if (provider !== "acpx" || agent !== "pi") {
+    if (value !== undefined) throw new Error("piThinkingLevel is supported only for Pi");
+    return undefined;
+  }
+  if (value === undefined) return "low";
+  if (value === "off" || value === "low" || value === "high" || value === "max") return value;
+  throw new Error("Pi thinking level must be off, low, high, or max");
+}
