@@ -18,13 +18,13 @@ operators manage access and actions on the regular Permissions screen.
 
 Official documentation and public endpoint discovery checked September 24, 2026.
 
-| Provider                                                            | Transport and authentication                           | Setup and scope                                                                                                                                                                                                                     |
-| ------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Mem0](https://docs.mem0.ai/platform/mem0-mcp)                      | Remote MCP, `https://mcp.mem0.ai/mcp/`, Bearer API key | Create a key in the Mem0 dashboard. The provider key controls project access; user/agent/session selectors are tool arguments.                                                                                                      |
-| [Zep](https://help.getzep.com/memory-mcp-server)                    | Remote MCP, `https://api.getzep.com/mcp`, OAuth        | Configure Memory MCP and the identity provider in Zep first. A project administrator assigns MCP seats and shared graphs. Sign in with the assigned work identity. An ordinary Zep API key is not the credential for this endpoint. |
-| [Supermemory](https://supermemory.ai/docs/supermemory-mcp/mcp)      | Remote MCP, `https://mcp.supermemory.ai/mcp`, OAuth    | Sign in and select the workspace, read/write access, and optional container tags offered by Supermemory. Developer API keys are separate from hosted MCP sign-in.                                                                   |
-| [Cognee](https://docs.cognee.ai/cognee-cloud/connections/cloud-mcp) | Bundled Cloud API bridge, Cloud API key                | Copy the tenant API Base URL and key from Cognee Cloud → API Keys. Requires an active Cloud workspace. The bundled bridge works in public deployments without a local MCP runtime host.                                             |
-| [Honcho](https://honcho.dev/docs/v3/guides/integrations/mcp)        | Remote MCP, `https://mcp.honcho.dev`, Bearer API key   | Create an organization and API key in the Honcho dashboard. Configure the required workspace in Taskcore; it is projected into workspace-scoped tool arguments. Peer and session selectors follow provider/task context.            |
+| Provider | Transport and authentication | Setup and scope |
+| --- | --- | --- |
+| [Mem0](https://docs.mem0.ai/platform/mem0-mcp) | Remote MCP, `https://mcp.mem0.ai/mcp/`, Bearer API key | Create a key in the Mem0 dashboard. The provider key controls project access; user/agent/session selectors are tool arguments. |
+| [Zep](https://help.getzep.com/memory-mcp-server) | Remote MCP, `https://api.getzep.com/mcp`, OAuth | Configure Memory MCP and the identity provider in Zep first. A project administrator assigns MCP seats and shared graphs. Sign in with the assigned work identity. An ordinary Zep API key is not the credential for this endpoint. |
+| [Supermemory](https://supermemory.ai/docs/supermemory-mcp/mcp) | Remote MCP, `https://mcp.supermemory.ai/mcp`, OAuth | Sign in and select the workspace, read/write access, and optional container tags offered by Supermemory. Developer API keys are separate from hosted MCP sign-in. |
+| [Cognee](https://docs.cognee.ai/cognee-cloud/connections/cloud-mcp) | Bundled Cloud API bridge, Cloud API key | Copy the tenant API Base URL and key from Cognee Cloud → API Keys. Requires an active Cloud workspace. The bundled bridge works in public deployments without a local MCP runtime host. |
+| [Honcho](https://honcho.dev/docs/v3/guides/integrations/mcp) | Remote MCP, `https://mcp.honcho.dev`, Bearer API key | Create an organization and API key in the Honcho dashboard. Configure the required workspace in Taskcore; it is projected into workspace-scoped tool arguments. Peer and session selectors follow provider/task context. |
 
 Zep and Supermemory use user grants, the existing PKCE OAuth broker, and automatic
 client registration/discovery. Zep advertises its authorization server at
@@ -72,11 +72,11 @@ save or forget, so the whole action is destructive. Cognee exposes only the
 reviewed `remember`, `recall`, and `forget` schemas from version 0.5.5, not the
 package's broader administration tools.
 
-| Reviewed family | Examples                                                                                                           | Risk        |
-| --------------- | ------------------------------------------------------------------------------------------------------------------ | ----------- |
-| Retrieval       | Mem0 `search_memories`, `get_memories`, `list_events`; Supermemory `search_memory`, `get_profile`; Cognee `recall` | Read        |
-| Store/update    | Mem0 `add_memory`, `update_memory`; Zep add-memory tools; Cognee `remember`; Honcho create/update tools            | Write       |
-| Delete/forget   | Mem0 `delete_memory`, `delete_all_memories`, `delete_entities`; Supermemory `add_memory`; Cognee `forget`          | Destructive |
+| Reviewed family | Examples | Risk |
+| --- | --- | --- |
+| Retrieval | Mem0 `search_memories`, `get_memories`, `list_events`; Supermemory `search_memory`, `get_profile`; Cognee `recall` | Read |
+| Store/update | Mem0 `add_memory`, `update_memory`; Zep add-memory tools; Cognee `remember`; Honcho create/update tools | Write |
+| Delete/forget | Mem0 `delete_memory`, `delete_all_memories`, `delete_entities`; Supermemory `add_memory`; Cognee `forget` | Destructive |
 
 The existing default policy remains **Allowed** for active actions, including
 writes and deletion. Operators can narrow access or set **Ask first**. Connection
