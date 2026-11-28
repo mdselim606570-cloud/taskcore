@@ -64,9 +64,9 @@ vi.mock("@chat-adapter/discord", () => ({
 }));
 
 vi.mock("@chat-adapter/slack", () => ({
-  createSlackAdapter: (config: Record<string, unknown>) => {
-    captures.slackConfigs.push(config);
-    return { name: "slack" };
+  SlackAdapter: class {
+    name = "slack";
+    constructor(config: Record<string, unknown>) { captures.slackConfigs.push(config); }
   },
 }));
 
@@ -240,6 +240,8 @@ import {
   createChatSdkRuntime,
   type CreateChatSdkEndpointRuntimeOptions,
 } from "./chat-sdk-runtime.js";
+
+import { createChatRuntime } from "./chat-runtime.js";
 
 const persistence: ChatSdkStatePersistence = {
   async compareAndSet() {
@@ -954,10 +956,7 @@ describe("Chat SDK endpoint runtime", () => {
           } else expect(registry.get(options.endpointId)).toBeNull();
         } finally {
           held.resolve();
-          await Promise.allSettled([
-            initializing,
-            retirement ?? Promise.resolve(),
-          ]);
+          await Promise.allSettled([initializing, retirement ?? Promise.resolve()]);
           await first.shutdown();
           await registry.shutdown();
         }
@@ -973,9 +972,7 @@ describe("Chat SDK endpoint runtime", () => {
         shutdown(): Promise<void>;
       };
       const held = deferred();
-      const initialize = vi
-        .spyOn(chat, "initialize")
-        .mockReturnValue(held.promise);
+      const initialize = vi.spyOn(chat, "initialize").mockReturnValue(held.promise);
       const shutdown = vi
         .spyOn(chat, "shutdown")
         .mockRejectedValueOnce(new Error("SDK disconnect failed"))
@@ -1016,9 +1013,7 @@ describe("Chat SDK endpoint runtime", () => {
         webhooks: Record<string, () => Promise<Response>>;
       };
       const held = deferred();
-      const initialize = vi
-        .spyOn(chat, "initialize")
-        .mockReturnValue(held.promise);
+      const initialize = vi.spyOn(chat, "initialize").mockReturnValue(held.promise);
       const shutdown = vi.spyOn(chat, "shutdown");
       // The pinned SDK's webhook entry automatically initializes its adapter.
       chat.webhooks.slack = async () => {
@@ -1094,13 +1089,9 @@ describe("Chat SDK endpoint runtime", () => {
       const chat = captures.chats[0] as unknown as {
         webhooks: Record<string, () => Promise<Response>>;
       };
-      const handler = vi.fn(
-        async () => new Response("accepted", { status: 202 }),
-      );
+      const handler = vi.fn(async () => new Response("accepted", { status: 202 }));
       chat.webhooks.slack = handler;
-      const boundary = runtime as unknown as {
-        initializeChat(): Promise<void>;
-      };
+      const boundary = runtime as unknown as { initializeChat(): Promise<void> };
       const initializeChat = boundary.initializeChat.bind(runtime);
       let retiring: Promise<void> | undefined;
       vi.spyOn(boundary, "initializeChat").mockImplementation(async () => {
@@ -1160,6 +1151,31 @@ describe("Chat SDK endpoint runtime", () => {
       expect(captures.chats[1]).toMatchObject({ initializeCalls: 0 });
       await next.initialize();
       expect(captures.chats[1]).toMatchObject({ initializeCalls: 1 });
+      await registry.shutdown();
+    });
+
+    it.each([
+      { name: "SDK", create: createChatSdkRuntime },
+      { name: "shared", create: createChatRuntime },
+    ])("keeps $name lifecycle work visible while hidden retirement fails, until its owner retries", async ({ create }) => {
+      const registry = create();
+      const first = await registry.replaceEndpoint(registryOptions());
+      expect(registry.hasUnsettledLifecycle()).toBe(false);
+      const held = deferred();
+      const shutdown = vi.spyOn(first, "shutdown").mockReturnValueOnce(held.promise).mockResolvedValue(undefined);
+      const removal = registry.removeEndpoint("endpoint-1");
+      const result = removal.catch((error: Error) => error.message);
+      expect(registry.hasUnsettledLifecycle()).toBe(true);
+      await vi.waitFor(() => expect(shutdown).toHaveBeenCalledOnce());
+      expect(registry.get("endpoint-1")).toBeNull();
+      expect(registry.list()).toEqual([]);
+      expect(registry.hasUnsettledLifecycle()).toBe(true);
+      held.reject(new Error("retirement uncertain"));
+      expect(await result).toBe("retirement uncertain");
+      expect(registry.hasUnsettledLifecycle()).toBe(true);
+      await registry.removeEndpoint("endpoint-1");
+      expect(shutdown).toHaveBeenCalledTimes(2);
+      expect(registry.hasUnsettledLifecycle()).toBe(false);
       await registry.shutdown();
     });
 
