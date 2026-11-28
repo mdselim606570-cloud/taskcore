@@ -1,18 +1,14 @@
+import { isDashboardActivity } from "./responsibility-privacy.js";
+import { notifyActiveRunSilence } from "./live-run-recovery-notifications.js";
+import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
+import { beginRunPhase } from "./execution-preparation-timing.js";
+import type { ActivityPublication } from "../types/activity-publication.js";
+export type { ActivityPublication } from "../types/activity-publication.js";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
-import {
-  activityLog,
-  agentApiKeys,
-  companies,
-  heartbeatRuns,
-  issues,
-} from "@taskcore/db";
-import {
-  isUuidLike,
-  PLUGIN_EVENT_TYPES,
-  type PluginEventType,
-} from "@taskcore/shared";
+import { activityLog, agentApiKeys, companies, heartbeatRuns, issues } from "@taskcore/db";
+import { isUuidLike, PLUGIN_EVENT_TYPES, type PluginEventType } from "@taskcore/shared";
 import type { PluginEvent } from "@taskcore/plugin-sdk";
 import { publishLiveEvent } from "./live-events.js";
 import { redactCurrentUserValue } from "../log-redaction.js";
@@ -22,9 +18,7 @@ import type { PluginEventBus } from "./plugin-event-bus.js";
 import { instanceSettingsService } from "./instance-settings.js";
 
 const PLUGIN_EVENT_SET: ReadonlySet<string> = new Set(PLUGIN_EVENT_TYPES);
-const ACTIVITY_ACTION_TO_PLUGIN_EVENT: Readonly<
-  Record<string, PluginEventType>
-> = {
+const ACTIVITY_ACTION_TO_PLUGIN_EVENT: Readonly<Record<string, PluginEventType>> = {
   issue_comment_added: "issue.comment.created",
   issue_comment_created: "issue.comment.created",
   issue_document_created: "issue.document.created",
@@ -44,9 +38,7 @@ let _pluginEventBus: PluginEventBus | null = null;
 /** Wire the plugin event bus so domain events are forwarded to plugins. */
 export function setPluginEventBus(bus: PluginEventBus): void {
   if (_pluginEventBus) {
-    logger.warn(
-      "setPluginEventBus called more than once, replacing existing bus",
-    );
+    logger.warn("setPluginEventBus called more than once, replacing existing bus");
   }
   _pluginEventBus = bus;
 }
@@ -58,17 +50,11 @@ function eventTypeForActivityAction(action: string): PluginEventType | null {
 
 export function publishPluginDomainEvent(event: PluginEvent): void {
   if (!_pluginEventBus) return;
-  void _pluginEventBus
-    .emit(event)
-    .then(({ errors }) => {
-      for (const { pluginId, error } of errors) {
-        logger.warn(
-          { pluginId, eventType: event.eventType, err: error },
-          "plugin event handler failed",
-        );
-      }
-    })
-    .catch(() => {});
+  void _pluginEventBus.emit(event).then(({ errors }) => {
+    for (const { pluginId, error } of errors) {
+      logger.warn({ pluginId, eventType: event.eventType, err: error }, "plugin event handler failed");
+    }
+  }).catch(() => {});
 }
 
 export interface LogActivityInput {
@@ -84,46 +70,29 @@ export interface LogActivityInput {
   issueId?: string | null;
   details?: Record<string, unknown> | null;
   responsibleUserIdOverride?: string | null;
+  authorization?: { action: string; operation: string; reason: string };
 }
 
-export interface ActivityPublication {
-  companyId: string;
-  payload: Record<string, unknown>;
-  pluginEvent: PluginEvent | null;
-}
 
 export async function createActivityDetailsRedactor(db: Db) {
   const currentUserRedactionOptions = {
-    enabled: (await instanceSettingsService(db).getGeneral())
-      .censorUsernameInLogs,
+    enabled: (await instanceSettingsService(db).getGeneral()).censorUsernameInLogs,
   };
-  return (details: Record<string, unknown> | null) =>
-    details
-      ? redactCurrentUserValue(
-          sanitizeRecord(details),
-          currentUserRedactionOptions,
-        )
-      : null;
+  return (details: Record<string, unknown> | null) => (
+    details ? redactCurrentUserValue(sanitizeRecord(details), currentUserRedactionOptions) : null
+  );
 }
 
-export async function redactActivityDetails(
-  db: Db,
-  details: Record<string, unknown> | null,
-) {
+export async function redactActivityDetails(db: Db, details: Record<string, unknown> | null) {
   if (!details) return null;
   return (await createActivityDetailsRedactor(db))(details);
 }
 
 function readNonEmptyString(value: unknown) {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-export async function resolveResponsibleUserIdForActivity(
-  db: Db,
-  input: LogActivityInput,
-) {
+export async function resolveResponsibleUserIdForActivity(db: Db, input: LogActivityInput) {
   if (input.responsibleUserIdOverride !== undefined) {
     return readNonEmptyString(input.responsibleUserIdOverride);
   }
@@ -134,20 +103,14 @@ export async function resolveResponsibleUserIdForActivity(
     const run = await db
       .select({ responsibleUserId: heartbeatRuns.responsibleUserId })
       .from(heartbeatRuns)
-      .where(
-        and(
-          eq(heartbeatRuns.companyId, input.companyId),
-          eq(heartbeatRuns.id, runId),
-        ),
-      )
+      .where(and(eq(heartbeatRuns.companyId, input.companyId), eq(heartbeatRuns.id, runId)))
       .then((rows) => rows[0] ?? null);
     const runResponsibleUserId = readNonEmptyString(run?.responsibleUserId);
     if (runResponsibleUserId) return runResponsibleUserId;
   }
 
-  const issueIdCandidate =
-    readNonEmptyString(input.issueId) ??
-    (input.entityType === "issue" ? readNonEmptyString(input.entityId) : null);
+  const issueIdCandidate = readNonEmptyString(input.issueId)
+    ?? (input.entityType === "issue" ? readNonEmptyString(input.entityId) : null);
   const issueId = isUuidLike(issueIdCandidate) ? issueIdCandidate : null;
   if (issueId) {
     const issue = await db
@@ -158,9 +121,8 @@ export async function resolveResponsibleUserIdForActivity(
       .from(issues)
       .where(and(eq(issues.companyId, input.companyId), eq(issues.id, issueId)))
       .then((rows) => rows[0] ?? null);
-    const issueResponsibleUserId =
-      readNonEmptyString(issue?.responsibleUserId) ??
-      readNonEmptyString(issue?.createdByUserId);
+    const issueResponsibleUserId = readNonEmptyString(issue?.responsibleUserId)
+      ?? readNonEmptyString(issue?.createdByUserId);
     if (issueResponsibleUserId) return issueResponsibleUserId;
   }
 
@@ -170,19 +132,13 @@ export async function resolveResponsibleUserIdForActivity(
     const apiKey = await db
       .select({ responsibleUserId: agentApiKeys.responsibleUserId })
       .from(agentApiKeys)
-      .where(
-        and(
-          eq(agentApiKeys.companyId, input.companyId),
-          eq(agentApiKeys.id, agentApiKeyId),
-          ...(agentId && isUuidLike(agentId)
-            ? [eq(agentApiKeys.agentId, agentId)]
-            : []),
-        ),
-      )
+      .where(and(
+        eq(agentApiKeys.companyId, input.companyId),
+        eq(agentApiKeys.id, agentApiKeyId),
+        ...(agentId && isUuidLike(agentId) ? [eq(agentApiKeys.agentId, agentId)] : []),
+      ))
       .then((rows) => rows[0] ?? null);
-    const apiKeyResponsibleUserId = readNonEmptyString(
-      apiKey?.responsibleUserId,
-    );
+    const apiKeyResponsibleUserId = readNonEmptyString(apiKey?.responsibleUserId);
     if (apiKeyResponsibleUserId) return apiKeyResponsibleUserId;
   }
 
@@ -195,43 +151,53 @@ export async function resolveResponsibleUserIdForActivity(
 }
 
 export function publishActivity(publication: ActivityPublication) {
-  publishLiveEvent({
-    companyId: publication.companyId,
-    type: "activity.logged",
-    payload: publication.payload,
-  });
-  if (publication.pluginEvent)
-    publishPluginDomainEvent(publication.pluginEvent);
+  const finish = beginRunPhase("execution.realtime");
+  try {
+    if (isDashboardActivity(publication.payload.entityType)) {
+      // The company bus carries only an invalidation. Each viewer fetches their own data.
+      publishLiveEvent({
+        companyId: publication.companyId,
+        type: "activity.logged",
+        payload: { action: "responsibility.dashboard_changed", entityType: "responsibility" },
+      });
+      return;
+    }
+    publishLiveEvent({
+      companyId: publication.companyId,
+      type: "activity.logged",
+      payload: publication.payload,
+    });
+    if (publication.pluginEvent) publishPluginDomainEvent(publication.pluginEvent);
+  } finally { finish(); }
 }
 
-export async function persistActivity(db: Db, input: LogActivityInput) {
-  const redactedDetails = await redactActivityDetails(
-    db,
-    input.details ?? null,
-  );
-  const responsibleUserId = await resolveResponsibleUserIdForActivity(
-    db,
-    input,
-  );
-  const [activity] = await db
-    .insert(activityLog)
-    .values({
-      companyId: input.companyId,
-      actorType: input.actorType,
-      actorId: input.actorId,
-      action: input.action,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      agentId: input.agentId ?? null,
-      runId: input.runId ?? null,
-      responsibleUserId,
-      details: redactedDetails,
+export async function persistActivity(db: Db, input: LogActivityInput, receipt?: { id: string }) {
+  const redactedDetails = await redactActivityDetails(db, input.authorization ? { ...input.details, permissionDecision: input.authorization, ...(input.agentApiKeyId ? { agentApiKeyId: input.agentApiKeyId } : {}) } : input.details ?? null);
+  const responsibleUserId = await resolveResponsibleUserIdForActivity(db, input);
+  const insert = (runner: Db) => runner.insert(activityLog).values({
+    ...(receipt ? { id: receipt.id } : {}),
+    companyId: input.companyId,
+    actorType: input.actorType,
+    actorId: input.actorId,
+    action: input.action,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    agentId: input.agentId ?? null,
+    runId: input.runId ?? null,
+    responsibleUserId,
+    details: redactedDetails,
+  }).returning({ id: activityLog.id });
+  const [activity] = input.entityType === "issue"
+    ? await db.transaction(async tx => {
+      await notifyDeliveryWork(tx, DELIVERY_QUEUES.mcpEvents, `task:${input.entityId}`);
+      if (input.runId && input.action === "issue.updated" && ["done", "cancelled"].includes(String(input.details?.status)))
+        await notifyActiveRunSilence(tx, { companyId: input.companyId, runId: input.runId });
+      return insert(tx as unknown as Db);
     })
-    .returning({ id: activityLog.id });
+    : await insert(db);
 
   const payload = {
-    issueId:
-      input.issueId ?? (input.entityType === "issue" ? input.entityId : null),
+    issueId: input.issueId ?? (input.entityType === "issue" ? input.entityId : null),
     actorType: input.actorType,
     actorId: input.actorId,
     action: input.action,
