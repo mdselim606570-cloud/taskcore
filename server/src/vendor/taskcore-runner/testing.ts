@@ -24,15 +24,31 @@ const sourceUrl = new URL(
   "../../../../packages/taskcore-runner/src/testing.ts",
   import.meta.url,
 );
-const runnerTesting = (await import(sourceUrl.href)) as RunnerTestingModule;
+const runnerTesting = await import(sourceUrl.href) as RunnerTestingModule;
 
-export const CAPABILITY_HIGH_RISK_SEMANTIC_VECTORS: RunnerTestingModule["CAPABILITY_HIGH_RISK_SEMANTIC_VECTORS"] =
+export const prepareIsolatedCodexHome: RunnerTestingModule["prepareIsolatedCodexHome"] =
+  runnerTesting.prepareIsolatedCodexHome;
+export const releaseMaterializedNativeRuntimeSkills: RunnerTestingModule["releaseMaterializedNativeRuntimeSkills"] =
+  runnerTesting.releaseMaterializedNativeRuntimeSkills;
+export const resolveRunnerdCodexSkillInputs: RunnerTestingModule["resolveRunnerdCodexSkillInputs"] =
+  runnerTesting.resolveRunnerdCodexSkillInputs;
+export const spawnRunner: RunnerTestingModule["spawnRunner"] = runnerTesting.spawnRunner;
+
+export const startOpenCodeMcpBridge:
+  RunnerTestingModule["startOpenCodeMcpBridge"] =
+  runnerTesting.startOpenCodeMcpBridge;
+
+export const CAPABILITY_HIGH_RISK_SEMANTIC_VECTORS:
+  RunnerTestingModule["CAPABILITY_HIGH_RISK_SEMANTIC_VECTORS"] =
   runnerTesting.CAPABILITY_HIGH_RISK_SEMANTIC_VECTORS;
-export const CAPABILITY_SEMANTIC_CONFORMANCE_IDS: RunnerTestingModule["CAPABILITY_SEMANTIC_CONFORMANCE_IDS"] =
+export const CAPABILITY_SEMANTIC_CONFORMANCE_IDS:
+  RunnerTestingModule["CAPABILITY_SEMANTIC_CONFORMANCE_IDS"] =
   runnerTesting.CAPABILITY_SEMANTIC_CONFORMANCE_IDS;
-export const CapabilityMockSemanticConformanceAdapter: RunnerTestingModule["CapabilityMockSemanticConformanceAdapter"] =
+export const CapabilityMockSemanticConformanceAdapter:
+  RunnerTestingModule["CapabilityMockSemanticConformanceAdapter"] =
   runnerTesting.CapabilityMockSemanticConformanceAdapter;
-export const CapabilitySemanticDispatcher: RunnerTestingModule["CapabilitySemanticDispatcher"] =
+export const CapabilitySemanticDispatcher:
+  RunnerTestingModule["CapabilitySemanticDispatcher"] =
   runnerTesting.CapabilitySemanticDispatcher;
 export const CONTROL_PLANE_CONFORMANCE_OPEN =
   runnerTesting.CONTROL_PLANE_CONFORMANCE_OPEN;
@@ -40,11 +56,14 @@ export const CONTROL_PLANE_CONFORMANCE_RESULT =
   runnerTesting.CONTROL_PLANE_CONFORMANCE_RESULT;
 export const CONTROL_PLANE_CONFORMANCE_TERMINAL =
   runnerTesting.CONTROL_PLANE_CONFORMANCE_TERMINAL;
-export const createCapabilityFixtureState: RunnerTestingModule["createCapabilityFixtureState"] =
+export const createCapabilityFixtureState:
+  RunnerTestingModule["createCapabilityFixtureState"] =
   runnerTesting.createCapabilityFixtureState;
-export const normalizeCapabilitySemanticObservation: RunnerTestingModule["normalizeCapabilitySemanticObservation"] =
+export const normalizeCapabilitySemanticObservation:
+  RunnerTestingModule["normalizeCapabilitySemanticObservation"] =
   runnerTesting.normalizeCapabilitySemanticObservation;
 export const runControlPlanePortConformance =
   runnerTesting.runControlPlanePortConformance;
-export const runSemanticConformanceKit: RunnerTestingModule["runSemanticConformanceKit"] =
+export const runSemanticConformanceKit:
+  RunnerTestingModule["runSemanticConformanceKit"] =
   runnerTesting.runSemanticConformanceKit;
