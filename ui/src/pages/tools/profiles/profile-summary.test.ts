@@ -18,9 +18,7 @@ function summary(partial: Partial<ToolProfileSummary>): ToolProfileSummary {
 
 describe("allowsLabel", () => {
   it("renders tools and apps in selected mode", () => {
-    expect(
-      allowsLabel(summary({ allowedToolCount: 9, allowedApplicationCount: 3 })),
-    ).toBe("9 tools · 3 apps");
+    expect(allowsLabel(summary({ allowedToolCount: 9, allowedApplicationCount: 3 }))).toBe("9 tools · 3 apps");
   });
 
   it("drops the app clause when no whole app is allowed", () => {
@@ -28,42 +26,28 @@ describe("allowsLabel", () => {
   });
 
   it("renders 'All except N' in all_except mode", () => {
-    expect(
-      allowsLabel(summary({ accessMode: "all_except", excludedToolCount: 2 })),
-    ).toBe("All except 2 tools");
+    expect(allowsLabel(summary({ accessMode: "all_except", excludedToolCount: 2 }))).toBe("All except 2 tools");
   });
 
   it("renders 'All tools' when nothing is excluded", () => {
-    expect(
-      allowsLabel(summary({ accessMode: "all_except", excludedToolCount: 0 })),
-    ).toBe("All tools");
+    expect(allowsLabel(summary({ accessMode: "all_except", excludedToolCount: 0 }))).toBe("All tools");
   });
 });
 
 describe("assignedLabel", () => {
   it("prefers the company-default label", () => {
-    expect(
-      assignedLabel(
-        summary({ isCompanyDefault: true, appliesToAgentCount: 4 }),
-      ),
-    ).toEqual({
+    expect(assignedLabel(summary({ isCompanyDefault: true, appliesToAgentCount: 4 }))).toEqual({
       text: "Organization default",
       unassigned: false,
     });
   });
 
   it("counts agents", () => {
-    expect(assignedLabel(summary({ appliesToAgentCount: 2 }))).toEqual({
-      text: "2 agents",
-      unassigned: false,
-    });
+    expect(assignedLabel(summary({ appliesToAgentCount: 2 }))).toEqual({ text: "2 agents", unassigned: false });
   });
 
   it("flags an unassigned profile as having no effect", () => {
-    expect(assignedLabel(summary({}))).toEqual({
-      text: "Not assigned yet",
-      unassigned: true,
-    });
+    expect(assignedLabel(summary({}))).toEqual({ text: "Not assigned yet", unassigned: true });
   });
 });
 
