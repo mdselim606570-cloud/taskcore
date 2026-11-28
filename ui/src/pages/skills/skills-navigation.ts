@@ -1,5 +1,4 @@
-export type SkillsNavigationView =
-  "installed" | "discover" | "authored" | "sources";
+export type SkillsNavigationView = "installed" | "discover" | "authored" | "sources";
 
 export const SKILLS_NAVIGATION_HREFS: Record<SkillsNavigationView, string> = {
   sources: "/skills/sources",
@@ -8,9 +7,7 @@ export const SKILLS_NAVIGATION_HREFS: Record<SkillsNavigationView, string> = {
   authored: "/skills/studio",
 };
 
-export function resolveSkillsDiscoveryView(
-  tabParam: string | null,
-): Exclude<SkillsNavigationView, "authored" | "sources"> {
+export function resolveSkillsDiscoveryView(tabParam: string | null): Exclude<SkillsNavigationView, "authored" | "sources"> {
   // Preserve old discovery links while presenting one canonical Discover view.
   return ["discover", "all", "catalog", "bundled"].includes(tabParam ?? "")
     ? "discover"
@@ -35,16 +32,12 @@ export function resolveSkillsNavigationView(
   search: string | URLSearchParams = "",
 ): SkillsNavigationView {
   const segments = pathname.split("/").filter(Boolean);
-  const skillsIndex = segments.findIndex(
-    (segment) => segment.toLowerCase() === "skills",
-  );
+  const skillsIndex = segments.findIndex((segment) => segment.toLowerCase() === "skills");
   const skillsRoute = skillsIndex >= 0 ? segments.slice(skillsIndex + 1) : [];
   if (skillsRoute[0]?.toLowerCase() === "sources") return "sources";
   if (skillsRoute[0]?.toLowerCase() === "studio") return "authored";
 
-  const params =
-    typeof search === "string" ? new URLSearchParams(search) : search;
-  if (params.has("catalog") || params.get("view") === "catalog")
-    return "discover";
+  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  if (params.has("catalog") || params.get("view") === "catalog") return "discover";
   return resolveSkillsDiscoveryView(params.get("tab"));
 }
