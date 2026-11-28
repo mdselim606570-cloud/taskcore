@@ -1,13 +1,7 @@
 import { useMemo } from "react";
 import { htmlPreviewDocument } from "@/lib/html-preview";
 
-export function HtmlArtifactPreview({
-  html,
-  title,
-}: {
-  html: string;
-  title: string;
-}) {
+export function HtmlArtifactPreview({ html, title }: { html: string; title: string }) {
   const srcDoc = useMemo(() => htmlPreviewDocument(html), [html]);
   return (
     <iframe
