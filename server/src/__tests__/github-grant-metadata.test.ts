@@ -15,68 +15,26 @@ describe("GitHub grant metadata", () => {
     const request = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input));
       const secondPage = url.searchParams.get("page") === "2";
-      if (url.pathname === "/user")
-        return json({
-          id: 42,
-          login: "octocat",
-          avatar_url: "https://avatars.example/octocat",
-        });
+      if (url.pathname === "/user") return json({ id: 42, login: "octocat", avatar_url: "https://avatars.example/octocat" });
       if (url.pathname === "/user/installations") {
-        return json(
-          {
-            installations: secondPage
-              ? [
-                  {
-                    id: 102,
-                    repository_selection: "all",
-                    account: { login: "octocat" },
-                  },
-                ]
-              : [
-                  {
-                    id: 101,
-                    repository_selection: "selected",
-                    html_url: "https://github.com/settings/installations/101",
-                    account: { login: "taskcore" },
-                  },
-                ],
-          },
-          !secondPage,
-        );
+        return json({ installations: secondPage
+          ? [{ id: 102, repository_selection: "all", account: { login: "octocat" } }]
+          : [{ id: 101, repository_selection: "selected", html_url: "https://github.com/settings/installations/101", account: { login: "khulnasoft" } }],
+        }, !secondPage);
       }
       if (url.pathname === "/user/installations/101/repositories") {
-        return json(
-          {
-            total_count: 2,
-            repositories: secondPage
-              ? [
-                  {
-                    id: 2,
-                    full_name: "taskcore/b",
-                    private: true,
-                    description: "must-not-persist",
-                    clone_url: "must-not-persist",
-                  },
-                ]
-              : [{ id: 1, full_name: "taskcore/a", private: false }],
-          },
-          !secondPage,
-        );
+        return json({ total_count: 2, repositories: secondPage
+          ? [{ id: 2, full_name: "khulnasoft/b", owner: { type: "Organization" }, private: true, description: "must-not-persist", clone_url: "must-not-persist" }]
+          : [{ id: 1, full_name: "khulnasoft/a", owner: { type: "Organization" }, private: false }],
+        }, !secondPage);
       }
       if (url.pathname === "/user/installations/102/repositories") {
-        return json({
-          total_count: 1,
-          repositories: [{ id: 3, full_name: "octocat/c" }],
-        });
+        return json({ total_count: 1, repositories: [{ id: 3, full_name: "octocat/c", owner: { type: "User" } }] });
       }
       throw new Error(`Unexpected GitHub path: ${url.pathname}`);
     });
 
-    const metadata = await loadGitHubGrantMetadata(
-      "ghu_secret",
-      request,
-      "taskcore-development",
-    );
+    const metadata = await loadGitHubGrantMetadata("ghu_secret", request, "taskcore-development");
     expect(metadata).toMatchObject({
       userId: "42",
       login: "octocat",
@@ -84,24 +42,13 @@ describe("GitHub grant metadata", () => {
       repositoryCount: 3,
       repositorySelection: "mixed",
       installationIds: ["101", "102"],
-      installationOwnerLogins: ["taskcore", "octocat"],
+      installationOwnerLogins: ["khulnasoft", "octocat"],
       repositories: [
-        { id: "3", fullName: "octocat/c", installationId: "102" },
-        {
-          id: "1",
-          fullName: "taskcore/a",
-          installationId: "101",
-          private: false,
-        },
-        {
-          id: "2",
-          fullName: "taskcore/b",
-          installationId: "101",
-          private: true,
-        },
+        { id: "3", fullName: "octocat/c", installationId: "102", ownerType: "personal" },
+        { id: "1", fullName: "khulnasoft/a", installationId: "101", ownerType: "organization", private: false },
+        { id: "2", fullName: "khulnasoft/b", installationId: "101", ownerType: "organization", private: true },
       ],
-      installationUrl:
-        "https://github.com/apps/taskcore-development/installations/new",
+      installationUrl: "https://github.com/apps/taskcore-development/installations/new",
       managementUrl: "https://github.com/settings/installations/101",
       appSlug: "taskcore-development",
       webhookHealth: "pending",
@@ -111,71 +58,116 @@ describe("GitHub grant metadata", () => {
     expect(request).toHaveBeenCalledTimes(6);
     for (const [input, init] of request.mock.calls) {
       expect(new URL(String(input)).origin).toBe("https://api.github.com");
-      expect(new Headers(init?.headers).get("authorization")).toBe(
-        "Bearer ghu_secret",
-      );
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer ghu_secret");
     }
   });
 
   it("recovers a legacy grant's app chooser from GitHub installation metadata", async () => {
-    const request = vi
-      .fn<typeof fetch>()
+    const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(json({ id: 42, login: "octocat" }))
-      .mockResolvedValueOnce(
-        json({
-          installations: [
-            {
-              id: 101,
-              app_slug: "taskcore-staging",
-              repository_selection: "selected",
-            },
-          ],
-        }),
-      )
-      .mockResolvedValueOnce(
-        json({ repositories: [{ id: 1, full_name: "octocat/a" }] }),
-      );
-    await expect(
-      loadGitHubGrantMetadata("ghu_secret", request),
-    ).resolves.toMatchObject({
+      .mockResolvedValueOnce(json({ installations: [{ id: 101, app_slug: "taskcore-staging", repository_selection: "selected" }] }))
+      .mockResolvedValueOnce(json({ repositories: [{ id: 1, full_name: "octocat/a" }] }));
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).resolves.toMatchObject({
       appSlug: "taskcore-staging",
-      installationUrl:
-        "https://github.com/apps/taskcore-staging/installations/new",
+      installationUrl: "https://github.com/apps/taskcore-staging/installations/new",
     });
   });
 
   it("requires at least one installation with an accessible repository", async () => {
-    const request = vi.fn<typeof fetch>(async (input) =>
-      String(input).endsWith("/user")
-        ? json({ id: 42, login: "octocat" })
-        : json({ installations: [] }),
-    );
-    await expect(
-      loadGitHubGrantMetadata("ghu_secret", request),
-    ).rejects.toMatchObject({
-      details: expect.objectContaining({
+    const request = vi.fn<typeof fetch>(async (input) => String(input).endsWith("/user")
+      ? json({ id: 42, login: "octocat" })
+      : json({ installations: [] }));
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).rejects.toMatchObject({
+      details: expect.objectContaining({ code: "github_installation_required" }),
+    });
+  });
+
+  it("does not count a suspended installation as repository access", async () => {
+    // GitHub still lists a suspended installation and its repositories for the
+    // user token, but the token cannot write to them or read private ones.
+    const request = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/user") return json({ id: 42, login: "octocat" });
+      if (url.pathname === "/user/installations") {
+        return json({ installations: [
+          { id: 101, repository_selection: "all", suspended_at: "2026-10-22T01:33:41Z", html_url: "https://github.com/organizations/khulnasoft/settings/installations/101", account: { login: "khulnasoft" } },
+          { id: 102, repository_selection: "selected", suspended_at: null, account: { login: "octocat" } },
+        ] });
+      }
+      if (url.pathname === "/user/installations/101/repositories") {
+        return json({ repositories: [{ id: 1, full_name: "khulnasoft/a" }] });
+      }
+      if (url.pathname === "/user/installations/102/repositories") {
+        return json({ repositories: [{ id: 2, full_name: "octocat/b" }] });
+      }
+      throw new Error(`Unexpected GitHub path: ${url.pathname}`);
+    });
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).resolves.toMatchObject({
+      installationCount: 1,
+      repositoryCount: 1,
+      repositorySelection: "selected",
+      installationIds: ["102"],
+      installationOwnerLogins: ["octocat"],
+      suspendedInstallationOwnerLogins: ["khulnasoft"],
+      repositories: [{ id: "2", fullName: "octocat/b", installationId: "102" }],
+    });
+  });
+
+  it("points an all-suspended account at the suspended installation to restore access", async () => {
+    const request = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/user") return json({ id: 42, login: "octocat" });
+      if (url.pathname === "/user/installations") {
+        return json({ installations: [
+          { id: 101, app_slug: "taskcore-staging", repository_selection: "all", suspended_at: "2026-10-22T01:33:41Z", html_url: "https://github.com/organizations/khulnasoft/settings/installations/101" },
+        ] });
+      }
+      if (url.pathname === "/user/installations/101/repositories") {
+        return json({ repositories: [{ id: 1, full_name: "khulnasoft/a" }] });
+      }
+      throw new Error(`Unexpected GitHub path: ${url.pathname}`);
+    });
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).rejects.toMatchObject({
+      message: expect.stringContaining("suspended"),
+      details: {
         code: "github_installation_required",
-      }),
+        installationUrl: "https://github.com/apps/taskcore-staging/installations/new",
+        managementUrl: "https://github.com/organizations/khulnasoft/settings/installations/101",
+      },
     });
   });
 
   it("does not report a partial repository list when a later page fails", async () => {
-    const request = vi
-      .fn<typeof fetch>()
+    const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(json({ id: 42, login: "octocat" }))
-      .mockResolvedValueOnce(
-        json({
-          installations: [{ id: 101, repository_selection: "selected" }],
-        }),
-      )
-      .mockResolvedValueOnce(
-        json({ repositories: [{ id: 1, full_name: "octocat/a" }] }, true),
-      )
+      .mockResolvedValueOnce(json({ installations: [{ id: 101, repository_selection: "selected" }] }))
+      .mockResolvedValueOnce(json({ repositories: [{ id: 1, full_name: "octocat/a" }] }, true))
       .mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
-    await expect(
-      loadGitHubGrantMetadata("ghu_secret", request),
-    ).rejects.toMatchObject({
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).rejects.toMatchObject({
       details: expect.objectContaining({ code: "github_access_check_failed" }),
     });
+  });
+
+  it.each([
+    [401, "oauth_reauthorization_required"],
+    [503, "github_access_check_failed"],
+  ])("preserves the retry decision for HTTP %s without reflecting provider text", async (status, code) => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("private provider detail", { status }));
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).rejects.toMatchObject({
+      status: 422,
+      message: "GitHub could not verify this account's installation access",
+      details: { code },
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an empty next page before reporting an incomplete access snapshot", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ id: 42, login: "octocat" }))
+      .mockResolvedValueOnce(json({ installations: [] }, true));
+    await expect(loadGitHubGrantMetadata("ghu_secret", request)).rejects.toMatchObject({
+      details: { code: "github_bad_response" },
+    });
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });
