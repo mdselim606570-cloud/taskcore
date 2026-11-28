@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  applyIssueExecutionPolicyTransition,
-  normalizeIssueExecutionPolicy,
-  parseIssueExecutionState,
-} from "../services/issue-execution-policy.ts";
-import type {
-  IssueExecutionPolicy,
-  IssueExecutionState,
-} from "@taskcore/shared";
+import { applyIssueExecutionPolicyTransition, normalizeIssueExecutionPolicy, parseIssueExecutionState, stripMonitorFromExecutionPolicy } from "../services/issue-execution-policy.ts";
+import type { IssueExecutionPolicy, IssueExecutionState } from "@taskcore/shared";
 import { buildExecutionPolicy } from "../../../ui/src/lib/issue-execution-policy.ts";
 
 const coderAgentId = "11111111-1111-4111-8111-111111111111";
@@ -16,15 +9,30 @@ const ctoAgentId = "33333333-3333-4333-8333-333333333333";
 const ctoUserId = "cto-user";
 const boardUserId = "board-user";
 
+describe("stripMonitorFromExecutionPolicy", () => {
+  it.each([
+    { stages: [] },
+    { stages: [{ type: "review", participants: [{ type: "user", userId: boardUserId }] }] },
+  ])("retains review limits and protected authorization after monitor cleanup with $stages.length stages", ({ stages }) => {
+    const policy = normalizeIssueExecutionPolicy({
+      maxReviewRounds: 4,
+      authorizationPolicy: { protectedAgent: { blockAssignment: true, blockReason: "Protected executor" } },
+      stages,
+      monitor: { nextCheckAt: "2099-01-01T00:00:00.000Z" },
+    })!;
+    const { monitor: _monitor, ...retainedPolicy } = policy;
+    expect(stripMonitorFromExecutionPolicy(policy)).toEqual(retainedPolicy);
+  });
+
+  it("removes an otherwise empty monitor-only policy", () => {
+    const policy = normalizeIssueExecutionPolicy({ monitor: { nextCheckAt: "2099-01-01T00:00:00.000Z" } });
+    expect(stripMonitorFromExecutionPolicy(policy)).toBeNull();
+    expect(stripMonitorFromExecutionPolicy(null)).toBeNull();
+  });
+});
+
 function makePolicy(
-  stages: Array<{
-    type: "review" | "approval";
-    participants: Array<{
-      type: "agent" | "user";
-      agentId?: string;
-      userId?: string;
-    }>;
-  }>,
+  stages: Array<{ type: "review" | "approval"; participants: Array<{ type: "agent" | "user"; agentId?: string; userId?: string }> }>,
 ) {
   return normalizeIssueExecutionPolicy({ stages })!;
 }
@@ -61,43 +69,18 @@ describe("normalizeIssueExecutionPolicy", () => {
   it("retains an independent review limit through removing and restoring the last reviewer", () => {
     const original = normalizeIssueExecutionPolicy({
       maxReviewRounds: 4,
-      stages: [
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: qaAgentId }],
-        },
-      ],
+      stages: [{ type: "review", participants: [{ type: "agent", agentId: qaAgentId }] }],
     });
-    const edited = buildExecutionPolicy({
-      existingPolicy: original,
-      reviewerValues: [],
-      approverValues: [],
-    });
+    const edited = buildExecutionPolicy({ existingPolicy: original, reviewerValues: [], approverValues: [] });
     const saved = normalizeIssueExecutionPolicy(edited);
-    expect(saved).toEqual({
-      mode: "normal",
-      commentRequired: true,
-      stages: [],
-      maxReviewRounds: 4,
-    });
-    expect(
-      applyIssueExecutionPolicyTransition({
-        issue: { status: "in_progress", assigneeAgentId: coderAgentId },
-        policy: saved,
-        requestedStatus: "done",
-        requestedAssigneePatch: {},
-        actor: { agentId: coderAgentId },
-      }),
-    ).toEqual({ patch: {} });
-    expect(
-      normalizeIssueExecutionPolicy(
-        buildExecutionPolicy({
-          existingPolicy: saved,
-          reviewerValues: [`agent:${qaAgentId}`],
-          approverValues: [],
-        }),
-      ),
-    ).toMatchObject({ maxReviewRounds: 4, stages: [{ type: "review" }] });
+    expect(saved).toEqual({ mode: "normal", commentRequired: true, stages: [], maxReviewRounds: 4 });
+    expect(applyIssueExecutionPolicyTransition({
+      issue: { status: "in_progress", assigneeAgentId: coderAgentId },
+      policy: saved, requestedStatus: "done", requestedAssigneePatch: {}, actor: { agentId: coderAgentId },
+    })).toEqual({ patch: {} });
+    expect(normalizeIssueExecutionPolicy(buildExecutionPolicy({
+      existingPolicy: saved, reviewerValues: [`agent:${qaAgentId}`], approverValues: [],
+    }))).toMatchObject({ maxReviewRounds: 4, stages: [{ type: "review" }] });
   });
 
   it("throws when all participants are invalid (missing agentId)", () => {
@@ -126,10 +109,7 @@ describe("normalizeIssueExecutionPolicy", () => {
   it("assigns UUIDs to stages and participants", () => {
     const result = normalizeIssueExecutionPolicy({
       stages: [
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: qaAgentId }],
-        },
+        { type: "review", participants: [{ type: "agent", agentId: qaAgentId }] },
       ],
     });
     expect(result!.stages[0].id).toBeDefined();
@@ -140,10 +120,7 @@ describe("normalizeIssueExecutionPolicy", () => {
     const result = normalizeIssueExecutionPolicy({
       commentRequired: false,
       stages: [
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: qaAgentId }],
-        },
+        { type: "review", participants: [{ type: "agent", agentId: qaAgentId }] },
       ],
     });
     expect(result!.commentRequired).toBe(true);
@@ -152,10 +129,7 @@ describe("normalizeIssueExecutionPolicy", () => {
   it("defaults mode to normal", () => {
     const result = normalizeIssueExecutionPolicy({
       stages: [
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: qaAgentId }],
-        },
+        { type: "review", participants: [{ type: "agent", agentId: qaAgentId }] },
       ],
     });
     expect(result!.mode).toBe("normal");
@@ -176,9 +150,7 @@ describe("normalizeIssueExecutionPolicy", () => {
   });
 
   it("throws for invalid input", () => {
-    expect(() =>
-      normalizeIssueExecutionPolicy({ stages: [{ type: "invalid_type" }] }),
-    ).toThrow();
+    expect(() => normalizeIssueExecutionPolicy({ stages: [{ type: "invalid_type" }] })).toThrow();
   });
 
   it("keeps monitor-only policies", () => {
@@ -373,8 +345,7 @@ describe("issue execution policy transitions", () => {
 
     it("lets a reviewer provide loose instructions for the next approval stage", () => {
       const reviewStageId = policy.stages[0].id;
-      const approvalInstructions =
-        "Please decide whether this is ready to ship, with any launch caveats.";
+      const approvalInstructions = "Please decide whether this is ready to ship, with any launch caveats.";
       const result = applyIssueExecutionPolicyTransition({
         issue: {
           status: "in_review",
@@ -388,9 +359,7 @@ describe("issue execution policy transitions", () => {
             currentStageType: "review",
             currentParticipant: { type: "agent", agentId: qaAgentId },
             returnAssignee: { type: "agent", agentId: coderAgentId },
-            reviewRequest: {
-              instructions: "Review the implementation details.",
-            },
+            reviewRequest: { instructions: "Review the implementation details." },
             completedStageIds: [],
             lastDecisionId: null,
             lastDecisionOutcome: null,
@@ -442,10 +411,7 @@ describe("issue execution policy transitions", () => {
 
       expect(result.patch.executionState).toMatchObject({
         status: "completed",
-        completedStageIds: expect.arrayContaining([
-          reviewStageId,
-          approvalStageId,
-        ]),
+        completedStageIds: expect.arrayContaining([reviewStageId, approvalStageId]),
         lastDecisionOutcome: "approved",
       });
       expect(result.decision).toMatchObject({
@@ -782,10 +748,7 @@ describe("issue execution policy transitions", () => {
         commentBody: "Handing the task back",
       });
 
-      expect(result.patch).toEqual({
-        executionState: null,
-        status: "in_progress",
-      });
+      expect(result.patch).toEqual({ executionState: null, status: "in_progress" });
       expect(result.decision).toBeUndefined();
       expect(result.workflowControlledAssignment).toBeUndefined();
     });
@@ -816,10 +779,7 @@ describe("issue execution policy transitions", () => {
         commentBody: "Unassigning the reviewer",
       });
 
-      expect(result.patch).toEqual({
-        executionState: null,
-        status: "in_progress",
-      });
+      expect(result.patch).toEqual({ executionState: null, status: "in_progress" });
       expect(result.decision).toBeUndefined();
       expect(result.workflowControlledAssignment).toBeUndefined();
     });
@@ -885,9 +845,7 @@ describe("issue execution policy transitions", () => {
           actor: { agentId: qaAgentId },
           commentBody: "",
         }),
-      ).toThrow(
-        /Approving a review or approval stage requires a comment.*same PATCH request.*prior comments are not considered/,
-      );
+      ).toThrow(/Approving a review or approval stage requires a comment.*same PATCH request.*prior comments are not considered/);
     });
 
     it("changes requested without comment throws", () => {
@@ -916,9 +874,7 @@ describe("issue execution policy transitions", () => {
           actor: { agentId: qaAgentId },
           commentBody: null,
         }),
-      ).toThrow(
-        /Requesting changes requires a comment.*same PATCH request.*prior comments are not considered/,
-      );
+      ).toThrow(/Requesting changes requires a comment.*same PATCH request.*prior comments are not considered/);
     });
 
     it("whitespace-only comment is treated as empty", () => {
@@ -1343,18 +1299,9 @@ describe("issue execution policy transitions", () => {
   describe("final stage completion terminates the policy (#7893)", () => {
     function threeStagePolicy() {
       return makePolicy([
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: qaAgentId }],
-        },
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: ctoAgentId }],
-        },
-        {
-          type: "approval",
-          participants: [{ type: "user", userId: ctoUserId }],
-        },
+        { type: "review", participants: [{ type: "agent", agentId: qaAgentId }] },
+        { type: "review", participants: [{ type: "agent", agentId: ctoAgentId }] },
+        { type: "approval", participants: [{ type: "user", userId: ctoUserId }] },
       ]);
     }
 
@@ -1396,10 +1343,7 @@ describe("issue execution policy transitions", () => {
       // Must terminate the policy, not wrap around to the first stage.
       expect(result.patch.executionState).toMatchObject({
         status: "completed",
-        completedStageIds: expect.arrayContaining([
-          ...staleStageIds,
-          approvalStageId,
-        ]),
+        completedStageIds: expect.arrayContaining([...staleStageIds, approvalStageId]),
         lastDecisionOutcome: "approved",
       });
       expect(result.patch.status).toBeUndefined();
@@ -1605,10 +1549,7 @@ describe("issue execution policy transitions", () => {
   describe("user participants", () => {
     it("handles user-type reviewer participant correctly", () => {
       const policy = makePolicy([
-        {
-          type: "review",
-          participants: [{ type: "user", userId: boardUserId }],
-        },
+        { type: "review", participants: [{ type: "user", userId: boardUserId }] },
       ]);
 
       const result = applyIssueExecutionPolicyTransition({
@@ -1728,6 +1669,203 @@ describe("issue execution policy transitions", () => {
     });
   });
 
+  describe("replacing executionPolicy mid-cycle must not let done skip a live review", () => {
+    it("rejects done when a new executionPolicy regenerates the stage id during changes_requested", () => {
+      const originalPolicy = twoStagePolicy();
+      const replacementPolicy = twoStagePolicy();
+
+      expect(() =>
+        applyIssueExecutionPolicyTransition({
+          issue: {
+            status: "in_progress",
+            assigneeAgentId: coderAgentId,
+            assigneeUserId: null,
+            executionPolicy: originalPolicy,
+            executionState: {
+              status: "changes_requested",
+              currentStageId: originalPolicy.stages[0].id,
+              currentStageIndex: 0,
+              currentStageType: "review",
+              currentParticipant: { type: "agent", agentId: qaAgentId },
+              returnAssignee: { type: "agent", agentId: coderAgentId },
+              completedStageIds: [],
+              lastDecisionId: null,
+              lastDecisionOutcome: "changes_requested",
+            },
+          },
+          // A brand-new policy object has freshly generated stage ids, so the
+          // stored currentStageId from the live review no longer resolves.
+          policy: replacementPolicy,
+          requestedStatus: "done",
+          requestedAssigneePatch: {},
+          actor: { agentId: coderAgentId },
+        }),
+      ).toThrow(expect.objectContaining({ status: 422, details: { code: "unexecuted_review_stage" } }));
+    });
+
+    it("rejects done when a new executionPolicy regenerates the stage id during a pending review", () => {
+      const originalPolicy = twoStagePolicy();
+      const replacementPolicy = twoStagePolicy();
+
+      expect(() =>
+        applyIssueExecutionPolicyTransition({
+          issue: {
+            status: "in_review",
+            assigneeAgentId: qaAgentId,
+            assigneeUserId: null,
+            executionPolicy: originalPolicy,
+            executionState: {
+              status: "pending",
+              currentStageId: originalPolicy.stages[0].id,
+              currentStageIndex: 0,
+              currentStageType: "review",
+              currentParticipant: { type: "agent", agentId: qaAgentId },
+              returnAssignee: { type: "agent", agentId: coderAgentId },
+              completedStageIds: [],
+              lastDecisionId: null,
+              lastDecisionOutcome: null,
+            },
+          },
+          policy: replacementPolicy,
+          requestedStatus: "done",
+          requestedAssigneePatch: {},
+          actor: { agentId: qaAgentId },
+        }),
+      ).toThrow(expect.objectContaining({ status: 422, details: { code: "unexecuted_review_stage" } }));
+    });
+
+    it("lets a board cancellation through: the live cycle is abandoned, not claimed complete", () => {
+      const originalPolicy = twoStagePolicy();
+      const replacementPolicy = twoStagePolicy();
+
+      const result = applyIssueExecutionPolicyTransition({
+        issue: {
+          status: "in_review",
+          assigneeAgentId: qaAgentId,
+          assigneeUserId: null,
+          executionPolicy: originalPolicy,
+          executionState: {
+            status: "pending",
+            currentStageId: originalPolicy.stages[0].id,
+            currentStageIndex: 0,
+            currentStageType: "review",
+            currentParticipant: { type: "agent", agentId: qaAgentId },
+            returnAssignee: { type: "agent", agentId: coderAgentId },
+            completedStageIds: [],
+            lastDecisionId: null,
+            lastDecisionOutcome: null,
+          },
+        },
+        policy: replacementPolicy,
+        requestedStatus: "cancelled",
+        requestedAssigneePatch: {},
+        actor: { agentId: qaAgentId },
+      });
+
+      // The orphaned cycle is cleared; the requested `cancelled` itself is
+      // applied by the caller, so the transition emits no status override.
+      expect(result.patch).toEqual({ executionState: null });
+    });
+
+    it("lets a routine non-done status change through on the same abandon-and-clear path", () => {
+      const originalPolicy = twoStagePolicy();
+      const replacementPolicy = twoStagePolicy();
+
+      const result = applyIssueExecutionPolicyTransition({
+        issue: {
+          status: "in_review",
+          assigneeAgentId: qaAgentId,
+          assigneeUserId: null,
+          executionPolicy: originalPolicy,
+          executionState: {
+            status: "pending",
+            currentStageId: originalPolicy.stages[0].id,
+            currentStageIndex: 0,
+            currentStageType: "review",
+            currentParticipant: { type: "agent", agentId: qaAgentId },
+            returnAssignee: { type: "agent", agentId: coderAgentId },
+            completedStageIds: [],
+            lastDecisionId: null,
+            lastDecisionOutcome: null,
+          },
+        },
+        policy: replacementPolicy,
+        requestedStatus: "blocked",
+        requestedAssigneePatch: {},
+        actor: { agentId: qaAgentId },
+      });
+
+      expect(result.patch).toEqual({ executionState: null });
+    });
+
+    it("still allows a bare status: done to route to the stored reviewer when the policy is unchanged", () => {
+      const policy = twoStagePolicy();
+      const result = applyIssueExecutionPolicyTransition({
+        issue: {
+          status: "in_progress",
+          assigneeAgentId: coderAgentId,
+          assigneeUserId: null,
+          executionPolicy: policy,
+          executionState: {
+            status: "changes_requested",
+            currentStageId: policy.stages[0].id,
+            currentStageIndex: 0,
+            currentStageType: "review",
+            currentParticipant: { type: "agent", agentId: qaAgentId },
+            returnAssignee: { type: "agent", agentId: coderAgentId },
+            completedStageIds: [],
+            lastDecisionId: null,
+            lastDecisionOutcome: "changes_requested",
+          },
+        },
+        policy,
+        requestedStatus: "done",
+        requestedAssigneePatch: {},
+        actor: { agentId: coderAgentId },
+      });
+
+      expect(result.patch).toMatchObject({
+        status: "in_review",
+        assigneeAgentId: qaAgentId,
+      });
+    });
+
+    it("still allows a policy edit with no requested status to clear the orphaned stage and return to the executor", () => {
+      const originalPolicy = twoStagePolicy();
+      const replacementPolicy = twoStagePolicy();
+
+      const result = applyIssueExecutionPolicyTransition({
+        issue: {
+          status: "in_review",
+          assigneeAgentId: qaAgentId,
+          assigneeUserId: null,
+          executionPolicy: originalPolicy,
+          executionState: {
+            status: "pending",
+            currentStageId: originalPolicy.stages[0].id,
+            currentStageIndex: 0,
+            currentStageType: "review",
+            currentParticipant: { type: "agent", agentId: qaAgentId },
+            returnAssignee: { type: "agent", agentId: coderAgentId },
+            completedStageIds: [],
+            lastDecisionId: null,
+            lastDecisionOutcome: null,
+          },
+        },
+        policy: replacementPolicy,
+        requestedStatus: undefined,
+        requestedAssigneePatch: {},
+        actor: { agentId: qaAgentId },
+      });
+
+      expect(result.patch).toMatchObject({
+        status: "in_progress",
+        assigneeAgentId: coderAgentId,
+        executionState: null,
+      });
+    });
+  });
+
   describe("monitor policy", () => {
     it("schedules a one-shot monitor on an active agent-owned issue", () => {
       const policy = normalizeIssueExecutionPolicy({
@@ -1759,9 +1897,7 @@ describe("issue execution policy transitions", () => {
         monitorExplicitlyUpdated: true,
       });
 
-      expect(result.patch.monitorNextCheckAt).toEqual(
-        new Date("2026-04-11T12:30:00.000Z"),
-      );
+      expect(result.patch.monitorNextCheckAt).toEqual(new Date("2026-04-11T12:30:00.000Z"));
       expect(result.patch.monitorScheduledBy).toBe("board");
       expect(result.patch.executionState).toMatchObject({
         status: "idle",
@@ -1900,10 +2036,7 @@ describe("review round circuit breaker", () => {
   const policy = reviewOnlyPolicy();
   const reviewStageId = policy.stages[0].id;
 
-  function reviewPendingIssue(
-    overrides: Record<string, unknown> = {},
-    stateOverrides: Record<string, unknown> = {},
-  ) {
+  function reviewPendingIssue(overrides: Record<string, unknown> = {}, stateOverrides: Record<string, unknown> = {}) {
     return {
       status: "in_review",
       assigneeAgentId: qaAgentId,
@@ -2037,9 +2170,7 @@ describe("review round circuit breaker", () => {
         actor: { agentId: qaAgentId },
         commentBody: "Agent trying to close it anyway",
       }),
-    ).toThrow(
-      "Only the escalated reviewer can advance the current execution stage",
-    );
+    ).toThrow("Only the escalated reviewer can advance the current execution stage");
   });
 
   it("rejects a non-escalated actor reassigning the issue during the hold", () => {
@@ -2056,9 +2187,7 @@ describe("review round circuit breaker", () => {
         requestedAssigneePatch: { assigneeAgentId: coderAgentId },
         actor: { agentId: coderAgentId },
       }),
-    ).toThrow(
-      "Only the escalated reviewer can advance the current execution stage",
-    );
+    ).toThrow("Only the escalated reviewer can advance the current execution stage");
   });
 
   it("re-asserts the hold when the assignee has drifted away from the escalated human", () => {
@@ -2136,10 +2265,7 @@ describe("review round circuit breaker", () => {
 
   it("keeps handing back to the executor when no responsible human exists", () => {
     const result = applyIssueExecutionPolicyTransition({
-      issue: reviewPendingIssue(
-        { responsibleUserId: null },
-        { changesRequestedCount: 9 },
-      ),
+      issue: reviewPendingIssue({ responsibleUserId: null }, { changesRequestedCount: 9 }),
       policy,
       requestedStatus: "in_progress",
       requestedAssigneePatch: {},
@@ -2157,12 +2283,7 @@ describe("review round circuit breaker", () => {
 
   it("honors a policy maxReviewRounds override", () => {
     const strictPolicy = normalizeIssueExecutionPolicy({
-      stages: [
-        {
-          type: "review",
-          participants: [{ type: "agent", agentId: qaAgentId }],
-        },
-      ],
+      stages: [{ type: "review", participants: [{ type: "agent", agentId: qaAgentId }] }],
       maxReviewRounds: 1,
     })!;
     const stageId = strictPolicy.stages[0].id;
