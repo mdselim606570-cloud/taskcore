@@ -5,11 +5,9 @@ import type { Dirent } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  AdapterExecutionContext,
-  AdapterExecutionResult,
-} from "@taskcore/adapter-utils";
+import type { AdapterExecutionContext, AdapterExecutionResult } from "@taskcore/adapter-utils";
 import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetIsRemote,
   adapterExecutionTargetRemoteCwd,
   overrideAdapterExecutionTargetRemoteCwd,
@@ -19,6 +17,7 @@ import {
   adapterExecutionTargetUsesTaskcoreBridge,
   describeAdapterExecutionTarget,
   ensureAdapterExecutionTargetCommandResolvable,
+  ensureAdapterExecutionTargetLocalWorkspace,
   ensureAdapterExecutionTargetRuntimeCommandInstalled,
   prepareAdapterExecutionTargetRuntime,
   adapterExecutionTargetDuplexObservabilityRecorder,
@@ -39,7 +38,6 @@ import {
   buildTaskcoreEnv,
   buildRuntimeToolsEnv,
   buildInvocationEnvForLogs,
-  ensureAbsoluteDirectory,
   ensureTaskcoreSkillSymlink,
   joinPromptSections,
   ensurePathInEnv,
@@ -59,18 +57,14 @@ import {
   DEFAULT_TASKCORE_CONVERSATION_PROMPT_TEMPLATE,
   runChildProcess,
 } from "@taskcore/adapter-utils/server-utils";
-import {
-  DEFAULT_GEMINI_LOCAL_MODEL,
-  SANDBOX_INSTALL_COMMAND,
-} from "../index.js";
+import { DEFAULT_GEMINI_LOCAL_MODEL, SANDBOX_INSTALL_COMMAND } from "../index.js";
 import {
   describeGeminiFailure,
   detectGeminiAuthRequired,
   isGeminiTransientNetworkError,
   isGeminiTurnLimitResult,
   isGeminiSessionUnrecoverableError,
-  parseGeminiJsonl,
-  createGeminiJsonlParser,
+  parseGeminiJsonl, createGeminiJsonlParser,
 } from "./parse.js";
 import { firstNonEmptyLine } from "./utils.js";
 import {
@@ -82,26 +76,18 @@ import { resolveGeminiSkillsHome } from "./skills.js";
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const executeGeminiAcp = createGeminiAcpExecutor();
 
-function hasNonEmptyEnvValue(
-  env: Record<string, string>,
-  key: string,
-): boolean {
+function hasNonEmptyEnvValue(env: Record<string, string>, key: string): boolean {
   const raw = env[key];
   return typeof raw === "string" && raw.trim().length > 0;
 }
 
-function resolveGeminiBillingType(
-  env: Record<string, string>,
-): "api" | "subscription" {
-  return hasNonEmptyEnvValue(env, "GEMINI_API_KEY") ||
-    hasNonEmptyEnvValue(env, "GOOGLE_API_KEY")
+function resolveGeminiBillingType(env: Record<string, string>): "api" | "subscription" {
+  return hasNonEmptyEnvValue(env, "GEMINI_API_KEY") || hasNonEmptyEnvValue(env, "GOOGLE_API_KEY")
     ? "api"
     : "subscription";
 }
 
-function buildGeminiHeadlessEnv(
-  env: Record<string, string>,
-): Record<string, string> {
+function buildGeminiHeadlessEnv(env: Record<string, string>): Record<string, string> {
   const next = { ...env };
   const term = env.TERM?.trim().toLowerCase();
   if (!term || term === "dumb" || term === "vt100") {
@@ -115,13 +101,9 @@ function buildGeminiHeadlessEnv(
   return next;
 }
 
-function buildGeminiRuntimeEnv(
-  env: Record<string, string>,
-): Record<string, string> {
+function buildGeminiRuntimeEnv(env: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(
-      ensurePathInEnv({ ...process.env, ...buildGeminiHeadlessEnv(env) }),
-    ).filter(
+    Object.entries(ensurePathInEnv({ ...process.env, ...buildGeminiHeadlessEnv(env) })).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -142,11 +124,7 @@ function renderTaskcoreEnvNote(env: Record<string, string>): string {
 }
 
 function renderApiAccessNote(env: Record<string, string>): string {
-  if (
-    !hasNonEmptyEnvValue(env, "TASKCORE_API_URL") ||
-    !hasNonEmptyEnvValue(env, "TASKCORE_API_KEY")
-  )
-    return "";
+  if (!hasNonEmptyEnvValue(env, "TASKCORE_API_URL") || !hasNonEmptyEnvValue(env, "TASKCORE_API_KEY")) return "";
   return [
     "Taskcore API access note:",
     "Use run_shell_command with curl to make Taskcore API requests.",
@@ -171,12 +149,8 @@ async function ensureGeminiSkillsInjected(
   desiredSkillNames?: string[],
   skillsHome = resolveGeminiSkillsHome({}),
 ): Promise<void> {
-  const desiredSet = new Set(
-    desiredSkillNames ?? skillsEntries.map((entry) => entry.key),
-  );
-  const selectedEntries = skillsEntries.filter((entry) =>
-    desiredSet.has(entry.key),
-  );
+  const desiredSet = new Set(desiredSkillNames ?? skillsEntries.map((entry) => entry.key));
+  const selectedEntries = skillsEntries.filter((entry) => desiredSet.has(entry.key));
   if (selectedEntries.length === 0) return;
 
   try {
@@ -221,18 +195,11 @@ async function ensureGeminiSkillsInjected(
 async function buildGeminiSkillsDir(
   config: Record<string, unknown>,
 ): Promise<string> {
-  const tmp = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-gemini-skills-"),
-  );
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-gemini-skills-"));
   const target = path.join(tmp, "skills");
   await fs.mkdir(target, { recursive: true });
-  const availableEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredNames = new Set(
-    resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries),
-  );
+  const availableEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredNames = new Set(resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries));
   for (const entry of availableEntries) {
     if (!desiredNames.has(entry.key)) continue;
     if (isTaskcoreSkillSourceMissing(entry)) continue;
@@ -241,9 +208,7 @@ async function buildGeminiSkillsDir(
   return target;
 }
 
-export async function execute(
-  ctx: AdapterExecutionContext,
-): Promise<AdapterExecutionResult> {
+export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
   const engineSelection = await resolveGeminiExecutionEngineForRun(ctx);
   if (engineSelection.unavailableReason) {
@@ -262,23 +227,12 @@ export async function execute(
     return executeGeminiAcp(ctx);
   }
 
-  const {
-    runId,
-    agent,
-    runtime,
-    config,
-    context,
-    onLog,
-    onMeta,
-    onSpawn,
-    authToken,
-  } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
   const executionTarget = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
 
   const promptTemplate = asString(
     config.promptTemplate,
@@ -299,36 +253,21 @@ export async function execute(
   const agentHome = asString(workspaceContext.agentHome, "");
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
-      )
+      (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
+    )
     : [];
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome
-    ? ""
-    : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
-  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(
-    executionTarget,
-    cwd,
-  );
-  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
-  const geminiSkillEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredGeminiSkillNames = resolveLegacyTaskcoreDesiredSkillNames(
-    config,
-    geminiSkillEntries,
-  );
+  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(executionTarget, cwd);
+  await ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd);
+  const geminiSkillEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredGeminiSkillNames = resolveLegacyTaskcoreDesiredSkillNames(config, geminiSkillEntries);
   if (!executionTargetIsRemote) {
     await ensureGeminiSkillsInjected(
       onLog,
-      geminiSkillEntries.filter(
-        (entry) => !isTaskcoreSkillSourceMissing(entry),
-      ),
+      geminiSkillEntries.filter((entry) => !isTaskcoreSkillSourceMissing(entry)),
       desiredGeminiSkillNames,
       resolveGeminiSkillsHome(config),
     );
@@ -341,41 +280,27 @@ export async function execute(
   };
   env.TASKCORE_RUN_ID = runId;
   const wakeTaskId =
-    (typeof context.taskId === "string" &&
-      context.taskId.trim().length > 0 &&
-      context.taskId.trim()) ||
-    (typeof context.issueId === "string" &&
-      context.issueId.trim().length > 0 &&
-      context.issueId.trim()) ||
+    (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
+    (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
     null;
   const wakeReason =
-    typeof context.wakeReason === "string" &&
-    context.wakeReason.trim().length > 0
+    typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
       ? context.wakeReason.trim()
       : null;
   const wakeCommentId =
-    (typeof context.wakeCommentId === "string" &&
-      context.wakeCommentId.trim().length > 0 &&
-      context.wakeCommentId.trim()) ||
-    (typeof context.commentId === "string" &&
-      context.commentId.trim().length > 0 &&
-      context.commentId.trim()) ||
+    (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
+    (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
     null;
   const approvalId =
-    typeof context.approvalId === "string" &&
-    context.approvalId.trim().length > 0
+    typeof context.approvalId === "string" && context.approvalId.trim().length > 0
       ? context.approvalId.trim()
       : null;
   const approvalStatus =
-    typeof context.approvalStatus === "string" &&
-    context.approvalStatus.trim().length > 0
+    typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
       ? context.approvalStatus.trim()
       : null;
   const linkedIssueIds = Array.isArray(context.issueIds)
-    ? context.issueIds.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0,
-      )
+    ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     : [];
   const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
   if (wakeTaskId) env.TASKCORE_TASK_ID = wakeTaskId;
@@ -384,8 +309,7 @@ export async function execute(
   if (wakeCommentId) env.TASKCORE_WAKE_COMMENT_ID = wakeCommentId;
   if (approvalId) env.TASKCORE_APPROVAL_ID = approvalId;
   if (approvalStatus) env.TASKCORE_APPROVAL_STATUS = approvalStatus;
-  if (linkedIssueIds.length > 0)
-    env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
+  if (linkedIssueIds.length > 0) env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
   refreshTaskcoreWorkspaceEnvForExecution({
     env,
     envConfig,
@@ -399,10 +323,7 @@ export async function execute(
     executionTargetIsRemote,
     executionCwd: effectiveExecutionCwd,
   });
-  if (
-    executionTargetIsRemote &&
-    typeof env.GEMINI_CLI_TRUST_WORKSPACE !== "string"
-  ) {
+  if (executionTargetIsRemote && typeof env.GEMINI_CLI_TRUST_WORKSPACE !== "string") {
     env.GEMINI_CLI_TRUST_WORKSPACE = "true";
   }
   if (authToken) {
@@ -426,22 +347,11 @@ export async function execute(
     graceSec,
     onLog,
   });
-  await ensureAdapterExecutionTargetCommandResolvable(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-    {
-      installCommand: SANDBOX_INSTALL_COMMAND,
-      timeoutSec,
-    },
-  );
-  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-  );
+  await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
+    installCommand: SANDBOX_INSTALL_COMMAND,
+    timeoutSec,
+  });
+  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, executionTarget, cwd, runtimeEnv);
   const extraArgs = (() => {
     const fromExtraArgs = asStringArray(config.extraArgs);
     if (fromExtraArgs.length > 0) return fromExtraArgs;
@@ -451,19 +361,18 @@ export async function execute(
   let remoteSkillsDir: string | null = null;
   let localSkillsDir: string | null = null;
   let remoteRuntimeRootDir: string | null = null;
-  let taskcoreBridge: Awaited<
-    ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>
-  > = null;
+  let taskcoreBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>> = null;
 
-  if (executionTargetIsRemote) {
-    try {
-      localSkillsDir = await buildGeminiSkillsDir(config);
-      await onLog(
-        "stdout",
-        `[taskcore] Syncing workspace and Gemini runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-      );
-      const preparedExecutionTargetRuntime =
-        await prepareAdapterExecutionTargetRuntime({
+  try {
+    if (executionTargetIsRemote) {
+      try {
+        localSkillsDir = await buildGeminiSkillsDir(config);
+        await onLog(
+          "stdout",
+          `[taskcore] Syncing workspace and Gemini runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+        );
+        const preparedExecutionTargetRuntime = await prepareAdapterExecutionTargetRuntime({
+          privateRuntime: Boolean(config.managedAiConnection),
           runId,
           target: executionTarget,
           adapterKey: "gemini",
@@ -473,360 +382,278 @@ export async function execute(
           detectCommand: command,
           onProgress: (line) => onLog("stdout", line),
           onRuntimeProgress: ctx.onRuntimeProgress,
-          assets: [
-            {
-              key: "skills",
-              localDir: localSkillsDir,
-              followSymlinks: true,
-            },
-          ],
+          assets: [{
+            key: "skills",
+            localDir: localSkillsDir,
+            followSymlinks: true,
+          }],
         });
-      restoreRemoteWorkspace = () =>
-        preparedExecutionTargetRuntime.restoreWorkspace((line) =>
-          onLog("stdout", line),
-        );
-      effectiveExecutionCwd =
-        preparedExecutionTargetRuntime.workspaceRemoteDir ??
-        effectiveExecutionCwd;
-      refreshTaskcoreWorkspaceEnvForExecution({
-        env,
-        envConfig,
-        workspaceCwd: effectiveWorkspaceCwd,
-        workspaceSource,
-        workspaceId,
-        workspaceRepoUrl,
-        workspaceRepoRef,
-        workspaceHints,
-        agentHome,
-        executionTargetIsRemote,
-        executionCwd: effectiveExecutionCwd,
-      });
-      remoteRuntimeRootDir = preparedExecutionTargetRuntime.runtimeRootDir;
-      const managedHome =
-        adapterExecutionTargetUsesManagedHome(executionTarget);
-      const managedRemoteHomeDir =
-        managedHome && preparedExecutionTargetRuntime.runtimeRootDir
-          ? preparedExecutionTargetRuntime.runtimeRootDir
-          : null;
-      if (managedRemoteHomeDir) {
-        env.HOME = managedRemoteHomeDir;
-      }
-      const remoteHomeDir =
-        managedRemoteHomeDir ??
-        (await readAdapterExecutionTargetHomeDir(runId, executionTarget, {
-          cwd,
+        restoreRemoteWorkspace = () =>
+          preparedExecutionTargetRuntime.restoreWorkspace((line) => onLog("stdout", line));
+        effectiveExecutionCwd = preparedExecutionTargetRuntime.workspaceRemoteDir ?? effectiveExecutionCwd;
+        refreshTaskcoreWorkspaceEnvForExecution({
           env,
-          timeoutSec,
-          graceSec,
-          onLog,
-        }));
-      if (remoteHomeDir && preparedExecutionTargetRuntime.assetDirs.skills) {
-        remoteSkillsDir = path.posix.join(remoteHomeDir, ".gemini", "skills");
-        await runAdapterExecutionTargetShellCommand(
-          runId,
-          executionTarget,
-          `mkdir -p ${JSON.stringify(path.posix.dirname(remoteSkillsDir))} && rm -rf ${JSON.stringify(remoteSkillsDir)} && cp -a ${JSON.stringify(preparedExecutionTargetRuntime.assetDirs.skills)} ${JSON.stringify(remoteSkillsDir)}`,
-          { cwd, env, timeoutSec, graceSec, onLog },
-        );
-      }
-      // Gemini CLI refuses headless runs without an auth selection persisted in
-      // $HOME/.gemini/settings.json ("Invalid auth method selected."); env vars
-      // alone (GEMINI_DEFAULT_AUTH_TYPE) do not satisfy it. With a managed HOME
-      // the runtime root replaces the image home, so any settings baked into the
-      // image are invisible -- pre-select the api-key auth whenever an API key
-      // is provided. Both settings schema generations are written (legacy
-      // selectedAuthType + current security.auth.selectedType). An existing
-      // settings.json (user-shipped via workspace) is left untouched.
-      // Only the managed HOME (the per-run runtime root) is touched: on
-      // non-managed remote targets remoteHomeDir is the user's real home, where
-      // creating files is out of scope and existing settings remain visible.
-      // Key presence check spans the run env AND the host process env: in the
-      // managed sandbox path the key never enters the adapter's run env -- it
-      // reaches the agent pod via the provider's per-run secret (envKeys
-      // passthrough from the host env), so the host env is the signal here.
-      const hasGeminiApiKey = Boolean(
-        env.GEMINI_API_KEY ||
-        env.GOOGLE_API_KEY ||
-        process.env.GEMINI_API_KEY ||
-        process.env.GOOGLE_API_KEY,
-      );
-      if (managedRemoteHomeDir && hasGeminiApiKey) {
-        const remoteSettingsPath = path.posix.join(
-          managedRemoteHomeDir,
-          ".gemini",
-          "settings.json",
-        );
-        const authSettingsJson = JSON.stringify({
-          selectedAuthType: "gemini-api-key",
-          security: { auth: { selectedType: "gemini-api-key" } },
+          envConfig,
+          workspaceCwd: effectiveWorkspaceCwd,
+          workspaceSource,
+          workspaceId,
+          workspaceRepoUrl,
+          workspaceRepoRef,
+          workspaceHints,
+          agentHome,
+          executionTargetIsRemote,
+          executionCwd: effectiveExecutionCwd,
         });
-        await runAdapterExecutionTargetShellCommand(
-          runId,
-          executionTarget,
-          `mkdir -p ${JSON.stringify(path.posix.dirname(remoteSettingsPath))} && { [ -f ${JSON.stringify(remoteSettingsPath)} ] || printf '%s' ${JSON.stringify(authSettingsJson)} > ${JSON.stringify(remoteSettingsPath)}; }`,
-          { cwd, env, timeoutSec, graceSec, onLog },
+        remoteRuntimeRootDir = preparedExecutionTargetRuntime.runtimeRootDir;
+        if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false && config.managedAiConnection && remoteRuntimeRootDir) Object.assign(env, managedRemoteHomeEnvironment(remoteRuntimeRootDir));
+        const managedHome = adapterExecutionTargetUsesManagedHome(executionTarget, Boolean(config.managedAiConnection));
+        const managedRemoteHomeDir =
+          managedHome && preparedExecutionTargetRuntime.runtimeRootDir
+            ? preparedExecutionTargetRuntime.runtimeRootDir
+            : null;
+        if (managedRemoteHomeDir) {
+          env.HOME = managedRemoteHomeDir;
+        }
+        const remoteHomeDir =
+          managedRemoteHomeDir ??
+          (await readAdapterExecutionTargetHomeDir(runId, executionTarget, {
+            cwd,
+            env,
+            timeoutSec,
+            graceSec,
+            onLog,
+          }));
+        if (remoteHomeDir && preparedExecutionTargetRuntime.assetDirs.skills) {
+          remoteSkillsDir = path.posix.join(remoteHomeDir, ".gemini", "skills");
+          await runAdapterExecutionTargetShellCommand(
+            runId,
+            executionTarget,
+            `mkdir -p ${JSON.stringify(path.posix.dirname(remoteSkillsDir))} && rm -rf ${JSON.stringify(remoteSkillsDir)} && cp -a ${JSON.stringify(preparedExecutionTargetRuntime.assetDirs.skills)} ${JSON.stringify(remoteSkillsDir)}`,
+            { cwd, env, timeoutSec, graceSec, onLog },
+          );
+        }
+        // Gemini CLI refuses headless runs without an auth selection persisted in
+        // $HOME/.gemini/settings.json ("Invalid auth method selected."); env vars
+        // alone (GEMINI_DEFAULT_AUTH_TYPE) do not satisfy it. With a managed HOME
+        // the runtime root replaces the image home, so any settings baked into the
+        // image are invisible -- pre-select the api-key auth whenever an API key
+        // is provided. Both settings schema generations are written (legacy
+        // selectedAuthType + current security.auth.selectedType). An existing
+        // settings.json (user-shipped via workspace) is left untouched.
+        // Only the managed HOME (the per-run runtime root) is touched: on
+        // non-managed remote targets remoteHomeDir is the user's real home, where
+        // creating files is out of scope and existing settings remain visible.
+        // Key presence check spans the run env AND the host process env: in the
+        // managed sandbox path the key never enters the adapter's run env -- it
+        // reaches the agent pod via the provider's per-run secret (envKeys
+        // passthrough from the host env), so the host env is the signal here.
+        const hasGeminiApiKey = Boolean(
+          env.GEMINI_API_KEY || env.GOOGLE_API_KEY ||
+          process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
         );
+        if (managedRemoteHomeDir && hasGeminiApiKey) {
+          const remoteSettingsPath = path.posix.join(managedRemoteHomeDir, ".gemini", "settings.json");
+          const authSettingsJson = JSON.stringify({
+            selectedAuthType: "gemini-api-key",
+            security: { auth: { selectedType: "gemini-api-key" } },
+          });
+          await runAdapterExecutionTargetShellCommand(
+            runId,
+            executionTarget,
+            `mkdir -p ${JSON.stringify(path.posix.dirname(remoteSettingsPath))} && { [ -f ${JSON.stringify(remoteSettingsPath)} ] || printf '%s' ${JSON.stringify(authSettingsJson)} > ${JSON.stringify(remoteSettingsPath)}; }`,
+            { cwd, env, timeoutSec, graceSec, onLog },
+          );
+        }
+      } catch (error) {
+        await Promise.allSettled([
+          restoreRemoteWorkspace?.(),
+          localSkillsDir ? fs.rm(path.dirname(localSkillsDir), { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
+        ]);
+        restoreRemoteWorkspace = null;
+        throw error;
       }
-    } catch (error) {
-      await Promise.allSettled([
-        restoreRemoteWorkspace?.(),
-        localSkillsDir
-          ? fs
-              .rm(path.dirname(localSkillsDir), {
-                recursive: true,
-                force: true,
-              })
-              .catch(() => undefined)
-          : Promise.resolve(),
-      ]);
-      throw error;
     }
-  }
-  const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(
-    executionTarget,
-    effectiveExecutionCwd,
-  );
-  if (
-    executionTargetIsRemote &&
-    adapterExecutionTargetUsesTaskcoreBridge(executionTarget)
-  ) {
-    taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
-      runId,
-      target: runtimeExecutionTarget,
-      enableSandboxDuplexBridge:
-        adapterExecutionTargetEnablesSandboxDuplexBridge(
-          runtimeExecutionTarget,
-        ),
-      duplexObservabilityRecorder:
-        adapterExecutionTargetDuplexObservabilityRecorder(
-          runtimeExecutionTarget,
-        ),
-      runtimeRootDir: remoteRuntimeRootDir,
-      adapterKey: "gemini",
-      timeoutSec,
-      hostApiToken: env.TASKCORE_API_KEY,
-      onLog,
-    });
-    if (taskcoreBridge) {
-      Object.assign(env, taskcoreBridge.env);
+    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+    if (executionTargetIsRemote && adapterExecutionTargetUsesTaskcoreBridge(executionTarget)) {
+      taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
+        runId,
+        target: runtimeExecutionTarget,
+        enableSandboxDuplexBridge: adapterExecutionTargetEnablesSandboxDuplexBridge(runtimeExecutionTarget),
+        duplexObservabilityRecorder: adapterExecutionTargetDuplexObservabilityRecorder(runtimeExecutionTarget),
+        runtimeRootDir: remoteRuntimeRootDir,
+        adapterKey: "gemini",
+        timeoutSec,
+        hostApiToken: env.TASKCORE_API_KEY,
+        onLog,
+      });
+      if (taskcoreBridge) {
+        Object.assign(env, taskcoreBridge.env);
+      }
     }
-  }
 
-  const runtimeSessionParams = parseObject(runtime.sessionParams);
-  const runtimeSessionId = asString(
-    runtimeSessionParams.sessionId,
-    runtime.sessionId ?? "",
-  );
-  const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-  const runtimeRemoteExecution = parseObject(
-    runtimeSessionParams.remoteExecution,
-  );
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    (runtimeSessionCwd.length === 0 ||
-      path.resolve(runtimeSessionCwd) ===
-        path.resolve(effectiveExecutionCwd)) &&
-    adapterExecutionTargetSessionMatches(
-      runtimeRemoteExecution,
-      runtimeExecutionTarget,
-    );
-  const sessionId = canResumeSession ? runtimeSessionId : null;
-  if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[taskcore] Gemini session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
-    );
-  } else if (runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[taskcore] Gemini session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
-    );
-  }
-
-  const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
-  const instructionsDir = instructionsFilePath
-    ? `${path.dirname(instructionsFilePath)}/`
-    : "";
-  let instructionsPrefix = "";
-  if (instructionsFilePath) {
-    try {
-      const instructionsContents = await fs.readFile(
-        instructionsFilePath,
-        "utf8",
-      );
-      instructionsPrefix =
-        `${instructionsContents}\n\n` +
-        `The above agent instructions were loaded from ${instructionsFilePath}. ` +
-        `Resolve any relative file references from ${instructionsDir}.\n\n`;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+    const runtimeSessionParams = parseObject(runtime.sessionParams);
+    const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+    const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
+    const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
+    const canResumeSession =
+      runtimeSessionId.length > 0 &&
+      (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(effectiveExecutionCwd)) &&
+      adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
+    const sessionId = canResumeSession ? runtimeSessionId : null;
+    if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
       await onLog(
         "stdout",
-        `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+        `[taskcore] Gemini session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
+      );
+    } else if (runtimeSessionId && !canResumeSession) {
+      await onLog(
+        "stdout",
+        `[taskcore] Gemini session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
       );
     }
-  }
-  const commandNotes = (() => {
-    const notes: string[] = [
-      "Prompt is passed to Gemini via --prompt for non-interactive execution.",
-    ];
-    notes.push("Added --approval-mode yolo for unattended execution.");
-    notes.push(
-      "Set headless terminal/browser env so Gemini fails fast instead of opening interactive auth or color prompts.",
-    );
-    if (executionTargetIsRemote) {
-      notes.push(
-        "Set GEMINI_CLI_TRUST_WORKSPACE=true for remote headless execution.",
-      );
+
+    const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+    const instructionsDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
+    let instructionsPrefix = "";
+    if (instructionsFilePath) {
+      try {
+        const instructionsContents = await fs.readFile(instructionsFilePath, "utf8");
+        instructionsPrefix =
+          `${instructionsContents}\n\n` +
+          `The above agent instructions were loaded from ${instructionsFilePath}. ` +
+          `Resolve any relative file references from ${instructionsDir}.\n\n`;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await onLog(
+          "stdout",
+          `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+        );
+      }
     }
-    if (!instructionsFilePath) return notes;
-    if (instructionsPrefix.length > 0) {
+    const commandNotes = (() => {
+      const notes: string[] = ["Prompt is passed to Gemini via --prompt for non-interactive execution."];
+      notes.push("Added --approval-mode yolo for unattended execution.");
+      notes.push("Set headless terminal/browser env so Gemini fails fast instead of opening interactive auth or color prompts.");
+      if (executionTargetIsRemote) {
+        notes.push("Set GEMINI_CLI_TRUST_WORKSPACE=true for remote headless execution.");
+      }
+      if (!instructionsFilePath) return notes;
+      if (instructionsPrefix.length > 0) {
+        notes.push(
+          `Loaded agent instructions from ${instructionsFilePath}`,
+          `Prepended instructions + path directive to prompt (relative references from ${instructionsDir}).`,
+        );
+        return notes;
+      }
       notes.push(
-        `Loaded agent instructions from ${instructionsFilePath}`,
-        `Prepended instructions + path directive to prompt (relative references from ${instructionsDir}).`,
+        `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
       );
       return notes;
-    }
-    notes.push(
-      `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
-    );
-    return notes;
-  })();
+    })();
 
-  const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
-  const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
-  };
-  const buildPrompt = (resumedSession: boolean) => {
-    const renderedBootstrapPrompt =
-      !resumedSession && bootstrapPromptTemplate.trim().length > 0
-        ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
-        : "";
-    const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(
+    const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
+    const templateData = {
+      agentId: agent.id,
+      companyId: agent.companyId,
+      runId,
+      company: { id: agent.companyId },
+      agent,
+      run: { id: runId, source: "on_demand" },
       context,
-      {
+    };
+    const buildPrompt = (resumedSession: boolean) => {
+      const renderedBootstrapPrompt =
+        !resumedSession && bootstrapPromptTemplate.trim().length > 0
+          ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
+          : "";
+      const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(context, {
         resumedSession,
         includeCommunicationGuidance: false,
-      },
-    );
-    const shouldUseResumeDeltaPrompt = resumedSession && wakePrompt.length > 0;
-    const renderedPrompt =
-      shouldUseResumeDeltaPrompt ||
-      isTaskcoreRecoveryWakePayload(context.taskcoreWake)
+      });
+      const shouldUseResumeDeltaPrompt = resumedSession && wakePrompt.length > 0;
+      const renderedPrompt = shouldUseResumeDeltaPrompt || isTaskcoreRecoveryWakePayload(context.taskcoreWake)
         ? ""
         : renderTemplate(promptTemplate, templateData);
-    const sessionHandoffNote = asString(
-      context.taskcoreSessionHandoffMarkdown,
-      "",
-    ).trim();
-    const taskcoreEnvNote = renderTaskcoreEnvNote(env);
-    const apiAccessNote = renderApiAccessNote(env);
-    const basePrompt = joinPromptSections([
-      instructionsPrefix,
-      renderedBootstrapPrompt,
-      wakePrompt,
-      taskContextNote,
-      sessionHandoffNote,
-      taskcoreEnvNote,
-      apiAccessNote,
-      renderedPrompt,
-    ]);
-    return {
-      basePrompt,
-      promptMetrics: {
-        promptChars: basePrompt.length,
-        instructionsChars: instructionsPrefix.length,
-        bootstrapPromptChars: renderedBootstrapPrompt.length,
-        wakePromptChars: wakePrompt.length,
-        taskContextChars: taskContextNote.length,
-        sessionHandoffChars: sessionHandoffNote.length,
-        runtimeNoteChars: taskcoreEnvNote.length + apiAccessNote.length,
-        heartbeatPromptChars: renderedPrompt.length,
-      },
+      const sessionHandoffNote = asString(context.taskcoreSessionHandoffMarkdown, "").trim();
+      const taskcoreEnvNote = renderTaskcoreEnvNote(env);
+      const apiAccessNote = renderApiAccessNote(env);
+      const basePrompt = joinPromptSections([
+        instructionsPrefix,
+        renderedBootstrapPrompt,
+        wakePrompt,
+        taskContextNote,
+        sessionHandoffNote,
+        taskcoreEnvNote,
+        apiAccessNote,
+        renderedPrompt,
+      ]);
+      return {
+        basePrompt,
+        promptMetrics: {
+          promptChars: basePrompt.length,
+          instructionsChars: instructionsPrefix.length,
+          bootstrapPromptChars: renderedBootstrapPrompt.length,
+          wakePromptChars: wakePrompt.length,
+          taskContextChars: taskContextNote.length,
+          sessionHandoffChars: sessionHandoffNote.length,
+          runtimeNoteChars: taskcoreEnvNote.length + apiAccessNote.length,
+          heartbeatPromptChars: renderedPrompt.length,
+        },
+      };
     };
-  };
 
-  const buildArgs = (resumeSessionId: string | null, prompt: string) => {
-    const args = ["--output-format", "stream-json"];
-    if (resumeSessionId) args.push("--resume", resumeSessionId);
-    if (model && model !== DEFAULT_GEMINI_LOCAL_MODEL)
-      args.push("--model", model);
-    args.push("--approval-mode", "yolo");
-    if (sandbox) {
-      args.push("--sandbox");
-    } else {
-      args.push("--sandbox=none");
-    }
-    if (extraArgs.length > 0) args.push(...extraArgs);
-    args.push("--prompt", prompt);
-    return args;
-  };
+    const buildArgs = (resumeSessionId: string | null, prompt: string) => {
+      const args = ["--output-format", "stream-json"];
+      if (resumeSessionId) args.push("--resume", resumeSessionId);
+      if (model && model !== DEFAULT_GEMINI_LOCAL_MODEL) args.push("--model", model);
+      args.push("--approval-mode", "yolo");
+      if (sandbox) {
+        args.push("--sandbox");
+      } else {
+        args.push("--sandbox=none");
+      }
+      if (extraArgs.length > 0) args.push(...extraArgs);
+      args.push("--prompt", prompt);
+      return args;
+    };
 
-  const runAttempt = async (resumeSessionId: string | null) => {
-    await hydrateFreshSessionHandoff(ctx, {
-      resumedSession: Boolean(resumeSessionId),
-    });
-    const { basePrompt, promptMetrics } = buildPrompt(Boolean(resumeSessionId));
-    const prompt = joinPromptSections([
-      selectInitialCommunicationGuidance(context, {
-        resumedSession: Boolean(resumeSessionId),
-      }),
-      basePrompt,
-    ]);
-    const args = buildArgs(resumeSessionId, prompt);
-    const invocationEnv = buildGeminiHeadlessEnv(env);
-    const invocationRuntimeEnv = buildGeminiRuntimeEnv(env);
-    const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
-      runtimeEnv: invocationRuntimeEnv,
-      includeRuntimeKeys: ["HOME"],
-      resolvedCommand,
-    });
-    if (onMeta) {
-      await onMeta({
-        adapterType: "gemini_local",
-        command: resolvedCommand,
-        cwd: effectiveExecutionCwd,
-        commandNotes,
-        commandArgs: args.map((value, index) =>
-          index === args.length - 1 ? `<prompt ${prompt.length} chars>` : value,
-        ),
-        env: loggedEnv,
-        prompt,
-        promptMetrics: { ...promptMetrics, promptChars: prompt.length },
-        context,
+    const runAttempt = async (resumeSessionId: string | null) => {
+      await hydrateFreshSessionHandoff(ctx, { resumedSession: Boolean(resumeSessionId) });
+      const { basePrompt, promptMetrics } = buildPrompt(Boolean(resumeSessionId));
+      const prompt = joinPromptSections([
+        selectInitialCommunicationGuidance(context, { resumedSession: Boolean(resumeSessionId) }),
+        basePrompt,
+      ]);
+      const args = buildArgs(resumeSessionId, prompt);
+      const invocationEnv = buildGeminiHeadlessEnv(env);
+      const invocationRuntimeEnv = buildGeminiRuntimeEnv(env);
+      const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
+        runtimeEnv: invocationRuntimeEnv,
+        includeRuntimeKeys: ["HOME"],
+        resolvedCommand,
       });
-    }
+      if (onMeta) {
+        await onMeta({
+          adapterType: "gemini_local",
+          command: resolvedCommand,
+          cwd: effectiveExecutionCwd,
+          commandNotes,
+          commandArgs: args.map((value, index) => (
+            index === args.length - 1 ? `<prompt ${prompt.length} chars>` : value
+          )),
+          env: loggedEnv,
+          prompt,
+          promptMetrics: { ...promptMetrics, promptChars: prompt.length },
+          context,
+        });
+      }
 
-    const consumeAccounting = createGeminiJsonlParser();
-    const accountingLog = createUsageCheckpointLog(
-      onLog,
-      ctx.onUsage,
-      (stdout) => {
+      const consumeAccounting = createGeminiJsonlParser();
+      const accountingLog = createUsageCheckpointLog(onLog, ctx.onUsage, stdout => {
         const parsed = consumeAccounting(stdout);
-        return {
-          usage: parsed.usage,
-          costUsd: parsed.costUsd,
-          usageBasis: "per_run",
-          provider: "google",
-          biller: "google",
-          billingType,
-          model,
-          complete: parsed.resultEvent !== null,
-        };
-      },
-    );
-    const proc = await runAdapterExecutionTargetProcess(
-      runId,
-      runtimeExecutionTarget,
-      command,
-      args,
-      {
+        return { usage: parsed.usage, costUsd: parsed.costUsd, usageBasis: "per_run", provider: "google", biller: "google", billingType, model, complete: parsed.resultEvent !== null };
+      });
+      const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env: invocationEnv,
@@ -837,91 +664,81 @@ export async function execute(
         onLog: accountingLog,
         runLogTail: taskcoreBridge?.runLogTail,
         settleRunDisposition: taskcoreBridge?.settleRunDisposition,
-      },
-    );
-    await accountingLog.flush();
-    return {
-      proc,
-      parsed: parseGeminiJsonl(proc.stdout),
-    };
-  };
-
-  const toResult = (
-    attempt: {
-      proc: {
-        exitCode: number | null;
-        signal: string | null;
-        timedOut: boolean;
-        stdout: string;
-        stderr: string;
-        errorCode?: string | null;
-      };
-      parsed: ReturnType<typeof parseGeminiJsonl>;
-    },
-    clearSessionOnMissingSession = false,
-    isRetry = false,
-  ): AdapterExecutionResult => {
-    const authMeta = detectGeminiAuthRequired({
-      parsed: attempt.parsed.resultEvent,
-      stdout: attempt.proc.stdout,
-      stderr: attempt.proc.stderr,
-    });
-    const networkUnavailable = isGeminiTransientNetworkError(
-      attempt.proc.stdout,
-      attempt.proc.stderr,
-    );
-
-    if (attempt.proc.timedOut) {
+      });
+      await accountingLog.flush();
       return {
-        exitCode: attempt.proc.exitCode,
-        signal: attempt.proc.signal,
-        timedOut: true,
-        usageComplete: attempt.parsed.resultEvent !== null,
-        usage: attempt.parsed.usage,
-        usageBasis: "per_run",
-        provider: "google",
-        biller: "google",
-        model,
-        billingType,
-        costUsd: attempt.parsed.costUsd,
-        errorMessage: `Timed out after ${timeoutSec}s`,
-        errorCode: authMeta.requiresAuth
-          ? "gemini_auth_required"
-          : networkUnavailable
-            ? "gemini_network_unavailable"
-            : null,
-        clearSession: clearSessionOnMissingSession,
+        proc,
+        parsed: parseGeminiJsonl(proc.stdout),
       };
-    }
+    };
 
-    const parsedError =
-      typeof attempt.parsed.errorMessage === "string"
-        ? attempt.parsed.errorMessage.trim()
-        : "";
-    const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
-    const structuredFailure = attempt.parsed.resultEvent
-      ? describeGeminiFailure(attempt.parsed.resultEvent)
-      : null;
-    const fallbackErrorMessage =
-      parsedError ||
-      structuredFailure ||
-      stderrLine ||
-      `Gemini exited with code ${attempt.proc.exitCode ?? -1}`;
-    const failed = (attempt.proc.exitCode ?? 0) !== 0;
-    const clearSessionForTurnLimit = isGeminiTurnLimitResult(
-      attempt.parsed.resultEvent,
-      attempt.proc.exitCode,
-    );
+    const toResult = (
+      attempt: {
+        proc: {
+          exitCode: number | null;
+          signal: string | null;
+          timedOut: boolean;
+          stdout: string;
+          stderr: string;
+          errorCode?: string | null;
+        };
+        parsed: ReturnType<typeof parseGeminiJsonl>;
+      },
+      clearSessionOnMissingSession = false,
+      isRetry = false,
+    ): AdapterExecutionResult => {
+      const authMeta = detectGeminiAuthRequired({
+        parsed: attempt.parsed.resultEvent,
+        stdout: attempt.proc.stdout,
+        stderr: attempt.proc.stderr,
+      });
+      const networkUnavailable = isGeminiTransientNetworkError(attempt.proc.stdout, attempt.proc.stderr);
 
-    // On retry, don't fall back to old session ID — the old session was stale
-    const canFallbackToRuntimeSession = !isRetry;
-    const resolvedSessionId =
-      attempt.parsed.sessionId ??
-      (canFallbackToRuntimeSession
-        ? (runtimeSessionId ?? runtime.sessionId ?? null)
-        : null);
-    const resolvedSessionParams = resolvedSessionId
-      ? ({
+      if (attempt.proc.timedOut) {
+        return {
+          exitCode: attempt.proc.exitCode,
+          signal: attempt.proc.signal,
+          timedOut: true,
+          usageComplete: attempt.parsed.resultEvent !== null,
+            usage: attempt.parsed.usage,
+            usageBasis: "per_run",
+            provider: "google",
+            biller: "google",
+            model,
+            billingType,
+            costUsd: attempt.parsed.costUsd,
+          errorMessage: `Timed out after ${timeoutSec}s`,
+          errorCode: authMeta.requiresAuth
+            ? "gemini_auth_required"
+            : networkUnavailable
+              ? "gemini_network_unavailable"
+              : null,
+          clearSession: clearSessionOnMissingSession,
+        };
+      }
+
+      const parsedError = typeof attempt.parsed.errorMessage === "string" ? attempt.parsed.errorMessage.trim() : "";
+      const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
+      const structuredFailure = attempt.parsed.resultEvent
+        ? describeGeminiFailure(attempt.parsed.resultEvent)
+        : null;
+      const fallbackErrorMessage =
+        parsedError ||
+        structuredFailure ||
+        stderrLine ||
+        `Gemini exited with code ${attempt.proc.exitCode ?? -1}`;
+      const failed = (attempt.proc.exitCode ?? 0) !== 0;
+      const clearSessionForTurnLimit = isGeminiTurnLimitResult(
+        attempt.parsed.resultEvent,
+        attempt.proc.exitCode,
+      );
+
+      // On retry, don't fall back to old session ID — the old session was stale
+      const canFallbackToRuntimeSession = !isRetry;
+      const resolvedSessionId = attempt.parsed.sessionId
+        ?? (canFallbackToRuntimeSession ? (runtimeSessionId ?? runtime.sessionId ?? null) : null);
+      const resolvedSessionParams = resolvedSessionId
+        ? ({
           sessionId: resolvedSessionId,
           cwd: effectiveExecutionCwd,
           ...(workspaceId ? { workspaceId } : {}),
@@ -929,70 +746,60 @@ export async function execute(
           ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
           ...(executionTargetIsRemote
             ? {
-                remoteExecution: adapterExecutionTargetSessionIdentity(
-                  runtimeExecutionTarget,
-                ),
+                remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
               }
             : {}),
         } as Record<string, unknown>)
-      : null;
-    const resultJson: Record<string, unknown> = {
-      ...(attempt.parsed.resultEvent ?? {
-        stdout: attempt.proc.stdout,
-        stderr: attempt.proc.stderr,
-      }),
-      ...(failed && clearSessionForTurnLimit
-        ? { stopReason: "max_turns_exhausted" }
-        : {}),
-    };
+        : null;
+      const resultJson: Record<string, unknown> = {
+        ...(attempt.parsed.resultEvent ?? {
+          stdout: attempt.proc.stdout,
+          stderr: attempt.proc.stderr,
+        }),
+        ...(failed && clearSessionForTurnLimit ? { stopReason: "max_turns_exhausted" } : {}),
+      };
 
-    return {
-      exitCode: attempt.proc.exitCode,
-      signal: attempt.proc.signal,
-      timedOut: false,
-      usageComplete: attempt.parsed.resultEvent !== null,
-      usageBasis: "per_run",
-      errorMessage: failed ? fallbackErrorMessage : null,
-      // Forward the transport-level error code from the run-disposition seam
-      // first. A lost duplex control channel surfaces the typed
-      // `duplex_channel_lost` code before any provider classification.
-      errorCode: attempt.proc.errorCode
-        ? attempt.proc.errorCode
-        : failed && authMeta.requiresAuth
+      return {
+        exitCode: attempt.proc.exitCode,
+        signal: attempt.proc.signal,
+        timedOut: false,
+        usageComplete: attempt.parsed.resultEvent !== null,
+        usageBasis: "per_run",
+        errorMessage: failed ? fallbackErrorMessage : null,
+        // Forward the transport-level error code from the run-disposition seam
+        // first. A lost duplex control channel surfaces the typed
+        // `duplex_channel_lost` code before any provider classification.
+        errorCode: attempt.proc.errorCode
+          ? attempt.proc.errorCode
+          : failed && authMeta.requiresAuth
           ? "gemini_auth_required"
           : failed && clearSessionForTurnLimit
-            ? "max_turns_exhausted"
-            : failed && networkUnavailable
-              ? "gemini_network_unavailable"
-              : null,
-      usage: attempt.parsed.usage,
-      sessionId: resolvedSessionId,
-      sessionParams: resolvedSessionParams,
-      sessionDisplayId: resolvedSessionId,
-      provider: "google",
-      biller: "google",
-      model,
-      billingType,
-      costUsd: attempt.parsed.costUsd,
-      resultJson,
-      summary: attempt.parsed.summary,
-      question: attempt.parsed.question,
-      clearSession:
-        clearSessionForTurnLimit ||
-        Boolean(clearSessionOnMissingSession && !resolvedSessionId),
+          ? "max_turns_exhausted"
+          : failed && networkUnavailable
+          ? "gemini_network_unavailable"
+          : null,
+        usage: attempt.parsed.usage,
+        sessionId: resolvedSessionId,
+        sessionParams: resolvedSessionParams,
+        sessionDisplayId: resolvedSessionId,
+        provider: "google",
+        biller: "google",
+        model,
+        billingType,
+        costUsd: attempt.parsed.costUsd,
+        resultJson,
+        summary: attempt.parsed.summary,
+        question: attempt.parsed.question,
+        clearSession: clearSessionForTurnLimit || Boolean(clearSessionOnMissingSession && !resolvedSessionId),
+      };
     };
-  };
 
-  try {
     const initial = await runAttempt(sessionId);
     if (
       sessionId &&
       !initial.proc.timedOut &&
       (initial.proc.exitCode ?? 0) !== 0 &&
-      isGeminiSessionUnrecoverableError(
-        initial.proc.stdout,
-        initial.proc.stderr,
-      )
+      isGeminiSessionUnrecoverableError(initial.proc.stdout, initial.proc.stderr)
     ) {
       await onLog(
         "stdout",
@@ -1010,14 +817,7 @@ export async function execute(
       await Promise.all([
         taskcoreBridge?.stop(),
         restoreRemoteWorkspace?.(),
-        localSkillsDir
-          ? fs
-              .rm(path.dirname(localSkillsDir), {
-                recursive: true,
-                force: true,
-              })
-              .catch(() => undefined)
-          : Promise.resolve(),
+        localSkillsDir ? fs.rm(path.dirname(localSkillsDir), { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
       ]);
     }
   }
