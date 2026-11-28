@@ -1,4 +1,4 @@
-# TaskCore Evals Integration Contract
+# Taskcore Evals Integration Contract
 
 ## Stable consumer inputs
 
@@ -26,14 +26,14 @@ bytes against the supplied digest, and invokes that exact executable with
 `assertTaskcoreRunnerEvalCompatibility` checks the complete join before any
 provider process starts:
 
-| Dimension        | V1 rule                                                                                      |
-| ---------------- | -------------------------------------------------------------------------------------------- |
-| Package          | Exact package version matches loaded build metadata.                                         |
-| Binary           | runnerd package version and binary-artifact contract match the package.                      |
-| PRP              | Package, runnerd, and consumer version ranges have a common version.                         |
-| Semantic catalog | Contract version and canonical content digest both match.                                    |
-| Harness driver   | Contract and negotiated PRP versions match and every required capability is explicitly true. |
-| Native output    | Consumer and runnerd both select `taskcore-runner/native-execution/v1`.                      |
+| Dimension | V1 rule |
+| --- | --- |
+| Package | Exact package version matches loaded build metadata. |
+| Binary | runnerd package version and binary-artifact contract match the package. |
+| PRP | Package, runnerd, and consumer version ranges have a common version. |
+| Semantic catalog | Contract version and canonical content digest both match. |
+| Harness driver | Contract and negotiated PRP versions match and every required capability is explicitly true. |
+| Native output | Consumer and runnerd both select `taskcore-runner/native-execution/v1`. |
 
 Failures use `taskcore_runner_eval_incompatible` and include all detected
 component issues with expected and received values. A catalog, driver, or PRP
@@ -62,6 +62,21 @@ tool effect as `denied`; it never turns that effect into a successful mutation.
 Evals owns conversion of this bundle into Evalbook ledger, scores, and reports.
 The App package does not implement an Evalbook environment loader, importer,
 grid, comparison, or report renderer.
+
+## Direct eval cost provenance
+
+Codex App Server supplies token usage, not a provider USD receipt. Its direct
+`eval-session` result therefore sets `providerReportedCostNanodollars` to null
+and `providerReportedCostProvenance` to `unavailable`. The pinned token-price
+estimate remains in `estimatedCostNanodollars` with `costCoverage: estimated`.
+A missing receipt must not appear as a free request.
+
+`legacyLedgerCostNanodollars` retains the unverified ledger amount for Codex.
+This amount and the token estimate still participate in the existing budget
+stop. The ledger amount is not provider billing, and consumers must not add it
+to the estimate or treat its zero placeholder as proof of zero spend. Raw
+usage receipts remain in the snapshot. Older artifacts remain their original
+measurements; this change does not reconcile invoices or reprice history.
 
 ## Deterministic conformance
 
