@@ -1,7 +1,7 @@
 ---
 name: ramp
 description: Fetch and follow Ramp's published agent playbooks inside Taskcore, with mandatory approval gates for spend, incorporation, cards, account setup, and other financial actions.
-key: taskcore/optional/finance/ramp
+key: khulnasoft/optional/finance/ramp
 recommendedForRoles:
   - finance
   - operations
