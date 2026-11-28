@@ -14,6 +14,7 @@ import {
   externalObjectFallbackTone,
   externalObjectIconForCategory,
   externalObjectIconForKey,
+  externalObjectIconForLiveness,
   externalObjectLivenessLabel,
   externalObjectProviderLabel,
   externalObjectToneSeverity,
@@ -42,27 +43,21 @@ const emptySummary: ExternalObjectSummary = {
 describe("normalizeExternalObjectHref", () => {
   it("lowercases the host (case preserving the path) and drops query/fragment", () => {
     expect(
-      normalizeExternalObjectHref(
-        "HTTPS://Github.com/Acme/Web/pull/241?token=abc#frag",
-      ),
+      normalizeExternalObjectHref("HTTPS://Github.com/Acme/Web/pull/241?token=abc#frag"),
     ).toBe("https://github.com/Acme/Web/pull/241");
   });
 
   it("rejects non-http(s) and userinfo-bearing URLs", () => {
     expect(normalizeExternalObjectHref("javascript:alert(1)")).toBeNull();
     expect(normalizeExternalObjectHref("ftp://example.com/file")).toBeNull();
-    expect(
-      normalizeExternalObjectHref("https://user:pass@example.com/"),
-    ).toBeNull();
+    expect(normalizeExternalObjectHref("https://user:pass@example.com/")).toBeNull();
     expect(normalizeExternalObjectHref(null)).toBeNull();
     expect(normalizeExternalObjectHref(undefined)).toBeNull();
     expect(normalizeExternalObjectHref("not a url")).toBeNull();
   });
 
   it("defaults pathless URLs to /", () => {
-    expect(normalizeExternalObjectHref("https://example.com")).toBe(
-      "https://example.com/",
-    );
+    expect(normalizeExternalObjectHref("https://example.com")).toBe("https://example.com/");
   });
 });
 
@@ -76,28 +71,14 @@ describe("fetchIssueExternalObjectSummariesInBatches", () => {
       { length: EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE * 2 + 3 },
       (_entry, index) => `issue-${index}`,
     );
-    vi.mocked(externalObjectsApi.getIssueSummaries).mockImplementation(
-      async (_companyId, ids) => ({
-        summaries: Object.fromEntries(
-          ids.map((id) => [
-            id,
-            { ...emptySummary, total: id.endsWith("-0") ? 1 : 0 },
-          ]),
-        ),
-      }),
-    );
+    vi.mocked(externalObjectsApi.getIssueSummaries).mockImplementation(async (_companyId, ids) => ({
+      summaries: Object.fromEntries(ids.map((id) => [id, { ...emptySummary, total: id.endsWith("-0") ? 1 : 0 }])),
+    }));
 
-    const result = await fetchIssueExternalObjectSummariesInBatches(
-      "company-1",
-      issueIds,
-    );
+    const result = await fetchIssueExternalObjectSummariesInBatches("company-1", issueIds);
 
     expect(externalObjectsApi.getIssueSummaries).toHaveBeenCalledTimes(3);
-    expect(
-      vi
-        .mocked(externalObjectsApi.getIssueSummaries)
-        .mock.calls.map((call) => call[1].length),
-    ).toEqual([
+    expect(vi.mocked(externalObjectsApi.getIssueSummaries).mock.calls.map((call) => call[1].length)).toEqual([
       EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE,
       EXTERNAL_OBJECT_SUMMARY_BATCH_SIZE,
       3,
@@ -109,9 +90,7 @@ describe("fetchIssueExternalObjectSummariesInBatches", () => {
 
 describe("external-objects helpers", () => {
   it("labels categories with copy from the UX spec", () => {
-    expect(externalObjectCategoryLabel("auth_required")).toBe(
-      "Authorization required",
-    );
+    expect(externalObjectCategoryLabel("auth_required")).toBe("Authorization required");
     expect(externalObjectCategoryLabel("succeeded")).toBe("Succeeded");
     expect(externalObjectCategoryLabel("unknown")).toBe("Not yet resolved");
   });
@@ -124,9 +103,7 @@ describe("external-objects helpers", () => {
 
   it("falls back to a humanised label for unknown providers and types", () => {
     expect(externalObjectProviderLabel("github")).toBe("GitHub");
-    expect(externalObjectProviderLabel("hubspot_marketing")).toBe(
-      "Hubspot Marketing",
-    );
+    expect(externalObjectProviderLabel("hubspot_marketing")).toBe("Hubspot Marketing");
     expect(externalObjectProviderLabel(null)).toBe("External");
     expect(externalObjectTypeLabel("workflow_run")).toBe("workflow run");
     expect(externalObjectTypeLabel("url_link")).toBe("URL");
@@ -135,12 +112,8 @@ describe("external-objects helpers", () => {
 
   it("labels generic URL link objects as URL", () => {
     expect(externalObjectDisplayLabel("url", "link")).toBe("URL");
-    expect(externalObjectDisplayLabel("url", "link", "Canonical URL")).toBe(
-      "Canonical URL",
-    );
-    expect(externalObjectDisplayLabel("github", "pull_request")).toBe(
-      "GitHub pull request",
-    );
+    expect(externalObjectDisplayLabel("url", "link", "Canonical URL")).toBe("Canonical URL");
+    expect(externalObjectDisplayLabel("github", "pull_request")).toBe("GitHub pull request");
   });
 
   it("labels unresolved known objects as not refreshed while preserving generic URL copy", () => {
@@ -180,18 +153,10 @@ describe("external-objects helpers", () => {
   });
 
   it("orders tones from danger down to muted", () => {
-    expect(externalObjectToneSeverity("danger")).toBeGreaterThan(
-      externalObjectToneSeverity("warning"),
-    );
-    expect(externalObjectToneSeverity("warning")).toBeGreaterThan(
-      externalObjectToneSeverity("info"),
-    );
-    expect(externalObjectToneSeverity("info")).toBeGreaterThan(
-      externalObjectToneSeverity("success"),
-    );
-    expect(externalObjectToneSeverity("success")).toBeGreaterThan(
-      externalObjectToneSeverity("muted"),
-    );
+    expect(externalObjectToneSeverity("danger")).toBeGreaterThan(externalObjectToneSeverity("warning"));
+    expect(externalObjectToneSeverity("warning")).toBeGreaterThan(externalObjectToneSeverity("info"));
+    expect(externalObjectToneSeverity("info")).toBeGreaterThan(externalObjectToneSeverity("success"));
+    expect(externalObjectToneSeverity("success")).toBeGreaterThan(externalObjectToneSeverity("muted"));
     expect(externalObjectToneSeverity(null)).toBe(0);
     expect(externalObjectToneSeverity("nonsense")).toBe(0);
   });
@@ -206,75 +171,34 @@ describe("external-objects helpers", () => {
   });
 
   it("returns the spec lucide icon names for every category", () => {
-    expect(
-      externalObjectIconForCategory("succeeded").displayName ?? "",
-    ).toMatch(/CheckCircle2|Check/);
-    expect(externalObjectIconForCategory("failed").displayName ?? "").toMatch(
-      /XCircle|X/,
-    );
-    expect(
-      externalObjectIconForCategory("auth_required").displayName ?? "",
-    ).toMatch(/KeyRound|Key/);
-    expect(
-      externalObjectIconForCategory("unreachable").displayName ?? "",
-    ).toMatch(/CloudOff|Cloud/);
-    expect(externalObjectIconForCategory("running").displayName ?? "").toMatch(
-      /Loader2|Loader/,
-    );
+    expect(externalObjectIconForCategory("succeeded").displayName ?? "").toMatch(/CheckCircle2|Check/);
+    expect(externalObjectIconForCategory("failed").displayName ?? "").toMatch(/XCircle|X/);
+    expect(externalObjectIconForCategory("auth_required").displayName ?? "").toMatch(/KeyRound|Key/);
+    expect(externalObjectIconForCategory("unreachable").displayName ?? "").toMatch(/CloudOff|Cloud/);
+    expect(externalObjectIconForCategory("running").displayName ?? "").toMatch(/Loader2|Loader/);
   });
 
   it("maps provider-controlled icon keys through host-owned icons", () => {
-    expect(externalObjectIconForKey("github")?.displayName ?? "").toMatch(
-      /Github/i,
-    );
-    expect(
-      externalObjectIconForKey("git-pull-request")?.displayName ?? "",
-    ).toMatch(/GitPullRequest/i);
+    expect(externalObjectIconForKey("github")?.displayName ?? "").toMatch(/Github/i);
+    expect(externalObjectIconForKey("git-pull-request")?.displayName ?? "").toMatch(/GitPullRequest/i);
     expect(externalObjectIconForKey("unknown-provider-icon")).toBeNull();
+  });
+
+  it("returns a liveness warning icon only for problem liveness states", () => {
+    expect(externalObjectIconForLiveness("rate_limited")?.displayName ?? "").toMatch(/AlertCircle|CircleAlert|Alert/);
+    expect(externalObjectIconForLiveness("unreachable")?.displayName ?? "").toMatch(/CloudOff|Cloud/);
+    expect(externalObjectIconForLiveness("auth_required")?.displayName ?? "").toMatch(/KeyRound|Key/);
+    expect(externalObjectIconForLiveness("fresh")).toBeNull();
+    expect(externalObjectIconForLiveness("unknown")).toBeNull();
+    expect(externalObjectIconForLiveness("stale")).toBeNull();
   });
 
   it("sorts items by severity first, preserving insertion order within a tone", () => {
     const items = [
-      {
-        id: "a",
-        statusTone: "info",
-        providerKey: "github",
-        objectType: "pull_request",
-        displayTitle: null,
-        statusCategory: "running",
-        liveness: "fresh",
-        isTerminal: false,
-      },
-      {
-        id: "b",
-        statusTone: "danger",
-        providerKey: "ci",
-        objectType: "deployment",
-        displayTitle: null,
-        statusCategory: "failed",
-        liveness: "fresh",
-        isTerminal: false,
-      },
-      {
-        id: "c",
-        statusTone: "warning",
-        providerKey: "hubspot",
-        objectType: "lead",
-        displayTitle: null,
-        statusCategory: "waiting",
-        liveness: "fresh",
-        isTerminal: false,
-      },
-      {
-        id: "d",
-        statusTone: "danger",
-        providerKey: "github",
-        objectType: "issue",
-        displayTitle: null,
-        statusCategory: "blocked",
-        liveness: "fresh",
-        isTerminal: false,
-      },
+      { id: "a", statusTone: "info", providerKey: "github", objectType: "pull_request", displayTitle: null, statusCategory: "running", liveness: "fresh", isTerminal: false },
+      { id: "b", statusTone: "danger", providerKey: "ci", objectType: "deployment", displayTitle: null, statusCategory: "failed", liveness: "fresh", isTerminal: false },
+      { id: "c", statusTone: "warning", providerKey: "hubspot", objectType: "lead", displayTitle: null, statusCategory: "waiting", liveness: "fresh", isTerminal: false },
+      { id: "d", statusTone: "danger", providerKey: "github", objectType: "issue", displayTitle: null, statusCategory: "blocked", liveness: "fresh", isTerminal: false },
     ] as const;
     const sorted = sortExternalObjectsBySeverity(items as never);
     expect(sorted.map((item) => item.id)).toEqual(["b", "d", "c", "a"]);
@@ -290,26 +214,8 @@ describe("external-objects helpers", () => {
       authRequiredCount: 0,
       unreachableCount: 0,
       objects: [
-        {
-          id: "a",
-          providerKey: "x",
-          objectType: "y",
-          displayTitle: null,
-          statusCategory: "closed" as const,
-          statusTone: "muted" as const,
-          liveness: "fresh" as const,
-          isTerminal: true,
-        },
-        {
-          id: "b",
-          providerKey: "x",
-          objectType: "y",
-          displayTitle: null,
-          statusCategory: "closed" as const,
-          statusTone: "muted" as const,
-          liveness: "fresh" as const,
-          isTerminal: true,
-        },
+        { id: "a", providerKey: "x", objectType: "y", displayTitle: null, statusCategory: "closed" as const, statusTone: "muted" as const, liveness: "fresh" as const, isTerminal: true },
+        { id: "b", providerKey: "x", objectType: "y", displayTitle: null, statusCategory: "closed" as const, statusTone: "muted" as const, liveness: "fresh" as const, isTerminal: true },
       ],
     };
     expect(dominantExternalObjectTone(summary)).toBeNull();
@@ -326,56 +232,11 @@ describe("external-objects helpers", () => {
       authRequiredCount: 0,
       unreachableCount: 0,
       objects: [
-        {
-          id: "a",
-          providerKey: "ci",
-          objectType: "deployment",
-          displayTitle: null,
-          statusCategory: "failed" as const,
-          statusTone: "danger" as const,
-          liveness: "fresh" as const,
-          isTerminal: false,
-        },
-        {
-          id: "b",
-          providerKey: "ci",
-          objectType: "deployment",
-          displayTitle: null,
-          statusCategory: "failed" as const,
-          statusTone: "danger" as const,
-          liveness: "fresh" as const,
-          isTerminal: false,
-        },
-        {
-          id: "c",
-          providerKey: "ci",
-          objectType: "deployment",
-          displayTitle: null,
-          statusCategory: "failed" as const,
-          statusTone: "danger" as const,
-          liveness: "fresh" as const,
-          isTerminal: false,
-        },
-        {
-          id: "d",
-          providerKey: "github",
-          objectType: "pull_request",
-          displayTitle: null,
-          statusCategory: "succeeded" as const,
-          statusTone: "success" as const,
-          liveness: "fresh" as const,
-          isTerminal: true,
-        },
-        {
-          id: "e",
-          providerKey: "github",
-          objectType: "pull_request",
-          displayTitle: null,
-          statusCategory: "succeeded" as const,
-          statusTone: "success" as const,
-          liveness: "fresh" as const,
-          isTerminal: true,
-        },
+        { id: "a", providerKey: "ci", objectType: "deployment", displayTitle: null, statusCategory: "failed" as const, statusTone: "danger" as const, liveness: "fresh" as const, isTerminal: false },
+        { id: "b", providerKey: "ci", objectType: "deployment", displayTitle: null, statusCategory: "failed" as const, statusTone: "danger" as const, liveness: "fresh" as const, isTerminal: false },
+        { id: "c", providerKey: "ci", objectType: "deployment", displayTitle: null, statusCategory: "failed" as const, statusTone: "danger" as const, liveness: "fresh" as const, isTerminal: false },
+        { id: "d", providerKey: "github", objectType: "pull_request", displayTitle: null, statusCategory: "succeeded" as const, statusTone: "success" as const, liveness: "fresh" as const, isTerminal: true },
+        { id: "e", providerKey: "github", objectType: "pull_request", displayTitle: null, statusCategory: "succeeded" as const, statusTone: "success" as const, liveness: "fresh" as const, isTerminal: true },
       ],
     };
     expect(dominantExternalObjectTone(summary)).toBe("danger");
