@@ -33,30 +33,10 @@ interface VariantSpec {
 }
 
 const VARIANTS: Record<ResourceStatusVariant, VariantSpec> = {
-  ready: {
-    color: "green",
-    glyph: "●",
-    label: "Ready",
-    title: "Materialized and matches the shipped default",
-  },
-  needs_setup: {
-    color: "amber",
-    glyph: "⚠",
-    label: "Needs setup",
-    title: "Present but not usable yet",
-  },
-  missing: {
-    color: "amber",
-    glyph: "⚠",
-    label: "Missing",
-    title: "Expected resource absent; reconcile will recreate it",
-  },
-  error: {
-    color: "red",
-    glyph: "✕",
-    label: "Error",
-    title: "Failed to load or reconcile",
-  },
+  ready: { color: "green", glyph: "●", label: "Ready", title: "Materialized and matches the shipped default" },
+  needs_setup: { color: "amber", glyph: "⚠", label: "Needs setup", title: "Present but not usable yet" },
+  missing: { color: "amber", glyph: "⚠", label: "Missing", title: "Expected resource absent; reconcile will recreate it" },
+  error: { color: "red", glyph: "✕", label: "Error", title: "Failed to load or reconcile" },
   update_available: {
     color: "blue",
     glyph: "↑",
@@ -75,12 +55,7 @@ const VARIANTS: Record<ResourceStatusVariant, VariantSpec> = {
     label: "Schedule off",
     title: "No background work runs until you enable it — costs zero tokens",
   },
-  schedule_on: {
-    color: "green",
-    glyph: "●",
-    label: "Weekly",
-    title: "Runs on the weekly schedule",
-  },
+  schedule_on: { color: "green", glyph: "●", label: "Weekly", title: "Runs on the weekly schedule" },
   pending_approval: {
     color: "amber",
     glyph: "⚠",
