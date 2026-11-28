@@ -8,7 +8,9 @@ import {
   type AiAuthState,
 } from "@/components/ai-connections/AiConnectionAuth";
 import { AiConnectionPicker } from "@/components/ai-connections/AiConnectionPicker";
-import { AiConnectionLegacyNotice } from "@/components/ai-connections/AiConnectionManagement";
+import {
+  AiConnectionLegacyNotice,
+} from "@/components/ai-connections/AiConnectionManagement";
 import {
   AI_PROVIDERS,
   aiMethodLabel,
@@ -33,6 +35,7 @@ export interface AiConnectionsReviewProps {
   currentUserId?: string;
   initialAuthState?: AiAuthState;
   failFirstAttempt?: boolean;
+  failDefaultOnce?: boolean;
   readOnly?: boolean;
   loading?: boolean;
   error?: string;
@@ -40,14 +43,7 @@ export interface AiConnectionsReviewProps {
 
 /** Storybook-only orchestration. Explicit simulator controls; no provider/network transport. */
 export function AiConnectionsReview(props: AiConnectionsReviewProps) {
-  if (props.host === "connections")
-    return (
-      <AiConnectorPages
-        initialConnections={props.initialConnections}
-        detail={props.initialStage === "manage"}
-        readOnly={props.readOnly}
-      />
-    );
+  if (props.host === "connections") return <AiConnectorPages initialConnections={props.initialConnections} detail={props.initialStage === "manage"} readOnly={props.readOnly} failDefaultOnce={props.failDefaultOnce} />;
   return <AgentConnectionReview {...props} />;
 }
 
@@ -65,9 +61,7 @@ function AgentConnectionReview({
   error,
 }: AiConnectionsReviewProps) {
   const requirement = initialRequirement;
-  const method =
-    requirement.method ??
-    (requirement.provider === "openrouter" ? "api_key" : "subscription");
+  const method = requirement.method ?? (requirement.provider === "openrouter" ? "api_key" : "subscription");
   const [connections, setConnections] = useState(initialConnections);
   const [binding, setBinding] = useState<AiConnectionBinding>(
     initialBinding ?? {
@@ -142,20 +136,10 @@ function AgentConnectionReview({
     }
     const id = `review-account-${connections.length + 1}`;
     const connection: AiConnectionSummary = {
-      ...requirement,
-      method,
-      id,
-      grantId: `grant-${id}`,
-      name: name.trim(),
-      ownership: "personal",
-      ownerUserId: currentUserId,
+      ...requirement, method, id, grantId: `grant-${id}`, name: name.trim(),
+      ownership: "personal", ownerUserId: currentUserId,
       ownerName: currentUserId === "dotta" ? "Dotta" : "Sam",
-      isDefault: !connections.some(
-        (row) =>
-          matchesAiRequirement(row, requirement) &&
-          row.ownerUserId === currentUserId &&
-          row.isDefault,
-      ),
+      isDefault: !connections.some((row) => matchesAiRequirement(row, requirement) && row.ownerUserId === currentUserId && row.isDefault),
       status: "connected",
     };
     setConnections((rows) => [...rows, connection]);
@@ -169,8 +153,7 @@ function AgentConnectionReview({
         aria-label="Storybook simulator"
       >
         <span>
-          Storybook-only controls · These simulate provider responses and do not
-          appear in the app.
+          Storybook-only controls · These simulate provider responses and do not appear in the app.
         </span>
         {stage === "auth" &&
           auth.phase === "waiting" &&
@@ -203,41 +186,34 @@ function AgentConnectionReview({
           )}
       </aside>
       <div className="space-y-3 rounded-lg border border-dashed border-border p-3">
-        <p className="text-xs text-muted-foreground">
-          Example page context · Storybook only
-        </p>
-        <div className="flex flex-col gap-2">
-          <h2 className="text-xl font-semibold">{titles[host]}</h2>
-          {host === "onboarding" && (
-            <p className="text-sm text-muted-foreground">
-              Connect → Configure agent → First task
-            </p>
-          )}
-          {host === "task" && (
-            <p className="text-sm text-muted-foreground">
-              Connect an account for the responsible user to continue this task.
-            </p>
-          )}
-        </div>
-        {host !== "connections" && (
-          <dl
-            className="flex flex-wrap gap-6 text-sm"
-            aria-label="Agent runtime"
-          >
-            <div>
-              <dt className="text-xs text-muted-foreground">Harness</dt>
-              <dd data-testid="ai-harness">{runtime[0]}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Model</dt>
-              <dd data-testid="ai-model">{runtime[1]}</dd>
-            </div>
-          </dl>
+      <p className="text-xs text-muted-foreground">Example page context · Storybook only</p>
+      <div className="flex flex-col gap-2">
+        <h2 className="text-xl font-semibold">{titles[host]}</h2>
+        {host === "onboarding" && (
+          <p className="text-sm text-muted-foreground">
+            Connect → Configure agent → First task
+          </p>
+        )}
+        {host === "task" && (
+          <p className="text-sm text-muted-foreground">
+            Connect an account for the responsible user to continue this task.
+          </p>
         )}
       </div>
-      {stage === "list" && (
-        <AiConnectorPages initialConnections={connections} />
+      {host !== "connections" && (
+        <dl className="flex flex-wrap gap-6 text-sm" aria-label="Agent runtime">
+          <div>
+            <dt className="text-xs text-muted-foreground">Harness</dt>
+            <dd data-testid="ai-harness">{runtime[0]}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Model</dt>
+            <dd data-testid="ai-model">{runtime[1]}</dd>
+          </div>
+        </dl>
       )}
+      </div>
+      {stage === "list" && <AiConnectorPages initialConnections={connections} />}
       {stage === "legacy" && (
         <AiConnectionLegacyNotice
           readOnly={readOnly}
@@ -256,54 +232,52 @@ function AgentConnectionReview({
             </p>
           )}
           <AiReviewBoundary label="App component: AiConnectionPicker">
-            <AiConnectionPicker
-              requirement={requirement}
-              connections={connections}
-              value={binding}
-              currentUserId={currentUserId}
-              agentId="nova"
-              agentName="Nova"
-              loading={loading}
-              error={connectionError}
-              readOnly={readOnly}
-              onRetry={() => setConnectionError(undefined)}
-              onChange={(next) => {
-                setBinding(next);
-                setTested(false);
-                setSaved(false);
-              }}
-              onConnect={() => openAuth()}
-            />
+          <AiConnectionPicker
+            requirement={requirement}
+            connections={connections}
+            value={binding}
+            currentUserId={currentUserId}
+            agentId="nova"
+            agentName="Nova"
+            loading={loading}
+            error={connectionError}
+            readOnly={readOnly}
+            onRetry={() => setConnectionError(undefined)}
+            onChange={(next) => {
+              setBinding(next);
+              setTested(false);
+              setSaved(false);
+            }}
+            onConnect={() => openAuth()}
+          />
           </AiReviewBoundary>
           {!readOnly && !loading && !connectionError && (
             <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                Example form actions · Storybook only
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {adopting && (
-                  <Button
-                    variant="outline"
-                    disabled={Boolean(problem)}
-                    onClick={() => setTested(true)}
-                  >
-                    Test selected connection
-                  </Button>
-                )}
+            <p className="text-xs text-muted-foreground">Example form actions · Storybook only</p>
+            <div className="flex flex-wrap gap-2">
+              {adopting && (
                 <Button
-                  disabled={Boolean(problem) || (adopting && !tested)}
-                  onClick={() => {
-                    setSaved(true);
-                    setStage("saved");
-                  }}
+                  variant="outline"
+                  disabled={Boolean(problem)}
+                  onClick={() => setTested(true)}
                 >
-                  {adopting
-                    ? "Adopt connection"
-                    : host === "settings"
-                      ? "Save connection"
-                      : "Continue"}
+                  Test selected connection
                 </Button>
-              </div>
+              )}
+              <Button
+                disabled={Boolean(problem) || (adopting && !tested)}
+                onClick={() => {
+                  setSaved(true);
+                  setStage("saved");
+                }}
+              >
+                {adopting
+                  ? "Adopt connection"
+                  : host === "settings"
+                    ? "Save connection"
+                    : "Continue"}
+              </Button>
+            </div>
             </div>
           )}
           {tested && (
@@ -342,31 +316,31 @@ function AgentConnectionReview({
             onSelect={() => {}}
           />
           <AiReviewBoundary label="Simulated authentication controller: AiConnectionAuth · Reuses existing login cards">
-            <AiConnectionAuth
-              provider={requirement.provider}
-              method={method}
-              state={auth}
-              onStart={() => {
-                if (!name.trim()) return;
-                setAuth({
-                  phase: "waiting",
-                  authorizationUrl: "#storybook-provider-simulator",
-                  code: "DEMO-CODE",
-                });
-              }}
-              onSubmit={() => {
-                if (name.trim()) connected();
-              }}
-              onCancel={() => {
-                setAuth({ phase: "cancelled" });
-                setStage("picker");
-                restoreFocus();
-              }}
-              onDone={() => {
-                setStage("picker");
-                restoreFocus();
-              }}
-            />
+          <AiConnectionAuth
+            provider={requirement.provider}
+            method={method}
+            state={auth}
+            onStart={() => {
+              if (!name.trim()) return;
+              setAuth({
+                phase: "waiting",
+                authorizationUrl: "#storybook-provider-simulator",
+                code: "DEMO-CODE",
+              });
+            }}
+            onSubmit={() => {
+              if (name.trim()) connected();
+            }}
+            onCancel={() => {
+              setAuth({ phase: "cancelled" });
+              setStage("picker");
+              restoreFocus();
+            }}
+            onDone={() => {
+              setStage("picker");
+              restoreFocus();
+            }}
+          />
           </AiReviewBoundary>
         </>
       )}
