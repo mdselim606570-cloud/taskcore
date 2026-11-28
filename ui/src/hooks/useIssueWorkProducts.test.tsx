@@ -9,29 +9,18 @@ import { pullRequestNeedsReview } from "@/lib/issue-pull-requests";
 import { __liveUpdatesTestUtils } from "@/context/LiveUpdatesProvider";
 import { useIssueWorkProducts } from "./useIssueWorkProducts";
 
-(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function response(products: IssueWorkProduct[]) {
   return { ok: true, status: 200, json: async () => products } as Response;
 }
 
-function product(
-  id: string,
-  overrides: Partial<IssueWorkProduct> = {},
-): IssueWorkProduct {
+function product(id: string, overrides: Partial<IssueWorkProduct> = {}): IssueWorkProduct {
   return {
-    id,
-    type: "pull_request",
-    provider: "github",
-    title: id,
-    url: "https://github.com/example/repo/pull/42",
-    metadata: {},
-    status: "ready_for_review",
-    reviewState: "needs_board_review",
-    updatedAt: new Date("2026-10-06T12:00:00Z"),
-    ...overrides,
+    id, type: "pull_request", provider: "github", title: id,
+    url: "https://github.com/example/repo/pull/42", metadata: {},
+    status: "ready_for_review", reviewState: "needs_board_review",
+    updatedAt: new Date("2026-10-06T12:00:00Z"), ...overrides,
   } as IssueWorkProduct;
 }
 
@@ -41,46 +30,25 @@ let host: HTMLDivElement;
 let issueId: string;
 let observed: ReturnType<typeof useIssueWorkProducts>;
 let saved: IssueWorkProduct[];
-let requests: Array<{
-  path: string;
-  signal: AbortSignal;
-  resolve: (products: IssueWorkProduct[]) => void;
-}>;
+let requests: Array<{ path: string; signal: AbortSignal; resolve: (products: IssueWorkProduct[]) => void }>;
 let stallSaved: boolean;
 
-function Harness() {
-  observed = useIssueWorkProducts(issueId);
-  return null;
-}
+function Harness() { observed = useIssueWorkProducts(issueId); return null; }
 async function render() {
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={client}>
-        <Harness />
-      </QueryClientProvider>,
-    ),
-  );
+  await act(async () => root.render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>));
 }
 async function waitFor(assertion: () => void) {
   await vi.waitFor(async () => {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     assertion();
   });
 }
 async function liveUpdate() {
-  await act(async () => {
-    void client.invalidateQueries({
-      queryKey: queryKeys.issues.workProducts(issueId),
-    });
-  });
+  await act(async () => { void client.invalidateQueries({ queryKey: queryKeys.issues.workProducts(issueId) }); });
 }
 
 beforeEach(() => {
-  client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   host = document.createElement("div");
   root = createRoot(host);
   issueId = "work-product-race";
@@ -88,27 +56,15 @@ beforeEach(() => {
   requests = [];
   stallSaved = false;
   // Keep the real API client, including GET coalescing and abort handling.
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((path: string, init: RequestInit) => {
-      if (!stallSaved && !path.includes("refreshPullRequests=true"))
-        return Promise.resolve(response(saved));
-      return new Promise<Response>((resolve) => {
-        requests.push({
-          path,
-          signal: init.signal as AbortSignal,
-          resolve: (products) => resolve(response(products)),
-        });
-      });
-    }),
-  );
+  vi.stubGlobal("fetch", vi.fn((path: string, init: RequestInit) => {
+    if (!stallSaved && !path.includes("refreshPullRequests=true")) return Promise.resolve(response(saved));
+    return new Promise<Response>((resolve) => {
+      requests.push({ path, signal: init.signal as AbortSignal, resolve: (products) => resolve(response(products)) });
+    });
+  }));
 });
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-    client.clear();
-    requests.forEach((request) => request.resolve([]));
-  });
+  await act(async () => { root.unmount(); client.clear(); requests.forEach((request) => request.resolve([])); });
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -119,17 +75,11 @@ it("shows a newly saved artifact during GitHub refresh and keeps it after the ol
   await waitFor(() => expect(requests).toHaveLength(1));
   saved = [pr, product("new-artifact", { type: "artifact" })];
   await liveUpdate();
-  await waitFor(() =>
-    expect(observed.data?.map((row) => row.id)).toEqual(["pr", "new-artifact"]),
-  );
+  await waitFor(() => expect(observed.data?.map((row) => row.id)).toEqual(["pr", "new-artifact"]));
   // An artifact arrival does not cancel or restart the unrelated provider request.
   expect(requests).toHaveLength(1);
-  await act(async () =>
-    requests[0].resolve([{ ...pr, metadata: { state: "merged" } }]),
-  );
-  await waitFor(() =>
-    expect(observed.data?.[0].metadata?.state).toBe("merged"),
-  );
+  await act(async () => requests[0].resolve([{ ...pr, metadata: { state: "merged" } }]));
+  await waitFor(() => expect(observed.data?.[0].metadata?.state).toBe("merged"));
   expect(observed.data?.map((row) => row.id)).toEqual(["pr", "new-artifact"]);
 });
 
@@ -137,26 +87,15 @@ it("keeps a changed review request when an older provider response arrives last"
   const original = saved[0];
   await render();
   await waitFor(() => expect(requests).toHaveLength(1));
-  saved = [
-    {
-      ...original,
-      status: "changes_requested",
-      reviewState: "changes_requested",
-      updatedAt: new Date("2026-10-06T12:01:00Z"),
-    },
-  ];
+  saved = [{ ...original, status: "changes_requested", reviewState: "changes_requested", updatedAt: new Date("2026-10-06T12:01:00Z") }];
   await liveUpdate();
   await waitFor(() => {
     expect(observed.data?.[0].reviewState).toBe("changes_requested");
     expect(requests).toHaveLength(2);
   });
-  await act(async () =>
-    requests[1].resolve([{ ...saved[0], metadata: { state: "open" } }]),
-  );
+  await act(async () => requests[1].resolve([{ ...saved[0], metadata: { state: "open" } }]));
   await waitFor(() => expect(observed.data?.[0].metadata?.state).toBe("open"));
-  await act(async () =>
-    requests[0].resolve([{ ...original, metadata: { state: "merged" } }]),
-  );
+  await act(async () => requests[0].resolve([{ ...original, metadata: { state: "merged" } }]));
   expect(observed.data?.[0].reviewState).toBe("changes_requested");
   expect(observed.data?.[0].metadata?.state).toBe("open");
 });
@@ -172,9 +111,7 @@ it("starts a fresh stored read when a live update invalidates an in-flight read"
   expect(requests[0].signal.aborted).toBe(true);
   const added = product("new", { type: "artifact" });
   await act(async () => requests[1].resolve([old, added]));
-  await waitFor(() =>
-    expect(observed.data?.map((row) => row.id)).toEqual(["old", "new"]),
-  );
+  await waitFor(() => expect(observed.data?.map((row) => row.id)).toEqual(["old", "new"]));
   await act(async () => requests[0].resolve([old]));
   expect(observed.data?.map((row) => row.id)).toEqual(["old", "new"]);
 });
@@ -187,50 +124,27 @@ it("does not show an old task's provider response after navigating", async () =>
   saved = [product("another-artifact", { type: "artifact" })];
   await render();
   await waitFor(() => expect(observed.data?.[0].id).toBe("another-artifact"));
-  await act(async () =>
-    requests[0].resolve([{ ...original, metadata: { state: "merged" } }]),
-  );
+  await act(async () => requests[0].resolve([{ ...original, metadata: { state: "merged" } }]));
   expect(observed.data?.map((row) => row.id)).toEqual(["another-artifact"]);
 });
 
-it.each(["merged", "closed"])(
-  "refreshes GitHub after a run finishes with unchanged saved rows (%s)",
-  async (state) => {
-    client.setQueryData(queryKeys.issues.detail("PAP-42"), {
-      id: issueId,
-      identifier: "PAP-42",
-      assigneeAgentId: "agent",
-      executionRunId: "run",
-    });
-    await render();
-    await waitFor(() => expect(requests).toHaveLength(1));
-    await act(async () =>
-      requests[0].resolve([{ ...saved[0], metadata: { state: "open" } }]),
-    );
-    await waitFor(() =>
-      expect(observed.data?.[0].metadata?.state).toBe("open"),
-    );
-    expect(pullRequestNeedsReview(observed.data![0])).toBe(true);
+it.each(["merged", "closed"])("refreshes GitHub after a run finishes with unchanged saved rows (%s)", async (state) => {
+  client.setQueryData(queryKeys.issues.detail("PAP-42"), {
+    id: issueId, identifier: "PAP-42", assigneeAgentId: "agent", executionRunId: "run",
+  });
+  await render();
+  await waitFor(() => expect(requests).toHaveLength(1));
+  await act(async () => requests[0].resolve([{ ...saved[0], metadata: { state: "open" } }]));
+  await waitFor(() => expect(observed.data?.[0].metadata?.state).toBe("open"));
+  expect(pullRequestNeedsReview(observed.data![0])).toBe(true);
 
-    await act(async () => {
-      __liveUpdatesTestUtils.invalidateVisibleIssueRunQueries(
-        client,
-        "/PAP/issues/PAP-42",
-        {
-          runId: "run",
-          agentId: "agent",
-          status: "succeeded",
-        },
-        { isForegrounded: true },
-      );
-    });
-    await waitFor(() => expect(requests).toHaveLength(2));
-    await act(async () =>
-      requests[1].resolve([{ ...saved[0], metadata: { state } }]),
-    );
-    await waitFor(() =>
-      expect(pullRequestNeedsReview(observed.data![0])).toBe(false),
-    );
-    expect(observed.data?.[0].metadata?.state).toBe(state);
-  },
-);
+  await act(async () => {
+    __liveUpdatesTestUtils.invalidateVisibleIssueRunQueries(client, "/PAP/issues/PAP-42", {
+      runId: "run", agentId: "agent", status: "succeeded",
+    }, { isForegrounded: true });
+  });
+  await waitFor(() => expect(requests).toHaveLength(2));
+  await act(async () => requests[1].resolve([{ ...saved[0], metadata: { state } }]));
+  await waitFor(() => expect(pullRequestNeedsReview(observed.data![0])).toBe(false));
+  expect(observed.data?.[0].metadata?.state).toBe(state);
+});
