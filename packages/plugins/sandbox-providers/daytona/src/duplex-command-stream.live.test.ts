@@ -52,9 +52,7 @@ const LIVE_TIMEOUT_MS = 180_000;
 // without a static SDK import.
 interface LiveDaytonaSandbox {
   process: DaytonaPtyProcess & {
-    executeCommand(
-      command: string,
-    ): Promise<{ exitCode?: number; result?: string }>;
+    executeCommand(command: string): Promise<{ exitCode?: number; result?: string }>;
     listSessions?: () => Promise<Array<{ sessionId?: string }>>;
   };
   delete(): Promise<void>;
@@ -75,9 +73,7 @@ async function waitFor(
   for (;;) {
     if (predicate(readOutput())) return;
     if (Date.now() > deadline) {
-      throw new Error(
-        `Timed out waiting for ${label}. Output so far: ${JSON.stringify(readOutput())}`,
-      );
+      throw new Error(`Timed out waiting for ${label}. Output so far: ${JSON.stringify(readOutput())}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -88,9 +84,7 @@ async function openCatChannel(
   sandbox: LiveDaytonaSandbox,
 ): Promise<{ session: DuplexChannelSession; readOutput: () => string }> {
   let output = "";
-  const session = await openDaytonaDuplexChannelSession(sandbox.process, [
-    "cat",
-  ]);
+  const session = await openDaytonaDuplexChannelSession(sandbox.process, ["cat"]);
   session.onData((chunk) => {
     output += chunk;
   });
@@ -119,21 +113,14 @@ describeLive("Daytona duplex channel (live)", () => {
         // Run an ordinary command while the channel child stays alive. Both use the
         // same live sandbox, so a success on both proves they coexist.
         const token = `ordinary-${randomUUID()}`;
-        const ordinary = await live.process.executeCommand(
-          `printf %s ${token}`,
-        );
+        const ordinary = await live.process.executeCommand(`printf %s ${token}`);
         expect(ordinary.exitCode ?? 0).toBe(0);
         expect(ordinary.result ?? "").toContain(token);
 
         // The channel child still answers. A write returns as program output.
         const ping = `chan-${randomUUID()}`;
         session.write(Buffer.from(`${ping}\n`));
-        await waitFor(
-          readOutput,
-          (text) => text.includes(ping),
-          30_000,
-          "channel echo",
-        );
+        await waitFor(readOutput, (text) => text.includes(ping), 30_000, "channel echo");
       } finally {
         await session.close();
       }
@@ -252,10 +239,7 @@ describeLive("Daytona duplex channel (live)", () => {
 
         const min = Math.min(...latenciesMs);
         const max = Math.max(...latenciesMs);
-        const avg = Math.round(
-          latenciesMs.reduce((sum, value) => sum + value, 0) /
-            latenciesMs.length,
-        );
+        const avg = Math.round(latenciesMs.reduce((sum, value) => sum + value, 0) / latenciesMs.length);
         // eslint-disable-next-line no-console
         console.log(
           `[duplex-live] channel round-trip latency over ${rounds} requests: min=${min}ms avg=${avg}ms max=${max}ms; idle-poll session growth=0; per-request session growth=0`,
@@ -302,9 +286,7 @@ describeLive("Daytona duplex channel (live)", () => {
       expect(probe.exitCode ?? 0).toBe(0);
       expect(probe.result ?? "").toContain(token);
       // eslint-disable-next-line no-console
-      console.log(
-        "[duplex-live] forced mid-flight disconnect: leaked sessions=0; sandbox usable after=yes",
-      );
+      console.log("[duplex-live] forced mid-flight disconnect: leaked sessions=0; sandbox usable after=yes");
     },
     LIVE_TIMEOUT_MS,
   );
@@ -323,10 +305,7 @@ describeLive("Daytona duplex channel (live)", () => {
       const nonce = randomUUID();
 
       // The 24-octet HTTP/2 client connection preface (RFC 9113, Section 3.4).
-      const CLIENT_PREFACE = Buffer.from(
-        "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a",
-        "hex",
-      );
+      const CLIENT_PREFACE = Buffer.from("505249202a20485454502f322e300d0a0d0a534d0d0a0d0a", "hex");
 
       // The sandbox-side child: send the READY line, then hand stdin/stdout to
       // a real HTTP/2 client session and dispatch one request — the same
@@ -348,46 +327,25 @@ describeLive("Daytona duplex channel (live)", () => {
         `stream.end();`,
       ].join("");
 
-      const session = await openDaytonaDuplexChannelSession(live.process, [
-        "node",
-        "-e",
-        nodeScript,
-      ]);
+      const session = await openDaytonaDuplexChannelSession(live.process, ["node", "-e", nodeScript]);
       try {
         // Reads bytes from the channel until it finds one complete newline-
         // terminated READY line, then hands every later byte — including any
         // already-buffered suffix of the same chunk — to `onAfterReady`.
-        const readyAndAfter = await new Promise<{
-          nonce: string;
-          afterReady: Buffer;
-        }>((resolve, reject) => {
+        const readyAndAfter = await new Promise<{ nonce: string; afterReady: Buffer }>((resolve, reject) => {
           let buffer = Buffer.alloc(0);
           const timer = setTimeout(
-            () =>
-              reject(
-                new Error(
-                  `Timed out waiting for the READY line. Bytes so far: ${buffer.length}`,
-                ),
-              ),
+            () => reject(new Error(`Timed out waiting for the READY line. Bytes so far: ${buffer.length}`)),
             30_000,
           );
           session.onData((chunk) => {
-            buffer = Buffer.concat([
-              buffer,
-              Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
-            ]);
+            buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
             const newlineIndex = buffer.indexOf(0x0a);
             if (newlineIndex === -1) return;
             clearTimeout(timer);
             const line = buffer.subarray(0, newlineIndex).toString("utf8");
-            const decoded = JSON.parse(line) as {
-              type?: string;
-              nonce?: string;
-            };
-            resolve({
-              nonce: decoded.nonce ?? "",
-              afterReady: Buffer.from(buffer.subarray(newlineIndex + 1)),
-            });
+            const decoded = JSON.parse(line) as { type?: string; nonce?: string };
+            resolve({ nonce: decoded.nonce ?? "", afterReady: Buffer.from(buffer.subarray(newlineIndex + 1)) });
           });
         });
         expect(readyAndAfter.nonce).toBe(nonce);
@@ -401,8 +359,7 @@ describeLive("Daytona duplex channel (live)", () => {
         let scanBuffer = readyAndAfter.afterReady;
         function deliver(chunk: Buffer): void {
           if (downstream) downstream(chunk);
-          else
-            pendingAfterPreface = Buffer.concat([pendingAfterPreface, chunk]);
+          else pendingAfterPreface = Buffer.concat([pendingAfterPreface, chunk]);
         }
         function handleChunk(chunk: Buffer): void {
           if (sawPreface) {
@@ -419,20 +376,14 @@ describeLive("Daytona duplex channel (live)", () => {
         }
         // The already-retained suffix might already hold the preface.
         handleChunk(Buffer.alloc(0));
-        session.onData((chunk) =>
-          handleChunk(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)),
-        );
+        session.onData((chunk) => handleChunk(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
 
         // Wrap the channel as a Node `Duplex` starting at the preface offset,
         // and bind one plaintext HTTP/2 server session on it.
         const boundDuplex: Duplex = new Duplex({
           read() {},
           write(chunk: unknown, _encoding, callback) {
-            session.write(
-              Buffer.isBuffer(chunk)
-                ? chunk
-                : Buffer.from(chunk as ArrayBufferLike),
-            );
+            session.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as ArrayBufferLike));
             callback();
           },
         });
@@ -452,9 +403,7 @@ describeLive("Daytona duplex channel (live)", () => {
         const exit = await session.wait();
         expect(exit.exitCode).toBe(0);
         // eslint-disable-next-line no-console
-        console.log(
-          "[duplex-live] http2_v1: READY, then the real client preface, then one full HTTP/2 round trip, all over one live Daytona PTY.",
-        );
+        console.log("[duplex-live] http2_v1: READY, then the real client preface, then one full HTTP/2 round trip, all over one live Daytona PTY.");
       } finally {
         await session.close();
       }
