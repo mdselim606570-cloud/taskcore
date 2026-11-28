@@ -2,10 +2,7 @@ import {
   parsePrpFixtureText,
   type ProtocolValidationIssue,
 } from "../protocol/replay-contract.js";
-import {
-  reducePrpFixture,
-  type SessionSnapshot,
-} from "../reducer/session-reducer.js";
+import { reducePrpFixture, type SessionSnapshot } from "../reducer/session-reducer.js";
 
 export type ReplayReplayResult =
   | { ok: true; snapshot: SessionSnapshot; issues: [] }
@@ -19,11 +16,7 @@ export function replayReplayFixtureText(text: string): ReplayReplayResult {
   if (!validation.ok) {
     return { ok: false, snapshot: null, issues: validation.issues };
   }
-  return {
-    ok: true,
-    snapshot: reducePrpFixture(validation.fixture),
-    issues: [],
-  };
+  return { ok: true, snapshot: reducePrpFixture(validation.fixture), issues: [] };
 }
 
 export function formatReplayReplay(result: ReplayReplayResult): string {
