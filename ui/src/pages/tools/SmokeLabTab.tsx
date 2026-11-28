@@ -32,6 +32,7 @@ import {
   runHealth,
   type CellStatus,
 } from "./smoke-lab-matrix";
+import { describeError } from "@/api/errors";
 
 // Public, non-secret fixture credentials for the fake OAuth provider. Kept in
 // sync with SMOKE_LAB_DEMO_EMAIL / SMOKE_LAB_DEMO_PASSWORD in
@@ -43,10 +44,7 @@ function formatTime(value: string | Date | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value as string | Date);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 function serviceTone(status: string): "success" | "warn" | "error" | "muted" {
@@ -56,25 +54,10 @@ function serviceTone(status: string): "success" | "warn" | "error" | "muted" {
 }
 
 function CellGlyph({ status }: { status: CellStatus }) {
-  if (status === "pass")
-    return (
-      <Check
-        className="mx-auto h-4 w-4 text-emerald-600 dark:text-emerald-400"
-        aria-label="pass"
-      />
-    );
-  if (status === "fail")
-    return <X className="mx-auto h-4 w-4 text-destructive" aria-label="fail" />;
-  if (status === "skipped")
-    return (
-      <Minus className="mx-auto h-4 w-4 text-amber-500" aria-label="skipped" />
-    );
-  return (
-    <span
-      className="mx-auto block h-1.5 w-1.5 rounded-full bg-muted-foreground/30"
-      aria-label="not run"
-    />
-  );
+  if (status === "pass") return <Check className="mx-auto h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-label="pass" />;
+  if (status === "fail") return <X className="mx-auto h-4 w-4 text-destructive" aria-label="fail" />;
+  if (status === "skipped") return <Minus className="mx-auto h-4 w-4 text-amber-500" aria-label="skipped" />;
+  return <span className="mx-auto block h-1.5 w-1.5 rounded-full bg-muted-foreground/30" aria-label="not run" />;
 }
 
 const HEALTH_STYLES: Record<string, string> = {
@@ -114,20 +97,14 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
     refetchInterval: enabled && !!activeRunId ? 10_000 : false,
   });
 
-  const steps = useMemo<SmokeRunStep[]>(
-    () => runDetailQuery.data?.steps ?? [],
-    [runDetailQuery.data],
-  );
+  const steps = useMemo<SmokeRunStep[]>(() => runDetailQuery.data?.steps ?? [], [runDetailQuery.data]);
   const matrix = useMemo(() => buildSmokeMatrix(steps), [steps]);
   const activeRun = runDetailQuery.data?.run;
 
   function refresh() {
     qc.invalidateQueries({ queryKey: queryKeys.smokeLab.services(companyId) });
     qc.invalidateQueries({ queryKey: queryKeys.smokeLab.runs(companyId) });
-    if (activeRunId)
-      qc.invalidateQueries({
-        queryKey: queryKeys.smokeLab.run(companyId, activeRunId),
-      });
+    if (activeRunId) qc.invalidateQueries({ queryKey: queryKeys.smokeLab.run(companyId, activeRunId) });
   }
 
   const startMutation = useMutation({
@@ -136,12 +113,7 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
       pushToast({ title: "Smoke services started", tone: "success" });
       refresh();
     },
-    onError: (e: Error) =>
-      pushToast({
-        title: "Couldn't start services",
-        body: e.message,
-        tone: "error",
-      }),
+    onError: (e: Error) => pushToast({ title: "Couldn't start services", body: describeError(e).body, tone: "error" }),
   });
 
   const stopMutation = useMutation({
@@ -150,31 +122,19 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
       pushToast({ title: "Smoke services stopped", tone: "info" });
       refresh();
     },
-    onError: (e: Error) =>
-      pushToast({
-        title: "Couldn't stop services",
-        body: e.message,
-        tone: "error",
-      }),
+    onError: (e: Error) => pushToast({ title: "Couldn't stop services", body: describeError(e).body, tone: "error" }),
   });
 
   const installMutation = useMutation({
     mutationFn: () => smokeLabApi.installFixtures(companyId),
     onSuccess: (r) => {
       pushToast({
-        title: r.created
-          ? "Fixture apps installed"
-          : "Fixture apps already present",
+        title: r.created ? "Fixture apps installed" : "Fixture apps already present",
         tone: "success",
       });
       refresh();
     },
-    onError: (e: Error) =>
-      pushToast({
-        title: "Couldn't install fixtures",
-        body: e.message,
-        tone: "error",
-      }),
+    onError: (e: Error) => pushToast({ title: "Couldn't install fixtures", body: describeError(e).body, tone: "error" }),
   });
 
   const resetMutation = useMutation({
@@ -184,13 +144,11 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
       setSelectedRunId(null);
       refresh();
     },
-    onError: (e: Error) =>
-      pushToast({ title: "Couldn't reset", body: e.message, tone: "error" }),
+    onError: (e: Error) => pushToast({ title: "Couldn't reset", body: describeError(e).body, tone: "error" }),
   });
 
   const runSmokeMutation = useMutation({
-    mutationFn: () =>
-      smokeLabApi.createRun(companyId, { trigger: "manual", summary: {} }),
+    mutationFn: () => smokeLabApi.createRun(companyId, { trigger: "manual", summary: {} }),
     onSuccess: (r) => {
       pushToast({
         title: "Smoke run started",
@@ -200,12 +158,7 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
       setSelectedRunId(r.run.id);
       refresh();
     },
-    onError: (e: Error) =>
-      pushToast({
-        title: "Couldn't start a run",
-        body: e.message,
-        tone: "error",
-      }),
+    onError: (e: Error) => pushToast({ title: "Couldn't start a run", body: describeError(e).body, tone: "error" }),
   });
 
   const anyMutating =
@@ -224,11 +177,8 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
           <h2 className="text-base font-semibold">Smoke Lab is turned off</h2>
         </div>
         <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
-          The Smoke Lab is an experimental developer surface for exercising the
-          integration paths against deterministic local fixtures. Turn on{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">
-            Smoke Lab
-          </code>{" "}
+          The Smoke Lab is an experimental developer surface for exercising the integration paths
+          against deterministic local fixtures. Turn on <code className="rounded bg-muted px-1 py-0.5 text-xs">Smoke Lab</code>{" "}
           under Settings → Experimental to enable it.
         </p>
       </div>
@@ -236,11 +186,7 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
   }
 
   if (!loaded) {
-    return (
-      <div className="p-6 text-sm text-muted-foreground">
-        Loading Smoke Lab…
-      </div>
-    );
+    return <div className="p-6 text-sm text-muted-foreground">Loading Smoke Lab…</div>;
   }
 
   const services = servicesQuery.data?.services ?? [];
@@ -264,10 +210,9 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
           </a>
         </div>
         <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">
-          Exercise every integration path (P1–P7) end-to-end against
-          deterministic local fixtures — a fake OAuth provider and loopback MCP
-          servers. Nothing here touches a real vendor or a real credential.
-          Start the services, install the fixture apps, then drive the governed
+          Exercise every integration path (P1–P7) end-to-end against deterministic local fixtures —
+          a fake OAuth provider and loopback MCP servers. Nothing here touches a real vendor or a
+          real credential. Start the services, install the fixture apps, then drive the governed
           lifecycle from a browser smoke run. New here? Follow the{" "}
           <a
             href="https://github.com/khulnasoft/taskcore/blob/master/doc/connections/SMOKE-LAB-TUTORIAL.md"
@@ -286,9 +231,7 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ServerCog className="h-4 w-4 text-muted-foreground" />
-            <h2 className="text-sm font-semibold text-foreground">
-              Fixture services
-            </h2>
+            <h2 className="text-sm font-semibold text-foreground">Fixture services</h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -327,18 +270,11 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
 
         <div className="grid gap-3 sm:grid-cols-2">
           {services.map((service) => (
-            <div
-              key={service.id}
-              className="rounded-lg border border-border bg-card p-4"
-            >
+            <div key={service.id} className="rounded-lg border border-border bg-card p-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    {service.label}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {service.detail ?? service.id}
-                  </p>
+                  <p className="text-sm font-semibold text-foreground">{service.label}</p>
+                  <p className="text-xs text-muted-foreground">{service.detail ?? service.id}</p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium">
                   <span
@@ -353,12 +289,9 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
                   />
                   <span
                     className={cn(
-                      serviceTone(service.status) === "success" &&
-                        "text-emerald-600 dark:text-emerald-400",
-                      serviceTone(service.status) === "error" &&
-                        "text-destructive",
-                      serviceTone(service.status) === "muted" &&
-                        "text-muted-foreground",
+                      serviceTone(service.status) === "success" && "text-emerald-600 dark:text-emerald-400",
+                      serviceTone(service.status) === "error" && "text-destructive",
+                      serviceTone(service.status) === "muted" && "text-muted-foreground",
                     )}
                   >
                     {service.status}
@@ -369,29 +302,23 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
                 <div className="flex items-baseline gap-2">
                   <dt className="w-16 shrink-0 text-muted-foreground">URL</dt>
                   <dd className="min-w-0 break-all font-mono text-foreground">
-                    {service.url ?? (
-                      <span className="text-muted-foreground">not running</span>
-                    )}
+                    {service.url ?? <span className="text-muted-foreground">not running</span>}
                   </dd>
                 </div>
               </dl>
             </div>
           ))}
           {services.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              No services reported. Start the fixture services above.
-            </p>
+            <p className="text-sm text-muted-foreground">No services reported. Start the fixture services above.</p>
           )}
         </div>
 
         {/* Demo credentials for the fake OAuth login */}
         <div className="rounded-lg border border-dashed border-border bg-muted/30 p-3">
-          <p className="text-xs font-semibold text-foreground">
-            Fake OAuth demo credentials
-          </p>
+          <p className="text-xs font-semibold text-foreground">Fake OAuth demo credentials</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Type these into the fake provider's real consent page during a P1
-            (OAuth) smoke. Fixed fixture values — safe to show.
+            Type these into the fake provider's real consent page during a P1 (OAuth) smoke. Fixed
+            fixture values — safe to show.
           </p>
           <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 font-mono text-xs text-foreground">
             <span>email: {DEMO_EMAIL}</span>
@@ -401,40 +328,23 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
       </section>
 
       {/* Results matrix */}
-      <section className="flex flex-col gap-3">
+      <section className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">
-            Integration matrix
-          </h2>
-          <div className="flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />{" "}
-              pass
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <X className="h-3.5 w-3.5 text-destructive" /> fail
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Minus className="h-3.5 w-3.5 text-amber-500" /> skipped
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/30" />{" "}
-              not run
-            </span>
+          <h2 className="text-sm font-semibold text-foreground">Integration matrix</h2>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> pass</span>
+            <span className="inline-flex items-center gap-1"><X className="h-3.5 w-3.5 text-destructive" /> fail</span>
+            <span className="inline-flex items-center gap-1"><Minus className="h-3.5 w-3.5 text-amber-500" /> skipped</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/30" /> not run</span>
           </div>
         </div>
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/40">
-                <th className="sticky left-0 z-10 bg-muted/40 px-3 py-2 text-left font-semibold text-foreground">
-                  Path
-                </th>
+                <th className="sticky left-0 z-10 bg-muted/40 px-3 py-2 text-left font-semibold text-foreground">Path</th>
                 {LIFECYCLE_STAGES.map((stage) => (
-                  <th
-                    key={stage.key}
-                    className="px-2 py-2 text-center font-medium text-muted-foreground"
-                  >
+                  <th key={stage.key} className="px-2 py-2 text-center font-medium text-muted-foreground">
                     {stage.label}
                   </th>
                 ))}
@@ -443,16 +353,9 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
             <tbody>
               {SMOKE_PATHS.map((path) => (
                 <tr key={path} className="border-b border-border last:border-0">
-                  <th
-                    scope="row"
-                    className="sticky left-0 z-10 bg-card px-3 py-2 text-left"
-                  >
-                    <span className="font-mono font-semibold text-foreground">
-                      {path}
-                    </span>
-                    <span className="ml-2 text-foreground">
-                      {SMOKE_PATH_LABELS[path].title}
-                    </span>
+                  <th scope="row" className="sticky left-0 z-10 bg-card px-3 py-2 text-left">
+                    <span className="font-mono font-semibold text-foreground">{path}</span>
+                    <span className="ml-2 text-foreground">{SMOKE_PATH_LABELS[path].title}</span>
                     <span className="block text-(length:--text-micro) font-normal text-muted-foreground">
                       {SMOKE_PATH_LABELS[path].detail}
                     </span>
@@ -472,8 +375,7 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
         </div>
         {steps.length === 0 && (
           <p className="text-xs text-muted-foreground">
-            No steps recorded for the selected run yet. Run a browser smoke to
-            populate the matrix.
+            No steps recorded for the selected run yet. Run a browser smoke to populate the matrix.
           </p>
         )}
       </section>
@@ -484,18 +386,12 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-foreground">Runs</h2>
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span
-                className={cn("h-2 w-2 rounded-full", HEALTH_STYLES[health])}
-              />
+              <span className={cn("h-2 w-2 rounded-full", HEALTH_STYLES[health])} />
               {health === "unknown" ? "no runs yet" : health}
               {failing.length > 0 && ` · failing: ${failing.join(", ")}`}
             </span>
           </div>
-          <Button
-            size="sm"
-            onClick={() => runSmokeMutation.mutate()}
-            disabled={anyMutating}
-          >
+          <Button size="sm" onClick={() => runSmokeMutation.mutate()} disabled={anyMutating}>
             {runSmokeMutation.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
@@ -508,9 +404,7 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
         <div className="grid gap-4 lg:grid-cols-(--gtc-64)">
           <div className="rounded-lg border border-border">
             {runs.length === 0 && (
-              <p className="p-4 text-sm text-muted-foreground">
-                No runs recorded yet.
-              </p>
+              <p className="p-4 text-sm text-muted-foreground">No runs recorded yet.</p>
             )}
             <ul className="divide-y divide-border">
               {runs.map((run: SmokeRun) => {
@@ -526,12 +420,8 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
                       )}
                     >
                       <span className="min-w-0">
-                        <span className="block text-xs font-medium text-foreground">
-                          {formatTime(run.startedAt)}
-                        </span>
-                        <span className="block text-(length:--text-micro) text-muted-foreground">
-                          {run.trigger}
-                        </span>
+                        <span className="block text-xs font-medium text-foreground">{formatTime(run.startedAt)}</span>
+                        <span className="block text-(length:--text-micro) text-muted-foreground">{run.trigger}</span>
                       </span>
                       <StatusBadge status={run.status} />
                     </button>
@@ -543,30 +433,22 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
 
           <div className="min-w-0 rounded-lg border border-border">
             {!activeRun && (
-              <p className="p-4 text-sm text-muted-foreground">
-                Select a run to see its steps.
-              </p>
+              <p className="p-4 text-sm text-muted-foreground">Select a run to see its steps.</p>
             )}
             {activeRun && (
               <div className="flex flex-col">
                 <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
                   <span className="text-xs text-muted-foreground">
-                    Started {formatTime(activeRun.startedAt)} · finished{" "}
-                    {formatTime(activeRun.finishedAt)}
+                    Started {formatTime(activeRun.startedAt)} · finished {formatTime(activeRun.finishedAt)}
                   </span>
                   <StatusBadge status={activeRun.status} />
                 </div>
                 {steps.length === 0 ? (
-                  <p className="p-4 text-sm text-muted-foreground">
-                    No steps recorded for this run.
-                  </p>
+                  <p className="p-4 text-sm text-muted-foreground">No steps recorded for this run.</p>
                 ) : (
                   <ul className="divide-y divide-border">
                     {steps.map((step) => (
-                      <li
-                        key={step.id}
-                        className="flex items-start gap-3 px-4 py-2.5"
-                      >
+                      <li key={step.id} className="flex items-start gap-3 px-4 py-2.5">
                         <span className="mt-0.5">
                           {step.status === "pass" ? (
                             <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -578,26 +460,21 @@ export function SmokeLabTab({ companyId }: { companyId: string }) {
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-medium text-foreground">
-                            <span className="font-mono">{step.path}</span> ·{" "}
-                            {step.scenarioStep}
+                            <span className="font-mono">{step.path}</span> · {step.scenarioStep}
                           </p>
                           {step.detail && (
-                            <p className="mt-0.5 break-words text-(length:--text-micro) text-muted-foreground">
-                              {step.detail}
-                            </p>
+                            <p className="mt-0.5 break-words text-(length:--text-micro) text-muted-foreground">{step.detail}</p>
                           )}
-                          {step.screenshotArtifactRef &&
-                            typeof step.screenshotArtifactRef.url ===
-                              "string" && (
-                              <a
-                                href={step.screenshotArtifactRef.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="mt-1 inline-block text-(length:--text-micro) font-medium text-primary hover:underline"
-                              >
-                                View screenshot
-                              </a>
-                            )}
+                          {step.screenshotArtifactRef && typeof step.screenshotArtifactRef.url === "string" && (
+                            <a
+                              href={step.screenshotArtifactRef.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 inline-block text-(length:--text-micro) font-medium text-primary hover:underline"
+                            >
+                              View screenshot
+                            </a>
+                          )}
                         </div>
                         {typeof step.durationMs === "number" && (
                           <span className="shrink-0 text-(length:--text-micro) tabular-nums text-muted-foreground">
