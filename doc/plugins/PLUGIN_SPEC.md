@@ -1,11 +1,11 @@
-# TaskCore Plugin System Specification
+# Taskcore Plugin System Specification
 
 Status: proposed complete spec for the post-V1 plugin system
 
 This document is the complete specification for Taskcore's plugin and extension architecture.
-It expands the brief plugin notes in [doc/SPEC.md](../SPEC.md) and should be read alongside the comparative analysis in [doc/plugins/ideas-from-opencode.md](./ideas-from-opencode.md).
+It should be read alongside the comparative analysis in [doc/plugins/ideas-from-opencode.md](./ideas-from-opencode.md).
 
-This is not part of the V1 implementation contract in [doc/SPEC-implementation.md](../SPEC-implementation.md).
+This is not part of the V1 implementation contract.
 It is the full target architecture for the plugin system that should follow V1.
 
 ## Current implementation caveats
@@ -33,6 +33,42 @@ Current limitations to keep in mind:
   API routes.
 
 In practice, that means the current implementation is a good fit for local development and self-hosted persistent deployments, but not yet for multi-instance cloud plugin distribution.
+
+### Managed image packages
+
+Managed Cloud provisions only plugins selected from the current release image
+catalog. A Cloud tenant token or managed configuration keeps this image-only
+policy active. Without an explicit selected package list, Cloud selects no
+packages and cannot fall back to local installs. An explicit operator-managed
+list also keeps this policy active outside Cloud. The database registration's
+plugin key, package name, version and
+approved manifest identify that package. Its legacy `packagePath` remains for
+local/self-hosted compatibility; Cloud never uses that path to locate code.
+Workers, plugin migrations and UI files resolve through the same current-image
+package resolver. Cloud does not install npm dependencies, build packages, use
+the development UI proxy, or fall back to a server home directory.
+
+Prebuilt workers use the current release's baked CLI `tsx` loader for the SDK's
+workspace TypeScript dependencies. The loader is located from the owning server
+package in both regular and bundled server layouts. Missing loaders and loader
+links outside the release's CLI or root `node_modules` fail activation. This
+loads image-supplied code without installing dependencies or building packages.
+
+Equivalent packages at different image roots reuse the existing registration,
+configuration, approval status and company scopes without rewriting its stored
+path. Concurrent first registration of the same package retains one plugin ID.
+Conflicting package identities fail explicitly. Normal maintenance boot retains
+the existing bundled manifest/version reconciliation and approval gates.
+
+`createBundledPluginPackageResolver(...).inspect(registration, verifiedManifest)`
+is a read-only qualification hook. Resolve the current image path, load its
+manifest with the validated plugin loader, and inspect the registration before
+normal boot reconciliation. Missing manifest evidence and incompatible packages
+produce explicit blockers. Distribution packages retain their catalog digest
+verification; built-in packages trust the immutable release image and must bump
+their version when their code changes. Qualification supports identical package
+sets only. This package-resolution boundary does not coordinate workers,
+background jobs, or deployment overlap between servers.
 
 ## 1. Scope
 
@@ -244,11 +280,11 @@ This on-disk model is the reason the current implementation expects a persistent
 
 Taskcore should add CLI commands:
 
-- `pnpm taskcore plugin list`
-- `npx taskcore plugin install <package[@version]>`
-- `npx taskcore plugin uninstall <plugin-id>`
-- `npx taskcore plugin upgrade <plugin-id> [version]`
-- `npx taskcore plugin doctor <plugin-id>`
+- `pnpm khulnasoft plugin list`
+- `npx khulnasoft plugin install <package[@version]>`
+- `npx khulnasoft plugin uninstall <plugin-id>`
+- `npx khulnasoft plugin upgrade <plugin-id> [version]`
+- `npx khulnasoft plugin doctor <plugin-id>`
 
 These commands are instance-level operations.
 
@@ -351,8 +387,7 @@ export interface TaskcorePluginManifestV1 {
   ui?: {
     launchers?: PluginLauncherDeclaration[];
     slots: Array<{
-      type:
-        | "page"
+      type: "page"
         | "detailTab"
         | "taskDetailView"
         | "dashboardWidget"
@@ -374,12 +409,30 @@ export interface TaskcorePluginManifestV1 {
       exportName: string;
       /** For detailTab: which entity types this tab appears on */
       entityTypes?: Array<"project" | "issue" | "agent" | "goal" | "run">;
+      /** Optional agent detail tab offered beside a task for manual selection.
+       * Declared board GET route scoped to agent :entityId controls readiness for automatic opening.
+       */
+      /** Agent-only detail tab: require this plugin environment driver key. */
+      agentEnvironmentDriver?: string;
+      taskSidePanel?: {
+        availabilityPath: string;
+        /** Match runtime.activity.recorded for automatic opening; manual views need no mapping. */
+        activation?: { namespace: string; activityKey: string };
+      };
       /** For page and companySettingsPage: single route segment */
       routePath?: string;
     }>;
   };
 }
 ```
+
+Agent detail tabs can declare `agentEnvironmentDriver` to restrict settings navigation,
+direct plugin views, and manual task side panels to agents that use that driver.
+The host matches the effective agent environment's plugin key and driver key.
+An agent with no explicit environment inherits the instance default. Missing or
+unavailable configuration hides the restricted view. A transient connection
+failure preserves the last known configuration. Eligibility does not depend
+on runtime readiness, agent lifecycle state, or automatic panel activation.
 
 Rules:
 
@@ -443,6 +496,70 @@ Plugin tools appear in the agent's tool list alongside core tools but are visual
 - Tool execution is subject to the same timeout and resource limits as other plugin worker calls.
 - Tool results are included in run logs.
 
+## 11A. Connectors
+
+A plugin with the `connectors.provide` capability can add connector types to
+the Connectors catalog. It declares them as `apps` in its manifest. Each entry
+uses the built-in app-definition schema
+(`packages/shared/src/app-definitions/*.json`, validated by
+`appDefinitionSchema`), so a built-in connector can be copied into a plugin
+unchanged.
+
+```ts
+apps?: AppDefinition[];
+```
+
+- The host namespaces each slug by plugin key (`pluginAppSlug(pluginKey, slug)`),
+  so a plugin app never shadows a built-in app or another plugin's app.
+- A method can use the `mcp_remote` or `local_stdio` transport. The host then
+  does setup, OAuth, discovery, grants, policies, approvals and audit exactly as
+  for a built-in connector. Transports that need provider code in the host
+  (REST adapters, chat channels, AI runtimes) are rejected.
+- A method can use `transport: "plugin"`: the plugin worker serves its tools.
+  It declares `tools` (`{ kind: "static", list }` with a `risk` per tool, or
+  `{ kind: "dynamic" }` served by `ctx.connectors.listTools`) and optionally a
+  `settingsSchema` for per-connection settings. Tool names use `[a-z0-9_]`.
+  The method, or a single static tool, can declare `timeoutMs` (an integer
+  from 1000 to 60000) for how long the gateway waits for a tool call; a
+  tool's value overrides its method's. Without one the gateway waits 30000 ms
+  for plugin-served tools. A caller's explicit timeout still wins, capped at
+  the same 60 s ceiling. An "ask first" call that a person has approved runs
+  with the gateway's fixed 60 s approved-execution budget instead of the
+  declared value. The gateway enforces the deadline and gives the worker call
+  1 s more, so callers always see the gateway's `tool_timeout`. Worker calls
+  cannot be cancelled, so a timed-out call may still finish in the worker;
+  write tools should be idempotent on their arguments so a retry is safe.
+  Authentication is `none` or `api_key`. The gateway keeps every decision
+  (grant, policy, approval, rate limit, audit) and calls the worker's
+  `executeTool` with `runContext.connection` (`id`, `appSlug`, `methodKey`,
+  `grantId`, `settings`, and the call's `credential`). The worker never reads
+  the vault and never sees another connection's credential. A stopped worker
+  is a retryable `plugin_connector_unavailable` error.
+- Legacy top-level `tools` become one implicit connector (slug `default`, named
+  after the plugin, no authentication). Its tools keep their names and
+  handlers. A one-time migration recorded each plugin installed at upgrade
+  time; the host gives each such plugin, per company, one connection installed
+  for the whole company, so existing agents keep exactly their tools.
+- A definition can declare `reviewedTools` (read, write and destructive tool
+  names, and the risk for unlisted tools). The host classifies the connector's
+  tools from it wherever the definition is installed.
+- The manifest validator rejects apps without `connectors.provide`, duplicate
+  slugs, and host-derived fields (`plugin`, `aiConnectionRouter`,
+  `experimentalFeatureKey`, `availability`).
+
+Activation rules:
+
+1. Installing or enabling the plugin grants no tools. It only adds its connector
+   types to the catalog.
+2. Connecting an account grants no tools.
+3. An agent gets a connector's tools only from a connection installed for that
+   agent, or for the whole company. Discovery and invocation both enforce this.
+4. While the plugin is not `ready`, or after an upgrade removes the app, its
+   connector types and connections are hidden from the Connectors APIs and reach
+   no agent. Settings, credentials, installs and grants are kept and come back
+   unchanged when the plugin is ready again. Uninstalling archives the
+   connections, revokes their grants and deletes their owned credentials.
+
 ## 12. Runtime Model
 
 ## 12.1 Process Model
@@ -475,6 +592,22 @@ The host is responsible for:
 - activity log writes
 - secret resolution
 - UI route registration
+
+An activation whose worker `initialize` call times out is transient. The host
+removes the failed worker, keeps the plugin `ready`, and retries the activation
+after 5, 15, 45 and 120 seconds on the shared work scheduler. While it retries,
+the plugin's `lastError` starts with `Activation timed out` and names the next
+retry; a successful retry clears it. Status writes are conditional on the
+expected current status, so a disable or uninstall during a retry wins. Server
+shutdown cancels pending retries and waits for running ones. Runs that need the plugin see a
+worker that is not running, which setup retries within its bounded budget. After
+the last retry, the plugin becomes `error` with that same prefix. A run that
+needs the plugin then re-activates it on demand, at most once a minute. A run that resumes its exact sandbox lease after a
+restart waits up to 60 seconds for a re-activating sandbox provider's worker
+before it reports the worker unavailable. Any
+other activation failure, such as a bad manifest, a worker that exits during
+`initialize`, or a version mismatch, makes the plugin `error` at once. The next
+server boot retries it once.
 
 ## 12.3 Worker Responsibilities
 
@@ -639,6 +772,7 @@ The host provides:
 - tool name (without plugin namespace prefix)
 - parsed parameters matching the tool's declared schema
 - run context: agent ID, run ID, company ID, project ID
+  (the project ID is an empty string when the run has no project)
 
 The worker executes the tool and returns a typed result (string content, structured data, or error).
 
@@ -744,30 +878,15 @@ export interface PluginContext {
     get(companyId: string): Promise<Record<string, unknown>>;
   };
   secrets: {
-    resolve(
-      secretRef: {
-        type: "secret_ref";
-        secretId: string;
-        version?: number | "latest";
-      },
-      options: { companyId: string; configPath?: string },
-    ): Promise<string>;
+    resolve(secretRef: { type: "secret_ref"; secretId: string; version?: number | "latest" }, options: { companyId: string; configPath?: string }): Promise<string>;
   };
   events: {
     on(name: string, fn: (event: unknown) => Promise<void>): void;
-    on(
-      name: string,
-      filter: EventFilter,
-      fn: (event: unknown) => Promise<void>,
-    ): void;
+    on(name: string, filter: EventFilter, fn: (event: unknown) => Promise<void>): void;
     emit(name: string, payload: unknown): Promise<void>;
   };
   jobs: {
-    register(
-      key: string,
-      input: { cron: string },
-      fn: (job: PluginJobContext) => Promise<void>,
-    ): void;
+    register(key: string, input: { cron: string }, fn: (job: PluginJobContext) => Promise<void>): void;
   };
   state: {
     get(input: ScopeKey): Promise<unknown | null>;
@@ -779,23 +898,13 @@ export interface PluginContext {
     list(input: PluginEntityQuery): Promise<PluginEntityRecord[]>;
   };
   data: {
-    register(
-      key: string,
-      handler: (params: Record<string, unknown>) => Promise<unknown>,
-    ): void;
+    register(key: string, handler: (params: Record<string, unknown>) => Promise<unknown>): void;
   };
   actions: {
-    register(
-      key: string,
-      handler: (params: Record<string, unknown>) => Promise<unknown>,
-    ): void;
+    register(key: string, handler: (params: Record<string, unknown>) => Promise<unknown>): void;
   };
   tools: {
-    register(
-      name: string,
-      input: PluginToolDeclaration,
-      fn: (params: unknown, runCtx: ToolRunContext) => Promise<ToolResult>,
-    ): void;
+    register(name: string, input: PluginToolDeclaration, fn: (params: unknown, runCtx: ToolRunContext) => Promise<ToolResult>): void;
   };
   logger: {
     info(message: string, meta?: Record<string, unknown>): void;
@@ -890,6 +999,10 @@ The host enforces capabilities in the SDK layer and refuses calls outside the gr
 ### Agent Tools
 
 - `agent.tools.register`
+
+### Connectors
+
+- `connectors.provide`
 
 ### UI
 
@@ -1046,34 +1159,21 @@ The plugin's UI bundle exports:
 
 ```tsx
 // dist/ui/index.tsx
-import {
-  usePluginData,
-  usePluginAction,
-  MetricCard,
-  StatusBadge,
-} from "@taskcore/plugin-sdk/ui";
+import { usePluginData, usePluginAction, MetricCard, StatusBadge } from "@taskcore/plugin-sdk/ui";
 
 export function DashboardWidget({ context }: PluginWidgetProps) {
-  const { data, loading } = usePluginData("sync-health", {
-    companyId: context.companyId,
-  });
+  const { data, loading } = usePluginData("sync-health", { companyId: context.companyId });
   const resync = usePluginAction("resync");
 
   if (loading) return <Spinner />;
 
   return (
     <div>
-      <MetricCard
-        label="Synced Issues"
-        value={data.syncedCount}
-        trend={data.trend}
-      />
-      {data.mappings.map((m) => (
+      <MetricCard label="Synced Issues" value={data.syncedCount} trend={data.trend} />
+      {data.mappings.map(m => (
         <StatusBadge key={m.id} label={m.label} status={m.status} />
       ))}
-      <button onClick={() => resync({ companyId: context.companyId })}>
-        Resync Now
-      </button>
+      <button onClick={() => resync({ companyId: context.companyId })}>Resync Now</button>
     </div>
   );
 }
@@ -1198,7 +1298,7 @@ otherwise attempt to collapse the app sidebar from a `routeSidebar` — the host
 applies the collapse while the route is mounted and restores the previous state
 on navigation away. The collapse is a **hard invariant**: while a secondary
 sidebar is shown the app rail is forced collapsed and its expand/toggle
-affordance is hidden, _overriding_ any user pin. Crucially, this force is
+affordance is hidden, *overriding* any user pin. Crucially, this force is
 ephemeral — it never mutates the user's persisted expanded/collapsed preference,
 so navigating back to a normal route restores exactly what the user chose.
 Precedence is therefore: secondary-sidebar force > explicit user pin >
@@ -1208,23 +1308,23 @@ route-requested collapse (`RequestCollapsedSidebar`) > default expanded.
 
 The host SDK ships shared components that plugins can import to quickly build UIs that match the host's look and feel. These are convenience building blocks, not a requirement.
 
-| Component             | What it renders                                       | Typical use                                         |
-| --------------------- | ----------------------------------------------------- | --------------------------------------------------- |
-| `MetricCard`          | Single number with label, optional trend/sparkline    | KPIs, counts, rates                                 |
-| `StatusBadge`         | Inline status indicator (ok/warning/error/info)       | Sync health, connection status                      |
-| `DataTable`           | Rows and columns with optional sorting and pagination | Issue lists, job history, process lists             |
-| `TimeseriesChart`     | Line or bar chart with timestamped data points        | Revenue trends, sync volume, error rates            |
-| `MarkdownBlock`       | Rendered markdown text                                | Descriptions, help text, notes                      |
-| `KeyValueList`        | Label/value pairs in a definition-list layout         | Entity metadata, config summary                     |
-| `ActionBar`           | Row of buttons wired to `usePluginAction`             | Resync, create branch, restart process              |
-| `LogView`             | Scrollable log output with timestamps                 | Webhook deliveries, job output, process logs        |
-| `JsonTree`            | Collapsible JSON tree for debugging                   | Raw API responses, plugin state inspection          |
-| `Spinner`             | Loading indicator                                     | Data fetch states                                   |
-| `FileTree`            | Host-styled file/directory tree                       | Wiki pages, workspace files, import previews        |
-| `IssuesList`          | Host issue list                                       | Plugin pages that need a native issue view          |
-| `AssigneePicker`      | Host assignee picker for agents and board users       | Creating issues, assigning routines, filtering work |
-| `ProjectPicker`       | Host project picker                                   | Creating issues, scoping dashboards, filtering work |
-| `ManagedRoutinesList` | Host routine list                                     | Plugin settings pages that manage routines          |
+| Component | What it renders | Typical use |
+|---|---|---|
+| `MetricCard` | Single number with label, optional trend/sparkline | KPIs, counts, rates |
+| `StatusBadge` | Inline status indicator (ok/warning/error/info) | Sync health, connection status |
+| `DataTable` | Rows and columns with optional sorting and pagination | Issue lists, job history, process lists |
+| `TimeseriesChart` | Line or bar chart with timestamped data points | Revenue trends, sync volume, error rates |
+| `MarkdownBlock` | Rendered markdown text | Descriptions, help text, notes |
+| `KeyValueList` | Label/value pairs in a definition-list layout | Entity metadata, config summary |
+| `ActionBar` | Row of buttons wired to `usePluginAction` | Resync, create branch, restart process |
+| `LogView` | Scrollable log output with timestamps | Webhook deliveries, job output, process logs |
+| `JsonTree` | Collapsible JSON tree for debugging | Raw API responses, plugin state inspection |
+| `Spinner` | Loading indicator | Data fetch states |
+| `FileTree` | Host-styled file/directory tree | Wiki pages, workspace files, import previews |
+| `IssuesList` | Host issue list | Plugin pages that need a native issue view |
+| `AssigneePicker` | Host assignee picker for agents and board users | Creating issues, assigning routines, filtering work |
+| `ProjectPicker` | Host project picker | Creating issues, scoping dashboards, filtering work |
+| `ManagedRoutinesList` | Host routine list | Plugin settings pages that manage routines |
 
 Plugins may also use entirely custom components. The shared components exist to reduce boilerplate and keep visual consistency, not to limit what plugins can render.
 
@@ -1248,12 +1348,7 @@ The bridge hooks must return structured errors so plugin UI can handle failures 
 
 ```ts
 interface PluginBridgeError {
-  code:
-    | "WORKER_UNAVAILABLE"
-    | "CAPABILITY_DENIED"
-    | "WORKER_ERROR"
-    | "TIMEOUT"
-    | "UNKNOWN";
+  code: "WORKER_UNAVAILABLE" | "CAPABILITY_DENIED" | "WORKER_ERROR" | "TIMEOUT" | "UNKNOWN";
   message: string;
   /** Original error details from the worker, if available */
   details?: unknown;
@@ -1563,7 +1658,7 @@ When a plugin is uninstalled, the host must handle plugin-owned data explicitly.
 3. Plugin-owned data (`plugin_state`, `plugin_entities`, `plugin_jobs`, `plugin_job_runs`, `plugin_webhook_deliveries`, `plugin_config`) is retained for a configurable grace period (default: 30 days).
 4. During the grace period, the operator can reinstall the same plugin and recover its state.
 5. After the grace period, the host purges all plugin-owned data for the uninstalled plugin.
-6. The operator may force-purge immediately via CLI: `npx taskcore plugin purge <plugin-id>`.
+6. The operator may force-purge immediately via CLI: `npx khulnasoft plugin purge <plugin-id>`.
 
 ### 25.2 Upgrade Data Considerations
 
@@ -1708,23 +1803,14 @@ import { createTestHarness } from "@taskcore/plugin-test-harness";
 import manifest from "../dist/manifest.js";
 import { register } from "../dist/worker.js";
 
-const harness = createTestHarness({
-  manifest,
-  capabilities: manifest.capabilities,
-});
+const harness = createTestHarness({ manifest, capabilities: manifest.capabilities });
 await register(harness.ctx);
 
 // Simulate an event
 await harness.emit("issue.created", { issueId: "iss-1", projectId: "proj-1" });
 
 // Verify state was written
-const state = await harness.state.get({
-  pluginId: manifest.id,
-  scopeKind: "issue",
-  scopeId: "iss-1",
-  namespace: "sync",
-  stateKey: "external-id",
-});
+const state = await harness.state.get({ pluginId: manifest.id, scopeKind: "issue", scopeId: "iss-1", namespace: "sync", stateKey: "external-id" });
 expect(state).toBeDefined();
 
 // Simulate a UI data request
@@ -1736,7 +1822,7 @@ expect(data.syncedCount).toBeGreaterThan(0);
 
 For developing a plugin against a running Taskcore instance:
 
-- The operator installs the plugin from a local path: `npx taskcore plugin install ./path/to/plugin`
+- The operator installs the plugin from a local path: `npx khulnasoft plugin install ./path/to/plugin`
 - The host watches the plugin directory for changes and restarts the worker on rebuild.
 - `devUiUrl` in plugin config can point to a local Vite dev server for UI hot-reload.
 - The plugin settings page shows real-time logs from the worker for debugging.
@@ -1808,10 +1894,10 @@ Versioning rules:
 The host should publish a compatibility matrix:
 
 | Host Version | Supported API Versions | SDK Range |
-| ------------ | ---------------------- | --------- |
-| 1.0          | 1                      | 1.x       |
-| 2.0          | 1, 2                   | 1.x, 2.x  |
-| 3.0          | 2, 3                   | 2.x, 3.x  |
+|---|---|---|
+| 1.0 | 1 | 1.x |
+| 2.0 | 1, 2 | 1.x, 2.x |
+| 3.0 | 2, 3 | 2.x, 3.x |
 
 This matrix is published in the host docs and queryable via `GET /api/plugins/compatibility`.
 
@@ -1897,3 +1983,37 @@ Taskcore should implement:
 - strict preservation of core governance and audit rules
 
 That is the complete target design for the Taskcore plugin system.
+
+### Browser WebSocket API routes
+
+A scoped API route may declare `transport: "websocket"` with `method: "GET"`
+and `auth: "board"`. Its upgrade runs through the ordinary HTTP authentication
+and company checks and requires a trusted browser Origin. Use
+`companyResolution: { from: "agent", param: "agentId" }` to apply the existing
+`agent:read` decision to the agent selected by the path.
+
+The worker's `onApiRequest` returns `{ websocket: { url, headers } }` for an
+available upstream. The URL must use WSS. These connection details remain in
+trusted server memory and are never returned to the browser as JSON. Browser
+cookies and Origin are not forwarded. Worker response headers cannot override
+WebSocket negotiation or forwarding headers. A failure can return an HTTP error
+status without an upstream. Ordinary HTTP requests cannot open this transport.
+
+The host pipes binary frames with socket backpressure, closes both ends on
+disconnect or worker shutdown, and limits each connection to five minutes.
+Clients may reconnect; every reconnect repeats authorization and worker
+resolution. The route's worker must resolve targets from its trusted resource
+bindings rather than accepting upstream addresses from browser parameters.
+
+The transport carries opaque text and binary WebSocket frames. For example,
+a plugin can declare `/channels/:channelId` for build output, metrics, or a
+remote tool protocol. The worker receives the route key and parameters and
+selects the upstream; Core does not interpret channel contents or require an
+agent resource. WebSocket routes support query or entity-based company
+resolution; body-based resolution is rejected because browser upgrade requests
+cannot send a request body. Ordinary HTTP routes retain body-based resolution.
+
+Agent detail-tab contributions are also independent of WebSockets. Any plugin
+can mount a detail component, including a report or notes view backed by its
+normal JSON API or UI bridge. The sidebar and detail page select declared slots
+by plugin key and slot ID, with no knowledge of the component's subject.
