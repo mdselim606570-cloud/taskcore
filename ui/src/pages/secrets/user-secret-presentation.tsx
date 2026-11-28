@@ -13,16 +13,9 @@ export const USER_SECRET_ACCENT_BORDER = "border-violet-500/30";
 export const USER_SECRET_ACCENT_BG = "bg-violet-500/10";
 
 /** Small pill used to mark user-scoped rows and headers. */
-export function UserSecretChip({
-  className,
-  label = "User secret",
-}: {
-  className?: string;
-  label?: string;
-}) {
+export function UserSecretChip({ className, label = "User secret" }: { className?: string; label?: string }) {
   return (
-    <Badge
-      variant="outline"
+    <Badge variant="outline"
       className={cn(
         "text-(length:--text-micro)",
         USER_SECRET_ACCENT_BORDER,
@@ -80,11 +73,8 @@ export function myValueLabel(state: MyValueState): string {
  * Coverage is surfaced as counts only, never values, per the UX terminology
  * decisions. E.g. "5 of 7 members set".
  */
-export function coverageSummaryLabel(
-  summary: UserSecretCoverageSummary | undefined,
-): string {
+export function coverageSummaryLabel(summary: UserSecretCoverageSummary | undefined): string {
   if (!summary) return "—";
-  const total =
-    summary.configuredCount + summary.missingCount + summary.inactiveCount;
+  const total = summary.configuredCount + summary.missingCount + summary.inactiveCount;
   return `${summary.configuredCount} of ${total} set`;
 }
