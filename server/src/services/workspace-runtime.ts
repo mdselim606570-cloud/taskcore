@@ -1,11 +1,18 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-} from "node:fs";
+import { formatCommandForDisplay } from "./workspace-command-display.js";
+import { notifyStatusCardIssueChange } from "./status-card-notifications.js";
+import { insertIssueComment } from "./issue-comment-writes.js";
+import { restoreGitWorkspaceContents } from "./git-workspace-contents.js";
+import { savedGitWorkspaceRestoration, ensureSavedGitCommit, GitCacheRestorationFailure } from "./git-workspace-restoration.js";
+import { applyGitRestorePointToWorktree, ensureGitRestorePointCommit } from "./git-restore-point-storage.js";
+import { getStorageService } from "../storage/index.js";
+import type { StorageService } from "../storage/types.js";
+import { sanitizeRuntimeServiceBaseEnv } from "./runtime-service-env.js";
+import { verifiedRecordedIsolatedRemoteSource } from "./isolated-remote-workspace-source.js";
+import { assertCurrentWorkspaceSourceHeld, workspaceSourceIdentities, withWorkspaceSourceLocks } from "./workspace-source-lock.js";
+import { localWorkspaceSourcePaths } from "./execution-workspace-source-roots.js";
+export { sanitizeRuntimeServiceBaseEnv } from "./runtime-service-env.js";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -14,15 +21,10 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AdapterRuntimeServiceReport } from "@taskcore/adapter-utils";
 import type { Db } from "@taskcore/db";
-import {
-  executionWorkspaces,
-  issueComments,
-  issues,
-  projectWorkspaces,
-  workspaceRuntimeServices,
-} from "@taskcore/db";
+import { executionWorkspaces, issueComments, issues, projectWorkspaces, workspaceRuntimeServices } from "@taskcore/db";
 import {
   DEFAULT_TAILSCALE_HTTPS_EXPOSURE,
+  readRemoteWorkspaceAuthority,
   deriveViteHmrPort,
   forceLoopbackBindInCommand,
   isRuntimeExposureAppPort,
@@ -44,19 +46,13 @@ import {
   type WorkspaceRuntimeDesiredState,
   type WorkspaceRuntimeServiceStateMap,
 } from "@taskcore/shared";
-import { and, desc, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
-import {
-  asNumber,
-  asString,
-  parseObject,
-  renderTemplate,
-} from "../adapters/utils.js";
-import { conflict } from "../errors.js";
+import { and, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { asNumber, asString, parseObject, renderTemplate } from "../adapters/utils.js";
+import { conflict, unprocessable } from "../errors.js";
+import { registerIdleLocalWorkProbe, type IdleLocalWork } from "./idle-local-work.js";
+import { withExecutionWorkspaceLifecycleLock } from "./execution-workspace-lifecycle-lock.js";
 import { resolveHomeAwarePath } from "../home-paths.js";
-import {
-  hasVerifiedWorktreeSeedManifest,
-  isVerifiedWorktreeSeedManifest,
-} from "../worktree-seed-manifest.js";
+import { hasVerifiedWorktreeSeedManifest, isVerifiedWorktreeSeedManifest } from "../worktree-seed-manifest.js";
 import {
   buildManagedWorkspaceGuestEnv,
   logManagedWorkspaceReadinessRejection,
@@ -81,18 +77,14 @@ import {
   touchLocalServiceRegistryRecord,
   writeLocalServiceRegistryRecord,
 } from "./local-service-supervisor.js";
-import {
-  workspaceOperationService,
-  type WorkspaceOperationRecorder,
-} from "./workspace-operations.js";
-import {
-  executionWorkspaceService,
-  readExecutionWorkspaceConfig,
-} from "./execution-workspaces.js";
+import { workspaceOperationService, type WorkspaceOperationRecorder } from "./workspace-operations.js";
+import { executionWorkspaceService, readExecutionWorkspaceConfig } from "./execution-workspaces.js";
 import { isRuntimeOwnedGitBranch } from "./execution-workspace-branch-ownership.js";
 import { logActivity } from "./activity-log.js";
 import { readProjectWorkspaceRuntimeConfig } from "./project-workspace-runtime-config.js";
 import { workspaceGitOperationScheduler } from "./workspace-git-operation-scheduler.js";
+import { classifyGitCloneFailure } from "./git-connection-failure.js";
+import { readWorkspaceBaseRefDiagnostic, type WorkspaceBaseRefDiagnostic } from "./workspace-base-ref-diagnostics.js";
 import {
   MANAGED_GIT_WORKTREE_REASON_CODES,
   readManagedGitInspectionDiagnostic,
@@ -105,20 +97,14 @@ import {
   WORKTREE_INSTANCE_ROOT_METADATA_KEY,
   type WorktreeInstancePointer,
 } from "./workspace-instance-cleanup.js";
-import {
-  UnixBrokerClient,
-  type BrokerClient,
-} from "./runtime-exposure/broker-client.js";
+import { UnixBrokerClient, type BrokerClient } from "./runtime-exposure/broker-client.js";
 import {
   deprovisionExposure,
   provisionExposure,
   reserveExposure,
   type ExposureManagerDeps,
 } from "./runtime-exposure/exposure-manager.js";
-import {
-  diagnoseRuntimeListenerBinds,
-  readListenerBindFacts,
-} from "./runtime-exposure/loopback-listener.js";
+import { diagnoseRuntimeListenerBinds, readListenerBindFacts } from "./runtime-exposure/loopback-listener.js";
 import { allocateExposurePortPair } from "./runtime-exposure/port-pair.js";
 import {
   buildExposureReservationLedger,
@@ -136,6 +122,7 @@ import {
   type PersistedExposureRowSnapshot,
 } from "./runtime-exposure/port-reservation.js";
 import { resolveTailscaleDnsName } from "./runtime-exposure/tailscale-hostname.js";
+import { collectNestedRepositoryWorktrees, releaseNestedRepositoryWorktrees } from "./nested-repository-worktrees.js";
 
 export function resolveShell(): string {
   const fallback = process.platform === "win32" ? "sh" : "/bin/sh";
@@ -159,6 +146,7 @@ export interface ExecutionWorkspaceAdditionalInput {
 }
 
 export interface ExecutionWorkspaceInput {
+  providerBinding?: import("@taskcore/shared").WorkspaceProviderBinding;
   baseCwd: string;
   source: "project_primary" | "task_session" | "agent_home";
   projectId: string | null;
@@ -181,9 +169,7 @@ export type GitRemoteAuthInvocation = {
   secretName?: string | null;
 };
 
-export type GitRemoteAuthProvider = (
-  remoteUrl: string,
-) => Promise<GitRemoteAuthInvocation | null>;
+export type GitRemoteAuthProvider = (remoteUrl: string) => Promise<GitRemoteAuthInvocation | null>;
 
 export interface ExecutionWorkspaceIssueRef {
   id: string;
@@ -301,25 +287,33 @@ const quarantinedRuntimeExposurePorts = new Set<number>();
  * companion together or not at all.
  */
 const exposurePortPairClaims = new ExposurePortPairClaims();
+let runtimeReconstructionComplete = false;
+let runtimeStopsInFlight = 0;
+let runtimeReconstructionEpoch = 0;
+let runtimeReconciliation: ReturnType<typeof reconstructRuntimeServices> | null = null;
+
+/** Read owner memory only. Durable stopped rows do not describe a surviving
+ * registry process, an allocation being published, or unfinished exposure cleanup. */
+export function readWorkspaceRuntimeIdleWork(): IdleLocalWork {
+  if (!runtimeReconstructionComplete || runtimeReconciliation !== null) return "unknown";
+  return runtimeStopsInFlight || runtimeServicesById.size || runtimeProvisionByWorkspace.size || runtimeControlStartByOwner.size
+    || runtimeReplacementClaimsByReuseKey.size || quarantinedRuntimeExposurePorts.size
+    || exposurePortPairClaims.activePorts().size
+    || [...inFlightAllocatedPorts.values()].some(until => until > Date.now()) ? "present" : "none";
+}
+// This registry and its probe share the application process lifetime, like the
+// native-session owner. Stopping one resource must not unregister its siblings.
+registerIdleLocalWorkProbe(readWorkspaceRuntimeIdleWork);
 /**
  * Execution-workspace statuses that still hold an exclusive lease. `archived`
  * is the only terminal state; everything else — including `idle` — is a lane an
  * operator or agent can still return to, so its port pair stays reserved.
  */
-const OPEN_EXECUTION_WORKSPACE_LEASE_STATUSES = [
-  "active",
-  "idle",
-  "in_review",
-] as const;
+const OPEN_EXECUTION_WORKSPACE_LEASE_STATUSES = ["active", "idle", "in_review"] as const;
 const DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES = 256 * 1024;
 export const WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS = 32;
-const ACTIVE_RUNTIME_PORT_RESERVATION_STATUSES = [
-  "provisioning",
-  "starting",
-  "running",
-] as const;
-const DEFAULT_TAILSCALE_BROKER_SOCKET =
-  "/run/taskcore-tailscale-broker/broker.sock";
+const ACTIVE_RUNTIME_PORT_RESERVATION_STATUSES = ["provisioning", "starting", "running"] as const;
+const DEFAULT_TAILSCALE_BROKER_SOCKET = "/run/taskcore-tailscale-broker/broker.sock";
 
 class RuntimeServicePortBindCollision extends Error {
   readonly port: number;
@@ -336,11 +330,7 @@ class RuntimeServicePortBindCollision extends Error {
    */
   readonly exposureReallocatable: boolean;
 
-  constructor(
-    port: number,
-    diagnosis: string | null = null,
-    exposureReallocatable = false,
-  ) {
+  constructor(port: number, diagnosis: string | null = null, exposureReallocatable = false) {
     super(
       `Runtime service could not bind allocated port ${port}` +
         (diagnosis ? ` (${diagnosis})` : ""),
@@ -376,10 +366,7 @@ async function isLoopbackPortAvailable(port: number): Promise<boolean> {
 }
 
 function resolveTailscaleBrokerSocketPath(): string {
-  return (
-    process.env.TASKCORE_TAILSCALE_BROKER_SOCKET?.trim() ||
-    DEFAULT_TAILSCALE_BROKER_SOCKET
-  );
+  return process.env.TASKCORE_TAILSCALE_BROKER_SOCKET?.trim() || DEFAULT_TAILSCALE_BROKER_SOCKET;
 }
 
 function defaultWorkspaceRuntimeExposureDeps(): WorkspaceRuntimeExposureDeps {
@@ -419,9 +406,7 @@ function defaultWorkspaceRuntimeExposureDeps(): WorkspaceRuntimeExposureDeps {
 let workspaceRuntimeExposureDeps = defaultWorkspaceRuntimeExposureDeps();
 
 /** Test-only seam; resetRuntimeServicesForTests restores production defaults. */
-export function setWorkspaceRuntimeExposureDepsForTests(
-  deps: WorkspaceRuntimeExposureDeps,
-) {
+export function setWorkspaceRuntimeExposureDepsForTests(deps: WorkspaceRuntimeExposureDeps) {
   workspaceRuntimeExposureDeps = deps;
 }
 
@@ -505,19 +490,10 @@ async function resolveRuntimeServiceExposure(input: {
 
   const mode = resolveManagedRuntimeHttpsMode();
   if (mode === "off") return null;
-  if (
-    !isManagedHttpsDefaultCandidate({
-      serviceName: input.serviceName,
-      command: input.command,
-    })
-  ) {
+  if (!isManagedHttpsDefaultCandidate({ serviceName: input.serviceName, command: input.command })) {
     return null;
   }
-  if (
-    mode !== "force" &&
-    !(await workspaceRuntimeExposureDeps.isBrokerAvailable())
-  )
-    return null;
+  if (mode !== "force" && !(await workspaceRuntimeExposureDeps.isBrokerAvailable())) return null;
   return { config: DEFAULT_TAILSCALE_HTTPS_EXPOSURE, origin: "default" };
 }
 
@@ -570,6 +546,8 @@ type ProcessOutputAccumulator = {
 export async function resetRuntimeServicesForTests(
   opts: { terminateProcesses?: boolean; simulateSupervisorExit?: boolean } = {},
 ) {
+  runtimeReconstructionComplete = false;
+  runtimeReconstructionEpoch += 1;
   if (opts.terminateProcesses) {
     for (const serviceId of [...runtimeServicesById.keys()]) {
       await stopRuntimeService(serviceId).catch(() => undefined);
@@ -602,10 +580,7 @@ function stableStringify(value: unknown): string {
   }
   if (value && typeof value === "object") {
     const rec = value as Record<string, unknown>;
-    return `{${Object.keys(rec)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(rec[key])}`)
-      .join(",")}}`;
+    return `{${Object.keys(rec).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(rec[key])}`).join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -639,19 +614,12 @@ function isLinkedGitWorktreeCheckout(rootDir: string) {
   const stat = lstatSync(gitMetadataPath);
   if (!stat.isFile()) return false;
 
-  return readFileSync(gitMetadataPath, "utf8")
-    .trimStart()
-    .startsWith("gitdir:");
+  return readFileSync(gitMetadataPath, "utf8").trimStart().startsWith("gitdir:");
 }
 
 function discoverWorkspacePackagePaths(rootDir: string): Map<string, string> {
   const packagePaths = new Map<string, string>();
-  const ignoredDirNames = new Set([
-    ".git",
-    ".taskcore",
-    "dist",
-    "node_modules",
-  ]);
+  const ignoredDirNames = new Set([".git", ".taskcore", "dist", "node_modules"]);
 
   function visit(dirPath: string) {
     if (!existsSync(dirPath)) return;
@@ -679,40 +647,27 @@ function discoverWorkspacePackagePaths(rootDir: string): Map<string, string> {
   return packagePaths;
 }
 
-function findServerWorkspaceLinkMismatches(
-  rootDir: string,
-): WorkspaceLinkMismatch[] {
+function findServerWorkspaceLinkMismatches(rootDir: string): WorkspaceLinkMismatch[] {
   const serverPackageJsonPath = path.join(rootDir, "server", "package.json");
   if (!existsSync(serverPackageJsonPath)) return [];
 
   const serverPackageJson = readJsonFile(serverPackageJsonPath);
   const dependencies = {
     ...(serverPackageJson.dependencies as Record<string, unknown> | undefined),
-    ...(serverPackageJson.devDependencies as
-      Record<string, unknown> | undefined),
+    ...(serverPackageJson.devDependencies as Record<string, unknown> | undefined),
   };
   const workspacePackagePaths = discoverWorkspacePackagePaths(rootDir);
   const mismatches: WorkspaceLinkMismatch[] = [];
 
   for (const [packageName, version] of Object.entries(dependencies)) {
-    if (typeof version !== "string" || !version.startsWith("workspace:"))
-      continue;
+    if (typeof version !== "string" || !version.startsWith("workspace:")) continue;
 
     const expectedPath = workspacePackagePaths.get(packageName);
     if (!expectedPath) continue;
-    const normalizedExpectedPath = existsSync(expectedPath)
-      ? path.resolve(realpathSync(expectedPath))
-      : path.resolve(expectedPath);
+    const normalizedExpectedPath = existsSync(expectedPath) ? path.resolve(realpathSync(expectedPath)) : path.resolve(expectedPath);
 
-    const linkPath = path.join(
-      rootDir,
-      "server",
-      "node_modules",
-      ...packageName.split("/"),
-    );
-    const actualPath = existsSync(linkPath)
-      ? path.resolve(realpathSync(linkPath))
-      : null;
+    const linkPath = path.join(rootDir, "server", "node_modules", ...packageName.split("/"));
+    const actualPath = existsSync(linkPath) ? path.resolve(realpathSync(linkPath)) : null;
     if (actualPath === normalizedExpectedPath) continue;
 
     mismatches.push({
@@ -739,10 +694,7 @@ export async function ensureServerWorkspaceLinksCurrent(
   if (mismatches.length === 0) return;
 
   if (opts?.onLog) {
-    await opts.onLog(
-      "stdout",
-      "[runtime] detected stale workspace package links for server; relinking dependencies...\n",
-    );
+    await opts.onLog("stdout", "[runtime] detected stale workspace package links for server; relinking dependencies...\n");
     for (const mismatch of mismatches) {
       await opts.onLog(
         "stdout",
@@ -752,12 +704,7 @@ export async function ensureServerWorkspaceLinksCurrent(
   }
 
   for (const mismatch of mismatches) {
-    const linkPath = path.join(
-      workspaceRoot,
-      "server",
-      "node_modules",
-      ...mismatch.packageName.split("/"),
-    );
+    const linkPath = path.join(workspaceRoot, "server", "node_modules", ...mismatch.packageName.split("/"));
     await fs.mkdir(path.dirname(linkPath), { recursive: true });
     await fs.rm(linkPath, { recursive: true, force: true });
     await fs.symlink(mismatch.expectedPath, linkPath);
@@ -771,25 +718,6 @@ export async function ensureServerWorkspaceLinksCurrent(
   );
 }
 
-export function sanitizeRuntimeServiceBaseEnv(
-  baseEnv: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...baseEnv };
-  for (const key of Object.keys(env)) {
-    if (key.startsWith("TASKCORE_")) {
-      delete env[key];
-    }
-  }
-  // These origin settings belong to the parent instance. Letting them leak into a
-  // managed worktree runtime can send auth cookies and OAuth callbacks to the wrong
-  // Taskcore instance. Runtime/service overrides are merged back after sanitizing.
-  delete env.BETTER_AUTH_URL;
-  delete env.BETTER_AUTH_BASE_URL;
-  delete env.DATABASE_URL;
-  delete env.npm_config_tailscale_auth;
-  delete env.npm_config_authenticated_private;
-  return env;
-}
 
 function stableRuntimeServiceId(input: {
   adapterType: string;
@@ -819,10 +747,7 @@ function stableRuntimeServiceId(input: {
   return `${input.adapterType}-${digest}`;
 }
 
-function toRuntimeServiceRef(
-  record: RuntimeServiceRecord,
-  overrides?: Partial<RuntimeServiceRef>,
-): RuntimeServiceRef {
+function toRuntimeServiceRef(record: RuntimeServiceRecord, overrides?: Partial<RuntimeServiceRef>): RuntimeServiceRef {
   return {
     id: record.id,
     companyId: record.companyId,
@@ -855,10 +780,7 @@ function toRuntimeServiceRef(
   };
 }
 
-function sanitizeSlugPart(
-  value: string | null | undefined,
-  fallback: string,
-): string {
+function sanitizeSlugPart(value: string | null | undefined, fallback: string): string {
   const raw = (value ?? "").trim().toLowerCase();
   const normalized = raw
     .replace(/[^a-z0-9_-]+/g, "-")
@@ -867,20 +789,14 @@ function sanitizeSlugPart(
   return normalized.length > 0 ? normalized : fallback;
 }
 
-function renderWorkspaceTemplate(
-  template: string,
-  input: {
-    issue: ExecutionWorkspaceIssueRef | null;
-    agent: ExecutionWorkspaceAgentRef;
-    projectId: string | null;
-    repoRef: string | null;
-  },
-) {
+export function renderWorkspaceTemplate(template: string, input: {
+  issue: ExecutionWorkspaceIssueRef | null;
+  agent: ExecutionWorkspaceAgentRef;
+  projectId: string | null;
+  repoRef: string | null;
+}) {
   const issueIdentifier = input.issue?.identifier ?? input.issue?.id ?? "issue";
-  const slug = sanitizeSlugPart(
-    input.issue?.title,
-    sanitizeSlugPart(issueIdentifier, "issue"),
-  );
+  const slug = sanitizeSlugPart(input.issue?.title, sanitizeSlugPart(issueIdentifier, "issue"));
   return renderTemplate(template, {
     issue: {
       id: input.issue?.id ?? "",
@@ -901,15 +817,13 @@ function renderWorkspaceTemplate(
   });
 }
 
-function sanitizeBranchName(value: string): string {
-  return (
-    value
-      .trim()
-      .replace(/[^A-Za-z0-9._/-]+/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^[-/.]+|[-/.]+$/g, "")
-      .slice(0, 120) || "taskcore-work"
-  );
+export function sanitizeBranchName(value: string): string {
+  return value
+    .trim()
+    .replace(/[^A-Za-z0-9._/-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-/.]+|[-/.]+$/g, "")
+    .slice(0, 120) || "taskcore-work";
 }
 
 function isAbsolutePath(value: string) {
@@ -923,25 +837,13 @@ function resolveConfiguredPath(value: string, baseDir: string): string {
   return path.resolve(baseDir, value);
 }
 
-function formatCommandForDisplay(command: string, args: string[]) {
-  return [command, ...args]
-    .map((part) =>
-      /^[A-Za-z0-9_./:-]+$/.test(part) ? part : JSON.stringify(part),
-    )
-    .join(" ");
-}
-
 function trimToLastBytes(value: string, limit: number) {
   const byteLength = Buffer.byteLength(value, "utf8");
   if (byteLength <= limit) return value;
-  return Buffer.from(value, "utf8")
-    .subarray(byteLength - limit)
-    .toString("utf8");
+  return Buffer.from(value, "utf8").subarray(byteLength - limit).toString("utf8");
 }
 
-function createProcessOutputCapture(
-  maxBytes: number,
-): ProcessOutputAccumulator {
+function createProcessOutputCapture(maxBytes: number): ProcessOutputAccumulator {
   const limit = Math.max(1, Math.trunc(maxBytes));
   let text = "";
   let truncated = false;
@@ -985,6 +887,8 @@ async function executeProcess(input: {
   env?: NodeJS.ProcessEnv;
   maxStdoutBytes?: number;
   maxStderrBytes?: number;
+  /** Stops the child (SIGTERM, then SIGKILL 5 s later) and reports a failure after this long. */
+  timeoutMs?: number;
 }): Promise<{
   stdout: string;
   stderr: string;
@@ -999,25 +903,58 @@ async function executeProcess(input: {
     stderr: ProcessOutputAccumulator;
     code: number | null;
   }>((resolve, reject) => {
+    // A deadline-bound command runs in its own process group, so its hooks and
+    // helpers stop with it instead of holding the output pipes open.
     const child = spawn(input.command, input.args, {
       cwd: input.cwd,
       stdio: ["ignore", "pipe", "pipe"],
       env: input.env ?? process.env,
+      detached: input.timeoutMs !== undefined && process.platform !== "win32",
     });
-    const stdout = createProcessOutputCapture(
-      input.maxStdoutBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES,
-    );
-    const stderr = createProcessOutputCapture(
-      input.maxStderrBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES,
-    );
+    const stdout = createProcessOutputCapture(input.maxStdoutBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES);
+    const stderr = createProcessOutputCapture(input.maxStderrBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES);
     child.stdout?.on("data", (chunk) => {
       stdout.append(String(chunk));
     });
     child.stderr?.on("data", (chunk) => {
       stderr.append(String(chunk));
     });
+    let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+    const signal = (name: NodeJS.Signals) => {
+      try {
+        if (child.pid && process.platform !== "win32") process.kill(-child.pid, name);
+        else child.kill(name);
+      } catch { /* already exited */ }
+    };
+    let settled = false;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      if (deadline) clearTimeout(deadline);
+      if (killTimer) clearTimeout(killTimer);
+      if (timedOut) stderr.append(`\n${input.command} timed out after ${input.timeoutMs} ms`);
+      resolve({ stdout, stderr, code: timedOut ? null : code });
+    };
+    const deadline = input.timeoutMs === undefined ? null : setTimeout(() => {
+      timedOut = true;
+      signal("SIGTERM");
+      killTimer = setTimeout(() => signal("SIGKILL"), 5_000);
+      killTimer.unref?.();
+    }, input.timeoutMs);
+    deadline?.unref?.();
     child.on("error", reject);
-    child.on("close", (code) => resolve({ stdout, stderr, code }));
+    child.on("close", finish);
+    // After a deadline the group is signalled; do not wait for pipes a straggler may hold.
+    child.on("exit", (code) => {
+      if (!timedOut) return;
+      // Git can exit while a helper that ignores SIGTERM keeps running; stop
+      // the whole group now so nothing still writes when the queue moves on.
+      signal("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish(code);
+    });
   });
   const stdout = proc.stdout.finish();
   const stderr = proc.stderr.finish();
@@ -1032,23 +969,19 @@ async function executeProcess(input: {
   };
 }
 
-async function runGit(
-  args: string[],
-  cwd: string,
-  opts?: { env?: NodeJS.ProcessEnv },
-): Promise<string> {
+async function runGit(args: string[], cwd: string, opts?: {
+  env?: NodeJS.ProcessEnv;
+  observe?: (result: Awaited<ReturnType<typeof executeProcess>>) => void;
+}): Promise<string> {
   const proc = await executeProcess({
     command: "git",
     args,
     cwd,
     env: opts?.env,
   });
+  opts?.observe?.(proc);
   if (proc.code !== 0) {
-    throw new Error(
-      proc.stderr.trim() ||
-        proc.stdout.trim() ||
-        `git ${args.join(" ")} failed`,
-    );
+    throw new Error(proc.stderr.trim() || proc.stdout.trim() || `git ${args.join(" ")} failed`);
   }
   return proc.stdout.trim();
 }
@@ -1078,9 +1011,7 @@ function gitErrorIncludes(error: unknown, needle: string) {
   return message.toLowerCase().includes(needle.toLowerCase());
 }
 
-function parseRemoteTrackingRef(
-  ref: string,
-): { remote: string; branch: string } | null {
+function parseRemoteTrackingRef(ref: string): { remote: string; branch: string } | null {
   const trimmed = ref.trim();
   const refsRemotesPrefix = "refs/remotes/";
   const normalized = trimmed.startsWith(refsRemotesPrefix)
@@ -1099,67 +1030,91 @@ export async function refreshRemoteTrackingBaseRef(
   baseRef: string,
   resolveGitAuth?: GitRemoteAuthProvider | null,
 ): Promise<string[]> {
+  return (await refreshRemoteTrackingBaseRefWithDiagnostic(repoRoot, baseRef, resolveGitAuth)).warnings;
+}
+
+async function refreshRemoteTrackingBaseRefWithDiagnostic(
+  repoRoot: string,
+  baseRef: string,
+  resolveGitAuth?: GitRemoteAuthProvider | null,
+): Promise<{ warnings: string[]; diagnostic: WorkspaceBaseRefDiagnostic }> {
+  const diagnostic: WorkspaceBaseRefDiagnostic = {
+    schemaVersion: 1, remoteLookup: "not_attempted", authLookup: "not_requested", fetch: "not_attempted",
+  };
   const remoteTracking = parseRemoteTrackingRef(baseRef);
-  if (!remoteTracking) return [];
+  if (!remoteTracking) return { warnings: [], diagnostic };
 
-  const remoteUrl = await runGit(
-    ["remote", "get-url", remoteTracking.remote],
-    repoRoot,
-  )
-    .then((value) => value.trim() || null)
-    .catch(() => null);
-  if (!remoteUrl) return [];
+  const remoteUrl = await runGit(["remote", "get-url", remoteTracking.remote], repoRoot)
+    .then((value) => {
+      diagnostic.remoteLookup = value.trim() ? "resolved" : "empty";
+      return value.trim() || null;
+    })
+    .catch(() => { diagnostic.remoteLookup = "failed"; return null; });
+  if (!remoteUrl) return { warnings: [], diagnostic };
 
-  const auth = resolveGitAuth
-    ? await resolveGitAuth(remoteUrl).catch(() => null)
-    : null;
+  const auth = resolveGitAuth ? await resolveGitAuth(remoteUrl).then((value) => {
+    diagnostic.authLookup = value ? "resolved" : "unavailable";
+    return value;
+  }).catch(() => { diagnostic.authLookup = "failed"; return null; }) : null;
   try {
-    await runGit(
-      [
-        ...(auth?.configArgs ?? []),
-        "fetch",
-        "--prune",
-        remoteTracking.remote,
-        `+refs/heads/${remoteTracking.branch}:refs/remotes/${remoteTracking.remote}/${remoteTracking.branch}`,
-      ],
-      repoRoot,
-      auth ? { env: { ...process.env, ...auth.env } } : undefined,
-    );
-    return [];
+    await runGit([
+      ...(auth?.configArgs ?? []),
+      "fetch",
+      "--prune",
+      remoteTracking.remote,
+      `+refs/heads/${remoteTracking.branch}:refs/remotes/${remoteTracking.remote}/${remoteTracking.branch}`,
+    ], repoRoot, {
+      ...(auth ? { env: { ...process.env, ...auth.env } } : {}),
+      observe: (proc) => {
+        diagnostic.fetch = proc.code === 0 ? "succeeded" : "failed";
+        if (proc.code !== null) diagnostic.fetchExitCode = proc.code;
+        if (proc.code === 0) return;
+        diagnostic.fetchFailureKind = "unknown";
+        // Diagnostic parsing must not add unbounded work to an already failed
+        // fetch. Keep the existing captured warning/output limits unchanged.
+        if (proc.stdoutTruncated || proc.stderrTruncated || proc.stderrBytes > 8192 || proc.stdoutBytes > 8192) return;
+        // Reuse only the closed transport diagnostic parser. This is not a
+        // clone failure marker and never changes reporting or ref validation.
+        const failure = Object.assign(new Error(), { code: proc.code, stderr: proc.stderr });
+        diagnostic.fetchFailureKind = classifyGitCloneFailure(remoteUrl, failure)?.reason ?? "unknown";
+        if (proc.code === 128 && !proc.stdout.trim() &&
+            proc.stderr.trim() === `fatal: couldn't find remote ref refs/heads/${remoteTracking.branch}`) {
+          diagnostic.fetchFailureKind = "remote_ref_not_found";
+        }
+      },
+    });
+    return { warnings: [], diagnostic };
   } catch (error) {
+    diagnostic.fetch = "failed";
+    diagnostic.fetchFailureKind ??= "unknown";
     const rawMessage = error instanceof Error ? error.message : String(error);
-    // Mask URL userinfo (any scheme) and whole URL query strings before the message rides
-    // warnings that reach run logs.
+    // Keep the existing warning contract; new diagnostics never retain this text.
     const message = rawMessage
       .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@")
       .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s"'?]*)\?[^\s"']*/gi, "$1?***");
     const authNote = auth
-      ? ` The fetch authenticated with ${auth.secretName ? `the ${auth.secretName} company-secret GitHub credential` : "the server-environment GitHub credential"}, which may have been rejected.`
+      ? ` The fetch used ${auth.secretName ? `the ${auth.secretName} company-secret GitHub credential` : "the server-environment GitHub credential"}.`
       : "";
-    return [
-      `Could not refresh base ref ${baseRef} before preparing the execution workspace: ${message}${authNote}`,
-    ];
+    return { warnings: [`Could not refresh base ref ${baseRef} before preparing the execution workspace: ${message}${authNote}`], diagnostic };
   }
 }
 
-async function resolveBaseRefSha(
-  repoRoot: string,
-  baseRef: string,
-): Promise<string | null> {
-  return await runGit(
-    ["rev-parse", "--verify", `${baseRef}^{commit}`],
-    repoRoot,
-  ).catch(() => null);
+async function resolveBaseRefSha(repoRoot: string, baseRef: string, diagnostic?: WorkspaceBaseRefDiagnostic): Promise<string | null> {
+  return await runGit(["rev-parse", "--verify", `${baseRef}^{commit}`], repoRoot, diagnostic ? {
+    observe: (proc) => {
+      diagnostic.refResolution = proc.code === 0 ? "succeeded" : "failed";
+      if (proc.code !== null) diagnostic.refExitCode = proc.code;
+    },
+  } : undefined).catch(() => {
+    if (diagnostic && !diagnostic.refResolution) diagnostic.refResolution = "spawn_failed";
+    return null;
+  });
 }
 
-function readRecordedBaseRefSha(
-  metadata: Record<string, unknown> | null | undefined,
-): string | null {
+function readRecordedBaseRefSha(metadata: Record<string, unknown> | null | undefined): string | null {
   const snapshot = parseObject(metadata?.baseRefSnapshot);
   const resolvedSha = snapshot.resolvedSha;
-  return typeof resolvedSha === "string" && resolvedSha.trim().length > 0
-    ? resolvedSha.trim()
-    : null;
+  return typeof resolvedSha === "string" && resolvedSha.trim().length > 0 ? resolvedSha.trim() : null;
 }
 
 export async function inspectExecutionWorkspaceBaseDrift(input: {
@@ -1182,40 +1137,25 @@ export async function inspectExecutionWorkspaceBaseDrift(input: {
 
   const warnings = input.skipRefresh
     ? []
-    : await refreshRemoteTrackingBaseRef(
-        input.repoRoot,
-        baseRef,
-        input.resolveGitAuth,
-      );
+    : await refreshRemoteTrackingBaseRef(input.repoRoot, baseRef, input.resolveGitAuth);
   const currentBaseRefSha = await resolveBaseRefSha(input.repoRoot, baseRef);
   if (!currentBaseRefSha) {
-    warnings.push(
-      `Could not resolve base ref ${baseRef} while checking execution workspace freshness.`,
-    );
+    warnings.push(`Could not resolve base ref ${baseRef} while checking execution workspace freshness.`);
     return { warnings, currentBaseRefSha: null, branchBaseRefSha: null };
   }
 
-  const branchBaseRefSha = await runGit(
-    ["merge-base", "HEAD", baseRef],
-    input.worktreePath,
-  ).catch(() => null);
+  const branchBaseRefSha = await runGit(["merge-base", "HEAD", baseRef], input.worktreePath).catch(() => null);
   if (!branchBaseRefSha) {
-    warnings.push(
-      `Could not compare execution workspace ${input.branchName ?? "branch"} against base ref ${baseRef}.`,
-    );
+    warnings.push(`Could not compare execution workspace ${input.branchName ?? "branch"} against base ref ${baseRef}.`);
     return { warnings, currentBaseRefSha, branchBaseRefSha: null };
   }
 
   if (branchBaseRefSha !== currentBaseRefSha) {
-    const behindCountRaw = await runGit(
-      ["rev-list", "--count", `HEAD..${baseRef}`],
-      input.worktreePath,
-    ).catch(() => "");
+    const behindCountRaw = await runGit(["rev-list", "--count", `HEAD..${baseRef}`], input.worktreePath).catch(() => "");
     const behindCount = Number.parseInt(behindCountRaw, 10);
-    const behindText =
-      Number.isFinite(behindCount) && behindCount > 0
-        ? `${behindCount} commit${behindCount === 1 ? "" : "s"}`
-        : "newer commits";
+    const behindText = Number.isFinite(behindCount) && behindCount > 0
+      ? `${behindCount} commit${behindCount === 1 ? "" : "s"}`
+      : "newer commits";
     const recordedText = input.recordedBaseRefSha
       ? `recorded base ${formatShortSha(input.recordedBaseRefSha)}`
       : `merge-base ${formatShortSha(branchBaseRefSha)}`;
@@ -1227,39 +1167,25 @@ export async function inspectExecutionWorkspaceBaseDrift(input: {
   return { warnings, currentBaseRefSha, branchBaseRefSha };
 }
 
-async function localBranchExists(
-  repoRoot: string,
-  branch: string,
-): Promise<boolean> {
-  return runGit(
-    ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
-    repoRoot,
-  )
+async function localBranchExists(repoRoot: string, branch: string): Promise<boolean> {
+  return runGit(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], repoRoot)
     .then(() => true)
     .catch(() => false);
 }
 
-async function remoteExists(
-  repoRoot: string,
-  remote: string,
-): Promise<boolean> {
+async function remoteExists(repoRoot: string, remote: string): Promise<boolean> {
   return runGit(["remote", "get-url", remote], repoRoot)
     .then(() => true)
     .catch(() => false);
 }
 
-const GIT_WORKTREE_BRANCH_INCOHERENCE_REASON =
-  "git_worktree_branch_incoherence";
+const GIT_WORKTREE_BRANCH_INCOHERENCE_REASON = "git_worktree_branch_incoherence";
 
-type GitWorktreeCleanliness =
-  SharedGitWorktreeBranchIncoherenceEvidence["cleanliness"];
+type GitWorktreeCleanliness = SharedGitWorktreeBranchIncoherenceEvidence["cleanliness"];
 
-type GitWorktreeBranchIncoherenceEvidence =
-  SharedGitWorktreeBranchIncoherenceEvidence;
+type GitWorktreeBranchIncoherenceEvidence = SharedGitWorktreeBranchIncoherenceEvidence;
 
-type GitWorktreeBranchContention = NonNullable<
-  GitWorktreeBranchIncoherenceEvidence["contention"]
->;
+type GitWorktreeBranchContention = NonNullable<GitWorktreeBranchIncoherenceEvidence["contention"]>;
 
 type GitWorktreeBranchCoherenceResult = {
   branchName: string | null;
@@ -1301,10 +1227,7 @@ const GIT_IN_PROGRESS_OPERATION_MARKERS: ReadonlyArray<{
   { operation: "bisect", marker: "BISECT_LOG" },
 ];
 
-const GIT_IN_PROGRESS_OPERATION_LABELS: Record<
-  GitWorktreeInProgressOperation,
-  string
-> = {
+const GIT_IN_PROGRESS_OPERATION_LABELS: Record<GitWorktreeInProgressOperation, string> = {
   rebase: "rebase",
   merge: "merge",
   cherry_pick: "cherry-pick",
@@ -1314,10 +1237,7 @@ const GIT_IN_PROGRESS_OPERATION_LABELS: Record<
 
 // `--quit` clears the interrupted operation's state directory without touching
 // the working tree or moving HEAD, unlike `--abort` which resets both.
-const GIT_IN_PROGRESS_OPERATION_QUIT_ARGS: Record<
-  GitWorktreeInProgressOperation,
-  string[]
-> = {
+const GIT_IN_PROGRESS_OPERATION_QUIT_ARGS: Record<GitWorktreeInProgressOperation, string[]> = {
   rebase: ["rebase", "--quit"],
   merge: ["merge", "--quit"],
   cherry_pick: ["cherry-pick", "--quit"],
@@ -1329,10 +1249,7 @@ async function detectGitWorktreeInProgressOperation(
   worktreePath: string,
 ): Promise<GitWorktreeInProgressOperation | null> {
   for (const { operation, marker } of GIT_IN_PROGRESS_OPERATION_MARKERS) {
-    const markerPath = await runGit(
-      ["rev-parse", "--git-path", marker],
-      worktreePath,
-    ).catch(() => null);
+    const markerPath = await runGit(["rev-parse", "--git-path", marker], worktreePath).catch(() => null);
     if (!markerPath) continue;
     if (existsSync(path.resolve(worktreePath, markerPath))) return operation;
   }
@@ -1356,37 +1273,22 @@ function sampleDirtyStatusPaths(statusLines: string[] | null) {
 }
 
 function formatUtcBranchTimestamp(date = new Date()) {
-  return date
-    .toISOString()
-    .replace(/[-:]/g, "")
-    .replace(/\.\d{3}Z$/, "Z");
+  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
-function buildDirtyQuarantineRescueBranch(
-  sourceIssue: ExecutionWorkspaceIssueRef | null,
-) {
-  const issueComponent = sanitizeBranchName(
-    sourceIssue?.identifier ?? sourceIssue?.id ?? "issue",
-  );
-  return sanitizeBranchName(
-    `taskcore/rescue/${issueComponent}/${formatUtcBranchTimestamp()}`,
-  );
+function buildDirtyQuarantineRescueBranch(sourceIssue: ExecutionWorkspaceIssueRef | null) {
+  const issueComponent = sanitizeBranchName(sourceIssue?.identifier ?? sourceIssue?.id ?? "issue");
+  return sanitizeBranchName(`taskcore/rescue/${issueComponent}/${formatUtcBranchTimestamp()}`);
 }
 
-function formatIssueReference(
-  issueId: string | null | undefined,
-  identifier: string | null | undefined,
-) {
+function formatIssueReference(issueId: string | null | undefined, identifier: string | null | undefined) {
   if (!identifier) return issueId ? `\`${issueId}\`` : "`unknown`";
   const match = identifier.match(/^([A-Z]+)-\d+$/);
   if (!match) return `\`${identifier}\``;
   return `[${identifier}](/${match[1]}/issues/${identifier})`;
 }
 
-async function readIssueCompanyId(
-  db: Db,
-  issueId: string | null | undefined,
-): Promise<string | null> {
+async function readIssueCompanyId(db: Db, issueId: string | null | undefined): Promise<string | null> {
   if (!issueId) return null;
   return db
     .select({ companyId: issues.companyId })
@@ -1417,26 +1319,20 @@ function executionWorkspaceUsesInheritedProjectRuntimeServices(
   row: typeof executionWorkspaces.$inferSelect,
 ) {
   if (row.mode !== "shared_workspace" || !row.projectWorkspaceId) return false;
-  return !readExecutionWorkspaceConfig(
-    (row.metadata as Record<string, unknown> | null) ?? null,
-  )?.workspaceRuntime;
+  return !readExecutionWorkspaceConfig((row.metadata as Record<string, unknown> | null) ?? null)?.workspaceRuntime;
 }
 
 async function findActiveRuntimeServiceBlockingDirtyQuarantine(input: {
   db: Db;
   workspace: typeof executionWorkspaces.$inferSelect;
 }) {
-  const inheritedProjectWorkspaceId =
-    executionWorkspaceUsesInheritedProjectRuntimeServices(input.workspace)
-      ? input.workspace.projectWorkspaceId
-      : null;
+  const inheritedProjectWorkspaceId = executionWorkspaceUsesInheritedProjectRuntimeServices(input.workspace)
+    ? input.workspace.projectWorkspaceId
+    : null;
   const serviceScopeCondition = inheritedProjectWorkspaceId
     ? and(
         eq(workspaceRuntimeServices.companyId, input.workspace.companyId),
-        eq(
-          workspaceRuntimeServices.projectWorkspaceId,
-          inheritedProjectWorkspaceId,
-        ),
+        eq(workspaceRuntimeServices.projectWorkspaceId, inheritedProjectWorkspaceId),
         eq(workspaceRuntimeServices.scopeType, "project_workspace"),
       )
     : and(
@@ -1452,16 +1348,8 @@ async function findActiveRuntimeServiceBlockingDirtyQuarantine(input: {
       scopeType: workspaceRuntimeServices.scopeType,
     })
     .from(workspaceRuntimeServices)
-    .where(
-      and(
-        serviceScopeCondition,
-        ne(workspaceRuntimeServices.status, "stopped"),
-      ),
-    )
-    .orderBy(
-      desc(workspaceRuntimeServices.updatedAt),
-      desc(workspaceRuntimeServices.createdAt),
-    )
+    .where(and(serviceScopeCondition, ne(workspaceRuntimeServices.status, "stopped")))
+    .orderBy(desc(workspaceRuntimeServices.updatedAt), desc(workspaceRuntimeServices.createdAt))
     .limit(1);
   return service ?? null;
 }
@@ -1473,8 +1361,7 @@ async function assertDirtyQuarantineRuntimeServicesStopped(input: {
 }) {
   if (!input.executionWorkspaceId) {
     input.evidence.safeRepair.eligible = false;
-    input.evidence.safeRepair.reason =
-      "dirty quarantine repair requires an execution workspace id for runtime-service checks";
+    input.evidence.safeRepair.reason = "dirty quarantine repair requires an execution workspace id for runtime-service checks";
     throw branchIncoherenceValidationFailure(input.evidence);
   }
 
@@ -1484,8 +1371,7 @@ async function assertDirtyQuarantineRuntimeServicesStopped(input: {
     .where(eq(executionWorkspaces.id, input.executionWorkspaceId));
   if (!workspace) {
     input.evidence.safeRepair.eligible = false;
-    input.evidence.safeRepair.reason =
-      "dirty quarantine repair requires a persisted execution workspace for runtime-service checks";
+    input.evidence.safeRepair.reason = "dirty quarantine repair requires a persisted execution workspace for runtime-service checks";
     throw branchIncoherenceValidationFailure(input.evidence);
   }
 
@@ -1496,15 +1382,14 @@ async function assertDirtyQuarantineRuntimeServicesStopped(input: {
   if (!activeService) return;
 
   input.evidence.safeRepair.eligible = false;
-  input.evidence.safeRepair.reason = `dirty quarantine repair requires runtime service "${activeService.serviceName}" (${activeService.id}) to be stopped; current status is ${activeService.status}`;
+  input.evidence.safeRepair.reason =
+    `dirty quarantine repair requires runtime service "${activeService.serviceName}" (${activeService.id}) to be stopped; current status is ${activeService.status}`;
   throw branchIncoherenceValidationFailure(input.evidence);
 }
 
 async function assertGitIndexIsUnlocked(worktreePath: string) {
-  const indexLockPath = await runGit(
-    ["rev-parse", "--git-path", "index.lock"],
-    worktreePath,
-  ).catch(() => null);
+  const indexLockPath = await runGit(["rev-parse", "--git-path", "index.lock"], worktreePath)
+    .catch(() => null);
   if (indexLockPath && existsSync(indexLockPath)) {
     throw new Error(`git index lock exists at ${indexLockPath}`);
   }
@@ -1521,20 +1406,18 @@ function fingerprintWorkspaceBranchIncoherence(input: {
   actualHeadSha: string | null;
 }) {
   const digest = createHash("sha256")
-    .update(
-      stableStringify({
-        version: 1,
-        reason: GIT_WORKTREE_BRANCH_INCOHERENCE_REASON,
-        sourceIssueId: input.sourceIssueId,
-        executionWorkspaceId: input.executionWorkspaceId,
-        worktreePath: path.resolve(input.worktreePath),
-        expectedBranch: input.expectedBranch,
-        actualBranch: input.actualBranch,
-        cleanliness: input.cleanliness,
-        expectedHeadSha: input.expectedHeadSha,
-        actualHeadSha: input.actualHeadSha,
-      }),
-    )
+    .update(stableStringify({
+      version: 1,
+      reason: GIT_WORKTREE_BRANCH_INCOHERENCE_REASON,
+      sourceIssueId: input.sourceIssueId,
+      executionWorkspaceId: input.executionWorkspaceId,
+      worktreePath: path.resolve(input.worktreePath),
+      expectedBranch: input.expectedBranch,
+      actualBranch: input.actualBranch,
+      cleanliness: input.cleanliness,
+      expectedHeadSha: input.expectedHeadSha,
+      actualHeadSha: input.actualHeadSha,
+    }))
     .digest("hex");
   return `workspace_incoherence:v1:sha256:${digest}`;
 }
@@ -1548,12 +1431,7 @@ async function getGitWorktreeBranchAncestryVerdict(input: {
 
   const proc = await executeProcess({
     command: "git",
-    args: [
-      "merge-base",
-      "--is-ancestor",
-      input.expectedHeadSha,
-      input.actualHeadSha,
-    ],
+    args: ["merge-base", "--is-ancestor", input.expectedHeadSha, input.actualHeadSha],
     cwd: input.repoRoot,
   }).catch(() => null);
   if (!proc) return "unknown";
@@ -1600,54 +1478,30 @@ async function inspectGitWorktreeBranchIncoherence(input: {
     cwd: input.worktreePath,
     operation: "workspace_runtime.branch_incoherence_status",
     fairnessKeys: [
-      ...(input.executionWorkspaceId
-        ? [`workspace:${input.executionWorkspaceId}`]
-        : []),
+      ...(input.executionWorkspaceId ? [`workspace:${input.executionWorkspaceId}`] : []),
       ...(input.sourceIssue?.id ? [`issue:${input.sourceIssue.id}`] : []),
     ],
   }).catch(() => null);
-  const statusLines =
-    status === null
-      ? null
-      : status
-          .split(/\r?\n/)
-          .map((line) => line.trimEnd())
-          .filter((line) => line.trim().length > 0);
+  const statusLines = status === null
+    ? null
+    : status.split(/\r?\n/).map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
   const dirtyPathSample = sampleDirtyStatusPaths(statusLines);
   const cleanliness: GitWorktreeCleanliness =
     status === null ? "unknown" : status.trim().length > 0 ? "dirty" : "clean";
-  const inProgressOperation = await detectGitWorktreeInProgressOperation(
-    input.worktreePath,
-  );
+  const inProgressOperation = await detectGitWorktreeInProgressOperation(input.worktreePath);
   const expectedHeadSha = await runGit(
-    [
-      "rev-parse",
-      "--verify",
-      `refs/heads/${input.expectedBranchName}^{commit}`,
-    ],
+    ["rev-parse", "--verify", `refs/heads/${input.expectedBranchName}^{commit}`],
     input.repoRoot,
   ).catch(() => null);
-  const actualHeadSha = await runGit(
-    ["rev-parse", "HEAD"],
-    input.worktreePath,
-  ).catch(() => null);
+  const actualHeadSha = await runGit(["rev-parse", "HEAD"], input.worktreePath).catch(() => null);
   const actualBranchExists = input.actualBranchName
     ? await localBranchExists(input.repoRoot, input.actualBranchName)
     : null;
-  const registered = await findRegisteredGitWorktreeByPath(
-    input.repoRoot,
-    input.worktreePath,
-  );
-  const actualBranchRef = input.actualBranchName
-    ? `refs/heads/${input.actualBranchName}`
-    : null;
+  const registered = await findRegisteredGitWorktreeByPath(input.repoRoot, input.worktreePath);
+  const actualBranchRef = input.actualBranchName ? `refs/heads/${input.actualBranchName}` : null;
   const registeredBranchRef = registered?.branch ?? null;
-  const registeredBranchMatchesHead = Boolean(
-    registered && registeredBranchRef === actualBranchRef,
-  );
-  const sameHead = Boolean(
-    expectedHeadSha && actualHeadSha && expectedHeadSha === actualHeadSha,
-  );
+  const registeredBranchMatchesHead = Boolean(registered && registeredBranchRef === actualBranchRef);
+  const sameHead = Boolean(expectedHeadSha && actualHeadSha && expectedHeadSha === actualHeadSha);
   const expectedBranchExists = Boolean(expectedHeadSha);
   const ancestryVerdict = await getGitWorktreeBranchAncestryVerdict({
     repoRoot: input.repoRoot,
@@ -1666,10 +1520,7 @@ async function inspectGitWorktreeBranchIncoherence(input: {
     ? `${basePlainLanguageReason} An interrupted git ${GIT_IN_PROGRESS_OPERATION_LABELS[inProgressOperation]} is still in progress in this worktree.`
     : basePlainLanguageReason;
   const canCheckoutRecordedBranch =
-    cleanliness === "clean" &&
-    expectedBranchExists &&
-    sameHead &&
-    registeredBranchMatchesHead;
+    cleanliness === "clean" && expectedBranchExists && sameHead && registeredBranchMatchesHead;
   const canAdoptForwardActualBranch =
     cleanliness === "clean" &&
     expectedBranchExists &&
@@ -1685,9 +1536,7 @@ async function inspectGitWorktreeBranchIncoherence(input: {
     !sameHead &&
     registeredBranchMatchesHead;
   const eligible =
-    canCheckoutRecordedBranch ||
-    canAdoptForwardActualBranch ||
-    canAttachRecordedBranchToDetachedHead;
+    canCheckoutRecordedBranch || canAdoptForwardActualBranch || canAttachRecordedBranchToDetachedHead;
   const safeRepairReason = eligible
     ? canCheckoutRecordedBranch
       ? "clean worktree and expected branch points at the current HEAD"
@@ -1700,13 +1549,13 @@ async function inspectGitWorktreeBranchIncoherence(input: {
         : "worktree is not clean"
       : !registered
         ? "worktree path is not registered"
-        : !registeredBranchMatchesHead
-          ? "registered worktree branch does not match HEAD"
-          : !expectedBranchExists
-            ? "expected branch does not exist"
-            : !sameHead
-              ? "expected branch and current HEAD differ"
-              : "safe repair could not be proven";
+      : !registeredBranchMatchesHead
+        ? "registered worktree branch does not match HEAD"
+      : !expectedBranchExists
+        ? "expected branch does not exist"
+        : !sameHead
+          ? "expected branch and current HEAD differ"
+          : "safe repair could not be proven";
   const fingerprint = fingerprintWorkspaceBranchIncoherence({
     sourceIssueId: input.sourceIssue?.id ?? null,
     executionWorkspaceId: input.executionWorkspaceId ?? null,
@@ -1763,9 +1612,7 @@ async function inspectGitWorktreeBranchIncoherence(input: {
   };
 }
 
-function branchIncoherenceValidationFailure(
-  evidence: GitWorktreeBranchIncoherenceEvidence,
-) {
+function branchIncoherenceValidationFailure(evidence: GitWorktreeBranchIncoherenceEvidence) {
   return new WorkspaceRuntimeValidationFailure(
     `Execution workspace git worktree expected branch "${evidence.expectedBranch}" but found "${formatBranchForMessage(evidence.actualBranch)}" at "${evidence.worktreePath}". Safe repair ${evidence.safeRepair.succeeded ? "succeeded" : "was not completed"}: ${evidence.safeRepair.reason}.`,
     {
@@ -1774,9 +1621,7 @@ function branchIncoherenceValidationFailure(
   );
 }
 
-function formatDirtyQuarantineContentionRefusal(
-  contention: GitWorktreeBranchContention,
-) {
+function formatDirtyQuarantineContentionRefusal(contention: GitWorktreeBranchContention) {
   const activeRunText = contention.activeRun
     ? ` with active run ${contention.activeRun.id}`
     : " with no active run";
@@ -1804,10 +1649,9 @@ function formatDirtyQuarantineAuditComment(input: {
   sourceIssue: ExecutionWorkspaceIssueRef | null;
   claimant: GitWorktreeBranchContention | null;
 }) {
-  const dirtySample =
-    input.evidence.dirtyPathSample.length > 0
-      ? input.evidence.dirtyPathSample.map((entry) => `\`${entry}\``).join(", ")
-      : "`none captured`";
+  const dirtySample = input.evidence.dirtyPathSample.length > 0
+    ? input.evidence.dirtyPathSample.map((entry) => `\`${entry}\``).join(", ")
+    : "`none captured`";
   return [
     "Execution workspace dirty worktree quarantined before restore.",
     "",
@@ -1821,9 +1665,7 @@ function formatDirtyQuarantineAuditComment(input: {
     `- Dirty file count: \`${input.fileCount}\``,
     `- Dirty path sample: ${dirtySample}`,
     ...(input.evidence.inProgressOperation
-      ? [
-          `- Interrupted operation: \`git ${GIT_IN_PROGRESS_OPERATION_LABELS[input.evidence.inProgressOperation]}\` (state cleared after rescue; resolution preserved on the rescue branch)`,
-        ]
+      ? [`- Interrupted operation: \`git ${GIT_IN_PROGRESS_OPERATION_LABELS[input.evidence.inProgressOperation]}\` (state cleared after rescue; resolution preserved on the rescue branch)`]
       : []),
     `- Fingerprint: \`${input.evidence.fingerprint}\``,
     input.claimant
@@ -1841,10 +1683,7 @@ async function writeDirtyQuarantineAuditComments(input: {
   rescueCommitSha: string;
   fileCount: number;
   heartbeatRunId: string | null;
-}): Promise<{
-  sourceAuditCommentId: string | null;
-  claimantAuditCommentId: string | null;
-}> {
+}): Promise<{ sourceAuditCommentId: string | null; claimantAuditCommentId: string | null }> {
   const body = formatDirtyQuarantineAuditComment({
     evidence: input.evidence,
     rescueBranch: input.rescueBranch,
@@ -1856,45 +1695,40 @@ async function writeDirtyQuarantineAuditComments(input: {
   let sourceAuditCommentId: string | null = null;
   let claimantAuditCommentId: string | null = null;
   const now = new Date();
-  if (input.evidence.sourceIssueId) {
-    const [sourceComment] = await input.db
-      .insert(issueComments)
-      .values({
-        companyId: input.companyId,
-        issueId: input.evidence.sourceIssueId,
-        authorAgentId: null,
-        authorUserId: null,
-        authorType: "system",
-        createdByRunId: input.heartbeatRunId,
-        body,
-      })
-      .returning({ id: issueComments.id });
+  const sourceIssueId = input.evidence.sourceIssueId;
+  if (sourceIssueId) {
+    const [sourceComment] = await insertIssueComment(input.db, {
+      companyId: input.companyId,
+      issueId: sourceIssueId,
+      authorAgentId: null,
+      authorUserId: null,
+      authorType: "system",
+      createdByRunId: input.heartbeatRunId,
+      body,
+    });
     sourceAuditCommentId = sourceComment?.id ?? null;
-    await input.db
-      .update(issues)
-      .set({ updatedAt: now })
-      .where(eq(issues.id, input.evidence.sourceIssueId));
+    await input.db.transaction(async tx => {
+      await notifyStatusCardIssueChange(tx, input.companyId);
+      await tx.update(issues).set({ updatedAt: now }).where(eq(issues.id, sourceIssueId));
+    });
   }
 
   const claimantIssueId = input.evidence.contention?.claimedByIssueId ?? null;
   if (claimantIssueId && claimantIssueId !== input.evidence.sourceIssueId) {
-    const [claimantComment] = await input.db
-      .insert(issueComments)
-      .values({
-        companyId: input.companyId,
-        issueId: claimantIssueId,
-        authorAgentId: null,
-        authorUserId: null,
-        authorType: "system",
-        createdByRunId: input.heartbeatRunId,
-        body,
-      })
-      .returning({ id: issueComments.id });
+    const [claimantComment] = await insertIssueComment(input.db, {
+      companyId: input.companyId,
+      issueId: claimantIssueId,
+      authorAgentId: null,
+      authorUserId: null,
+      authorType: "system",
+      createdByRunId: input.heartbeatRunId,
+      body,
+    });
     claimantAuditCommentId = claimantComment?.id ?? null;
-    await input.db
-      .update(issues)
-      .set({ updatedAt: now })
-      .where(eq(issues.id, claimantIssueId));
+    await input.db.transaction(async tx => {
+      await notifyStatusCardIssueChange(tx, input.companyId);
+      await tx.update(issues).set({ updatedAt: now }).where(eq(issues.id, claimantIssueId));
+    });
   }
 
   return { sourceAuditCommentId, claimantAuditCommentId };
@@ -1917,13 +1751,8 @@ async function logDirtyQuarantineActivity(input: {
     actorId: "workspace_runtime",
     runId: input.heartbeatRunId,
     action: "execution_workspace.dirty_worktree_quarantined",
-    entityType: input.evidence.executionWorkspaceId
-      ? "execution_workspace"
-      : "issue",
-    entityId:
-      input.evidence.executionWorkspaceId ??
-      input.evidence.sourceIssueId ??
-      input.companyId,
+    entityType: input.evidence.executionWorkspaceId ? "execution_workspace" : "issue",
+    entityId: input.evidence.executionWorkspaceId ?? input.evidence.sourceIssueId ?? input.companyId,
     details: {
       reason: GIT_WORKTREE_BRANCH_INCOHERENCE_REASON,
       sourceIssueId: input.evidence.sourceIssueId,
@@ -1981,7 +1810,8 @@ async function recordDirtyQuarantineOperation(input: {
     },
     run: async () => ({
       status: "succeeded",
-      system: `Quarantined dirty git worktree state on ${input.rescueBranch} (${formatShortSha(input.rescueCommitSha)}) and restored recorded branch ${input.evidence.expectedBranch}.\n`,
+      system:
+        `Quarantined dirty git worktree state on ${input.rescueBranch} (${formatShortSha(input.rescueCommitSha)}) and restored recorded branch ${input.evidence.expectedBranch}.\n`,
     }),
   });
 }
@@ -1998,14 +1828,10 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
   phase?: "worktree_prepare" | "workspace_finalize";
   recorder?: WorkspaceOperationRecorder | null;
 }): Promise<DirtyQuarantineRepairResult> {
-  const companyId = await readIssueCompanyId(
-    input.db,
-    input.evidence.sourceIssueId,
-  );
+  const companyId = await readIssueCompanyId(input.db, input.evidence.sourceIssueId);
   if (!companyId) {
     input.evidence.safeRepair.eligible = false;
-    input.evidence.safeRepair.reason =
-      "dirty quarantine repair requires a source issue company for audit";
+    input.evidence.safeRepair.reason = "dirty quarantine repair requires a source issue company for audit";
     throw branchIncoherenceValidationFailure(input.evidence);
   }
 
@@ -2019,14 +1845,12 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
   input.evidence.contention = freshContention;
   if (freshContention) {
     input.evidence.safeRepair.eligible = false;
-    input.evidence.safeRepair.reason =
-      formatDirtyQuarantineContentionRefusal(freshContention);
+    input.evidence.safeRepair.reason = formatDirtyQuarantineContentionRefusal(freshContention);
     throw branchIncoherenceValidationFailure(input.evidence);
   }
 
   const rescueBranch = buildDirtyQuarantineRescueBranch(input.sourceIssue);
-  const fileCount =
-    input.evidence.statusEntryCount ?? input.evidence.dirtyPathSample.length;
+  const fileCount = input.evidence.statusEntryCount ?? input.evidence.dirtyPathSample.length;
   const baseMetadata = {
     repoRoot: input.repoRoot,
     worktreePath: input.worktreePath,
@@ -2083,10 +1907,7 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
       successMessage: `Committed dirty git worktree state to rescue branch ${rescueBranch}\n`,
       failureLabel: "git commit dirty workspace rescue",
     });
-    const rescueCommitSha = await runGit(
-      ["rev-parse", "HEAD"],
-      input.worktreePath,
-    );
+    const rescueCommitSha = await runGit(["rev-parse", "HEAD"], input.worktreePath);
     await recordGitOperation(input.recorder, {
       phase: input.phase ?? "worktree_prepare",
       args: ["checkout", input.expectedBranchName],
@@ -2105,14 +1926,10 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
     // branch is checked out, which wedges the next git command in the
     // worktree. The rescue commit above already preserved the in-flight
     // resolution, so clearing the state metadata here loses nothing.
-    let clearedInProgressOperation: GitWorktreeInProgressOperation | null =
-      null;
-    const lingeringOperation = await detectGitWorktreeInProgressOperation(
-      input.worktreePath,
-    );
+    let clearedInProgressOperation: GitWorktreeInProgressOperation | null = null;
+    const lingeringOperation = await detectGitWorktreeInProgressOperation(input.worktreePath);
     if (lingeringOperation) {
-      const operationLabel =
-        GIT_IN_PROGRESS_OPERATION_LABELS[lingeringOperation];
+      const operationLabel = GIT_IN_PROGRESS_OPERATION_LABELS[lingeringOperation];
       const quitArgs = GIT_IN_PROGRESS_OPERATION_QUIT_ARGS[lingeringOperation];
       await recordGitOperation(input.recorder, {
         phase: input.phase ?? "worktree_prepare",
@@ -2125,24 +1942,22 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
         successMessage: `Cleared interrupted git ${operationLabel} state after dirty workspace rescue ${rescueBranch}\n`,
         failureLabel: `git ${quitArgs.join(" ")}`,
       });
-      const stillInProgress = await detectGitWorktreeInProgressOperation(
-        input.worktreePath,
-      );
+      const stillInProgress = await detectGitWorktreeInProgressOperation(input.worktreePath);
       if (stillInProgress) {
         input.evidence.safeRepair.succeeded = false;
-        input.evidence.safeRepair.reason = `dirty quarantine repair could not clear the interrupted git ${GIT_IN_PROGRESS_OPERATION_LABELS[stillInProgress]} state`;
+        input.evidence.safeRepair.reason =
+          `dirty quarantine repair could not clear the interrupted git ${GIT_IN_PROGRESS_OPERATION_LABELS[stillInProgress]} state`;
         throw branchIncoherenceValidationFailure(input.evidence);
       }
       clearedInProgressOperation = lingeringOperation;
     }
 
-    const repairedBranch = await runGit(
-      ["symbolic-ref", "--quiet", "--short", "HEAD"],
-      input.worktreePath,
-    ).catch(() => null);
+    const repairedBranch = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], input.worktreePath)
+      .catch(() => null);
     if (repairedBranch !== input.expectedBranchName) {
       input.evidence.safeRepair.succeeded = false;
-      input.evidence.safeRepair.reason = `dirty quarantine repair checked out ${formatBranchForMessage(repairedBranch)} instead of ${input.expectedBranchName}`;
+      input.evidence.safeRepair.reason =
+        `dirty quarantine repair checked out ${formatBranchForMessage(repairedBranch)} instead of ${input.expectedBranchName}`;
       throw branchIncoherenceValidationFailure(input.evidence);
     }
     const repairedStatus = await runExpensiveGitStatus({
@@ -2150,16 +1965,13 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
       cwd: input.worktreePath,
       operation: "workspace_runtime.dirty_quarantine_verify",
       fairnessKeys: [
-        ...(input.executionWorkspaceId
-          ? [`workspace:${input.executionWorkspaceId}`]
-          : []),
+        ...(input.executionWorkspaceId ? [`workspace:${input.executionWorkspaceId}`] : []),
         ...(input.sourceIssue?.id ? [`issue:${input.sourceIssue.id}`] : []),
       ],
     });
     if (repairedStatus.trim().length > 0) {
       input.evidence.safeRepair.succeeded = false;
-      input.evidence.safeRepair.reason =
-        "dirty quarantine repair completed but the worktree is still dirty";
+      input.evidence.safeRepair.reason = "dirty quarantine repair completed but the worktree is still dirty";
       throw branchIncoherenceValidationFailure(input.evidence);
     }
 
@@ -2204,10 +2016,7 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
     };
   } catch (error) {
     if (rescueBranchCreated && !expectedBranchRestored) {
-      await runGit(
-        ["checkout", input.expectedBranchName],
-        input.worktreePath,
-      ).catch(() => null);
+      await runGit(["checkout", input.expectedBranchName], input.worktreePath).catch(() => null);
     }
     if (error instanceof WorkspaceRuntimeValidationFailure) throw error;
     input.evidence.safeRepair.succeeded = false;
@@ -2319,19 +2128,20 @@ export async function reconcilePendingForwardBranchAfterPersistence(input: {
   reconcileOperationPhase?: "worktree_prepare" | "workspace_finalize";
   recorder?: WorkspaceOperationRecorder | null;
 }) {
-  const result = await executionWorkspaceService(
-    input.db,
-  ).reconcileExecutionWorkspaceBranch(input.executionWorkspaceId, {
-    mode: "forward",
-    reason: input.pending.reason,
-    alternateRecoveryFingerprints: [input.pending.prePersistenceFingerprint],
-    actor: {
-      actorType: "system",
-      actorId: "workspace_runtime",
-      agentId: null,
-      runId: input.heartbeatRunId ?? null,
+  const result = await executionWorkspaceService(input.db).reconcileExecutionWorkspaceBranch(
+    input.executionWorkspaceId,
+    {
+      mode: "forward",
+      reason: input.pending.reason,
+      alternateRecoveryFingerprints: [input.pending.prePersistenceFingerprint],
+      actor: {
+        actorType: "system",
+        actorId: "workspace_runtime",
+        agentId: null,
+        runId: input.heartbeatRunId ?? null,
+      },
     },
-  });
+  );
   await logForwardBranchReconcileActivity({
     db: input.db,
     companyId: result.workspace.companyId,
@@ -2386,22 +2196,13 @@ export async function ensureGitWorktreeBranchCoherent(input: {
   recorder?: WorkspaceOperationRecorder | null;
 }): Promise<GitWorktreeBranchCoherenceResult> {
   const expectedBranchName = input.expectedBranchName?.trim();
-  if (!expectedBranchName)
-    return { branchName: null, reconciledForward: false, warnings: [] };
+  if (!expectedBranchName) return { branchName: null, reconciledForward: false, warnings: [] };
 
-  const currentBranch =
-    input.actualBranchName !== undefined
-      ? input.actualBranchName
-      : await runGit(
-          ["symbolic-ref", "--quiet", "--short", "HEAD"],
-          input.worktreePath,
-        ).catch(() => null);
+  const currentBranch = input.actualBranchName !== undefined
+    ? input.actualBranchName
+    : await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], input.worktreePath).catch(() => null);
   if (currentBranch === expectedBranchName) {
-    return {
-      branchName: expectedBranchName,
-      reconciledForward: false,
-      warnings: [],
-    };
+    return { branchName: expectedBranchName, reconciledForward: false, warnings: [] };
   }
 
   const evidence = await inspectGitWorktreeBranchIncoherence({
@@ -2414,30 +2215,22 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     executionWorkspaceId: input.executionWorkspaceId ?? null,
   });
 
-  if (
-    evidence.cleanliness === "dirty" &&
-    input.enableWorkspaceDirtyQuarantineRepair === true
-  ) {
+  if (evidence.cleanliness === "dirty" && input.enableWorkspaceDirtyQuarantineRepair === true) {
     if (!input.db) {
-      evidence.safeRepair.reason =
-        "dirty quarantine repair requires database access for claimant checks and audit";
+      evidence.safeRepair.reason = "dirty quarantine repair requires database access for claimant checks and audit";
       throw branchIncoherenceValidationFailure(evidence);
     }
     if (!evidence.provenance.registeredPathFound) {
-      evidence.safeRepair.reason =
-        "dirty quarantine repair requires a registered git worktree path";
+      evidence.safeRepair.reason = "dirty quarantine repair requires a registered git worktree path";
       throw branchIncoherenceValidationFailure(evidence);
     }
     if (!evidence.provenance.expectedBranchExists) {
-      evidence.safeRepair.reason =
-        "dirty quarantine repair requires the recorded branch to exist";
+      evidence.safeRepair.reason = "dirty quarantine repair requires the recorded branch to exist";
       throw branchIncoherenceValidationFailure(evidence);
     }
     if (evidence.contention) {
       evidence.safeRepair.eligible = false;
-      evidence.safeRepair.reason = formatDirtyQuarantineContentionRefusal(
-        evidence.contention,
-      );
+      evidence.safeRepair.reason = formatDirtyQuarantineContentionRefusal(evidence.contention);
       throw branchIncoherenceValidationFailure(evidence);
     }
     await assertDirtyQuarantineRuntimeServicesStopped({
@@ -2447,8 +2240,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     });
     evidence.safeRepair.eligible = true;
     evidence.safeRepair.attempted = true;
-    evidence.safeRepair.reason =
-      "dirty worktree can be quarantined on a rescue branch before restoring the recorded branch";
+    evidence.safeRepair.reason = "dirty worktree can be quarantined on a rescue branch before restoring the recorded branch";
     const result = await quarantineDirtyWorktreeBranchIncoherence({
       db: input.db,
       repoRoot: input.repoRoot,
@@ -2487,8 +2279,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     input.enableWorkspaceBranchReconcileForward === true &&
     evidence.cleanliness === "clean" &&
     currentBranch &&
-    ((evidence.provenance.ancestryVerdict === "ancestor" &&
-      !evidence.provenance.sameHead) ||
+    ((evidence.provenance.ancestryVerdict === "ancestor" && !evidence.provenance.sameHead) ||
       recordedBranchMissingButAdoptable)
   ) {
     const reason = evidence.provenance.expectedBranchExists
@@ -2496,29 +2287,28 @@ export async function ensureGitWorktreeBranchCoherent(input: {
       : "Automatic forward reconciliation: the recorded branch no longer exists, so Taskcore adopted the clean checked-out branch.";
     if (input.executionWorkspaceId && input.persistForwardReconcile !== false) {
       if (!input.db) {
-        evidence.safeRepair.reason =
-          "forward reconciliation requires database access to update the execution workspace record";
+        evidence.safeRepair.reason = "forward reconciliation requires database access to update the execution workspace record";
         throw branchIncoherenceValidationFailure(evidence);
       }
       try {
-        const result = await executionWorkspaceService(
-          input.db,
-        ).reconcileExecutionWorkspaceBranch(input.executionWorkspaceId, {
-          mode: "forward",
-          reason,
-          actor: {
-            actorType: "system",
-            actorId: "workspace_runtime",
-            agentId: null,
-            runId: input.heartbeatRunId ?? null,
+        const result = await executionWorkspaceService(input.db).reconcileExecutionWorkspaceBranch(
+          input.executionWorkspaceId,
+          {
+            mode: "forward",
+            reason,
+            actor: {
+              actorType: "system",
+              actorId: "workspace_runtime",
+              agentId: null,
+              runId: input.heartbeatRunId ?? null,
+            },
           },
-        });
+        );
         await logForwardBranchReconcileActivity({
           db: input.db,
           companyId: result.workspace.companyId,
           executionWorkspaceId: result.workspace.id,
-          sourceIssueId:
-            result.workspace.sourceIssueId ?? evidence.sourceIssueId ?? null,
+          sourceIssueId: result.workspace.sourceIssueId ?? evidence.sourceIssueId ?? null,
           runId: input.heartbeatRunId ?? null,
           mode: "forward",
           reason,
@@ -2540,8 +2330,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
           expectedBranchName: result.inspection.fromBranch,
           actualBranchName: result.inspection.toBranch,
           executionWorkspaceId: result.workspace.id,
-          sourceIssueId:
-            result.workspace.sourceIssueId ?? evidence.sourceIssueId ?? null,
+          sourceIssueId: result.workspace.sourceIssueId ?? evidence.sourceIssueId ?? null,
           fingerprint: result.inspection.fingerprint,
           expectedHeadSha: result.inspection.fromSha,
           actualHeadSha: result.inspection.toSha,
@@ -2550,20 +2339,16 @@ export async function ensureGitWorktreeBranchCoherent(input: {
           auditCommentId: result.auditCommentId,
           recoveryActionId: result.recoveryAction?.id ?? null,
         });
-        return {
-          branchName: result.inspection.toBranch,
-          reconciledForward: true,
-          warnings: [],
-        };
+        return { branchName: result.inspection.toBranch, reconciledForward: true, warnings: [] };
       } catch (error) {
-        evidence.safeRepair.reason = `forward reconciliation failed: ${error instanceof Error ? error.message : String(error)}`;
+        evidence.safeRepair.reason =
+          `forward reconciliation failed: ${error instanceof Error ? error.message : String(error)}`;
         throw branchIncoherenceValidationFailure(evidence);
       }
     }
 
     if (!input.db) {
-      evidence.safeRepair.reason =
-        "forward reconciliation adoption requires database access to audit after workspace realization";
+      evidence.safeRepair.reason = "forward reconciliation adoption requires database access to audit after workspace realization";
       throw branchIncoherenceValidationFailure(evidence);
     }
     return {
@@ -2584,7 +2369,8 @@ export async function ensureGitWorktreeBranchCoherent(input: {
   }
 
   evidence.safeRepair.attempted = true;
-  const warningPrefix = `Execution workspace branch metadata was self-healed from "${expectedBranchName}" to "${formatBranchForMessage(currentBranch)}" at ${input.worktreePath}.`;
+  const warningPrefix =
+    `Execution workspace branch metadata was self-healed from "${expectedBranchName}" to "${formatBranchForMessage(currentBranch)}" at ${input.worktreePath}.`;
   if (
     currentBranch &&
     evidence.provenance.actualBranchExists === true &&
@@ -2592,8 +2378,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     !evidence.provenance.sameHead
   ) {
     evidence.safeRepair.succeeded = true;
-    evidence.safeRepair.reason =
-      "clean worktree adopted the checked-out branch because it is forward of the recorded branch";
+    evidence.safeRepair.reason = "clean worktree adopted the checked-out branch because it is forward of the recorded branch";
     return {
       branchName: currentBranch,
       reconciledForward: false,
@@ -2612,12 +2397,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     try {
       await recordGitOperation(input.recorder, {
         phase: "worktree_prepare",
-        args: [
-          "checkout",
-          "-B",
-          expectedBranchName,
-          evidence.provenance.actualHeadSha,
-        ],
+        args: ["checkout", "-B", expectedBranchName, evidence.provenance.actualHeadSha],
         cwd: input.worktreePath,
         metadata: {
           repoRoot: input.repoRoot,
@@ -2639,10 +2419,8 @@ export async function ensureGitWorktreeBranchCoherent(input: {
       throw branchIncoherenceValidationFailure(evidence);
     }
 
-    const repairedBranch = await runGit(
-      ["symbolic-ref", "--quiet", "--short", "HEAD"],
-      input.worktreePath,
-    ).catch(() => null);
+    const repairedBranch = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], input.worktreePath)
+      .catch(() => null);
     if (repairedBranch !== expectedBranchName) {
       evidence.safeRepair.succeeded = false;
       evidence.safeRepair.reason = `reattach completed but HEAD is ${formatBranchForMessage(repairedBranch)}`;
@@ -2650,8 +2428,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     }
 
     evidence.safeRepair.succeeded = true;
-    evidence.safeRepair.reason =
-      "clean detached worktree HEAD was reattached to the recorded branch";
+    evidence.safeRepair.reason = "clean detached worktree HEAD was reattached to the recorded branch";
     return {
       branchName: expectedBranchName,
       reconciledForward: false,
@@ -2685,10 +2462,8 @@ export async function ensureGitWorktreeBranchCoherent(input: {
     throw branchIncoherenceValidationFailure(evidence);
   }
 
-  const repairedBranch = await runGit(
-    ["symbolic-ref", "--quiet", "--short", "HEAD"],
-    input.worktreePath,
-  ).catch(() => null);
+  const repairedBranch = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], input.worktreePath)
+    .catch(() => null);
   if (repairedBranch !== expectedBranchName) {
     evidence.safeRepair.succeeded = false;
     evidence.safeRepair.reason = `checkout completed but HEAD is ${formatBranchForMessage(repairedBranch)}`;
@@ -2707,7 +2482,7 @@ export async function ensureGitWorktreeBranchCoherent(input: {
 }
 
 // A configured base ref that does not resolve to a commit, even after an
-// authenticated fetch of its `origin/<branch>` counterpart. The caller must
+// attempted fetch of its remote-tracking counterpart. The caller must
 // stop before `git worktree add` and raise a pre-dispatch configuration
 // failure. `requestedRef` keeps the operator spelling for the human notice.
 // `recoveryIdentityRef` is the canonical remote ref the resolver probed, so two
@@ -2719,27 +2494,36 @@ export class UnresolvedWorkspaceBaseRefError extends Error {
   recoveryIdentityRef: string;
   attemptedRefs: string[];
   fetchError: string | null;
+  defaultBranch: string | null;
 
   constructor(input: {
     requestedRef: string;
     recoveryIdentityRef: string;
     attemptedRefs: string[];
     fetchError?: string | null;
+    defaultBranch?: string | null;
   }) {
     super(
-      `Configured workspace base ref "${input.requestedRef}" did not resolve to a commit on origin after an authenticated fetch.`,
+      `Configured workspace base ref "${input.requestedRef}" could not be resolved to a commit ` +
+      `(tried: ${input.attemptedRefs.join(", ")}). Check that the ref exists and the repository is accessible before retrying.`,
     );
     this.name = "UnresolvedWorkspaceBaseRefError";
     this.requestedRef = input.requestedRef;
     this.recoveryIdentityRef = input.recoveryIdentityRef;
     this.attemptedRefs = input.attemptedRefs;
     this.fetchError = input.fetchError ?? null;
+    this.defaultBranch = input.defaultBranch ?? null;
   }
 }
 
-export function isUnresolvedWorkspaceBaseRefError(
-  error: unknown,
-): error is UnresolvedWorkspaceBaseRefError {
+const unresolvedBaseRefDiagnostics = new WeakMap<Error, WorkspaceBaseRefDiagnostic>();
+
+/** Reads only the actual resolver's private receipt, not similarly named fields. */
+export function readUnresolvedWorkspaceBaseRefDiagnostic(error: unknown): WorkspaceBaseRefDiagnostic | null {
+  return error instanceof Error ? readWorkspaceBaseRefDiagnostic(unresolvedBaseRefDiagnostics.get(error)) : null;
+}
+
+export function isUnresolvedWorkspaceBaseRefError(error: unknown): error is UnresolvedWorkspaceBaseRefError {
   return error instanceof UnresolvedWorkspaceBaseRefError;
 }
 
@@ -2758,6 +2542,7 @@ type AuthoritativeBaseRefResolution =
       attemptedRefs: string[];
       warnings: string[];
       fetchError: string | null;
+      diagnostic: WorkspaceBaseRefDiagnostic;
     };
 
 // Resolve the authoritative base ref for a fresh worktree. A configured local
@@ -2778,17 +2563,11 @@ async function resolveAuthoritativeBaseRef(
   resolveGitAuth?: GitRemoteAuthProvider | null,
 ): Promise<AuthoritativeBaseRefResolution> {
   const warnings: string[] = [];
-  const detectOrHead = async () =>
-    (await detectDefaultBranch(repoRoot, resolveGitAuth)) ?? "HEAD";
+  const detectOrHead = async () => (await detectDefaultBranch(repoRoot, resolveGitAuth)) ?? "HEAD";
 
   const configured = configuredBaseRef?.trim();
   if (!configured || configured === "HEAD") {
-    return {
-      resolved: true,
-      baseRef: await detectOrHead(),
-      warnings,
-      refreshed: false,
-    };
+    return { resolved: true, baseRef: await detectOrHead(), warnings, refreshed: false };
   }
 
   // A remote-tracking ref supplied directly (for example `origin/fix/foo`).
@@ -2802,17 +2581,13 @@ async function resolveAuthoritativeBaseRef(
   // let a name like `fix/foo` fall through to the remote-only branch handling
   // below.
   const remoteTracking = parseRemoteTrackingRef(configured);
-  if (remoteTracking && (await resolveBaseRefSha(repoRoot, configured))) {
+  if (remoteTracking && await resolveBaseRefSha(repoRoot, configured)) {
     return { resolved: true, baseRef: configured, warnings, refreshed: false };
   }
-  if (remoteTracking && (await remoteExists(repoRoot, remoteTracking.remote))) {
-    const fetchWarnings = await refreshRemoteTrackingBaseRef(
-      repoRoot,
-      configured,
-      resolveGitAuth,
-    );
+  if (remoteTracking && await remoteExists(repoRoot, remoteTracking.remote)) {
+    const { warnings: fetchWarnings, diagnostic } = await refreshRemoteTrackingBaseRefWithDiagnostic(repoRoot, configured, resolveGitAuth);
     warnings.push(...fetchWarnings);
-    if (await resolveBaseRefSha(repoRoot, configured)) {
+    if (await resolveBaseRefSha(repoRoot, configured, diagnostic)) {
       return { resolved: true, baseRef: configured, warnings, refreshed: true };
     }
     // Build the recovery identity from the parsed remote and branch. The raw
@@ -2827,6 +2602,7 @@ async function resolveAuthoritativeBaseRef(
       attemptedRefs: [configured],
       warnings,
       fetchError: fetchWarnings[0] ?? null,
+      diagnostic,
     };
   }
 
@@ -2834,20 +2610,9 @@ async function resolveAuthoritativeBaseRef(
     const remoteCandidate = `origin/${configured}`;
     // Refresh here and keep the warnings; the caller skips its own refresh of
     // the returned ref (see `refreshed`) so we never fetch the same ref twice.
-    warnings.push(
-      ...(await refreshRemoteTrackingBaseRef(
-        repoRoot,
-        remoteCandidate,
-        resolveGitAuth,
-      )),
-    );
+    warnings.push(...await refreshRemoteTrackingBaseRef(repoRoot, remoteCandidate, resolveGitAuth));
     if (await resolveBaseRefSha(repoRoot, remoteCandidate)) {
-      return {
-        resolved: true,
-        baseRef: remoteCandidate,
-        warnings,
-        refreshed: true,
-      };
+      return { resolved: true, baseRef: remoteCandidate, warnings, refreshed: true };
     }
     if (await remoteExists(repoRoot, "origin")) {
       warnings.push(
@@ -2865,19 +2630,10 @@ async function resolveAuthoritativeBaseRef(
     return { resolved: true, baseRef: configured, warnings, refreshed: false };
   }
   const remoteCandidate = `origin/${configured}`;
-  const fetchWarnings = await refreshRemoteTrackingBaseRef(
-    repoRoot,
-    remoteCandidate,
-    resolveGitAuth,
-  );
+  const { warnings: fetchWarnings, diagnostic } = await refreshRemoteTrackingBaseRefWithDiagnostic(repoRoot, remoteCandidate, resolveGitAuth);
   warnings.push(...fetchWarnings);
-  if (await resolveBaseRefSha(repoRoot, remoteCandidate)) {
-    return {
-      resolved: true,
-      baseRef: remoteCandidate,
-      warnings,
-      refreshed: true,
-    };
+  if (await resolveBaseRefSha(repoRoot, remoteCandidate, diagnostic)) {
+    return { resolved: true, baseRef: remoteCandidate, warnings, refreshed: true };
   }
   return {
     resolved: false,
@@ -2886,6 +2642,7 @@ async function resolveAuthoritativeBaseRef(
     attemptedRefs: [remoteCandidate],
     warnings,
     fetchError: fetchWarnings[0] ?? null,
+    diagnostic,
   };
 }
 
@@ -2906,9 +2663,7 @@ async function refreshUnstartedWorktreeToBase(input: {
     return { refreshed: false, baseRefSha: null };
   }
 
-  const headSha = await runGit(["rev-parse", "HEAD"], input.worktreePath).catch(
-    () => null,
-  );
+  const headSha = await runGit(["rev-parse", "HEAD"], input.worktreePath).catch(() => null);
   if (!headSha) {
     return { refreshed: false, baseRefSha: null };
   }
@@ -2920,15 +2675,8 @@ async function refreshUnstartedWorktreeToBase(input: {
     ["rev-list", "--count", `${input.currentBaseRefSha}..HEAD`],
     input.worktreePath,
   ).catch(() => null);
-  const commitsPastBase =
-    commitsPastBaseRaw === null
-      ? null
-      : Number.parseInt(commitsPastBaseRaw, 10);
-  if (
-    commitsPastBase === null ||
-    !Number.isFinite(commitsPastBase) ||
-    commitsPastBase > 0
-  ) {
+  const commitsPastBase = commitsPastBaseRaw === null ? null : Number.parseInt(commitsPastBaseRaw, 10);
+  if (commitsPastBase === null || !Number.isFinite(commitsPastBase) || commitsPastBase > 0) {
     return { refreshed: false, baseRefSha: null };
   }
 
@@ -2939,7 +2687,9 @@ async function refreshUnstartedWorktreeToBase(input: {
     args: ["status", "--porcelain", "--untracked-files=all"],
     cwd: input.worktreePath,
     operation: "workspace_runtime.base_refresh_clean_guard",
-    fairnessKeys: [...(input.branchName ? [`branch:${input.branchName}`] : [])],
+    fairnessKeys: [
+      ...(input.branchName ? [`branch:${input.branchName}`] : []),
+    ],
   }).catch(() => null);
   if (status === null || status.trim().length > 0) {
     return { refreshed: false, baseRefSha: null };
@@ -2965,6 +2715,7 @@ async function refreshUnstartedWorktreeToBase(input: {
   return { refreshed: true, baseRefSha: input.currentBaseRefSha };
 }
 
+
 type GitWorktreeListEntry = {
   worktree: string;
   branch: string | null;
@@ -2973,7 +2724,7 @@ type GitWorktreeListEntry = {
 export type ManagedGitWorktreeBranchInspection = {
   valid: boolean;
   reason: string | null;
-  reasonCode: (typeof MANAGED_GIT_WORKTREE_REASON_CODES)[number] | null;
+  reasonCode: typeof MANAGED_GIT_WORKTREE_REASON_CODES[number] | null;
   inspectionDiagnostic?: ManagedGitInspectionDiagnostic;
   repoRoot: string | null;
   worktreePath: string;
@@ -3014,24 +2765,21 @@ function parseGitWorktreeListPorcelain(raw: string): GitWorktreeListEntry[] {
 }
 
 async function resolveGitOwnerRepoRoot(cwd: string): Promise<string> {
-  const checkoutRoot = path.resolve(
-    await runGit(["rev-parse", "--show-toplevel"], cwd),
-  );
-  const commonDir = await runGit(
-    ["rev-parse", "--git-common-dir"],
-    checkoutRoot,
-  ).catch(() => null);
-  if (!commonDir) return checkoutRoot;
-  return path.dirname(path.resolve(checkoutRoot, commonDir));
+  const checkoutRoot = await fs.realpath(path.resolve(await runGit(["rev-parse", "--show-toplevel"], cwd)));
+  try {
+    const commonDir = await fs.realpath(path.resolve(checkoutRoot, await runGit(["rev-parse", "--git-common-dir"], checkoutRoot)));
+    const candidate = path.dirname(commonDir);
+    const candidateRoot = await fs.realpath(path.resolve(await runGit(["rev-parse", "--show-toplevel"], candidate)));
+    const candidateGitDir = await fs.realpath(path.resolve(candidate, await runGit(["rev-parse", "--absolute-git-dir"], candidate)));
+    const candidateCommonDir = await fs.realpath(path.resolve(candidate, await runGit(["rev-parse", "--git-common-dir"], candidate)));
+    if (candidateRoot === candidate && candidateGitDir === commonDir && candidateCommonDir === commonDir) return candidateRoot;
+  } catch {
+  }
+  return checkoutRoot;
 }
 
-async function findRegisteredGitWorktreeByBranch(
-  repoRoot: string,
-  branchName: string,
-): Promise<string | null> {
-  const raw = await runGit(["worktree", "list", "--porcelain"], repoRoot).catch(
-    () => null,
-  );
+async function findRegisteredGitWorktreeByBranch(repoRoot: string, branchName: string): Promise<string | null> {
+  const raw = await runGit(["worktree", "list", "--porcelain"], repoRoot).catch(() => null);
   if (!raw) return null;
 
   const expectedBranchRef = `refs/heads/${branchName}`;
@@ -3043,20 +2791,13 @@ async function findRegisteredGitWorktreeByBranch(
   return null;
 }
 
-async function findRegisteredGitWorktreeByPath(
-  repoRoot: string,
-  worktreePath: string,
-): Promise<GitWorktreeListEntry | null> {
-  const raw = await runGit(["worktree", "list", "--porcelain"], repoRoot).catch(
-    () => null,
-  );
+async function findRegisteredGitWorktreeByPath(repoRoot: string, worktreePath: string): Promise<GitWorktreeListEntry | null> {
+  const raw = await runGit(["worktree", "list", "--porcelain"], repoRoot).catch(() => null);
   if (!raw) return null;
 
   const expectedPath = await resolvePathForWorktreeComparison(worktreePath);
   for (const entry of parseGitWorktreeListPorcelain(raw)) {
-    if (
-      (await resolvePathForWorktreeComparison(entry.worktree)) === expectedPath
-    ) {
+    if (await resolvePathForWorktreeComparison(entry.worktree) === expectedPath) {
       return entry;
     }
   }
@@ -3064,9 +2805,25 @@ async function findRegisteredGitWorktreeByPath(
 }
 
 async function isGitCheckout(cwd: string): Promise<boolean> {
-  return Boolean(
-    await runGit(["rev-parse", "--git-dir"], cwd).catch(() => null),
-  );
+  return Boolean(await runGit(["rev-parse", "--git-dir"], cwd).catch(() => null));
+}
+
+// A repair suggestion must come from the remote's advertised HEAD, never the
+// runtime's main/master fallback heuristic. Failure to inspect is not a guess.
+async function readAdvertisedDefaultBranch(repoRoot: string, resolveGitAuth?: GitRemoteAuthProvider | null): Promise<string | null> {
+  try {
+    const remoteUrl = await runGit(["remote", "get-url", "origin"], repoRoot);
+    const auth = resolveGitAuth ? await resolveGitAuth(remoteUrl) : null;
+    const output = await new Promise<string>((resolve, reject) => {
+      execFile("git", [...(auth?.configArgs ?? []), "ls-remote", "--symref", "origin", "HEAD"], {
+        cwd: repoRoot, timeout: 10_000, maxBuffer: 64 * 1024,
+        env: { ...process.env, ...auth?.env, GIT_TERMINAL_PROMPT: "0" },
+      }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    });
+    return /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(output)?.[1] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function detectDefaultBranch(
@@ -3097,10 +2854,7 @@ async function detectDefaultBranch(
   for (const candidate of ["origin/master", "origin/main", "main", "master"]) {
     try {
       await refreshRemoteTrackingBaseRef(repoRoot, candidate, resolveGitAuth);
-      await runGit(
-        ["rev-parse", "--verify", `${candidate}^{commit}`],
-        repoRoot,
-      );
+      await runGit(["rev-parse", "--verify", `${candidate}^{commit}`], repoRoot);
       return candidate;
     } catch {
       // Not found — try next
@@ -3111,57 +2865,32 @@ async function detectDefaultBranch(
 }
 
 async function directoryExists(value: string) {
-  return fs
-    .stat(value)
-    .then((stats) => stats.isDirectory())
-    .catch(() => false);
+  return fs.stat(value).then((stats) => stats.isDirectory()).catch(() => false);
 }
 
-async function resolvePathForWorktreeComparison(
-  value: string,
-): Promise<string> {
+async function resolvePathForWorktreeComparison(value: string): Promise<string> {
   const resolved = path.resolve(value);
-  return fs
-    .realpath(resolved)
-    .then((realPath) => path.resolve(realPath))
-    .catch(() => resolved);
+  return fs.realpath(resolved).then((realPath) => path.resolve(realPath)).catch(() => resolved);
 }
 
-async function listLinkedGitWorktreePaths(
-  repoRoot: string,
-): Promise<
-  | { paths: Set<string>; diagnostic?: never }
-  | { paths?: never; diagnostic: ManagedGitInspectionDiagnostic }
+async function listLinkedGitWorktreePaths(repoRoot: string): Promise<
+  { paths: Set<string>; diagnostic?: never } | { paths?: never; diagnostic: ManagedGitInspectionDiagnostic }
 > {
   let proc: Awaited<ReturnType<typeof executeProcess>>;
   try {
-    proc = await executeProcess({
-      command: "git",
-      args: ["worktree", "list", "--porcelain"],
-      cwd: repoRoot,
-    });
+    proc = await executeProcess({ command: "git", args: ["worktree", "list", "--porcelain"], cwd: repoRoot });
   } catch (error) {
-    return {
-      diagnostic: readManagedGitInspectionDiagnostic({
-        command: "worktree_list",
-        failure: "spawn_failed",
-        errorCode: (error as NodeJS.ErrnoException)?.code,
-      })!,
-    };
+    return { diagnostic: readManagedGitInspectionDiagnostic({
+      command: "worktree_list", failure: "spawn_failed", errorCode: (error as NodeJS.ErrnoException)?.code,
+    })! };
   }
   if (proc.code !== 0) {
-    return {
-      diagnostic: readManagedGitInspectionDiagnostic({
-        command: "worktree_list",
-        failure: "nonzero_exit",
-        exitCode: proc.code,
-      })!,
-    };
+    return { diagnostic: readManagedGitInspectionDiagnostic({
+      command: "worktree_list", failure: "nonzero_exit", exitCode: proc.code,
+    })! };
   }
   if (proc.stdoutTruncated) {
-    return {
-      diagnostic: { command: "worktree_list", failure: "output_truncated" },
-    };
+    return { diagnostic: { command: "worktree_list", failure: "output_truncated" } };
   }
   const paths = new Set<string>();
   for (const line of proc.stdout.split("\n")) {
@@ -3178,18 +2907,15 @@ export async function inspectManagedGitWorktreeBranch(input: {
   expectedBranchName: string | null | undefined;
   repoRoot?: string | null;
 }): Promise<ManagedGitWorktreeBranchInspection> {
-  const worktreePath = await resolvePathForWorktreeComparison(
-    input.worktreePath,
-  );
-  const expectedBranchName =
-    asString(input.expectedBranchName, "").trim() || null;
+  const worktreePath = await resolvePathForWorktreeComparison(input.worktreePath);
+  const expectedBranchName = asString(input.expectedBranchName, "").trim() || null;
   const base = {
     worktreePath,
     expectedBranchName,
     actualBranchName: null,
   };
 
-  if (!(await directoryExists(worktreePath))) {
+  if (!await directoryExists(worktreePath)) {
     return {
       ...base,
       valid: false,
@@ -3233,10 +2959,7 @@ export async function inspectManagedGitWorktreeBranch(input: {
     };
   }
 
-  const worktreeTopLevel = await runGit(
-    ["rev-parse", "--show-toplevel"],
-    worktreePath,
-  ).catch(() => null);
+  const worktreeTopLevel = await runGit(["rev-parse", "--show-toplevel"], worktreePath).catch(() => null);
   if (!worktreeTopLevel || path.resolve(worktreeTopLevel) !== worktreePath) {
     return {
       ...base,
@@ -3279,15 +3002,12 @@ async function validateLinkedGitWorktree(input: {
 }): Promise<
   | { valid: true }
   | {
-      valid: false;
-      reason: string;
-      reasonCode: Exclude<
-        ManagedGitWorktreeBranchInspection["reasonCode"],
-        null
-      >;
-      actualBranchName?: string | null;
-      inspectionDiagnostic?: ManagedGitInspectionDiagnostic;
-    }
+    valid: false;
+    reason: string;
+    reasonCode: Exclude<ManagedGitWorktreeBranchInspection["reasonCode"], null>;
+    actualBranchName?: string | null;
+    inspectionDiagnostic?: ManagedGitInspectionDiagnostic;
+  }
 > {
   const inspection = await inspectManagedGitWorktreeBranch({
     repoRoot: input.repoRoot,
@@ -3301,15 +3021,11 @@ async function validateLinkedGitWorktree(input: {
         reason: inspection.reason ?? "unknown git worktree mismatch",
         reasonCode: inspection.reasonCode ?? "not_a_git_checkout",
         actualBranchName: inspection.actualBranchName,
-        ...(inspection.inspectionDiagnostic
-          ? { inspectionDiagnostic: inspection.inspectionDiagnostic }
-          : {}),
+        ...(inspection.inspectionDiagnostic ? { inspectionDiagnostic: inspection.inspectionDiagnostic } : {}),
       };
 }
 
-export function formatManagedGitWorktreeBranchInspection(
-  input: ManagedGitWorktreeBranchInspection,
-) {
+export function formatManagedGitWorktreeBranchInspection(input: ManagedGitWorktreeBranchInspection) {
   return {
     valid: input.valid,
     reason: input.reason,
@@ -3318,9 +3034,7 @@ export function formatManagedGitWorktreeBranchInspection(
     worktreePath: input.worktreePath,
     expectedBranchName: input.expectedBranchName,
     actualBranchName: input.actualBranchName,
-    ...(input.inspectionDiagnostic
-      ? { inspectionDiagnostic: input.inspectionDiagnostic }
-      : {}),
+    ...(input.inspectionDiagnostic ? { inspectionDiagnostic: input.inspectionDiagnostic } : {}),
   };
 }
 
@@ -3360,8 +3074,7 @@ function quoteShellArg(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-const BUILTIN_WORKSPACE_PROVISION_COMMAND =
-  "bash ./scripts/provision-worktree.sh";
+const BUILTIN_WORKSPACE_PROVISION_COMMAND = "bash ./scripts/provision-worktree.sh";
 
 function resolveWorkspaceProvisionCommand(
   strategy: Record<string, unknown>,
@@ -3397,7 +3110,30 @@ function resolveRepoManagedWorkspaceCommand(command: string, repoRoot: string) {
   return command;
 }
 
+/**
+ * A configured workspace command ran to completion but exited non-zero. The message carries the
+ * command's own output. The default `Error` name is kept so existing reports keep their grouping.
+ */
+export class WorkspaceCommandExitError extends Error {
+  readonly exitCode: number | null;
+  /** The configured setup step and command, so the task page can name the setting that broke. */
+  readonly step: WorkspaceCommandPhase | null;
+  readonly command: string | null;
+  readonly output: string | null;
+
+  constructor(message: string, exitCode: number | null, failure?: { step: WorkspaceCommandPhase; command: string; output: string }) {
+    super(message);
+    this.exitCode = exitCode;
+    this.step = failure?.step ?? null;
+    this.command = failure?.command ?? null;
+    this.output = failure?.output || null;
+  }
+}
+
+type WorkspaceCommandPhase = "workspace_provision" | "workspace_seed" | "workspace_runtime_provision" | "workspace_teardown";
+
 async function runWorkspaceCommand(input: {
+  phase?: WorkspaceCommandPhase;
   command: string;
   resolvedCommand?: string;
   cwd: string;
@@ -3412,20 +3148,80 @@ async function runWorkspaceCommand(input: {
     cwd: input.cwd,
     env: input.env,
   });
-  if (proc.stdout && input.onLog)
-    await input.onLog("stdout", `[runtime-provision] ${proc.stdout}`);
-  if (proc.stderr && input.onLog)
-    await input.onLog("stderr", `[runtime-provision] ${proc.stderr}`);
+  if (proc.stdout && input.onLog) await input.onLog("stdout", `[runtime-provision] ${proc.stdout}`);
+  if (proc.stderr && input.onLog) await input.onLog("stderr", `[runtime-provision] ${proc.stderr}`);
   if (proc.code === 0) return;
 
-  const details = [proc.stderr.trim(), proc.stdout.trim()]
-    .filter(Boolean)
-    .join("\n");
-  throw new Error(
+  const details = [proc.stderr.trim(), proc.stdout.trim()].filter(Boolean).join("\n");
+  throw new WorkspaceCommandExitError(
     details.length > 0
       ? `${input.label} failed: ${details}`
       : `${input.label} failed with exit code ${proc.code ?? -1}`,
+    proc.code,
+    input.phase ? { step: input.phase, command: input.command, output: details } : undefined,
   );
+}
+
+/**
+ * `git worktree add` writes the repository's shared `.git/config` (the new
+ * branch's upstream). Two creates on one repository at once fail with "could
+ * not lock config file". Creates in this process run one at a time per
+ * repository, keyed by its git common dir; a create that still meets another
+ * process's lock retries a few times after a short wait.
+ */
+const repositoryWorktreeLocks = new Map<string, Promise<unknown>>();
+export const WORKTREE_CONFIG_LOCK_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
+/** A stuck create must not hold its repository's queue forever. Tests shorten it. */
+export const worktreeCreateLimits = { timeoutMs: 10 * 60_000 };
+
+async function withRepositoryWorktreeLock<T>(cwd: string, work: () => Promise<T>): Promise<T> {
+  const commonDir = await executeProcess({ command: "git", args: ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd })
+    .then(result => result.code === 0 && result.stdout.trim() ? result.stdout.trim() : path.resolve(cwd))
+    .catch(() => path.resolve(cwd));
+  const key = await fs.realpath(commonDir).catch(() => commonDir);
+  const previous = repositoryWorktreeLocks.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(work);
+  const tail = current.catch(() => undefined);
+  repositoryWorktreeLocks.set(key, tail);
+  try {
+    return await current;
+  } finally {
+    if (repositoryWorktreeLocks.get(key) === tail) repositoryWorktreeLocks.delete(key);
+  }
+}
+
+function isGitConfigLockFailure(result: { code: number | null; stderr: string }) {
+  return result.code !== 0 && /could not lock config file/i.test(result.stderr);
+}
+
+async function executeGitCommand(args: string[], cwd: string) {
+  if (args[0] !== "worktree" || args[1] !== "add") return executeProcess({ command: "git", args, cwd });
+  return withRepositoryWorktreeLock(cwd, async () => {
+    const branchIndex = args.indexOf("-b");
+    const branch = branchIndex > 0 ? args[branchIndex + 1] : undefined;
+    const startPoint = branch ? args[branchIndex + 3] : undefined;
+    const baseCommit = branch && startPoint ? await executeProcess({ command: "git",
+      args: ["rev-parse", "--verify", "--quiet", `${startPoint}^{commit}`], cwd }).then(result => result.code === 0 ? result.stdout.trim() : null)
+      .catch(() => null) : null;
+    for (let attempt = 0; ; attempt += 1) {
+      const result = await executeProcess({ command: "git", args, cwd, timeoutMs: worktreeCreateLimits.timeoutMs });
+      if (!isGitConfigLockFailure(result)) return result;
+      // `worktree add -b` creates the branch, then fails writing its upstream,
+      // and adds no worktree. The branch did not exist before (otherwise git
+      // refuses with "already exists" first), so this command created it.
+      // Remove it, also after the last attempt, so a retry creates it again
+      // with its upstream. A branch that moved off the base commit belongs to
+      // someone else meanwhile (a same-issue retry elsewhere) and is kept.
+      if (branch && baseCommit) {
+        const tip = await executeProcess({ command: "git", args: ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], cwd })
+          .then(found => found.code === 0 ? found.stdout.trim() : null).catch(() => null);
+        if (tip === baseCommit) await executeProcess({ command: "git", args: ["branch", "-D", branch], cwd }).catch(() => undefined);
+      }
+      const delayMs = WORKTREE_CONFIG_LOCK_RETRY_DELAYS_MS[attempt];
+      if (delayMs === undefined) return result;
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+  });
 }
 
 async function recordGitOperation(
@@ -3440,7 +3236,9 @@ async function recordGitOperation(
   },
 ): Promise<string> {
   if (!recorder) {
-    return runGit(input.args, input.cwd);
+    const result = await executeGitCommand(input.args, input.cwd);
+    if (result.code !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || `git ${input.args.join(" ")} failed`);
+    return result.stdout.trim();
   }
 
   let stdout = "";
@@ -3452,11 +3250,7 @@ async function recordGitOperation(
     cwd: input.cwd,
     metadata: input.metadata ?? null,
     run: async () => {
-      const result = await executeProcess({
-        command: "git",
-        args: input.args,
-        cwd: input.cwd,
-      });
+      const result = await executeGitCommand(input.args, input.cwd);
       stdout = result.stdout;
       stderr = result.stderr;
       code = result.code;
@@ -3465,7 +3259,7 @@ async function recordGitOperation(
         exitCode: result.code,
         stdout: result.stdout,
         stderr: result.stderr,
-        system: result.code === 0 ? (input.successMessage ?? null) : null,
+        system: result.code === 0 ? input.successMessage ?? null : null,
         metadata:
           result.stdoutTruncated || result.stderrTruncated
             ? {
@@ -3493,11 +3287,7 @@ async function recordGitOperation(
 async function recordWorkspaceCommandOperation(
   recorder: WorkspaceOperationRecorder | null | undefined,
   input: {
-    phase:
-      | "workspace_provision"
-      | "workspace_seed"
-      | "workspace_runtime_provision"
-      | "workspace_teardown";
+    phase: WorkspaceCommandPhase;
     command: string;
     resolvedCommand?: string;
     cwd: string;
@@ -3529,35 +3319,28 @@ async function recordWorkspaceCommandOperation(
         cwd: input.cwd,
         env: input.env,
       });
-      const seedEvidence =
-        input.phase === "workspace_seed"
-          ? readWorkspaceSeedOperationEvidence(input.cwd)
-          : null;
+      const seedEvidence = input.phase === "workspace_seed"
+        ? readWorkspaceSeedOperationEvidence(input.cwd)
+        : null;
       stdout = result.stdout;
       stderr = [result.stderr, seedEvidence?.error].filter(Boolean).join("\n");
-      code =
-        result.code === 0 && seedEvidence && !seedEvidence.verified
-          ? 1
-          : result.code;
-      if (result.stdout && input.onLog)
-        await input.onLog("stdout", `[runtime-provision] ${result.stdout}`);
-      if (stderr && input.onLog)
-        await input.onLog("stderr", `[runtime-provision] ${stderr}`);
-      const truncationMetadata =
-        result.stdoutTruncated || result.stderrTruncated
-          ? {
-              stdoutTruncated: result.stdoutTruncated,
-              stderrTruncated: result.stderrTruncated,
-              stdoutBytes: result.stdoutBytes,
-              stderrBytes: result.stderrBytes,
-            }
-          : null;
+      code = result.code === 0 && seedEvidence && !seedEvidence.verified ? 1 : result.code;
+      if (result.stdout && input.onLog) await input.onLog("stdout", `[runtime-provision] ${result.stdout}`);
+      if (stderr && input.onLog) await input.onLog("stderr", `[runtime-provision] ${stderr}`);
+      const truncationMetadata = result.stdoutTruncated || result.stderrTruncated
+        ? {
+            stdoutTruncated: result.stdoutTruncated,
+            stderrTruncated: result.stderrTruncated,
+            stdoutBytes: result.stdoutBytes,
+            stderrBytes: result.stderrBytes,
+          }
+        : null;
       return {
         status: code === 0 ? "succeeded" : "failed",
         exitCode: code,
         stdout: result.stdout,
         stderr,
-        system: code === 0 ? (input.successMessage ?? null) : null,
+        system: code === 0 ? input.successMessage ?? null : null,
         metadata: seedEvidence
           ? { ...seedEvidence.metadata, ...(truncationMetadata ?? {}) }
           : truncationMetadata,
@@ -3568,10 +3351,12 @@ async function recordWorkspaceCommandOperation(
   if (code === 0) return operation;
 
   const details = [stderr.trim(), stdout.trim()].filter(Boolean).join("\n");
-  throw new Error(
+  throw new WorkspaceCommandExitError(
     details.length > 0
       ? `${input.label} failed: ${details}`
       : `${input.label} failed with exit code ${code ?? -1}`,
+    code,
+    { step: input.phase, command: input.command, output: details },
   );
 }
 
@@ -3584,17 +3369,13 @@ async function provisionExecutionWorktree(input: {
   issue: ExecutionWorkspaceIssueRef | null;
   agent: ExecutionWorkspaceAgentRef;
   created: boolean;
+  skipHostProvision?: boolean;
   recorder?: WorkspaceOperationRecorder | null;
 }) {
-  const provisionCommand = resolveWorkspaceProvisionCommand(
-    input.strategy,
-    input.repoRoot,
-  );
+  if (input.skipHostProvision) return;
+  const provisionCommand = resolveWorkspaceProvisionCommand(input.strategy, input.repoRoot);
   if (!provisionCommand) return;
-  const resolvedProvisionCommand = resolveRepoManagedWorkspaceCommand(
-    provisionCommand,
-    input.repoRoot,
-  );
+  const resolvedProvisionCommand = resolveRepoManagedWorkspaceCommand(provisionCommand, input.repoRoot);
 
   await recordWorkspaceCommandOperation(input.recorder, {
     phase: "workspace_provision",
@@ -3616,10 +3397,7 @@ async function provisionExecutionWorktree(input: {
       worktreePath: input.worktreePath,
       branchName: input.branchName,
       created: input.created,
-      resolvedCommand:
-        resolvedProvisionCommand === provisionCommand
-          ? null
-          : resolvedProvisionCommand,
+      resolvedCommand: resolvedProvisionCommand === provisionCommand ? null : resolvedProvisionCommand,
     },
     successMessage: `Provisioned workspace at ${input.worktreePath}\n`,
   });
@@ -3660,20 +3438,15 @@ async function resolveGitRepoRootForWorkspaceCleanup(
 ): Promise<string | null> {
   if (projectWorkspaceCwd) {
     const resolvedProjectWorkspaceCwd = path.resolve(projectWorkspaceCwd);
-    const gitDir = await runGit(
-      ["rev-parse", "--git-common-dir"],
-      resolvedProjectWorkspaceCwd,
-    ).catch(() => null);
+    const gitDir = await runGit(["rev-parse", "--git-common-dir"], resolvedProjectWorkspaceCwd)
+      .catch(() => null);
     if (gitDir) {
       const resolvedGitDir = path.resolve(resolvedProjectWorkspaceCwd, gitDir);
       return path.dirname(resolvedGitDir);
     }
   }
 
-  const gitDir = await runGit(
-    ["rev-parse", "--git-common-dir"],
-    worktreePath,
-  ).catch(() => null);
+  const gitDir = await runGit(["rev-parse", "--git-common-dir"], worktreePath).catch(() => null);
   if (!gitDir) return null;
   const resolvedGitDir = path.resolve(worktreePath, gitDir);
   return path.dirname(resolvedGitDir);
@@ -3694,13 +3467,13 @@ export async function realizeExecutionWorkspace(input: {
   enableWorkspaceDirtyQuarantineRepair?: boolean;
   recorder?: WorkspaceOperationRecorder | null;
   resolveGitAuth?: GitRemoteAuthProvider | null;
+  skipHostProvision?: boolean;
+  beforeSourceCopy?: (sourceCwd: string, targetCwd: string) => Promise<void>;
+  afterSourceCopy?: (sourceCwd: string, targetCwd: string) => Promise<void>;
 }): Promise<RealizedExecutionWorkspace> {
   const rawStrategy = parseObject(input.config.workspaceStrategy);
   const strategyType = asString(rawStrategy.type, "project_primary");
-  const requestedExistingBranch = asString(
-    rawStrategy.existingBranch,
-    "",
-  ).trim();
+  const requestedExistingBranch = asString(rawStrategy.existingBranch, "").trim();
   if (strategyType !== "git_worktree") {
     if (requestedExistingBranch) {
       throw new WorkspaceRuntimeValidationFailure(
@@ -3735,12 +3508,7 @@ export async function realizeExecutionWorkspace(input: {
     // resets it, and any mismatch below fails closed instead of falling back
     // to a derived branch or the shared checkout.
     const existingBranchSha = await runGit(
-      [
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `refs/heads/${requestedExistingBranch}`,
-      ],
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${requestedExistingBranch}`],
       repoRoot,
     ).catch(() => null);
     if (!existingBranchSha) {
@@ -3757,10 +3525,7 @@ export async function realizeExecutionWorkspace(input: {
     }
     branchName = requestedExistingBranch;
   } else {
-    const branchTemplate = asString(
-      rawStrategy.branchTemplate,
-      "{{issue.identifier}}-{{slug}}",
-    );
+    const branchTemplate = asString(rawStrategy.branchTemplate, "{{issue.identifier}}-{{slug}}");
     const renderedBranch = renderWorkspaceTemplate(branchTemplate, {
       issue: input.issue,
       agent: input.agent,
@@ -3786,61 +3551,42 @@ export async function realizeExecutionWorkspace(input: {
       },
     );
   }
-  let pendingForwardBranchReconcile: PendingForwardBranchReconcile | null =
-    null;
-  const configuredBaseRef =
-    typeof rawStrategy.baseRef === "string" && rawStrategy.baseRef.length > 0
-      ? rawStrategy.baseRef
-      : (input.base.repoRef ?? null);
-  const baseRefResolution = await resolveAuthoritativeBaseRef(
-    repoRoot,
-    configuredBaseRef,
-    input.resolveGitAuth,
-  );
+  await input.beforeSourceCopy?.(repoRoot, worktreePath);
+  let pendingForwardBranchReconcile: PendingForwardBranchReconcile | null = null;
+  const configuredBaseRef = typeof rawStrategy.baseRef === "string" && rawStrategy.baseRef.length > 0
+    ? rawStrategy.baseRef
+    : input.base.repoRef ?? null;
+  const baseRefResolution = await resolveAuthoritativeBaseRef(repoRoot, configuredBaseRef, input.resolveGitAuth);
   // Keep a usable base ref for the reuse and drift paths even when the ref is
   // unresolved: those paths tolerate a null base-ref SHA and never run
   // `git worktree add -b <branch> <baseRef>`. Only the fresh-create path below
   // stops on an unresolved ref. `baseRefAlreadyRefreshed` is true for the
   // unresolved case because the resolver already attempted the fetch.
-  const baseRef = baseRefResolution.resolved
-    ? baseRefResolution.baseRef
-    : baseRefResolution.requestedRef;
+  const baseRef = baseRefResolution.resolved ? baseRefResolution.baseRef : baseRefResolution.requestedRef;
   const baseRefResolutionWarnings = baseRefResolution.warnings;
-  const baseRefAlreadyRefreshed = baseRefResolution.resolved
-    ? baseRefResolution.refreshed
-    : true;
+  const baseRefAlreadyRefreshed = baseRefResolution.resolved ? baseRefResolution.refreshed : true;
   const baseRefreshWarnings = [
     ...baseRefResolutionWarnings,
-    ...(baseRefAlreadyRefreshed
-      ? []
-      : await refreshRemoteTrackingBaseRef(
-          repoRoot,
-          baseRef,
-          input.resolveGitAuth,
-        )),
+    ...(baseRefAlreadyRefreshed ? [] : await refreshRemoteTrackingBaseRef(repoRoot, baseRef, input.resolveGitAuth)),
   ];
   const currentBaseRefSha = await resolveBaseRefSha(repoRoot, baseRef);
 
   await fs.mkdir(worktreeParentDir, { recursive: true });
 
-  async function reuseExistingWorktree(
-    reusablePath: string,
-    effectiveBranchName = branchName,
-    extraWarnings: string[] = [],
-  ) {
+  async function reuseExistingWorktree(reusablePath: string, effectiveBranchName = branchName, extraWarnings: string[] = []) {
+    if (reusablePath !== worktreePath) await input.beforeSourceCopy?.(repoRoot, reusablePath);
     // An exact-branch attach must never move the requested branch, so skip
     // the unstarted-worktree fast-forward that template-derived reuse gets.
-    const refresh =
-      currentBaseRefSha && !requestedExistingBranch
-        ? await refreshUnstartedWorktreeToBase({
-            repoRoot,
-            worktreePath: reusablePath,
-            branchName: effectiveBranchName,
-            baseRef,
-            currentBaseRefSha,
-            recorder: input.recorder ?? null,
-          })
-        : { refreshed: false, baseRefSha: null };
+    const refresh = currentBaseRefSha && !requestedExistingBranch
+      ? await refreshUnstartedWorktreeToBase({
+          repoRoot,
+          worktreePath: reusablePath,
+          branchName: effectiveBranchName,
+          baseRef,
+          currentBaseRefSha,
+          recorder: input.recorder ?? null,
+        })
+      : { refreshed: false, baseRefSha: null };
     const baseDrift = await inspectExecutionWorkspaceBaseDrift({
       repoRoot,
       worktreePath: reusablePath,
@@ -3870,7 +3616,9 @@ export async function realizeExecutionWorkspace(input: {
         }),
       });
     }
+    await input.afterSourceCopy?.(repoRoot, reusablePath);
     await provisionExecutionWorktree({
+      skipHostProvision: input.skipHostProvision,
       strategy: rawStrategy,
       base: input.base,
       repoRoot,
@@ -3888,11 +3636,7 @@ export async function realizeExecutionWorkspace(input: {
       cwd: reusablePath,
       branchName: effectiveBranchName,
       worktreePath: reusablePath,
-      warnings: [
-        ...extraWarnings,
-        ...baseRefreshWarnings,
-        ...baseDrift.warnings,
-      ],
+      warnings: [...extraWarnings, ...baseRefreshWarnings, ...baseDrift.warnings],
       created: false,
       // A fresh realization may still land on the worktree recorded by a
       // previous heartbeat. Preserve that branch's ownership only when the
@@ -3900,13 +3644,10 @@ export async function realizeExecutionWorkspace(input: {
       // remains operator-owned by contract; every mismatch likewise fails
       // safe and leaves the branch behind during terminal cleanup.
       branchCreatedByRuntime:
-        !requestedExistingBranch &&
-        input.recordedBranchOwnership?.branchName === effectiveBranchName &&
-        input.recordedBranchOwnership.createdByRuntime === true,
-      baseRefSha:
-        refresh.baseRefSha ??
-        baseDrift.branchBaseRefSha ??
-        baseDrift.currentBaseRefSha,
+        !requestedExistingBranch
+        && input.recordedBranchOwnership?.branchName === effectiveBranchName
+        && input.recordedBranchOwnership.createdByRuntime === true,
+      baseRefSha: refresh.baseRefSha ?? baseDrift.branchBaseRefSha ?? baseDrift.currentBaseRefSha,
       pendingForwardBranchReconcile,
     };
   }
@@ -3917,11 +3658,7 @@ export async function realizeExecutionWorkspace(input: {
       worktreePath: reusablePath,
       expectedBranchName: branchName,
     }).catch(() => null);
-    if (
-      validation &&
-      !validation.valid &&
-      validation.reasonCode === "branch_mismatch"
-    ) {
+    if (validation && !validation.valid && validation.reasonCode === "branch_mismatch") {
       if (requestedExistingBranch) {
         // Exact-branch mode never reconciles a mismatched checkout onto
         // another branch; the caller fails closed with the mismatch reason.
@@ -3936,18 +3673,15 @@ export async function realizeExecutionWorkspace(input: {
         sourceIssue: input.issue,
         executionWorkspaceId: null,
         heartbeatRunId: input.heartbeatRunId ?? null,
-        enableWorkspaceBranchReconcileForward:
-          input.enableWorkspaceBranchReconcileForward === true,
-        enableWorkspaceDirtyQuarantineRepair:
-          input.enableWorkspaceDirtyQuarantineRepair === true,
+        enableWorkspaceBranchReconcileForward: input.enableWorkspaceBranchReconcileForward === true,
+        enableWorkspaceDirtyQuarantineRepair: input.enableWorkspaceDirtyQuarantineRepair === true,
         reconcileOperationPhase: "worktree_prepare",
         recorder: input.recorder ?? null,
       });
       const effectiveBranchName = coherence.branchName ?? branchName;
       if (coherence.reconciledForward) {
         branchName = effectiveBranchName;
-        pendingForwardBranchReconcile =
-          coherence.pendingForwardBranchReconcile ?? null;
+        pendingForwardBranchReconcile = coherence.pendingForwardBranchReconcile ?? null;
       }
       const nextValidation = await validateLinkedGitWorktree({
         repoRoot,
@@ -3967,67 +3701,48 @@ export async function realizeExecutionWorkspace(input: {
   if (existingWorktree) {
     const reusable = await validateReusableWorktree(worktreePath);
     if (reusable.validation?.valid) {
-      return await reuseExistingWorktree(
-        worktreePath,
-        reusable.branchName,
-        reusable.warnings,
-      );
+      return await reuseExistingWorktree(worktreePath, reusable.branchName, reusable.warnings);
     }
     const validation = reusable.validation;
-    const reason =
-      validation && !validation.valid ? ` (${validation.reason})` : "";
+    const reason = validation && !validation.valid ? ` (${validation.reason})` : "";
     if (requestedExistingBranch) {
       throw new WorkspaceRuntimeValidationFailure(
         `Workspace strategy pins existing branch "${requestedExistingBranch}", but the worktree path "${worktreePath}" already exists and is not a reusable checkout of that branch${reason}. Repair or remove that worktree, then retry; exact-branch realization never reconciles it onto another branch.`,
         {
           workspaceValidation: {
             reason: "existing_branch_worktree_not_reusable",
-            reasonCode:
-              validation && !validation.valid ? validation.reasonCode : null,
+            reasonCode: validation && !validation.valid ? validation.reasonCode : null,
             requestedExistingBranch,
             worktreePath,
           },
         },
       );
     }
-    throw new Error(
-      `Configured worktree path "${worktreePath}" already exists and is not a reusable git worktree${reason}.`,
-    );
+    throw new Error(`Configured worktree path "${worktreePath}" already exists and is not a reusable git worktree${reason}.`);
   }
 
-  const registeredBranchWorktree = await findRegisteredGitWorktreeByBranch(
-    repoRoot,
-    branchName,
-  );
+  const registeredBranchWorktree = await findRegisteredGitWorktreeByBranch(repoRoot, branchName);
   if (registeredBranchWorktree) {
     const reusable = await validateReusableWorktree(registeredBranchWorktree);
     if (reusable.validation?.valid) {
-      return await reuseExistingWorktree(
-        registeredBranchWorktree,
-        reusable.branchName,
-        reusable.warnings,
-      );
+      return await reuseExistingWorktree(registeredBranchWorktree, reusable.branchName, reusable.warnings);
     }
     const validation = reusable.validation;
-    const reason =
-      validation && !validation.valid ? ` (${validation.reason})` : "";
+    const reason = validation && !validation.valid ? ` (${validation.reason})` : "";
     if (requestedExistingBranch) {
       throw new WorkspaceRuntimeValidationFailure(
         `Workspace strategy pins existing branch "${requestedExistingBranch}", which is already checked out at "${registeredBranchWorktree}", but that worktree is not reusable${reason}. Repair or remove that worktree, then retry.`,
         {
           workspaceValidation: {
             reason: "existing_branch_worktree_not_reusable",
-            reasonCode:
-              validation && !validation.valid ? validation.reasonCode : null,
+            reasonCode: validation && !validation.valid ? validation.reasonCode : null,
             requestedExistingBranch,
             worktreePath: registeredBranchWorktree,
           },
         },
       );
     }
-    throw new Error(
-      `Registered worktree for branch "${branchName}" at "${registeredBranchWorktree}" is not reusable${reason}.`,
-    );
+    throw new Error(`Registered worktree for branch "${branchName}" at "${registeredBranchWorktree}" is not reusable${reason}.`);
   }
 
   if (requestedExistingBranch) {
@@ -4049,10 +3764,7 @@ export async function realizeExecutionWorkspace(input: {
         failureLabel: `git worktree add ${worktreePath}`,
       });
     } catch (attachError) {
-      const message =
-        attachError instanceof Error
-          ? attachError.message
-          : String(attachError);
+      const message = attachError instanceof Error ? attachError.message : String(attachError);
       throw new WorkspaceRuntimeValidationFailure(
         `Could not attach existing branch "${requestedExistingBranch}" as a git worktree at "${worktreePath}": ${message}`,
         {
@@ -4064,7 +3776,9 @@ export async function realizeExecutionWorkspace(input: {
         },
       );
     }
+    await input.afterSourceCopy?.(repoRoot, worktreePath);
     await provisionExecutionWorktree({
+      skipHostProvision: input.skipHostProvision,
       strategy: rawStrategy,
       base: input.base,
       repoRoot,
@@ -4096,12 +3810,15 @@ export async function realizeExecutionWorkspace(input: {
   // `fatal: invalid reference`. Stop here instead and raise a pre-dispatch
   // configuration failure that the setup catch routes to a human owner.
   if (!baseRefResolution.resolved) {
-    throw new UnresolvedWorkspaceBaseRefError({
+    const error = new UnresolvedWorkspaceBaseRefError({
       requestedRef: baseRefResolution.requestedRef,
       recoveryIdentityRef: baseRefResolution.recoveryIdentityRef,
       attemptedRefs: baseRefResolution.attemptedRefs,
       fetchError: baseRefResolution.fetchError,
+      defaultBranch: await readAdvertisedDefaultBranch(repoRoot, input.resolveGitAuth),
     });
+    unresolvedBaseRefDiagnostics.set(error, readWorkspaceBaseRefDiagnostic(baseRefResolution.diagnostic)!);
+    throw error;
   }
 
   let branchCreatedByRuntime = true;
@@ -4149,17 +3866,16 @@ export async function realizeExecutionWorkspace(input: {
       if (!gitErrorIncludes(attachError, "already checked out")) {
         throw attachError;
       }
-      const reusablePath = await findRegisteredGitWorktreeByBranch(
-        repoRoot,
-        branchName,
-      );
-      if (!reusablePath || !(await isGitCheckout(reusablePath))) {
+      const reusablePath = await findRegisteredGitWorktreeByBranch(repoRoot, branchName);
+      if (!reusablePath || !await isGitCheckout(reusablePath)) {
         throw attachError;
       }
       return await reuseExistingWorktree(reusablePath);
     }
   }
+  await input.afterSourceCopy?.(repoRoot, worktreePath);
   await provisionExecutionWorktree({
+    skipHostProvision: input.skipHostProvision,
     strategy: rawStrategy,
     base: input.base,
     repoRoot,
@@ -4185,7 +3901,22 @@ export async function realizeExecutionWorkspace(input: {
   };
 }
 
+function isPersistedTaskDirectory(workspace: {
+  strategyType: string | null | undefined;
+  projectId: string | null | undefined;
+  projectWorkspaceId: string | null | undefined;
+  repoUrl: string | null | undefined;
+  metadata?: Record<string, unknown> | null;
+}): boolean {
+  return workspace.strategyType === "project_primary" && workspace.metadata?.source === "task_session"
+    && workspace.projectId === null && workspace.projectWorkspaceId === null && workspace.repoUrl === null;
+}
+
 export async function ensurePersistedExecutionWorkspaceAvailable(input: {
+  prepareRestoredLocalSource?: (sourceCwd: string) => Promise<() => Promise<void>>;
+  persistContentsRestoredAt?: (at: string | null) => Promise<void>;
+  persistRestorePointAppliedAt?: (at: string) => Promise<void>;
+  restorePointStorage?: StorageService;
   db?: Db | null;
   base: ExecutionWorkspaceInput;
   workspace: {
@@ -4212,33 +3943,27 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
   enableWorkspaceDirtyQuarantineRepair?: boolean;
   recorder?: WorkspaceOperationRecorder | null;
   resolveGitAuth?: GitRemoteAuthProvider | null;
+  skipHostProvision?: boolean;
+  beforeSourceCopy?: (sourceCwd: string, targetCwd: string) => Promise<void>;
+  afterSourceCopy?: (sourceCwd: string, targetCwd: string) => Promise<void>;
 }): Promise<RealizedExecutionWorkspace | null> {
-  const cwd = asString(
-    input.workspace.cwd ?? input.workspace.providerRef,
-    "",
-  ).trim();
+  const cwd = asString(input.workspace.cwd ?? input.workspace.providerRef, "").trim();
   if (!cwd) return null;
 
-  const strategy =
-    input.workspace.strategyType === "git_worktree"
-      ? "git_worktree"
-      : "project_primary";
+  const strategy = input.workspace.strategyType === "git_worktree" ? "git_worktree" : "project_primary";
+  const taskDirectory = isPersistedTaskDirectory(input.workspace);
   const realized: RealizedExecutionWorkspace = {
     baseCwd: input.base.baseCwd,
-    source:
-      input.workspace.mode === "shared_workspace"
-        ? "project_primary"
-        : "task_session",
-    projectId: input.workspace.projectId ?? input.base.projectId,
-    workspaceId: input.workspace.projectWorkspaceId ?? input.base.workspaceId,
-    repoUrl: input.workspace.repoUrl ?? input.base.repoUrl,
-    repoRef: input.workspace.baseRef ?? input.base.repoRef,
+    source: input.workspace.mode === "shared_workspace" && !taskDirectory ? "project_primary" : "task_session",
+    projectId: input.workspace.projectId === undefined ? input.base.projectId : input.workspace.projectId,
+    workspaceId: input.workspace.projectWorkspaceId === undefined ? input.base.workspaceId : input.workspace.projectWorkspaceId,
+    repoUrl: taskDirectory ? null : input.workspace.repoUrl ?? input.base.repoUrl,
+    repoRef: taskDirectory ? null : input.workspace.baseRef ?? input.base.repoRef,
     additionalWorkspaces: input.base.additionalWorkspaces ?? [],
     strategy,
     cwd,
     branchName: input.workspace.branchName ?? null,
-    worktreePath:
-      strategy === "git_worktree" ? (input.workspace.providerRef ?? cwd) : null,
+    worktreePath: strategy === "git_worktree" ? (input.workspace.providerRef ?? cwd) : null,
     warnings: [],
     created: false,
     // Only the versioned ownership record introduced with branch-level
@@ -4248,13 +3973,10 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
     branchCreatedByRuntime: isRuntimeOwnedGitBranch(input.workspace.metadata),
     baseRefSha: readRecordedBaseRefSha(input.workspace.metadata),
   };
-  const provisionCommand = asString(
-    input.workspace.config?.provisionCommand,
-    "",
-  ).trim();
+  const provisionCommand = asString(input.workspace.config?.provisionCommand, "").trim();
 
   if (strategy !== "git_worktree") {
-    if (!(await directoryExists(cwd))) {
+    if (!await directoryExists(cwd)) {
       return null;
     }
     return realized;
@@ -4271,21 +3993,79 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
       "Cannot rebuild the git worktree: the base project checkout path is empty.",
     );
   }
-  if (!(await directoryExists(baseCwd))) {
+  if (!await directoryExists(baseCwd)) {
     throw new Error(
       "Cannot rebuild the git worktree: the base project checkout directory does not exist.",
     );
   }
+  const restoration = savedGitWorkspaceRestoration({ metadata: input.workspace.metadata, companyId: input.agent.companyId,
+    workspaceId: input.workspace.id, cwd, baseCwd, repoUrl: input.workspace.repoUrl ?? input.base.repoUrl,
+    branchName: input.workspace.branchName ?? null });
+  const savedCommit = restoration?.commit ?? null;
+  let currentRecipe = input.workspace.metadata?.gitCacheRestoration;
+  const persistContentsRestoredAt = async (at: string | null) => {
+    if (!restoration?.contents || !input.workspace.id) return;
+    if (input.persistContentsRestoredAt) await input.persistContentsRestoredAt(at);
+    else {
+      if (!input.db) throw new GitCacheRestorationFailure();
+      const updated = await input.db.update(executionWorkspaces).set({
+        metadata: sql`jsonb_set(${executionWorkspaces.metadata}, '{gitCacheRestoration,contentsRestoredAt}', ${JSON.stringify(at)}::jsonb)`,
+      }).where(and(eq(executionWorkspaces.id, input.workspace.id), eq(executionWorkspaces.companyId, input.agent.companyId),
+        sql`${executionWorkspaces.metadata}->'gitCacheRestoration' = ${JSON.stringify(currentRecipe)}::jsonb`))
+        .returning({ id: executionWorkspaces.id });
+      if (updated.length !== 1) throw new GitCacheRestorationFailure();
+    }
+    currentRecipe = { ...currentRecipe as Record<string, unknown>, contentsRestoredAt: at };
+    input.workspace.metadata!.gitCacheRestoration = currentRecipe;
+  };
+  const applyRestorePoint = async (repositoryCwd: string, worktreePath: string) => {
+    const ref = restoration?.restorePoint;
+    if (!ref || ref.appliedAt || !input.workspace.id) return;
+    await applyGitRestorePointToWorktree({ storage: input.restorePointStorage ?? getStorageService(),
+      workspace: { companyId: input.agent.companyId, id: input.workspace.id }, ref, repositoryCwd, worktreePath })
+      .catch(() => { throw new GitCacheRestorationFailure(); });
+    const at = new Date().toISOString();
+    if (input.persistRestorePointAppliedAt) await input.persistRestorePointAppliedAt(at);
+    else {
+      if (!input.db) throw new GitCacheRestorationFailure();
+      const updated = await input.db.update(executionWorkspaces).set({
+        metadata: sql`jsonb_set(${executionWorkspaces.metadata}, '{gitCacheRestoration,restorePoint,appliedAt}', ${JSON.stringify(at)}::jsonb)`,
+      }).where(and(eq(executionWorkspaces.id, input.workspace.id), eq(executionWorkspaces.companyId, input.agent.companyId),
+        sql`${executionWorkspaces.metadata}->'gitCacheRestoration'->'restorePoint'->>'id' = ${ref.id}`))
+        .returning({ id: executionWorkspaces.id });
+      if (updated.length !== 1) throw new GitCacheRestorationFailure();
+    }
+    ref.appliedAt = at;
+    currentRecipe = { ...currentRecipe as Record<string, unknown>, restorePoint: { ...ref } };
+    input.workspace.metadata!.gitCacheRestoration = currentRecipe;
+  };
+  const restoreContents = async () => {
+    if (!restoration?.contents || !input.workspace.id) return;
+    await restoreGitWorkspaceContents({ cwd, companyId: input.agent.companyId, workspaceId: input.workspace.id,
+      projectId: input.workspace.projectId, contents: restoration.contents, resolveGitAuth: async url => {
+        const auth = await input.resolveGitAuth?.(url);
+        if (!auth) return null;
+        const source = auth.source;
+        if (source !== "company_secret" && source !== "managed_connection" && source !== "server_env") throw new GitCacheRestorationFailure();
+        return { ...auth, source, secretName: auth.secretName ?? null };
+      },
+      authorizeSource: async source => {
+        if (!input.db || !input.workspace.projectId) throw new GitCacheRestorationFailure();
+        const [row] = await input.db.select().from(projectWorkspaces).where(and(
+          eq(projectWorkspaces.id, source.id), eq(projectWorkspaces.companyId, input.agent.companyId),
+          eq(projectWorkspaces.projectId, input.workspace.projectId)));
+        if (!row || row.repoUrl !== source.repoUrl) throw new GitCacheRestorationFailure();
+      }, prepareLocalSource: input.prepareRestoredLocalSource });
+    await persistContentsRestoredAt(new Date().toISOString());
+  };
   const repoRoot = await runGit(["rev-parse", "--show-toplevel"], baseCwd);
+  await input.beforeSourceCopy?.(repoRoot, realized.worktreePath ?? cwd);
   const recordedBaseRefSha = readRecordedBaseRefSha(input.workspace.metadata);
   if (await directoryExists(cwd)) {
     const reuseBaseRef = input.workspace.baseRef ?? input.base.repoRef ?? null;
     const reuseWorktreePath = realized.worktreePath ?? cwd;
     const repairWarnings: string[] = [];
-    if (
-      (await isGitCheckout(reuseWorktreePath)) &&
-      realized.branchCreatedByRuntime
-    ) {
+    if (await isGitCheckout(reuseWorktreePath) && realized.branchCreatedByRuntime) {
       // Branch-coherence repair may check out another branch, adopt a forward
       // branch, or move the recorded ref from a detached HEAD. Those repairs
       // are valid only for a branch that this runtime created. An attached
@@ -4299,10 +4079,8 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
         sourceIssue: input.issue,
         executionWorkspaceId: input.workspace.id ?? null,
         heartbeatRunId: input.heartbeatRunId ?? null,
-        enableWorkspaceBranchReconcileForward:
-          input.enableWorkspaceBranchReconcileForward === true,
-        enableWorkspaceDirtyQuarantineRepair:
-          input.enableWorkspaceDirtyQuarantineRepair === true,
+        enableWorkspaceBranchReconcileForward: input.enableWorkspaceBranchReconcileForward === true,
+        enableWorkspaceDirtyQuarantineRepair: input.enableWorkspaceDirtyQuarantineRepair === true,
         persistForwardReconcile: false,
         reconcileOperationPhase: "worktree_prepare",
         recorder: input.recorder ?? null,
@@ -4311,8 +4089,7 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
         realized.branchName = coherence.branchName;
       }
       if (coherence.reconciledForward) {
-        realized.pendingForwardBranchReconcile =
-          coherence.pendingForwardBranchReconcile ?? null;
+        realized.pendingForwardBranchReconcile = coherence.pendingForwardBranchReconcile ?? null;
       }
       repairWarnings.push(...coherence.warnings);
     }
@@ -4330,36 +4107,27 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
             reasonCode: validation.reasonCode,
             worktreePath: reuseWorktreePath,
             executionWorkspaceId: input.workspace.id ?? null,
-            ...(validation.inspectionDiagnostic
-              ? { inspectionDiagnostic: validation.inspectionDiagnostic }
-              : {}),
+            ...(validation.inspectionDiagnostic ? { inspectionDiagnostic: validation.inspectionDiagnostic } : {}),
           },
         },
       );
     }
     const baseRefreshWarnings = reuseBaseRef
-      ? await refreshRemoteTrackingBaseRef(
-          repoRoot,
-          reuseBaseRef,
-          input.resolveGitAuth,
-        )
+      ? await refreshRemoteTrackingBaseRef(repoRoot, reuseBaseRef, input.resolveGitAuth)
       : [];
-    const currentBaseRefSha = reuseBaseRef
-      ? await resolveBaseRefSha(repoRoot, reuseBaseRef)
-      : null;
+    const currentBaseRefSha = reuseBaseRef ? await resolveBaseRefSha(repoRoot, reuseBaseRef) : null;
     // An unstarted-worktree refresh can fast-forward the checked-out branch.
     // Never run it for an attached operator-owned ref.
-    const refresh =
-      realized.branchCreatedByRuntime && reuseBaseRef && currentBaseRefSha
-        ? await refreshUnstartedWorktreeToBase({
-            repoRoot,
-            worktreePath: reuseWorktreePath,
-            branchName: realized.branchName,
-            baseRef: reuseBaseRef,
-            currentBaseRefSha,
-            recorder: input.recorder ?? null,
-          })
-        : { refreshed: false, baseRefSha: null };
+    const refresh = !savedCommit && realized.branchCreatedByRuntime && reuseBaseRef && currentBaseRefSha
+      ? await refreshUnstartedWorktreeToBase({
+          repoRoot,
+          worktreePath: reuseWorktreePath,
+          branchName: realized.branchName,
+          baseRef: reuseBaseRef,
+          currentBaseRefSha,
+          recorder: input.recorder ?? null,
+        })
+      : { refreshed: false, baseRefSha: null };
     const baseDrift = await inspectExecutionWorkspaceBaseDrift({
       repoRoot,
       worktreePath: reuseWorktreePath,
@@ -4368,17 +4136,13 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
       recordedBaseRefSha,
       skipRefresh: true,
     });
-    realized.warnings = [
-      ...repairWarnings,
-      ...baseRefreshWarnings,
-      ...baseDrift.warnings,
-    ];
-    realized.baseRefSha =
-      refresh.baseRefSha ??
-      recordedBaseRefSha ??
-      baseDrift.branchBaseRefSha ??
-      baseDrift.currentBaseRefSha;
+    realized.warnings = [...repairWarnings, ...baseRefreshWarnings, ...baseDrift.warnings];
+    realized.baseRefSha = refresh.baseRefSha ?? recordedBaseRefSha ?? baseDrift.branchBaseRefSha ?? baseDrift.currentBaseRefSha;
+    await input.afterSourceCopy?.(repoRoot, realized.worktreePath ?? cwd);
+    await applyRestorePoint(repoRoot, realized.worktreePath ?? cwd);
+    if (restoration && !restoration.contentsRestored) await restoreContents();
     await provisionExecutionWorktree({
+      skipHostProvision: input.skipHostProvision,
       strategy: {
         type: "git_worktree",
         ...(provisionCommand ? { provisionCommand } : {}),
@@ -4398,24 +4162,29 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
   const worktreePath = realized.worktreePath ?? cwd;
   const branchName = asString(input.workspace.branchName, "").trim();
   if (!branchName) {
-    throw new Error(
-      `Execution workspace "${cwd}" is missing and cannot be restored because no branch name is recorded.`,
-    );
+    throw new Error(`Execution workspace "${cwd}" is missing and cannot be restored because no branch name is recorded.`);
   }
 
+  await persistContentsRestoredAt(null);
   await fs.mkdir(path.dirname(worktreePath), { recursive: true });
   await runGit(["worktree", "prune"], repoRoot).catch(() => {});
-  const restoreBaseRef = input.workspace.baseRef ?? input.base.repoRef ?? null;
+  if (savedCommit) {
+    if (restoration?.restorePoint && input.workspace.id) {
+      await ensureGitRestorePointCommit({ storage: input.restorePointStorage ?? getStorageService(),
+        workspace: { companyId: input.agent.companyId, id: input.workspace.id }, ref: restoration.restorePoint, repositoryCwd: repoRoot })
+        .catch(() => { throw new GitCacheRestorationFailure(); });
+    }
+    await ensureSavedGitCommit(repoRoot, input.workspace.repoUrl ?? input.base.repoUrl!, savedCommit, input.resolveGitAuth ?? (async () => null));
+    const existingTip = await resolveBaseRefSha(repoRoot, `refs/heads/${branchName}`);
+    // Once restored, subsequent task commits own this branch. The saved commit
+    // still prevents a clean resumed worktree from refreshing to upstream HEAD.
+    if (existingTip && existingTip !== savedCommit && !restoration?.restored) throw new GitCacheRestorationFailure();
+  }
+  const restoreBaseRef = savedCommit ? null : input.workspace.baseRef ?? input.base.repoRef ?? null;
   const restoreRefreshWarnings = restoreBaseRef
-    ? await refreshRemoteTrackingBaseRef(
-        repoRoot,
-        restoreBaseRef,
-        input.resolveGitAuth,
-      )
+    ? await refreshRemoteTrackingBaseRef(repoRoot, restoreBaseRef, input.resolveGitAuth)
     : [];
-  const restoreCurrentBaseRefSha = restoreBaseRef
-    ? await resolveBaseRefSha(repoRoot, restoreBaseRef)
-    : null;
+  const restoreCurrentBaseRefSha = restoreBaseRef ? await resolveBaseRefSha(repoRoot, restoreBaseRef) : null;
 
   let created = false;
   try {
@@ -4437,9 +4206,9 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
     });
   } catch (error) {
     if (
-      !gitErrorIncludes(error, "invalid reference") &&
-      !gitErrorIncludes(error, "not a commit") &&
-      !gitErrorIncludes(error, "unknown revision")
+      !gitErrorIncludes(error, "invalid reference")
+      && !gitErrorIncludes(error, "not a commit")
+      && !gitErrorIncludes(error, "unknown revision")
     ) {
       throw error;
     }
@@ -4448,10 +4217,7 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
         `Execution workspace "${worktreePath}" cannot be restored because its operator-owned branch "${branchName}" no longer exists.`,
       );
     }
-    const baseRef =
-      input.workspace.baseRef ??
-      (await detectDefaultBranch(repoRoot)) ??
-      "HEAD";
+    const baseRef = savedCommit ?? input.workspace.baseRef ?? await detectDefaultBranch(repoRoot) ?? "HEAD";
     const recreatedBaseRefSha = await resolveBaseRefSha(repoRoot, baseRef);
     await recordGitOperation(input.recorder, {
       phase: "worktree_prepare",
@@ -4481,7 +4247,11 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
     skipRefresh: true,
   });
 
+  await input.afterSourceCopy?.(repoRoot, worktreePath);
+  await applyRestorePoint(repoRoot, worktreePath);
+  await restoreContents();
   await provisionExecutionWorktree({
+    skipHostProvision: input.skipHostProvision,
     strategy: {
       type: "git_worktree",
       ...(provisionCommand ? { provisionCommand } : {}),
@@ -4504,43 +4274,30 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
     created,
     branchCreatedByRuntime: realized.branchCreatedByRuntime || created,
     baseRefSha:
-      recordedBaseRefSha ??
-      (created ? restoreCurrentBaseRefSha : baseDrift.branchBaseRefSha) ??
-      baseDrift.currentBaseRefSha,
+      recordedBaseRefSha
+      ?? (created ? restoreCurrentBaseRefSha : baseDrift.branchBaseRefSha)
+      ?? baseDrift.currentBaseRefSha,
   };
 }
 
 export async function acquireGitWorktreeCleanupLock(worktreePath: string) {
-  const branchRef = await runGit(
-    ["symbolic-ref", "--quiet", "HEAD"],
-    worktreePath,
-  ).catch(() => null);
+  const branchRef = await runGit(["symbolic-ref", "--quiet", "HEAD"], worktreePath).catch(() => null);
   const rawLocks = await Promise.all([
-    runGit(["rev-parse", "--git-path", "index.lock"], worktreePath).then(
-      (lockPath) => ({ kind: "index" as const, lockPath }),
-    ),
-    runGit(["rev-parse", "--git-path", "HEAD.lock"], worktreePath).then(
-      (lockPath) => ({ kind: "head" as const, lockPath }),
-    ),
+    runGit(["rev-parse", "--git-path", "index.lock"], worktreePath)
+      .then((lockPath) => ({ kind: "index" as const, lockPath })),
+    runGit(["rev-parse", "--git-path", "HEAD.lock"], worktreePath)
+      .then((lockPath) => ({ kind: "head" as const, lockPath })),
     ...(branchRef
-      ? [
-          runGit(
-            ["rev-parse", "--git-path", `${branchRef}.lock`],
-            worktreePath,
-          ).then((lockPath) => ({ kind: "branch" as const, lockPath })),
-        ]
+      ? [runGit(["rev-parse", "--git-path", `${branchRef}.lock`], worktreePath)
+          .then((lockPath) => ({ kind: "branch" as const, lockPath }))]
       : []),
   ]);
-  const locks = [
-    ...new Map(
-      rawLocks.map(({ kind, lockPath }) => {
-        const resolvedLockPath = path.isAbsolute(lockPath)
-          ? lockPath
-          : path.resolve(worktreePath, lockPath);
-        return [resolvedLockPath, { kind, lockPath: resolvedLockPath }];
-      }),
-    ).values(),
-  ];
+  const locks = [...new Map(rawLocks.map(({ kind, lockPath }) => {
+    const resolvedLockPath = path.isAbsolute(lockPath)
+      ? lockPath
+      : path.resolve(worktreePath, lockPath);
+    return [resolvedLockPath, { kind, lockPath: resolvedLockPath }];
+  })).values()];
   const lockHandles: Array<{
     handle: fs.FileHandle;
     kind: "index" | "head" | "branch";
@@ -4588,16 +4345,11 @@ async function deleteGitBranchAtVerifiedTip(input: {
   recorder?: WorkspaceOperationRecorder | null;
   metadata: Record<string, unknown>;
 }) {
-  const commonDirRaw = await runGit(
-    ["rev-parse", "--git-common-dir"],
-    input.repoRoot,
-  );
+  const commonDirRaw = await runGit(["rev-parse", "--git-common-dir"], input.repoRoot);
   const commonDir = path.isAbsolute(commonDirRaw)
     ? commonDirRaw
     : path.resolve(input.repoRoot, commonDirRaw);
-  const detachedGitDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-branch-delete-"),
-  );
+  const detachedGitDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-branch-delete-"));
   const detachedWorktree = `${detachedGitDir}-worktree`;
 
   try {
@@ -4606,16 +4358,8 @@ async function deleteGitBranchAtVerifiedTip(input: {
     // at the delivered SHA additionally lets squash/cross-branch deliveries
     // delete only the exact branch history that was verified before cleanup.
     await Promise.all([
-      fs.writeFile(
-        path.join(detachedGitDir, "HEAD"),
-        `${input.expectedHeadSha}\n`,
-        "utf8",
-      ),
-      fs.writeFile(
-        path.join(detachedGitDir, "commondir"),
-        `${commonDir}\n`,
-        "utf8",
-      ),
+      fs.writeFile(path.join(detachedGitDir, "HEAD"), `${input.expectedHeadSha}\n`, "utf8"),
+      fs.writeFile(path.join(detachedGitDir, "commondir"), `${commonDir}\n`, "utf8"),
     ]);
     await recordGitOperation(input.recorder, {
       phase: "worktree_cleanup",
@@ -4632,15 +4376,14 @@ async function deleteGitBranchAtVerifiedTip(input: {
       failureLabel: `git branch -d ${input.branchName}`,
     });
   } finally {
-    await fs
-      .rm(detachedGitDir, { recursive: true, force: true })
-      .catch(() => {});
+    await fs.rm(detachedGitDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 export async function cleanupExecutionWorkspaceArtifacts(input: {
   workspace: {
     id: string;
+    companyId: string;
     cwd: string | null;
     providerType: string;
     providerRef: string | null;
@@ -4665,34 +4408,37 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
   runCleanupCommands?: boolean;
   forceWorktreeRemoval?: boolean;
 }) {
+  if (input.workspace.providerType === "plugin") throw new Error("Managed workspace cleanup requires its storage plugin");
+  if (readRemoteWorkspaceAuthority(input.workspace.metadata)) throw new Error("Remote workspace cleanup requires its sandbox lifecycle");
   const warnings: string[] = [];
   const workspacePath = input.workspace.providerRef ?? input.workspace.cwd;
-  const repoRoot =
-    input.workspace.providerType === "git_worktree" && workspacePath
-      ? await resolveGitRepoRootForWorkspaceCleanup(
-          workspacePath,
-          input.projectWorkspace?.cwd ?? null,
-        )
-      : null;
+  const isolatedSource = await verifiedRecordedIsolatedRemoteSource(input.workspace);
+  const repoRoot = input.workspace.providerType === "git_worktree" && workspacePath
+    ? await resolveGitRepoRootForWorkspaceCleanup(
+      workspacePath,
+      isolatedSource ?? input.projectWorkspace?.cwd ?? null,
+    )
+    : null;
   const cleanupEnv = buildExecutionWorkspaceCleanupEnv({
     workspace: input.workspace,
-    projectWorkspaceCwd: input.projectWorkspace?.cwd ?? null,
+    projectWorkspaceCwd: isolatedSource ?? input.projectWorkspace?.cwd ?? null,
   });
   // Callers can require the workspace to match an assessed snapshot before
   // cleanup begins. Destructive paths recheck immediately before removal.
   await input.assertSafeToCleanup?.();
+  const nestedWorktrees = workspacePath ? await collectNestedRepositoryWorktrees(workspacePath).catch((err) => {
+    warnings.push(`Could not inspect nested repository worktrees: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }) : [];
   let worktreeInstancePointer: WorktreeInstancePointer | null = null;
   let expectedWorktreeInstanceId: string | null = null;
   if (input.workspace.providerType === "git_worktree" && workspacePath) {
     expectedWorktreeInstanceId = deriveWorktreeInstanceId(workspacePath);
     try {
       // Capture the pointer before custom cleanup commands can remove the repo-local env file.
-      worktreeInstancePointer =
-        await readWorktreeInstancePointer(workspacePath);
+      worktreeInstancePointer = await readWorktreeInstancePointer(workspacePath);
     } catch (err) {
-      warnings.push(
-        `Could not read worktree instance pointer: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      warnings.push(`Could not read worktree instance pointer: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   // Local-directory ownership keeps the historical createdByRuntime signal.
@@ -4700,19 +4446,16 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
   // with branch-level ownership semantics. Unmarked legacy rows fail closed:
   // their worktrees are removable, but their branch refs are operator-owned.
   const createdByRuntime = input.workspace.metadata?.createdByRuntime === true;
-  const branchCreatedByRuntime = isRuntimeOwnedGitBranch(
-    input.workspace.metadata,
-  );
-  const cleanupCommands =
-    input.runCleanupCommands === false
-      ? []
-      : [
-          input.cleanupCommand ?? null,
-          input.projectWorkspace?.cleanupCommand ?? null,
-          input.teardownCommand ?? null,
-        ]
-          .map((value) => asString(value, "").trim())
-          .filter(Boolean);
+  const branchCreatedByRuntime = isRuntimeOwnedGitBranch(input.workspace.metadata);
+  const cleanupCommands = input.runCleanupCommands === false
+    ? []
+    : [
+        input.cleanupCommand ?? null,
+        input.projectWorkspace?.cleanupCommand ?? null,
+        input.teardownCommand ?? null,
+      ]
+        .map((value) => asString(value, "").trim())
+        .filter(Boolean);
 
   for (const command of cleanupCommands) {
     try {
@@ -4748,18 +4491,14 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
         workspacePath,
         expectedInstanceId: expectedWorktreeInstanceId,
         expectedInstanceRoot:
-          typeof input.workspace.metadata?.[
-            WORKTREE_INSTANCE_ROOT_METADATA_KEY
-          ] === "string"
+          typeof input.workspace.metadata?.[WORKTREE_INSTANCE_ROOT_METADATA_KEY] === "string"
             ? input.workspace.metadata[WORKTREE_INSTANCE_ROOT_METADATA_KEY]
             : null,
         recorder: input.recorder,
       });
       if (result.status === "refused") warnings.push(result.warning);
     } catch (err) {
-      warnings.push(
-        `Failed to clean worktree instance: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      warnings.push(`Failed to clean worktree instance: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -4767,9 +4506,7 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
     const worktreeExists = await directoryExists(workspacePath);
     if (worktreeExists) {
       if (!repoRoot) {
-        warnings.push(
-          `Could not resolve git repo root for "${workspacePath}".`,
-        );
+        warnings.push(`Could not resolve git repo root for "${workspacePath}".`);
       } else {
         try {
           await input.assertSafeToCleanup?.();
@@ -4798,9 +4535,7 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
     }
     if (branchCreatedByRuntime && input.workspace.branchName) {
       if (!repoRoot) {
-        warnings.push(
-          `Could not resolve git repo root to delete branch "${input.workspace.branchName}".`,
-        );
+        warnings.push(`Could not resolve git repo root to delete branch "${input.workspace.branchName}".`);
       } else {
         try {
           await input.beforeBranchDelete?.();
@@ -4830,29 +4565,21 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
           }
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          warnings.push(
-            `Skipped deleting branch "${input.workspace.branchName}": ${message}`,
-          );
+          warnings.push(`Skipped deleting branch "${input.workspace.branchName}": ${message}`);
         }
       }
     }
-  } else if (
-    input.workspace.providerType === "local_fs" &&
-    createdByRuntime &&
-    workspacePath
-  ) {
-    const projectWorkspaceCwd = input.projectWorkspace?.cwd
-      ? path.resolve(input.projectWorkspace.cwd)
-      : null;
+  } else if (input.workspace.providerType === "local_fs" && createdByRuntime && workspacePath) {
+    const projectWorkspaceCwd = input.projectWorkspace?.cwd ? path.resolve(input.projectWorkspace.cwd) : null;
     const resolvedWorkspacePath = path.resolve(workspacePath);
     const containsProjectWorkspace = projectWorkspaceCwd
-      ? resolvedWorkspacePath === projectWorkspaceCwd ||
-        projectWorkspaceCwd.startsWith(`${resolvedWorkspacePath}${path.sep}`)
+      ? (
+          resolvedWorkspacePath === projectWorkspaceCwd ||
+          projectWorkspaceCwd.startsWith(`${resolvedWorkspacePath}${path.sep}`)
+        )
       : false;
     if (containsProjectWorkspace) {
-      warnings.push(
-        `Refusing to remove path "${workspacePath}" because it contains the project workspace.`,
-      );
+      warnings.push(`Refusing to remove path "${workspacePath}" because it contains the project workspace.`);
     } else {
       await input.assertSafeToCleanup?.();
       await fs.rm(resolvedWorkspacePath, { recursive: true, force: true });
@@ -4875,7 +4602,15 @@ export async function cleanupExecutionWorkspaceArtifacts(input: {
     }
   }
 
-  const cleaned = !workspacePath || !(await directoryExists(workspacePath));
+  // A local directory the runtime did not create is never removed here (operator-owned or
+  // retained, such as an isolated task directory). Closing such a record has nothing left to
+  // clean, so its surviving directory is the intended outcome, not a failed cleanup.
+  const retainedByDesign = input.workspace.providerType === "local_fs" && !createdByRuntime;
+  const cleaned =
+    !workspacePath ||
+    retainedByDesign ||
+    !(await directoryExists(workspacePath));
+  if (cleaned) warnings.push(...await releaseNestedRepositoryWorktrees(nestedWorktrees));
 
   return {
     cleanedPath: workspacePath,
@@ -4913,10 +4648,7 @@ function reservePortIfFree(port: number, now = Date.now()): boolean {
  * instead of racing to bind and then hanging on a readiness probe it can never satisfy.
  * A start already holding the port from its own allocation must not be refused by itself.
  */
-export function claimRuntimeServiceBindPort(
-  bindPort: number,
-  alreadyReservedPort: number | null,
-) {
+export function claimRuntimeServiceBindPort(bindPort: number, alreadyReservedPort: number | null) {
   if (bindPort === alreadyReservedPort) return true;
   return reservePortIfFree(bindPort);
 }
@@ -4955,10 +4687,7 @@ async function probeEphemeralPort(): Promise<number> {
  * A lane that is stopped, torn down, and reported `removed` still owns its
  * pair until the workspace itself is released (PAP-17419).
  */
-async function readActiveExecutionWorkspaceLeases(
-  db: Db | undefined,
-  companyId: string,
-): Promise<Set<string>> {
+async function readActiveExecutionWorkspaceLeases(db: Db | undefined, companyId: string): Promise<Set<string>> {
   if (!db) return new Set<string>();
   const rows = await db
     .select({ id: executionWorkspaces.id })
@@ -4966,9 +4695,7 @@ async function readActiveExecutionWorkspaceLeases(
     .where(
       and(
         eq(executionWorkspaces.companyId, companyId),
-        inArray(executionWorkspaces.status, [
-          ...OPEN_EXECUTION_WORKSPACE_LEASE_STATUSES,
-        ]),
+        inArray(executionWorkspaces.status, [...OPEN_EXECUTION_WORKSPACE_LEASE_STATUSES]),
         isNull(executionWorkspaces.closedAt),
       ),
     );
@@ -5002,27 +4729,27 @@ async function buildCompanyExposureReservationLedger(input: {
 
   const persistedRows: PersistedExposureRowSnapshot[] = input.db
     ? (
-        await input.db
-          .select({
-            id: workspaceRuntimeServices.id,
-            status: workspaceRuntimeServices.status,
-            port: workspaceRuntimeServices.port,
-            exposure: workspaceRuntimeServices.exposure,
-            executionWorkspaceId: workspaceRuntimeServices.executionWorkspaceId,
-            projectWorkspaceId: workspaceRuntimeServices.projectWorkspaceId,
-            issueId: workspaceRuntimeServices.issueId,
-          })
-          .from(workspaceRuntimeServices)
-          .where(eq(workspaceRuntimeServices.companyId, input.companyId))
-      ).map((row) => ({
-        id: row.id,
-        status: row.status,
-        port: row.port,
-        exposure: row.exposure,
-        executionWorkspaceId: row.executionWorkspaceId,
-        projectWorkspaceId: row.projectWorkspaceId,
-        issueId: row.issueId,
-      }))
+      await input.db
+        .select({
+          id: workspaceRuntimeServices.id,
+          status: workspaceRuntimeServices.status,
+          port: workspaceRuntimeServices.port,
+          exposure: workspaceRuntimeServices.exposure,
+          executionWorkspaceId: workspaceRuntimeServices.executionWorkspaceId,
+          projectWorkspaceId: workspaceRuntimeServices.projectWorkspaceId,
+          issueId: workspaceRuntimeServices.issueId,
+        })
+        .from(workspaceRuntimeServices)
+        .where(eq(workspaceRuntimeServices.companyId, input.companyId))
+    ).map((row) => ({
+      id: row.id,
+      status: row.status,
+      port: row.port,
+      exposure: row.exposure,
+      executionWorkspaceId: row.executionWorkspaceId,
+      projectWorkspaceId: row.projectWorkspaceId,
+      issueId: row.issueId,
+    }))
     : [];
 
   return buildExposureReservationLedger({
@@ -5030,10 +4757,7 @@ async function buildCompanyExposureReservationLedger(input: {
     inMemoryRuntimes,
     brokerMappings: input.brokerMappings ?? [],
     quarantinedPorts: quarantinedRuntimeExposurePorts,
-    activeExecutionWorkspaceIds: await readActiveExecutionWorkspaceLeases(
-      input.db,
-      input.companyId,
-    ),
+    activeExecutionWorkspaceIds: await readActiveExecutionWorkspaceLeases(input.db, input.companyId),
     inFlightClaimedPorts: exposurePortPairClaims.activePorts(),
   });
 }
@@ -5074,12 +4798,7 @@ async function detectPersistedExposureReservationDrift(input: {
   // walk the whole dedicated range.
   const candidatePorts = new Set<number>();
   for (const row of snapshots) {
-    if (
-      row.status !== "stopped" &&
-      row.status !== "failed" &&
-      row.exposure &&
-      row.exposure.state !== "removed"
-    ) {
+    if (row.status !== "stopped" && row.status !== "failed" && row.exposure && row.exposure.state !== "removed") {
       continue;
     }
     for (const port of collectRowExposurePorts(row)) candidatePorts.add(port);
@@ -5088,9 +4807,7 @@ async function detectPersistedExposureReservationDrift(input: {
   const livePorts = new Set<number>();
   for (const port of candidatePorts) {
     // "Not bindable" is the liveness signal the rest of this module already uses.
-    const available = await workspaceRuntimeExposureDeps
-      .isPortAvailable(port)
-      .catch(() => true);
+    const available = await workspaceRuntimeExposureDeps.isPortAvailable(port).catch(() => true);
     if (!available) livePorts.add(port);
   }
 
@@ -5106,15 +4823,10 @@ async function detectPersistedExposureReservationDrift(input: {
 }
 
 /** Taskcore-owned Serve mappings, or null when the broker cannot be read. */
-async function readBrokerExposureMappings(): Promise<
-  BrokerMappingSnapshot[] | null
-> {
+async function readBrokerExposureMappings(): Promise<BrokerMappingSnapshot[] | null> {
   try {
     const owned = await workspaceRuntimeExposureDeps.broker.list();
-    return owned.map((listener) => ({
-      runtimeId: listener.runtimeId,
-      port: listener.port,
-    }));
+    return owned.map((listener) => ({ runtimeId: listener.runtimeId, port: listener.port }));
   } catch {
     return null;
   }
@@ -5128,9 +4840,7 @@ async function readBrokerExposureMappings(): Promise<
  * Attribution goes through this process's own runtime records: a pid we did not
  * start is by definition not ours to adopt.
  */
-async function readExposureListenerOwners(
-  ports: number[],
-): Promise<Map<number, ExposureOwnerIdentity | null>> {
+async function readExposureListenerOwners(ports: number[]): Promise<Map<number, ExposureOwnerIdentity | null>> {
   const owners = new Map<number, ExposureOwnerIdentity | null>();
   for (const port of ports) {
     const ownerPid = await readLocalServicePortOwner(port).catch(() => null);
@@ -5139,8 +4849,7 @@ async function readExposureListenerOwners(
     for (const record of runtimeServicesById.values()) {
       const recordPid = record.child?.pid ?? null;
       if (recordPid === null) continue;
-      if (recordPid !== ownerPid && record.processGroupId !== ownerPid)
-        continue;
+      if (recordPid !== ownerPid && record.processGroupId !== ownerPid) continue;
       identity = {
         runtimeServiceId: record.id,
         executionWorkspaceId: record.executionWorkspaceId,
@@ -5163,12 +4872,7 @@ async function allocateAndReserveExposure(input: {
   claimant: ExposureOwnerIdentity;
   /** Port this runtime already used, preserved when it is still safe to use. */
   preferredAppPort?: number | null;
-}): Promise<{
-  appPort: number;
-  hmrPort: number;
-  status: RuntimeExposureStatus;
-  handle: string;
-}> {
+}): Promise<{ appPort: number; hmrPort: number; status: RuntimeExposureStatus; handle: string }> {
   const brokerMappings = await readBrokerExposureMappings();
   const ledger = await buildCompanyExposureReservationLedger({
     db: input.db,
@@ -5179,10 +4883,7 @@ async function allocateAndReserveExposure(input: {
   // an unreadable broker must not silently downgrade to "no mapping exists".
   const serveMappingOwners = new Map<number, ExposureOwnerIdentity | null>();
   for (const mapping of brokerMappings ?? []) {
-    serveMappingOwners.set(
-      mapping.port,
-      ledger.reservationByPort.get(mapping.port)?.owner ?? null,
-    );
+    serveMappingOwners.set(mapping.port, ledger.reservationByPort.get(mapping.port)?.owner ?? null);
   }
 
   // Reserve only what this claimant may NOT have. A leaseholder restarting its
@@ -5191,18 +4892,11 @@ async function allocateAndReserveExposure(input: {
   // Quarantined ports are withheld from everyone, including the owner.
   const reserved = new Set<number>();
   for (const [port, reservation] of ledger.reservationByPort) {
-    if (
-      reservation.source === "quarantine" ||
-      !isExposureAdoptionPermitted(reservation.owner, input.claimant)
-    ) {
+    if (reservation.source === "quarantine" || !isExposureAdoptionPermitted(reservation.owner, input.claimant)) {
       reserved.add(port);
     }
   }
-  const retryable = new Set([
-    "reservation_conflict",
-    "manual_mapping_present",
-    "quarantined",
-  ]);
+  const retryable = new Set(["reservation_conflict", "manual_mapping_present", "quarantined"]);
   const claimed: Array<{ appPort: number; hmrPort: number }> = [];
   let preferredAppPort = input.preferredAppPort ?? null;
   try {
@@ -5224,10 +4918,7 @@ async function allocateAndReserveExposure(input: {
         pair,
         claimant: input.claimant,
         ledger,
-        listenerOwners: await readExposureListenerOwners([
-          pair.appPort,
-          pair.hmrPort,
-        ]),
+        listenerOwners: await readExposureListenerOwners([pair.appPort, pair.hmrPort]),
         serveMappingOwners,
       });
       if (conflict) throw new ExposurePortOwnershipConflictError(conflict);
@@ -5240,17 +4931,10 @@ async function allocateAndReserveExposure(input: {
       if (result.handle) {
         // Keep this pair's claim; the caller releases it on stop/teardown.
         claimed.pop();
-        return {
-          appPort: pair.appPort,
-          hmrPort: pair.hmrPort,
-          status: result.status,
-          handle: result.handle,
-        };
+        return { appPort: pair.appPort, hmrPort: pair.hmrPort, status: result.status, handle: result.handle };
       }
       if (!result.status.lastError || !retryable.has(result.status.lastError)) {
-        throw new Error(
-          `HTTPS exposure reservation failed: ${result.status.lastError ?? "unknown broker error"}`,
-        );
+        throw new Error(`HTTPS exposure reservation failed: ${result.status.lastError ?? "unknown broker error"}`);
       }
       reserved.add(pair.appPort);
       reserved.add(pair.hmrPort);
@@ -5373,8 +5057,7 @@ export function classifyExposureHostCollisions(input: {
   for (const state of input.ports) {
     const guestOwnsPort =
       input.childPid != null &&
-      (state.ownerPid === input.childPid ||
-        state.ownerProcessGroupId === input.childPid);
+      (state.ownerPid === input.childPid || state.ownerProcessGroupId === input.childPid);
     if (state.named && state.listenerPresent && !guestOwnsPort) {
       hostCollisionPorts.push(state.port);
     }
@@ -5393,10 +5076,7 @@ async function readReservedRuntimePorts(input: {
   const otherWorkspaceCondition = input.executionWorkspaceId
     ? or(
         isNull(workspaceRuntimeServices.executionWorkspaceId),
-        ne(
-          workspaceRuntimeServices.executionWorkspaceId,
-          input.executionWorkspaceId,
-        ),
+        ne(workspaceRuntimeServices.executionWorkspaceId, input.executionWorkspaceId),
       )
     : undefined;
   const rows = await input.db
@@ -5404,15 +5084,13 @@ async function readReservedRuntimePorts(input: {
     .from(workspaceRuntimeServices)
     .where(
       and(
-        inArray(workspaceRuntimeServices.status, [
-          ...ACTIVE_RUNTIME_PORT_RESERVATION_STATUSES,
-        ]),
+        inArray(workspaceRuntimeServices.status, [...ACTIVE_RUNTIME_PORT_RESERVATION_STATUSES]),
         gte(workspaceRuntimeServices.port, lowerBound),
         lte(workspaceRuntimeServices.port, upperBound),
         otherWorkspaceCondition,
       ),
     );
-  return new Set(rows.flatMap((row) => (row.port === null ? [] : [row.port])));
+  return new Set(rows.flatMap((row) => row.port === null ? [] : [row.port]));
 }
 
 async function buildRuntimePortAllocationConflict(input: {
@@ -5422,46 +5100,34 @@ async function buildRuntimePortAllocationConflict(input: {
   preferredPort: number;
   attemptedPorts: number[];
 }) {
-  const conflictRows =
-    input.db && input.attemptedPorts.length > 0
-      ? await input.db
-          .select({
-            port: workspaceRuntimeServices.port,
-            executionWorkspaceId: workspaceRuntimeServices.executionWorkspaceId,
-            projectWorkspaceId: workspaceRuntimeServices.projectWorkspaceId,
-          })
-          .from(workspaceRuntimeServices)
-          .where(
-            and(
-              eq(workspaceRuntimeServices.companyId, input.companyId),
-              inArray(workspaceRuntimeServices.status, [
-                ...ACTIVE_RUNTIME_PORT_RESERVATION_STATUSES,
-              ]),
-              inArray(workspaceRuntimeServices.port, input.attemptedPorts),
-              input.executionWorkspaceId
-                ? or(
-                    isNull(workspaceRuntimeServices.executionWorkspaceId),
-                    ne(
-                      workspaceRuntimeServices.executionWorkspaceId,
-                      input.executionWorkspaceId,
-                    ),
-                  )
-                : undefined,
-            ),
-          )
-      : [];
-  const attemptedRank = new Map(
-    input.attemptedPorts.map((port, index) => [port, index]),
-  );
-  const authorizedConflict =
-    conflictRows
-      .sort(
-        (left, right) =>
-          (attemptedRank.get(left.port ?? -1) ?? Number.MAX_SAFE_INTEGER) -
-          (attemptedRank.get(right.port ?? -1) ?? Number.MAX_SAFE_INTEGER),
-      )
-      .find((row) => row.executionWorkspaceId || row.projectWorkspaceId) ??
-    null;
+  const conflictRows = input.db && input.attemptedPorts.length > 0
+    ? await input.db
+        .select({
+          port: workspaceRuntimeServices.port,
+          executionWorkspaceId: workspaceRuntimeServices.executionWorkspaceId,
+          projectWorkspaceId: workspaceRuntimeServices.projectWorkspaceId,
+        })
+        .from(workspaceRuntimeServices)
+        .where(
+          and(
+            eq(workspaceRuntimeServices.companyId, input.companyId),
+            inArray(workspaceRuntimeServices.status, [...ACTIVE_RUNTIME_PORT_RESERVATION_STATUSES]),
+            inArray(workspaceRuntimeServices.port, input.attemptedPorts),
+            input.executionWorkspaceId
+              ? or(
+                  isNull(workspaceRuntimeServices.executionWorkspaceId),
+                  ne(workspaceRuntimeServices.executionWorkspaceId, input.executionWorkspaceId),
+                )
+              : undefined,
+          ),
+        )
+    : [];
+  const attemptedRank = new Map(input.attemptedPorts.map((port, index) => [port, index]));
+  const authorizedConflict = conflictRows
+    .sort((left, right) =>
+      (attemptedRank.get(left.port ?? -1) ?? Number.MAX_SAFE_INTEGER)
+      - (attemptedRank.get(right.port ?? -1) ?? Number.MAX_SAFE_INTEGER))
+    .find((row) => row.executionWorkspaceId || row.projectWorkspaceId) ?? null;
   const remediation =
     "Stop the conflicting managed service or configure a different preferred port, then retry the start.";
 
@@ -5472,16 +5138,10 @@ async function buildRuntimePortAllocationConflict(input: {
       port: input.preferredPort,
       attemptedPortCount: input.attemptedPorts.length,
       ...(authorizedConflict?.executionWorkspaceId
-        ? {
-            conflictingExecutionWorkspaceId:
-              authorizedConflict.executionWorkspaceId,
-          }
+        ? { conflictingExecutionWorkspaceId: authorizedConflict.executionWorkspaceId }
         : {}),
       ...(authorizedConflict?.projectWorkspaceId
-        ? {
-            conflictingProjectWorkspaceId:
-              authorizedConflict.projectWorkspaceId,
-          }
+        ? { conflictingProjectWorkspaceId: authorizedConflict.projectWorkspaceId }
         : {}),
       remediation,
     },
@@ -5503,18 +5163,16 @@ async function allocateIsolatedWorkspacePort(input: {
   const candidates: number[] = [];
   const addCandidate = (port: number | null) => {
     if (
-      port === null ||
-      port < input.preferredPort ||
-      port > lastPort ||
-      input.excludedPorts.has(port) ||
-      candidates.includes(port)
-    )
-      return;
+      port === null
+      || port < input.preferredPort
+      || port > lastPort
+      || input.excludedPorts.has(port)
+      || candidates.includes(port)
+    ) return;
     candidates.push(port);
   };
   addCandidate(input.stoppedPort);
-  for (let port = input.preferredPort; port <= lastPort; port += 1)
-    addCandidate(port);
+  for (let port = input.preferredPort; port <= lastPort; port += 1) addCandidate(port);
 
   const reservedPorts = await readReservedRuntimePorts({
     db: input.db,
@@ -5530,12 +5188,13 @@ async function allocateIsolatedWorkspacePort(input: {
     if (await canBindRuntimePort(port)) return port;
     releasePortReservation(port);
   }
-  const attemptedPorts = [...input.excludedPorts, ...candidates].filter(
-    (port, index, ports) =>
-      port >= input.preferredPort &&
-      port <= lastPort &&
-      ports.indexOf(port) === index,
-  );
+  const attemptedPorts = [
+    ...input.excludedPorts,
+    ...candidates,
+  ].filter((port, index, ports) =>
+    port >= input.preferredPort
+    && port <= lastPort
+    && ports.indexOf(port) === index);
 
   throw await buildRuntimePortAllocationConflict({
     db: input.db,
@@ -5545,6 +5204,7 @@ async function allocateIsolatedWorkspacePort(input: {
     attemptedPorts,
   });
 }
+
 
 /**
  * Allocate a loopback port that no other in-flight managed start already holds and that no
@@ -5556,8 +5216,7 @@ export async function allocateRuntimeServicePort(overrides?: {
   portOwnerLookup?: (port: number) => Promise<number | null>;
 }): Promise<number> {
   const probe = overrides?.probe ?? probeEphemeralPort;
-  const portOwnerLookup =
-    overrides?.portOwnerLookup ?? readLocalServicePortOwner;
+  const portOwnerLookup = overrides?.portOwnerLookup ?? readLocalServicePortOwner;
   let lastCandidate: number | null = null;
   for (let attempt = 0; attempt < PORT_ALLOCATION_ATTEMPTS; attempt += 1) {
     const candidate = await probe();
@@ -5575,8 +5234,8 @@ export async function allocateRuntimeServicePort(overrides?: {
     releasePortReservation(candidate);
   }
   throw new Error(
-    `Could not allocate a free loopback port for a managed runtime service after ${PORT_ALLOCATION_ATTEMPTS} attempts` +
-      `${lastCandidate ? ` (last candidate ${lastCandidate})` : ""}.`,
+    `Could not allocate a free loopback port for a managed runtime service after ${PORT_ALLOCATION_ATTEMPTS} attempts`
+      + `${lastCandidate ? ` (last candidate ${lastCandidate})` : ""}.`,
   );
 }
 
@@ -5624,6 +5283,7 @@ function renderRuntimeServiceEnv(input: {
 function resolveRuntimeServiceReuseIdentity(input: {
   service: Record<string, unknown>;
   workspace: RealizedExecutionWorkspace;
+  executionWorkspaceId?: string | null;
   agent: ExecutionWorkspaceAgentRef;
   issue: ExecutionWorkspaceIssueRef | null;
   adapterEnv: Record<string, string>;
@@ -5641,18 +5301,12 @@ function resolveRuntimeServiceReuseIdentity(input: {
   reuseKey: string | null;
 } {
   const serviceName = asString(input.service.name, "service");
-  const lifecycle =
-    asString(input.service.lifecycle, "shared") === "ephemeral"
-      ? "ephemeral"
-      : "shared";
+  const lifecycle = asString(input.service.lifecycle, "shared") === "ephemeral" ? "ephemeral" : "shared";
   const command = asString(input.service.command, "");
   const serviceCwdTemplate = asString(input.service.cwd, ".");
   const portConfig = parseObject(input.service.port);
   const envConfig = parseObject(input.service.env);
-  const explicitPort = asNumber(
-    portConfig.value,
-    asNumber(input.service.port, 0),
-  );
+  const explicitPort = asNumber(portConfig.value, asNumber(input.service.port, 0));
   const identityPort = explicitPort > 0 ? explicitPort : null;
   const templateData = buildTemplateData({
     workspace: input.workspace,
@@ -5661,17 +5315,12 @@ function resolveRuntimeServiceReuseIdentity(input: {
     adapterEnv: input.adapterEnv,
     port: identityPort,
   });
-  const serviceCwd = resolveConfiguredPath(
-    renderTemplate(serviceCwdTemplate, templateData),
-    input.workspace.cwd,
-  );
+  const serviceCwd = resolveConfiguredPath(renderTemplate(serviceCwdTemplate, templateData), input.workspace.cwd);
   const renderedEnv = renderRuntimeServiceEnv({
     envConfig,
     templateData,
   });
-  const envFingerprint = createHash("sha256")
-    .update(stableStringify(renderedEnv))
-    .digest("hex");
+  const envFingerprint = createHash("sha256").update(stableStringify(renderedEnv)).digest("hex");
   const reuseKey =
     lifecycle === "shared"
       ? createHash("sha256")
@@ -5679,6 +5328,8 @@ function resolveRuntimeServiceReuseIdentity(input: {
             stableStringify({
               scopeType: input.scopeType,
               scopeId: input.scopeId,
+              ...(input.scopeType === "run" && input.executionWorkspaceId
+                ? { executionWorkspaceId: input.executionWorkspaceId } : {}),
               serviceName,
               command,
               cwd: serviceCwd,
@@ -5711,10 +5362,10 @@ function resolveWorkspaceCommandExecution(input: {
   adapterEnv: Record<string, string>;
 }) {
   const name =
-    asString(input.command.name, "") ||
-    asString(input.command.label, "") ||
-    asString(input.command.title, "") ||
-    "workspace command";
+    asString(input.command.name, "")
+    || asString(input.command.label, "")
+    || asString(input.command.title, "")
+    || "workspace command";
   const command = asString(input.command.command, "");
   const templateData = buildTemplateData({
     workspace: input.workspace,
@@ -5761,23 +5412,32 @@ export async function runWorkspaceJobForControl(input: {
     adapterEnv: input.adapterEnv ?? {},
   });
   if (!resolved.command) {
-    throw new Error(`Workspace job "${resolved.name}" is missing command`);
+    throw unprocessable(`Workspace job "${resolved.name}" is missing command`);
   }
 
   await ensureServerWorkspaceLinksCurrent(resolved.cwd);
-  return await recordWorkspaceCommandOperation(input.recorder, {
-    phase: "workspace_provision",
-    command: resolved.command,
-    cwd: resolved.cwd,
-    env: resolved.env,
-    label: `Workspace job "${resolved.name}"`,
-    metadata: {
-      workspaceCommandKind: "job",
-      workspaceCommandName: resolved.name,
-      ...(input.metadata ?? {}),
-    },
-    successMessage: `Completed workspace job "${resolved.name}"\n`,
-  });
+  try {
+    return await recordWorkspaceCommandOperation(input.recorder, {
+      phase: "workspace_provision",
+      command: resolved.command,
+      cwd: resolved.cwd,
+      env: resolved.env,
+      label: `Workspace job "${resolved.name}"`,
+      metadata: {
+        workspaceCommandKind: "job",
+        workspaceCommandName: resolved.name,
+        ...(input.metadata ?? {}),
+      },
+      successMessage: `Completed workspace job "${resolved.name}"\n`,
+    });
+  } catch (error) {
+    // A job is an operator-authored command: a non-zero exit is its result, already recorded on
+    // the operation, not a server fault.
+    if (error instanceof WorkspaceCommandExitError) {
+      throw unprocessable(error.message, { code: "workspace_job_failed", exitCode: error.exitCode });
+    }
+    throw error;
+  }
 }
 
 function resolveServiceScopeId(input: {
@@ -5791,26 +5451,16 @@ function resolveServiceScopeId(input: {
   scopeType: "project_workspace" | "execution_workspace" | "run" | "agent";
   scopeId: string | null;
 } {
-  const scopeTypeRaw = asString(
-    input.service.reuseScope,
-    input.service.lifecycle === "shared" ? "project_workspace" : "run",
-  );
+  const scopeTypeRaw = asString(input.service.reuseScope, input.service.lifecycle === "shared" ? "project_workspace" : "run");
   const scopeType =
     scopeTypeRaw === "project_workspace" ||
     scopeTypeRaw === "execution_workspace" ||
     scopeTypeRaw === "agent"
       ? scopeTypeRaw
       : "run";
-  if (scopeType === "project_workspace")
-    return {
-      scopeType,
-      scopeId: input.workspace.workspaceId ?? input.workspace.projectId,
-    };
+  if (scopeType === "project_workspace") return { scopeType, scopeId: input.workspace.workspaceId ?? input.workspace.projectId };
   if (scopeType === "execution_workspace") {
-    return {
-      scopeType,
-      scopeId: input.executionWorkspaceId ?? input.workspace.cwd,
-    };
+    return { scopeType, scopeId: input.executionWorkspaceId ?? input.workspace.cwd };
   }
   if (scopeType === "agent") return { scopeType, scopeId: input.agent.id };
   return { scopeType: "run" as const, scopeId: input.runId };
@@ -5819,22 +5469,16 @@ function resolveServiceScopeId(input: {
 function looksLikeWorkspaceDevServerCommand(command: string) {
   const normalized = command.trim().toLowerCase();
   if (!normalized) return false;
-  return /(?:^|\s)(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?dev(?:\s|$)/.test(
-    normalized,
-  );
+  return /(?:^|\s)(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?dev(?:\s|$)/.test(normalized);
 }
 
-export function resolveWorkspaceRuntimeReadinessTimeoutSec(
-  service: Record<string, unknown>,
-) {
+export function resolveWorkspaceRuntimeReadinessTimeoutSec(service: Record<string, unknown>) {
   const readiness = parseObject(service.readiness);
   const explicitTimeoutSec = asNumber(readiness.timeoutSec, 0);
   if (explicitTimeoutSec > 0) {
     return Math.max(1, explicitTimeoutSec);
   }
-  return looksLikeWorkspaceDevServerCommand(asString(service.command, ""))
-    ? 90
-    : 30;
+  return looksLikeWorkspaceDevServerCommand(asString(service.command, "")) ? 90 : 30;
 }
 
 /**
@@ -5863,9 +5507,7 @@ export async function waitForRuntimeServiceReadiness(input: {
     command: input.command,
   });
   if (!readinessUrl) {
-    throw new Error(
-      `Readiness check failed: could not resolve health URL for ${input.url}`,
-    );
+    throw new Error(`Readiness check failed: could not resolve health URL for ${input.url}`);
   }
   const fetchImpl = input.fetchImpl ?? fetch;
   const now = input.now ?? Date.now;
@@ -5876,26 +5518,33 @@ export async function waitForRuntimeServiceReadiness(input: {
   let lastError = "service did not become ready";
   let lastCause: unknown;
   let probes = 0;
+  let sawServiceFailure = false;
   while (now() < deadline) {
-    const probeBudgetMs = Math.max(
-      1,
-      Math.min(RUNTIME_SERVICE_READINESS_PROBE_TIMEOUT_MS, deadline - now()),
-    );
+    const remainingMs = deadline - now();
+    // When the readiness budget is what bounds this probe, aborting it only means we ran out of
+    // time — it is not an observation about the service, so it must not replace one we already have.
+    const boundedByDeadline = remainingMs <= RUNTIME_SERVICE_READINESS_PROBE_TIMEOUT_MS;
+    const probeBudgetMs = Math.max(1, Math.min(RUNTIME_SERVICE_READINESS_PROBE_TIMEOUT_MS, remainingMs));
+    let probeSignal: AbortSignal | undefined;
     probes += 1;
     try {
-      const response = await fetchImpl(readinessUrl, {
-        signal: AbortSignal.timeout(probeBudgetMs),
-      });
+      probeSignal = AbortSignal.timeout(probeBudgetMs);
+      const response = await fetchImpl(readinessUrl, { signal: probeSignal });
       if (response.ok) return;
       lastError = `received HTTP ${response.status}`;
       lastCause = undefined;
+      sawServiceFailure = true;
     } catch (err) {
-      lastCause = err;
-      lastError = err instanceof Error ? err.message : String(err);
-      // Node fetch hides connection errors behind "fetch failed". Retain the
-      // transport cause so a refused port is distinguishable from a timeout.
-      if (err instanceof Error && err.cause instanceof Error) {
-        lastError += `: ${err.cause.message}`;
+      const abortedByDeadline = Boolean(probeSignal?.aborted) && boundedByDeadline;
+      if (!abortedByDeadline || !sawServiceFailure) {
+        lastCause = err;
+        lastError = err instanceof Error ? err.message : String(err);
+        // Node fetch hides connection errors behind "fetch failed". Retain the
+        // transport cause so a refused port is distinguishable from a timeout.
+        if (err instanceof Error && err.cause instanceof Error) {
+          lastError += `: ${err.cause.message}`;
+        }
+        sawServiceFailure = true;
       }
     }
     if (now() >= deadline) break;
@@ -5912,38 +5561,26 @@ async function waitForAllocatedPortBind(input: {
   port: number;
   child: ChildProcess;
 }) {
-  const deadline =
-    Date.now() +
-    resolveWorkspaceRuntimeReadinessTimeoutSec(input.service) * 1000;
+  const deadline = Date.now() + resolveWorkspaceRuntimeReadinessTimeoutSec(input.service) * 1000;
   while (Date.now() < deadline) {
     if (input.child.exitCode !== null || input.child.signalCode !== null) {
-      throw new Error(
-        "service process exited before binding its allocated port",
-      );
+      throw new Error("service process exited before binding its allocated port");
     }
 
     const ownerPid = await readLocalServicePortOwner(input.port);
     if (ownerPid) {
       const childPid = input.child.pid ?? null;
-      if (
-        !childPid ||
-        !(await isLocalServiceProcessOwnedBy(ownerPid, childPid))
-      ) {
+      if (!childPid || !(await isLocalServiceProcessOwnedBy(ownerPid, childPid))) {
         throw new RuntimeServicePortBindCollision(input.port);
       }
       // Require the same launched process group to retain ownership across a stability delay.
       // Cwd matching alone is insufficient because sibling services can share a workspace.
       await delay(250);
       if (input.child.exitCode !== null || input.child.signalCode !== null) {
-        throw new Error(
-          "service process exited after losing its allocated port",
-        );
+        throw new Error("service process exited after losing its allocated port");
       }
       const stableOwnerPid = await readLocalServicePortOwner(input.port);
-      if (
-        !stableOwnerPid ||
-        !(await isLocalServiceProcessOwnedBy(stableOwnerPid, childPid))
-      ) {
+      if (!stableOwnerPid || !(await isLocalServiceProcessOwnedBy(stableOwnerPid, childPid))) {
         throw new RuntimeServicePortBindCollision(input.port);
       }
       return;
@@ -5955,42 +5592,29 @@ async function waitForAllocatedPortBind(input: {
     if (await hasLoopbackPortListener(input.port)) {
       await delay(250);
       if (input.child.exitCode !== null || input.child.signalCode !== null) {
-        throw new Error(
-          "service process exited after losing its allocated port",
-        );
+        throw new Error("service process exited after losing its allocated port");
       }
       const stableOwnerPid = await readLocalServicePortOwner(input.port);
       const childPid = input.child.pid ?? null;
-      if (
-        stableOwnerPid &&
-        childPid &&
-        (await isLocalServiceProcessOwnedBy(stableOwnerPid, childPid))
-      )
-        return;
+      if (stableOwnerPid && childPid && await isLocalServiceProcessOwnedBy(stableOwnerPid, childPid)) return;
       throw new RuntimeServicePortBindCollision(input.port);
     }
     await delay(50);
   }
-  throw new Error(
-    `Runtime service did not bind allocated port ${input.port} before timeout`,
-  );
+  throw new Error(`Runtime service did not bind allocated port ${input.port} before timeout`);
 }
 
-function isTaskcoreDevRuntimeService(input: {
-  serviceName?: string | null;
-  command?: string | null;
-}) {
+function isTaskcoreDevRuntimeService(input: { serviceName?: string | null; command?: string | null }) {
   const serviceName = (input.serviceName ?? "").trim().toLowerCase();
   const command = (input.command ?? "").trim().toLowerCase();
   return (
-    serviceName === "taskcore-dev" ||
-    serviceName === "taskcore-dev-once" ||
-    (command.includes("dev:once") && command.includes("tailscale-auth"))
+    serviceName === "taskcore-dev"
+    || serviceName === "taskcore-dev-once"
+    || (command.includes("dev:once") && command.includes("tailscale-auth"))
   );
 }
 
-export const MANAGED_RUNTIME_PUBLIC_URL_ENV =
-  "TASKCORE_MANAGED_RUNTIME_PUBLIC_URL";
+export const MANAGED_RUNTIME_PUBLIC_URL_ENV = "TASKCORE_MANAGED_RUNTIME_PUBLIC_URL";
 
 const EXPLICIT_RUNTIME_ORIGIN_ENV_KEYS = [
   "TASKCORE_PUBLIC_URL",
@@ -6000,16 +5624,8 @@ const EXPLICIT_RUNTIME_ORIGIN_ENV_KEYS = [
 ] as const;
 
 function isLoopbackRuntimeHostname(hostname: string) {
-  const normalized = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (
-    normalized === "localhost" ||
-    normalized.endsWith(".localhost") ||
-    normalized === "::1"
-  )
-    return true;
+  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (normalized === "localhost" || normalized.endsWith(".localhost") || normalized === "::1") return true;
   if (net.isIP(normalized) !== 4) return false;
   const firstOctet = Number(normalized.split(".")[0]);
   return firstOctet === 127;
@@ -6017,9 +5633,9 @@ function isLoopbackRuntimeHostname(hostname: string) {
 
 function managedRuntimeOriginError(serviceName: string, reason: string) {
   return new Error(
-    `Runtime service "${serviceName}" cannot derive a browser-reachable OAuth callback origin: ${reason}. ` +
-      "Configure TASKCORE_PUBLIC_URL or BETTER_AUTH_URL for this service, or publish an HTTPS expose.urlTemplate " +
-      "that the operator's browser can reach (loopback HTTP is also supported).",
+    `Runtime service "${serviceName}" cannot derive a browser-reachable OAuth callback origin: ${reason}. `
+    + "Configure TASKCORE_PUBLIC_URL or BETTER_AUTH_URL for this service, or publish an HTTPS expose.urlTemplate "
+    + "that the operator's browser can reach (loopback HTTP is also supported).",
   );
 }
 
@@ -6035,8 +5651,7 @@ function trustedRuntimeHostnameBoundary(
   const markerPrefix = "taskcore-runtime-template-";
   const safeTemplate = urlTemplate.replace(
     /{{\s*([a-zA-Z0-9_.-]+)\s*}}/g,
-    (_match, path: string) =>
-      path === "port" ? "443" : `${markerPrefix}${markerIndex++}`,
+    (_match, path: string) => path === "port" ? "443" : `${markerPrefix}${markerIndex++}`,
   );
   let parsed: URL;
   try {
@@ -6047,24 +5662,18 @@ function trustedRuntimeHostnameBoundary(
   if (parsed.username || parsed.password) return null;
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
 
-  const hostname = parsed.hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
+  const hostname = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
   const markers = [...hostname.matchAll(/taskcore-runtime-template-\d+/g)];
   const lastMarker = markers.at(-1);
   if (!lastMarker || lastMarker.index === undefined) {
     return hostname ? { exactHostname: hostname } : null;
   }
 
-  const hostnameSuffix = hostname.slice(
-    lastMarker.index + lastMarker[0].length,
-  );
+  const hostnameSuffix = hostname.slice(lastMarker.index + lastMarker[0].length);
   // A dynamic non-loopback hostname needs at least a stable two-label domain
   // after the final interpolation. This binds rendered branch/workspace values
   // to the operator-configured domain instead of trusting URL parsing alone.
-  if (!hostnameSuffix.startsWith(".") || !hostnameSuffix.slice(1).includes("."))
-    return null;
+  if (!hostnameSuffix.startsWith(".") || !hostnameSuffix.slice(1).includes(".")) return null;
   return { hostnameSuffix };
 }
 
@@ -6080,66 +5689,45 @@ export function resolveManagedTaskcoreRuntimePublicOrigin(input: {
   exposedUrlTemplate?: string | null;
 }) {
   if (!isTaskcoreDevRuntimeService(input)) return null;
-  if (
-    EXPLICIT_RUNTIME_ORIGIN_ENV_KEYS.some((key) =>
-      input.environment[key]?.trim(),
-    )
-  )
-    return null;
+  if (EXPLICIT_RUNTIME_ORIGIN_ENV_KEYS.some((key) => input.environment[key]?.trim())) return null;
   if (!input.exposedUrl) {
-    throw managedRuntimeOriginError(
-      input.serviceName,
-      "the managed service does not report an exposed URL",
-    );
+    throw managedRuntimeOriginError(input.serviceName, "the managed service does not report an exposed URL");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(input.exposedUrl);
   } catch {
-    throw managedRuntimeOriginError(
-      input.serviceName,
-      "the managed service reports an invalid exposed URL",
-    );
+    throw managedRuntimeOriginError(input.serviceName, "the managed service reports an invalid exposed URL");
   }
 
   if (parsed.username || parsed.password) {
-    throw managedRuntimeOriginError(
-      input.serviceName,
-      "the exposed URL contains credentials",
-    );
+    throw managedRuntimeOriginError(input.serviceName, "the exposed URL contains credentials");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw managedRuntimeOriginError(
-      input.serviceName,
-      "the exposed URL must use HTTP or HTTPS",
-    );
+    throw managedRuntimeOriginError(input.serviceName, "the exposed URL must use HTTP or HTTPS");
   }
 
-  const hostname = parsed.hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
+  const hostname = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
   const loopback = isLoopbackRuntimeHostname(hostname);
   if (!hostname || hostname === "0.0.0.0" || hostname === "::") {
-    throw managedRuntimeOriginError(
-      input.serviceName,
-      "the exposed URL uses a bind-only hostname",
-    );
+    throw managedRuntimeOriginError(input.serviceName, "the exposed URL uses a bind-only hostname");
   }
   if (
-    !loopback &&
-    ((!hostname.includes(".") && net.isIP(hostname) === 0) ||
-      hostname.endsWith(".invalid") ||
-      hostname.endsWith(".test") ||
-      hostname.endsWith(".internal") ||
-      hostname.endsWith(".localdomain") ||
-      hostname === "example.com" ||
-      hostname.endsWith(".example.com") ||
-      hostname === "example.net" ||
-      hostname.endsWith(".example.net") ||
-      hostname === "example.org" ||
-      hostname.endsWith(".example.org"))
+    !loopback
+    && (
+      (!hostname.includes(".") && net.isIP(hostname) === 0)
+      || hostname.endsWith(".invalid")
+      || hostname.endsWith(".test")
+      || hostname.endsWith(".internal")
+      || hostname.endsWith(".localdomain")
+      || hostname === "example.com"
+      || hostname.endsWith(".example.com")
+      || hostname === "example.net"
+      || hostname.endsWith(".example.net")
+      || hostname === "example.org"
+      || hostname.endsWith(".example.org")
+    )
   ) {
     throw managedRuntimeOriginError(
       input.serviceName,
@@ -6147,10 +5735,7 @@ export function resolveManagedTaskcoreRuntimePublicOrigin(input: {
     );
   }
   if (!loopback && parsed.protocol !== "https:") {
-    throw managedRuntimeOriginError(
-      input.serviceName,
-      "non-loopback OAuth callbacks require HTTPS",
-    );
+    throw managedRuntimeOriginError(input.serviceName, "non-loopback OAuth callbacks require HTTPS");
   }
   if (!loopback) {
     const boundary = trustedRuntimeHostnameBoundary(input.exposedUrlTemplate);
@@ -6160,11 +5745,9 @@ export function resolveManagedTaskcoreRuntimePublicOrigin(input: {
         "the exposed URL template does not define a stable hostname boundary",
       );
     }
-    const withinBoundary =
-      "exactHostname" in boundary
-        ? hostname === boundary.exactHostname
-        : hostname.length > boundary.hostnameSuffix.length &&
-          hostname.endsWith(boundary.hostnameSuffix);
+    const withinBoundary = "exactHostname" in boundary
+      ? hostname === boundary.exactHostname
+      : hostname.length > boundary.hostnameSuffix.length && hostname.endsWith(boundary.hostnameSuffix);
     if (!withinBoundary) {
       throw managedRuntimeOriginError(
         input.serviceName,
@@ -6242,17 +5825,12 @@ async function probeManagedWorkspaceRuntimeReadiness(
   const verified = !result.ok
     ? result
     : input.db
-      ? await probeManagedWorkspaceHandoffSubjects({
-          db: input.db,
-          healthUrl,
-          identity,
-        })
+      ? await probeManagedWorkspaceHandoffSubjects({ db: input.db, healthUrl, identity })
       : {
           ok: false as const,
           reason: "not_ready" as const,
           readiness: result.readiness,
-          detail:
-            "control-plane database is unavailable for board identity verification",
+          detail: "control-plane database is unavailable for board identity verification",
         };
   if (verified.ok) return true;
   logManagedWorkspaceReadinessRejection({
@@ -6269,41 +5847,29 @@ async function isRuntimeServiceUrlHealthy(
   url: string | null,
   input?: RuntimeServiceHealthProbeInput,
 ) {
-  const localProbeUrl =
-    input?.provider === "local_process" &&
-    input.port &&
-    isTaskcoreDevRuntimeService(input)
-      ? `http://127.0.0.1:${input.port}`
-      : null;
+  const localProbeUrl = input?.provider === "local_process" && input.port && isTaskcoreDevRuntimeService(input)
+    ? `http://127.0.0.1:${input.port}`
+    : null;
   const probeUrl = localProbeUrl ?? url;
   if (!probeUrl) return true;
   const healthUrl = resolveRuntimeServiceHealthUrl(probeUrl, input);
   if (!healthUrl) return false;
 
-  const readiness = await probeManagedWorkspaceRuntimeReadiness(
-    healthUrl,
-    input ?? {},
-  );
+  const readiness = await probeManagedWorkspaceRuntimeReadiness(healthUrl, input ?? {});
   if (readiness !== null) return readiness;
 
   try {
-    const response = await fetch(healthUrl, {
-      signal: AbortSignal.timeout(2_000),
-    });
+    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(2_000) });
     if (!response.ok) return false;
     if (!isTaskcoreDevRuntimeService(input ?? {})) return true;
-    const payload = (await response.json().catch(() => null)) as {
-      status?: unknown;
-    } | null;
+    const payload = await response.json().catch(() => null) as { status?: unknown } | null;
     return payload?.status === "ok";
   } catch {
     return false;
   }
 }
 
-function toPersistedWorkspaceRuntimeService(
-  record: RuntimeServiceRecord,
-): typeof workspaceRuntimeServices.$inferInsert {
+function toPersistedWorkspaceRuntimeService(record: RuntimeServiceRecord): typeof workspaceRuntimeServices.$inferInsert {
   return {
     id: record.id,
     companyId: record.companyId,
@@ -6337,10 +5903,7 @@ function toPersistedWorkspaceRuntimeService(
   };
 }
 
-async function persistRuntimeServiceRecord(
-  db: Db | undefined,
-  record: RuntimeServiceRecord,
-) {
+async function persistRuntimeServiceRecord(db: Db | undefined, record: RuntimeServiceRecord) {
   if (!db) return;
   const values = toPersistedWorkspaceRuntimeService(record);
   await db
@@ -6412,10 +5975,9 @@ async function findStoppedRuntimeServiceReuseCandidate(input: {
     if (row) return row;
   }
 
-  const scopeIdCondition =
-    input.scopeId === null
-      ? isNull(workspaceRuntimeServices.scopeId)
-      : eq(workspaceRuntimeServices.scopeId, input.scopeId);
+  const scopeIdCondition = input.scopeId === null
+    ? isNull(workspaceRuntimeServices.scopeId)
+    : eq(workspaceRuntimeServices.scopeId, input.scopeId);
   const row = await input.db
     .select({
       id: workspaceRuntimeServices.id,
@@ -6465,7 +6027,7 @@ export function normalizeAdapterManagedRuntimeServices(input: {
       (scopeType === "project_workspace"
         ? input.workspace.workspaceId
         : scopeType === "execution_workspace"
-          ? (input.executionWorkspaceId ?? input.workspace.cwd)
+          ? input.executionWorkspaceId ?? input.workspace.cwd
           : scopeType === "agent"
             ? input.agent.id
             : input.runId) ??
@@ -6475,11 +6037,7 @@ export function normalizeAdapterManagedRuntimeServices(input: {
     const lifecycle = report.lifecycle ?? "ephemeral";
     const healthStatus =
       report.healthStatus ??
-      (status === "running"
-        ? "healthy"
-        : status === "failed"
-          ? "unhealthy"
-          : "unknown");
+      (status === "running" ? "healthy" : status === "failed" ? "unhealthy" : "unknown");
     return {
       id: stableRuntimeServiceId({
         adapterType: input.adapterType,
@@ -6493,8 +6051,7 @@ export function normalizeAdapterManagedRuntimeServices(input: {
       }),
       companyId: input.agent.companyId,
       projectId: report.projectId ?? input.workspace.projectId,
-      projectWorkspaceId:
-        report.projectWorkspaceId ?? input.workspace.workspaceId,
+      projectWorkspaceId: report.projectWorkspaceId ?? input.workspace.workspaceId,
       executionWorkspaceId: input.executionWorkspaceId ?? null,
       issueId: report.issueId ?? input.issue?.id ?? null,
       serviceName,
@@ -6563,8 +6120,7 @@ function readRuntimeProvisionCommand(config: Record<string, unknown>) {
   ).trim();
 }
 
-const BUILTIN_WORKSPACE_SEED_COMMAND =
-  "bash ./scripts/provision-worktree-runtime.sh";
+const BUILTIN_WORKSPACE_SEED_COMMAND = "bash ./scripts/provision-worktree-runtime.sh";
 
 type RuntimeProvisionKind = "workspace_seed" | "runtime_dependencies";
 
@@ -6573,18 +6129,10 @@ function readWorkspaceSeedOperationEvidence(worktreePath: string): {
   error: string | null;
   metadata: Record<string, unknown>;
 } {
-  const manifestPath = path.join(
-    worktreePath,
-    ".taskcore",
-    "seed-manifest.json",
-  );
+  const manifestPath = path.join(worktreePath, ".taskcore", "seed-manifest.json");
   try {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    const state =
-      typeof manifest.state === "string" ? manifest.state : "unknown";
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    const state = typeof manifest.state === "string" ? manifest.state : "unknown";
     const phase = typeof manifest.phase === "string" ? manifest.phase : null;
     const verified = isVerifiedWorktreeSeedManifest(manifest);
     return {
@@ -6604,8 +6152,7 @@ function readWorkspaceSeedOperationEvidence(worktreePath: string): {
   } catch {
     return {
       verified: false,
-      error:
-        "Workspace seed command returned without a readable seed manifest.",
+      error: "Workspace seed command returned without a readable seed manifest.",
       metadata: {
         provisionKind: "workspace_seed",
         seedState: existsSync(manifestPath) ? "unreadable" : "absent",
@@ -6633,8 +6180,7 @@ export function resolveRuntimeProvisionCommand(input: {
     "scripts",
     "provision-worktree-runtime.sh",
   );
-  const needsSeed =
-    !existsSync(manifestPath) || !hasVerifiedWorktreeSeedManifest(manifestPath);
+  const needsSeed = !existsSync(manifestPath) || !hasVerifiedWorktreeSeedManifest(manifestPath);
   if (!needsSeed || !existsSync(provisionScript)) {
     return "";
   }
@@ -6664,9 +6210,7 @@ function runtimeProvisionWorkspaceKey(input: StartLocalRuntimeServiceInput) {
       : `cwd:${path.resolve(input.workspace.cwd)}`;
 }
 
-async function runRuntimeProvisionWithWorkspaceMutex(
-  input: StartLocalRuntimeServiceInput,
-) {
+async function runRuntimeProvisionWithWorkspaceMutex(input: StartLocalRuntimeServiceInput) {
   const command = asString(input.runtimeProvisionCommand, "").trim();
   if (!command) return;
 
@@ -6677,23 +6221,15 @@ async function runRuntimeProvisionWithWorkspaceMutex(
     return;
   }
 
-  const recorder =
-    input.recorder ??
-    (input.db
-      ? workspaceOperationService(input.db).createRecorder({
-          companyId: input.agent.companyId,
-          heartbeatRunId:
-            input.startedByRunId === undefined
-              ? input.runId
-              : input.startedByRunId,
-          executionWorkspaceId: input.executionWorkspaceId ?? null,
-          issueId: input.issue?.id ?? null,
-        })
-      : null);
-  const resolvedCommand = resolveRepoManagedWorkspaceCommand(
-    command,
-    input.workspace.baseCwd,
-  );
+  const recorder = input.recorder ?? (input.db
+    ? workspaceOperationService(input.db).createRecorder({
+        companyId: input.agent.companyId,
+        heartbeatRunId: input.startedByRunId === undefined ? input.runId : input.startedByRunId,
+        executionWorkspaceId: input.executionWorkspaceId ?? null,
+        issueId: input.issue?.id ?? null,
+      })
+    : null);
+  const resolvedCommand = resolveRepoManagedWorkspaceCommand(command, input.workspace.baseCwd);
   const workspaceSeed = input.runtimeProvisionKind === "workspace_seed";
   const promise = recordWorkspaceCommandOperation(recorder, {
     phase: workspaceSeed ? "workspace_seed" : "workspace_runtime_provision",
@@ -6761,8 +6297,7 @@ function createProvisioningRuntimeServiceRecord(
     provider: "local_process",
     providerRef: null,
     ownerAgentId: input.agent.id ?? null,
-    startedByRunId:
-      input.startedByRunId === undefined ? input.runId : input.startedByRunId,
+    startedByRunId: input.startedByRunId === undefined ? input.runId : input.startedByRunId,
     lastUsedAt: nowIso,
     startedAt: nowIso,
     stoppedAt: null,
@@ -6784,16 +6319,13 @@ function createProvisioningRuntimeServiceRecord(
   };
 }
 
-async function spawnLocalRuntimeService(
-  input: StartLocalRuntimeServiceInput,
-): Promise<LocalRuntimeServiceStart> {
-  const leaseRunId =
-    input.leaseRunId === undefined ? input.runId : input.leaseRunId;
-  const startedByRunId =
-    input.startedByRunId === undefined ? input.runId : input.startedByRunId;
+async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): Promise<LocalRuntimeServiceStart> {
+  const leaseRunId = input.leaseRunId === undefined ? input.runId : input.leaseRunId;
+  const startedByRunId = input.startedByRunId === undefined ? input.runId : input.startedByRunId;
   const identity = resolveRuntimeServiceReuseIdentity({
     service: input.service,
     workspace: input.workspace,
+    executionWorkspaceId: input.executionWorkspaceId,
     agent: input.agent,
     issue: input.issue,
     adapterEnv: input.adapterEnv,
@@ -6803,8 +6335,7 @@ async function spawnLocalRuntimeService(
   const serviceName = identity.serviceName;
   const lifecycle = identity.lifecycle;
   const declaredCommand = identity.command;
-  if (!declaredCommand)
-    throw new Error(`Runtime service "${serviceName}" is missing command`);
+  if (!declaredCommand) throw new Error(`Runtime service "${serviceName}" is missing command`);
   const portConfig = parseObject(input.service.port);
   const envConfig = identity.envConfig;
   const envFingerprint = identity.envFingerprint;
@@ -6829,16 +6360,14 @@ async function spawnLocalRuntimeService(
   // flags: `--bind` means something else entirely to an unrelated service (the
   // HTTPS probe canaries pass it to `python3 -m http.server`), and appending
   // flags a command cannot parse would make it exit on startup.
-  const command = exposureConfig
-    ? forceLoopbackBindInCommand(declaredCommand)
-    : declaredCommand;
+  const command = exposureConfig ? forceLoopbackBindInCommand(declaredCommand) : declaredCommand;
   const portType = asString(portConfig.type, "");
   const canAllocateFixedPort = Boolean(
-    !exposureConfig &&
-    input.allowFixedPortFallback &&
-    input.db &&
-    input.executionWorkspaceId &&
-    explicitPort > 0,
+    !exposureConfig
+    && input.allowFixedPortFallback
+    && input.db
+    && input.executionWorkspaceId
+    && explicitPort > 0,
   );
   const stoppedReuseCandidate = await findStoppedRuntimeServiceReuseCandidate({
     db: input.db,
@@ -6862,8 +6391,8 @@ async function spawnLocalRuntimeService(
     const identityExpose = parseObject(input.service.expose);
     const identityReadiness = parseObject(input.service.readiness);
     const identityUrlTemplate =
-      asString(identityExpose.urlTemplate, "") ||
-      asString(identityReadiness.urlTemplate, "");
+      asString(identityExpose.urlTemplate, "")
+      || asString(identityReadiness.urlTemplate, "");
     const identityBackendUrl = identityUrlTemplate
       ? renderTemplate(identityUrlTemplate, identityTemplateData)
       : null;
@@ -6881,21 +6410,18 @@ async function spawnLocalRuntimeService(
         reuseKey: input.reuseKey,
       },
     });
-    fixedPortRegistryMatch = Boolean(
-      await findAdoptableLocalService({
-        serviceKey: identityServiceKey,
-        profileKind: "workspace-runtime",
-        serviceName,
-        command,
-        cwd: identity.serviceCwd,
-        envFingerprint: serviceIdentityFingerprint,
-        port: identityPort,
-        url: identityBackendUrl,
-      }),
-    );
+    fixedPortRegistryMatch = Boolean(await findAdoptableLocalService({
+      serviceKey: identityServiceKey,
+      profileKind: "workspace-runtime",
+      serviceName,
+      command,
+      cwd: identity.serviceCwd,
+      envFingerprint: serviceIdentityFingerprint,
+      port: identityPort,
+      url: identityBackendUrl,
+    }));
   }
-  const runtimeId =
-    input.runtimeServiceId ?? stoppedReuseCandidate?.id ?? randomUUID();
+  const runtimeId = input.runtimeServiceId ?? stoppedReuseCandidate?.id ?? randomUUID();
   // An exposed runtime always takes its port from the dedicated broker range, so
   // a configured or previously used port is a *preference*, not a constraint. It
   // is honored when it is already an allowlisted app port whose HMR companion is
@@ -6917,9 +6443,7 @@ async function spawnLocalRuntimeService(
           projectWorkspaceId: input.workspace.workspaceId,
           issueId: input.issue?.id ?? null,
         },
-        preferredAppPort:
-          stoppedReuseCandidate?.port ??
-          (explicitPort > 0 ? explicitPort : null),
+        preferredAppPort: stoppedReuseCandidate?.port ?? (explicitPort > 0 ? explicitPort : null),
       })
     : null;
   // Loopback port this start claimed in-process for its own duration (PAP-17249). A bare
@@ -6931,11 +6455,11 @@ async function spawnLocalRuntimeService(
   let port: number | null = reservedExposure?.appPort ?? null;
   if (!reservedExposure && portType === "auto") {
     if (
-      stoppedReuseCandidate?.port &&
-      !input.excludedPorts?.has(stoppedReuseCandidate.port) &&
+      stoppedReuseCandidate?.port
+      && !input.excludedPorts?.has(stoppedReuseCandidate.port)
       // Reserving the reuse candidate keeps two concurrent starts of the same stopped service
       // from both deciding the old port is free.
-      reservePortIfFree(stoppedReuseCandidate.port)
+      && reservePortIfFree(stoppedReuseCandidate.port)
     ) {
       if (await canBindRuntimePort(stoppedReuseCandidate.port)) {
         port = stoppedReuseCandidate.port;
@@ -6944,11 +6468,7 @@ async function spawnLocalRuntimeService(
         releasePortReservation(stoppedReuseCandidate.port);
       }
     }
-    for (
-      let attempt = 0;
-      port === null && attempt < WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS;
-      attempt += 1
-    ) {
+    for (let attempt = 0; port === null && attempt < WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS; attempt += 1) {
       // Reserves its candidate in-process and re-checks it for a live owner before returning.
       const candidate = await allocateRuntimeServicePort();
       if (input.excludedPorts?.has(candidate)) {
@@ -6959,21 +6479,13 @@ async function spawnLocalRuntimeService(
       reservedPort = candidate;
     }
     if (port === null) {
-      throw conflict(
-        "No safe automatically allocated runtime service port is available.",
-        {
-          code: "workspace_runtime_port_allocation_exhausted",
-          attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
-          remediation:
-            "Retry the start or configure a different runtime service port.",
-        },
-      );
+      throw conflict("No safe automatically allocated runtime service port is available.", {
+        code: "workspace_runtime_port_allocation_exhausted",
+        attemptedPortCount: WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS,
+        remediation: "Retry the start or configure a different runtime service port.",
+      });
     }
-  } else if (
-    !reservedExposure &&
-    canAllocateFixedPort &&
-    fixedPortRegistryMatch
-  ) {
+  } else if (!reservedExposure && canAllocateFixedPort && fixedPortRegistryMatch) {
     port = explicitPort;
   } else if (!reservedExposure && canAllocateFixedPort) {
     port = await allocateIsolatedWorkspacePort({
@@ -7009,9 +6521,7 @@ async function spawnLocalRuntimeService(
         appPort: reservedExposure.appPort,
         hmrPort: reservedExposure.hmrPort,
       });
-      throw new Error(
-        "HTTPS exposure failed: Tailscale MagicDNS hostname unavailable",
-      );
+      throw new Error("HTTPS exposure failed: Tailscale MagicDNS hostname unavailable");
     }
   }
   const templateData = buildTemplateData({
@@ -7024,14 +6534,9 @@ async function spawnLocalRuntimeService(
   const serviceCwd =
     port === identityPort
       ? identity.serviceCwd
-      : resolveConfiguredPath(
-          renderTemplate(asString(input.service.cwd, "."), templateData),
-          input.workspace.cwd,
-        );
+      : resolveConfiguredPath(renderTemplate(asString(input.service.cwd, "."), templateData), input.workspace.cwd);
   const runtimeEnvOverrides: Record<string, string> = { ...input.adapterEnv };
-  for (const [key, value] of Object.entries(
-    renderRuntimeServiceEnv({ envConfig, templateData }),
-  )) {
+  for (const [key, value] of Object.entries(renderRuntimeServiceEnv({ envConfig, templateData }))) {
     runtimeEnvOverrides[key] = value;
   }
   const env: Record<string, string> = {
@@ -7046,8 +6551,8 @@ async function spawnLocalRuntimeService(
   const uiDevMiddlewareHasTransport =
     !exposureConfig || exposureConfig.includeTaskcoreViteHmr;
   if (
-    uiDevMiddlewareHasTransport &&
-    isTaskcoreDevRuntimeService({ serviceName, command })
+    uiDevMiddlewareHasTransport
+    && isTaskcoreDevRuntimeService({ serviceName, command })
   ) {
     env.TASKCORE_UI_DEV_MIDDLEWARE ??= "true";
   }
@@ -7060,10 +6565,7 @@ async function spawnLocalRuntimeService(
   // the Taskcore dev runtime whether or not it is HTTPS-exposed, because the
   // password-independent login handoff and the protected readiness probe are
   // both needed for a plain-HTTP loopback workspace too (PAP-17572).
-  const managedWorkspaceIdentity = isTaskcoreDevRuntimeService({
-    serviceName,
-    command,
-  })
+  const managedWorkspaceIdentity = isTaskcoreDevRuntimeService({ serviceName, command })
     ? resolveManagedWorkspaceIdentity({
         workspaceCwd: input.workspace.cwd,
         executionWorkspaceId: input.executionWorkspaceId ?? null,
@@ -7096,15 +6598,12 @@ async function spawnLocalRuntimeService(
   const expose = parseObject(input.service.expose);
   const readiness = parseObject(input.service.readiness);
   const urlTemplate =
-    asString(expose.urlTemplate, "") || asString(readiness.urlTemplate, "");
-  const backendUrl = urlTemplate
-    ? renderTemplate(urlTemplate, templateData)
-    : null;
+    asString(expose.urlTemplate, "") ||
+    asString(readiness.urlTemplate, "");
+  const backendUrl = urlTemplate ? renderTemplate(urlTemplate, templateData) : null;
   let url = exposureConfig ? null : backendUrl;
   const readinessUrlTemplate = asString(readiness.urlTemplate, "");
-  const readinessUrl = readinessUrlTemplate
-    ? renderTemplate(readinessUrlTemplate, templateData)
-    : null;
+  const readinessUrl = readinessUrlTemplate ? renderTemplate(readinessUrlTemplate, templateData) : null;
   const managedRuntimePublicOrigin = resolveManagedTaskcoreRuntimePublicOrigin({
     serviceName,
     command,
@@ -7134,30 +6633,26 @@ async function spawnLocalRuntimeService(
       reuseKey: input.reuseKey,
     },
   });
-  const adoptedRecord = exposureConfig
-    ? null
-    : await findAdoptableLocalService({
-        serviceKey,
-        profileKind: "workspace-runtime",
-        serviceName,
-        command,
-        cwd: serviceCwd,
-        envFingerprint: serviceIdentityFingerprint,
-        port: port ?? identityPort,
-        url: backendUrl,
-      });
+  const adoptedRecord = exposureConfig ? null : await findAdoptableLocalService({
+    serviceKey,
+    profileKind: "workspace-runtime",
+    serviceName,
+    command,
+    cwd: serviceCwd,
+    envFingerprint: serviceIdentityFingerprint,
+    port: port ?? identityPort,
+    url: backendUrl,
+  });
   if (adoptedRecord) {
     const adoptedUrl = adoptedRecord.url ?? backendUrl;
-    if (
-      !(await isRuntimeServiceUrlHealthy(adoptedUrl, {
-        db: input.db,
-        serviceName,
-        command,
-        cwd: input.workspace.cwd,
-        executionWorkspaceId: input.executionWorkspaceId ?? null,
-        companyId: input.agent.companyId,
-      }))
-    ) {
+    if (!(await isRuntimeServiceUrlHealthy(adoptedUrl, {
+      db: input.db,
+      serviceName,
+      command,
+      cwd: input.workspace.cwd,
+      executionWorkspaceId: input.executionWorkspaceId ?? null,
+      companyId: input.agent.companyId,
+    }))) {
       await terminateLocalService(adoptedRecord);
       await removeLocalServiceRegistryRecord(adoptedRecord.serviceKey);
     } else {
@@ -7224,9 +6719,7 @@ async function spawnLocalRuntimeService(
       const ownerIsInWorkspace = ownerCwd
         ? await isLocalServiceProcessInWorkspace(ownerCwd, serviceCwd)
         : null;
-      const ownerDescription = ownerCwd
-        ? `pid ${ownerPid} (cwd: ${ownerCwd})`
-        : `pid ${ownerPid} (cwd unavailable)`;
+      const ownerDescription = ownerCwd ? `pid ${ownerPid} (cwd: ${ownerCwd})` : `pid ${ownerPid} (cwd unavailable)`;
       releasePortReservation(reservedPort);
       if (ownerIsInWorkspace === false) {
         throw new Error(
@@ -7249,8 +6742,7 @@ async function spawnLocalRuntimeService(
       );
     }
   }
-  const claimedIdentityPort =
-    conflictPort && conflictPort !== reservedPort ? conflictPort : null;
+  const claimedIdentityPort = conflictPort && conflictPort !== reservedPort ? conflictPort : null;
 
   const nowIso = new Date().toISOString();
   const record: RuntimeServiceRecord = {
@@ -7305,6 +6797,7 @@ async function spawnLocalRuntimeService(
   }
 
   try {
+    if (input.db) await assertCurrentWorkspaceSourceHeld(serviceCwd);
     await ensureServerWorkspaceLinksCurrent(serviceCwd, {
       onLog: input.onLog,
     });
@@ -7318,6 +6811,7 @@ async function spawnLocalRuntimeService(
   const shell = resolveShell();
   const serviceLog = await openLocalServiceLogFile(serviceKey);
   let child: ChildProcess;
+  let childFailure: Promise<Error>;
   try {
     child = spawn(shell, ["-lc", command], {
       cwd: serviceCwd,
@@ -7328,35 +6822,24 @@ async function spawnLocalRuntimeService(
       // on an orphaned socketpair during startup reconciliation.
       stdio: ["ignore", serviceLog.handle.fd, serviceLog.handle.fd],
     });
+    childFailure = new Promise<Error>((resolve) => {
+      child.once("error", resolve);
+      child.once("close", (code, signal) => {
+        resolve(new Error(
+          `service process exited before readiness (code ${code ?? "unknown"}, signal ${signal ?? "none"})`,
+        ));
+      });
+    });
   } finally {
     await serviceLog.handle.close();
   }
   record.child = child;
   record.providerRef = child.pid ? String(child.pid) : null;
   record.processGroupId = child.pid ?? null;
-  const spawnErrorPromise = new Promise<never>((_, reject) => {
-    child.once("error", (err) => {
-      reject(err);
-    });
-  });
-  const earlyExitPromise = new Promise<never>((_, reject) => {
-    // `close` follows `exit` after the child's inherited stdout/stderr file
-    // descriptors are closed. Waiting for it makes the startup log excerpt
-    // deterministic instead of racing the final validation line.
-    child.once("close", (code, signal) => {
-      reject(
-        new Error(
-          `service process exited before readiness (code ${code ?? "unknown"}, signal ${signal ?? "none"})`,
-        ),
-      );
-    });
-  });
   const readServiceOutputExcerpt = async () => {
     try {
       const contents = await fs.readFile(serviceLog.logPath);
-      return contents
-        .subarray(Math.max(serviceLog.startOffset, contents.length - 4096))
-        .toString("utf8");
+      return contents.subarray(Math.max(serviceLog.startOffset, contents.length - 4096)).toString("utf8");
     } catch {
       return "";
     }
@@ -7395,9 +6878,7 @@ async function spawnLocalRuntimeService(
     ? exposureConfig
       ? [
           port,
-          ...(exposureConfig.includeTaskcoreViteHmr
-            ? [deriveViteHmrPort(port)]
-            : []),
+          ...(exposureConfig.includeTaskcoreViteHmr ? [deriveViteHmrPort(port)] : []),
         ]
       : canAllocateFixedPort
         ? [port]
@@ -7414,267 +6895,213 @@ async function spawnLocalRuntimeService(
         // URL (a MagicDNS name), which only ever answered because the guest was
         // wrongly bound to the wildcard (PAP-17256).
         url: exposureConfig ? rewriteUrlHostToLoopback(backendUrl) : backendUrl,
-        readinessUrl: exposureConfig
-          ? rewriteUrlHostToLoopback(readinessUrl)
-          : readinessUrl,
+        readinessUrl: exposureConfig ? rewriteUrlHostToLoopback(readinessUrl) : readinessUrl,
       }),
       ...ownershipCheckedPorts.map((ownedPort) =>
-        waitForAllocatedPortBind({
-          service: input.service,
-          port: ownedPort,
-          child,
-        }),
+        waitForAllocatedPortBind({ service: input.service, port: ownedPort, child })
       ),
     ]).then(() => undefined),
-    spawnErrorPromise,
-    earlyExitPromise,
-  ])
-    .then(async () => {
-      releasePortReservation(reservedPort);
-      releasePortReservation(claimedIdentityPort);
-      if (record.exposureConfig && record.exposureHandle && record.port) {
-        const provisioned = await provisionExposure(
-          workspaceRuntimeExposureDeps,
-          {
-            runtimeId: record.id,
-            config: record.exposureConfig,
-            handle: record.exposureHandle,
-            hostname: exposureHostname!,
-            appPort: record.port,
-          },
+    childFailure.then((error) => { throw error; }),
+  ]).then(async () => {
+    releasePortReservation(reservedPort);
+    releasePortReservation(claimedIdentityPort);
+    if (record.exposureConfig && record.exposureHandle && record.port) {
+      const provisioned = await provisionExposure(workspaceRuntimeExposureDeps, {
+        runtimeId: record.id,
+        config: record.exposureConfig,
+        handle: record.exposureHandle,
+        hostname: exposureHostname!,
+        appPort: record.port,
+      });
+      record.exposure = provisioned.status;
+      record.exposureHandle = provisioned.handle;
+      record.url = provisioned.status.publicUrl;
+      await persistRuntimeServiceRecord(record.db, record);
+      if (provisioned.status.state !== "ready" || !record.url) {
+        // Carry the reason, not just the code: a bare `listener_ownership_mismatch`
+        // in the operation log is what made PAP-17254 undiagnosable (PAP-17256).
+        const code = provisioned.status.lastError ?? "unknown error";
+        throw new Error(
+          `HTTPS exposure failed: ${code}${provisioned.errorDetail ? ` — ${provisioned.errorDetail}` : ""}`,
         );
-        record.exposure = provisioned.status;
-        record.exposureHandle = provisioned.handle;
-        record.url = provisioned.status.publicUrl;
-        await persistRuntimeServiceRecord(record.db, record);
-        if (provisioned.status.state !== "ready" || !record.url) {
-          // Carry the reason, not just the code: a bare `listener_ownership_mismatch`
-          // in the operation log is what made PAP-17254 undiagnosable (PAP-17256).
-          const code = provisioned.status.lastError ?? "unknown error";
-          throw new Error(
-            `HTTPS exposure failed: ${code}${provisioned.errorDetail ? ` — ${provisioned.errorDetail}` : ""}`,
-          );
-        }
       }
-      // Transport readiness only proves a listener answered. A managed workspace
-      // must additionally satisfy the protected readiness contract — own database,
-      // cloned rows, login handoff, and matching instance/workspace identity —
-      // before it may be published as running/healthy (PAP-17572).
-      if (managedWorkspaceIdentity) {
-        const publishHealthUrl = resolveRuntimeServiceHealthUrl(
-          record.port
-            ? `http://127.0.0.1:${record.port}`
-            : rewriteUrlHostToLoopback(record.url ?? backendUrl),
-          { serviceName, command },
-        );
-        if (!publishHealthUrl) {
-          throw new Error(
-            "Managed workspace readiness gate could not resolve a health URL",
-          );
+    }
+    // Transport readiness only proves a listener answered. A managed workspace
+    // must additionally satisfy the protected readiness contract — own database,
+    // cloned rows, login handoff, and matching instance/workspace identity —
+    // before it may be published as running/healthy (PAP-17572).
+    if (managedWorkspaceIdentity) {
+      const publishHealthUrl = resolveRuntimeServiceHealthUrl(
+        record.port ? `http://127.0.0.1:${record.port}` : rewriteUrlHostToLoopback(record.url ?? backendUrl),
+        { serviceName, command },
+      );
+      if (!publishHealthUrl) {
+        throw new Error("Managed workspace readiness gate could not resolve a health URL");
+      }
+      let gate = await waitForManagedWorkspaceReadiness({
+        healthUrl: publishHealthUrl,
+        identity: managedWorkspaceIdentity,
+      });
+      if (gate.ok) {
+        if (!record.db) {
+          throw new Error("Managed workspace readiness gate could not resolve the control-plane database");
         }
-        let gate = await waitForManagedWorkspaceReadiness({
+        gate = await probeManagedWorkspaceHandoffSubjects({
+          db: record.db,
           healthUrl: publishHealthUrl,
           identity: managedWorkspaceIdentity,
         });
-        if (gate.ok) {
-          if (!record.db) {
-            throw new Error(
-              "Managed workspace readiness gate could not resolve the control-plane database",
-            );
-          }
-          gate = await probeManagedWorkspaceHandoffSubjects({
-            db: record.db,
-            healthUrl: publishHealthUrl,
-            identity: managedWorkspaceIdentity,
-          });
-        }
-        if (!gate.ok) {
-          logManagedWorkspaceReadinessRejection({
-            executionWorkspaceId: managedWorkspaceIdentity.executionWorkspaceId,
-            healthUrl: publishHealthUrl,
-            result: gate,
-          });
-          if (shouldBlockPublicationOnReadiness(gate)) {
-            throw new Error(
-              `Workspace is not ready to publish (${gate.reason}${gate.detail ? `: ${gate.detail}` : ""})`,
-            );
-          }
-        }
       }
-      record.status = "running";
-      record.healthStatus = "healthy";
-      record.lastUsedAt = new Date().toISOString();
-      record.stoppedAt = null;
-      const serviceOutputExcerpt = await readServiceOutputExcerpt();
-      if (serviceOutputExcerpt && input.onLog) {
-        await input.onLog(
-          "stdout",
-          `[service:${serviceName}] ${serviceOutputExcerpt}`,
-        );
-      }
-      await touchLocalServiceRegistryRecord(record.serviceKey, {
-        runtimeServiceId: record.id,
-        lastSeenAt: record.lastUsedAt,
-      });
-    })
-    .catch(async (err) => {
-      releasePortReservation(reservedPort);
-      releasePortReservation(claimedIdentityPort);
-      const failureMessage = err instanceof Error ? err.message : String(err);
-      const serviceOutputExcerpt = await readServiceOutputExcerpt();
-      const bindCollision =
-        !exposureConfig &&
-        (err instanceof RuntimeServicePortBindCollision ||
-          Boolean(
-            port &&
-            (input.allowFixedPortFallback || portType === "auto") &&
-            /(?:EADDRINUSE|address already in use)/i.test(
-              `${failureMessage}\n${serviceOutputExcerpt}`,
-            ),
-          ));
-      // An exposed guest that exits with EADDRINUSE on its ASSIGNED port lost the
-      // port after allocation. Only the assigned app or HMR port is re-allocatable
-      // from the dedicated broker range, so quarantine and re-allocation apply only
-      // when the failure names one of those ports. An unrelated auxiliary-port
-      // conflict (a different port the guest also bound) leaves the valid pair
-      // intact and surfaces as a terminal error, not a quarantine that burns the
-      // bounded retries.
-      const exposureAssignedPorts: number[] =
-        exposureConfig && port
-          ? [
-              port,
-              ...(exposureConfig.includeTaskcoreViteHmr
-                ? [deriveViteHmrPort(port)]
-                : []),
-            ]
-          : [];
-      const collisionText = `${failureMessage}\n${serviceOutputExcerpt}`;
-      const exposureNamedPorts = exposureAssignedPorts.filter((candidate) =>
-        eaddrinuseTextNamesPort(collisionText, candidate),
-      );
-      // The guest owns its own output, so an assigned-port EADDRINUSE line is a
-      // claim, not proof. A managed guest can print a synthetic EADDRINUSE line for
-      // its assigned port with no host listener behind it. A quarantine on that text
-      // alone would burn the shared exposure-port pool across repeated starts. So the
-      // runtime reads live host listener state and quarantines only after it confirms
-      // that a real host listener owns the port.
-      const exposureTextNamesAssignedPort = Boolean(
-        exposureConfig && port && exposureNamedPorts.length > 0,
-      );
-      let exposureCollisionDiagnosis: string | null = null;
-      let exposureHostCollision = false;
-      if (exposureTextNamesAssignedPort) {
-        const facts: string[] = [];
-        const hostStates: ExposurePortHostState[] = [];
-        for (const collisionPort of exposureAssignedPorts) {
-          // `readLocalServicePortOwner` reads lsof and returns the listener pid, so a
-          // non-null pid also proves a present listener. `readListenerBindFacts` reads
-          // /proc for the same presence signal and the bound addresses.
-          const ownerPid = await readLocalServicePortOwner(collisionPort).catch(
-            () => null,
-          );
-          const bind = await readListenerBindFacts(collisionPort).catch(
-            () => null,
-          );
-          // Read the owner process group id too. The guest runs as a shell process
-          // group leader, so the real dev server usually binds the port from a
-          // descendant. The classify step matches the shell pid against the owner pgid
-          // to keep a guest descendant from looking like an external owner.
-          const ownerProcessGroupId =
-            ownerPid != null
-              ? await readLocalServiceProcessGroupId(ownerPid).catch(() => null)
-              : null;
-          hostStates.push({
-            port: collisionPort,
-            named: exposureNamedPorts.includes(collisionPort),
-            listenerPresent: Boolean(bind?.present) || ownerPid != null,
-            ownerPid,
-            ownerProcessGroupId,
-          });
-          const boundTo = bind?.present
-            ? bind.addresses.join(", ")
-            : "no listener";
-          facts.push(
-            `port ${collisionPort} bound to ${boundTo}, owner pid ${ownerPid ?? "none"}`,
-          );
-        }
-        exposureHostCollision = classifyExposureHostCollisions({
-          childPid: child.pid ?? null,
-          ports: hostStates,
-        }).hostCollision;
-        exposureCollisionDiagnosis = facts.join("; ");
-      }
-      // Quarantine the whole assigned pair, not only the named port. The broker
-      // allocates the app and HMR ports as one unit, so a re-allocation must skip
-      // both to land on the next free pair.
-      const exposureCollisionPorts: number[] = exposureHostCollision
-        ? exposureAssignedPorts
-        : [];
-      if (child.pid) {
-        await terminateLocalService({
-          pid: child.pid,
-          processGroupId: child.pid,
-          port,
+      if (!gate.ok) {
+        logManagedWorkspaceReadinessRejection({
+          executionWorkspaceId: managedWorkspaceIdentity.executionWorkspaceId,
+          healthUrl: publishHealthUrl,
+          result: gate,
         });
-      }
-      await cleanupRecordExposure(record, { preserveFailure: true });
-      record.status = "stopped";
-      record.healthStatus = "unhealthy";
-      record.lastUsedAt = new Date().toISOString();
-      record.stoppedAt = new Date().toISOString();
-      await removeLocalServiceRegistryRecord(record.serviceKey).catch(
-        () => undefined,
-      );
-      if (exposureConfig) {
-        await persistRuntimeServiceRecord(record.db, record).catch(
-          () => undefined,
-        );
-      }
-      if (bindCollision && port)
-        throw new RuntimeServicePortBindCollision(port);
-      if (exposureHostCollision && port) {
-        // A verified host listener holds the assigned exposure port. Quarantine the
-        // pair so the bounded re-allocation never re-offers it, then throw a retryable
-        // collision. `startLocalRuntimeService` re-runs allocation, which skips the
-        // quarantined pair and takes the next free pair inside the dedicated range.
-        // This hardens a real host that races an external process for a range port.
-        for (const collisionPort of exposureCollisionPorts) {
-          quarantinedRuntimeExposurePorts.add(collisionPort);
+        if (shouldBlockPublicationOnReadiness(gate)) {
+          throw new Error(
+            `Workspace is not ready to publish (${gate.reason}${gate.detail ? `: ${gate.detail}` : ""})`,
+          );
         }
-        if (input.onLog) {
-          await input
-            .onLog(
-              "stderr",
-              `[service:${serviceName}] exposure port ${port} collided during startup (EADDRINUSE); ` +
-                `${exposureCollisionDiagnosis ?? "owner unavailable"}. ` +
-                `Quarantined pair ${exposureCollisionPorts.join("/")} and reallocating.\n`,
-            )
-            .catch(() => undefined);
-        }
-        throw new RuntimeServicePortBindCollision(
-          port,
-          exposureCollisionDiagnosis,
-          true,
-        );
       }
-      const deploymentBindConflict =
-        /local_trusted requires server\.bind=loopback/i.test(
-          `${failureMessage}\n${serviceOutputExcerpt}`,
-        );
-      // The guest reported an assigned-port EADDRINUSE, but no host listener owned
-      // the port. Explain that the runtime did not quarantine the pair, so a future
-      // occurrence needs no diagnostic cycle and the pool stays intact.
-      const unverifiedExposureCollision =
-        exposureTextNamesAssignedPort && !exposureHostCollision;
-      const actionableFailure = deploymentBindConflict
-        ? `${failureMessage} | deployment/bind conflict: local_trusted requires server.bind=loopback; the managed runtime requested an incompatible bind mode`
-        : unverifiedExposureCollision
-          ? `${failureMessage} | exposure port collision not verified: the guest reported EADDRINUSE on assigned port ${exposureNamedPorts.join("/")}, but no host listener owns it (${exposureCollisionDiagnosis ?? "owner unavailable"}); the runtime did not quarantine the pair`
-          : failureMessage;
-      throw new Error(
-        `Failed to start runtime service "${serviceName}": ${actionableFailure}${serviceOutputExcerpt ? ` | output: ${serviceOutputExcerpt.trim()}` : ""}`,
-      );
+    }
+    record.status = "running";
+    record.healthStatus = "healthy";
+    record.lastUsedAt = new Date().toISOString();
+    record.stoppedAt = null;
+    const serviceOutputExcerpt = await readServiceOutputExcerpt();
+    if (serviceOutputExcerpt && input.onLog) {
+      await input.onLog("stdout", `[service:${serviceName}] ${serviceOutputExcerpt}`);
+    }
+    await touchLocalServiceRegistryRecord(record.serviceKey, {
+      runtimeServiceId: record.id,
+      lastSeenAt: record.lastUsedAt,
     });
+  }).catch(async (err) => {
+    releasePortReservation(reservedPort);
+    releasePortReservation(claimedIdentityPort);
+    const failureMessage = err instanceof Error ? err.message : String(err);
+    const serviceOutputExcerpt = await readServiceOutputExcerpt();
+    const bindCollision = !exposureConfig && (
+      err instanceof RuntimeServicePortBindCollision || Boolean(
+        port
+        && (input.allowFixedPortFallback || portType === "auto")
+        && /(?:EADDRINUSE|address already in use)/i.test(`${failureMessage}\n${serviceOutputExcerpt}`),
+      )
+    );
+    // An exposed guest that exits with EADDRINUSE on its ASSIGNED port lost the
+    // port after allocation. Only the assigned app or HMR port is re-allocatable
+    // from the dedicated broker range, so quarantine and re-allocation apply only
+    // when the failure names one of those ports. An unrelated auxiliary-port
+    // conflict (a different port the guest also bound) leaves the valid pair
+    // intact and surfaces as a terminal error, not a quarantine that burns the
+    // bounded retries.
+    const exposureAssignedPorts: number[] =
+      exposureConfig && port
+        ? [port, ...(exposureConfig.includeTaskcoreViteHmr ? [deriveViteHmrPort(port)] : [])]
+        : [];
+    const collisionText = `${failureMessage}\n${serviceOutputExcerpt}`;
+    const exposureNamedPorts = exposureAssignedPorts.filter((candidate) =>
+      eaddrinuseTextNamesPort(collisionText, candidate),
+    );
+    // The guest owns its own output, so an assigned-port EADDRINUSE line is a
+    // claim, not proof. A managed guest can print a synthetic EADDRINUSE line for
+    // its assigned port with no host listener behind it. A quarantine on that text
+    // alone would burn the shared exposure-port pool across repeated starts. So the
+    // runtime reads live host listener state and quarantines only after it confirms
+    // that a real host listener owns the port.
+    const exposureTextNamesAssignedPort = Boolean(
+      exposureConfig && port && exposureNamedPorts.length > 0,
+    );
+    let exposureCollisionDiagnosis: string | null = null;
+    let exposureHostCollision = false;
+    if (exposureTextNamesAssignedPort) {
+      const facts: string[] = [];
+      const hostStates: ExposurePortHostState[] = [];
+      for (const collisionPort of exposureAssignedPorts) {
+        // `readLocalServicePortOwner` reads lsof and returns the listener pid, so a
+        // non-null pid also proves a present listener. `readListenerBindFacts` reads
+        // /proc for the same presence signal and the bound addresses.
+        const ownerPid = await readLocalServicePortOwner(collisionPort).catch(() => null);
+        const bind = await readListenerBindFacts(collisionPort).catch(() => null);
+        // Read the owner process group id too. The guest runs as a shell process
+        // group leader, so the real dev server usually binds the port from a
+        // descendant. The classify step matches the shell pid against the owner pgid
+        // to keep a guest descendant from looking like an external owner.
+        const ownerProcessGroupId =
+          ownerPid != null ? await readLocalServiceProcessGroupId(ownerPid).catch(() => null) : null;
+        hostStates.push({
+          port: collisionPort,
+          named: exposureNamedPorts.includes(collisionPort),
+          listenerPresent: Boolean(bind?.present) || ownerPid != null,
+          ownerPid,
+          ownerProcessGroupId,
+        });
+        const boundTo = bind?.present ? bind.addresses.join(", ") : "no listener";
+        facts.push(`port ${collisionPort} bound to ${boundTo}, owner pid ${ownerPid ?? "none"}`);
+      }
+      exposureHostCollision = classifyExposureHostCollisions({
+        childPid: child.pid ?? null,
+        ports: hostStates,
+      }).hostCollision;
+      exposureCollisionDiagnosis = facts.join("; ");
+    }
+    // Quarantine the whole assigned pair, not only the named port. The broker
+    // allocates the app and HMR ports as one unit, so a re-allocation must skip
+    // both to land on the next free pair.
+    const exposureCollisionPorts: number[] = exposureHostCollision ? exposureAssignedPorts : [];
+    if (child.pid) {
+      await terminateLocalService({
+        pid: child.pid,
+        processGroupId: child.pid,
+        port,
+      });
+    }
+    await cleanupRecordExposure(record, { preserveFailure: true });
+    record.status = "stopped";
+    record.healthStatus = "unhealthy";
+    record.lastUsedAt = new Date().toISOString();
+    record.stoppedAt = new Date().toISOString();
+    await removeLocalServiceRegistryRecord(record.serviceKey).catch(() => undefined);
+    if (exposureConfig) {
+      await persistRuntimeServiceRecord(record.db, record).catch(() => undefined);
+    }
+    if (bindCollision && port) throw new RuntimeServicePortBindCollision(port);
+    if (exposureHostCollision && port) {
+      // A verified host listener holds the assigned exposure port. Quarantine the
+      // pair so the bounded re-allocation never re-offers it, then throw a retryable
+      // collision. `startLocalRuntimeService` re-runs allocation, which skips the
+      // quarantined pair and takes the next free pair inside the dedicated range.
+      // This hardens a real host that races an external process for a range port.
+      for (const collisionPort of exposureCollisionPorts) {
+        quarantinedRuntimeExposurePorts.add(collisionPort);
+      }
+      if (input.onLog) {
+        await input.onLog(
+          "stderr",
+          `[service:${serviceName}] exposure port ${port} collided during startup (EADDRINUSE); `
+            + `${exposureCollisionDiagnosis ?? "owner unavailable"}. `
+            + `Quarantined pair ${exposureCollisionPorts.join("/")} and reallocating.\n`,
+        ).catch(() => undefined);
+      }
+      throw new RuntimeServicePortBindCollision(port, exposureCollisionDiagnosis, true);
+    }
+    const deploymentBindConflict = /local_trusted requires server\.bind=loopback/i.test(
+      `${failureMessage}\n${serviceOutputExcerpt}`,
+    );
+    // The guest reported an assigned-port EADDRINUSE, but no host listener owned
+    // the port. Explain that the runtime did not quarantine the pair, so a future
+    // occurrence needs no diagnostic cycle and the pool stays intact.
+    const unverifiedExposureCollision = exposureTextNamesAssignedPort && !exposureHostCollision;
+    const actionableFailure = deploymentBindConflict
+      ? `${failureMessage} | deployment/bind conflict: local_trusted requires server.bind=loopback; the managed runtime requested an incompatible bind mode`
+      : unverifiedExposureCollision
+        ? `${failureMessage} | exposure port collision not verified: the guest reported EADDRINUSE on assigned port ${exposureNamedPorts.join("/")}, but no host listener owns it (${exposureCollisionDiagnosis ?? "owner unavailable"}); the runtime did not quarantine the pair`
+        : failureMessage;
+    throw new Error(
+      `Failed to start runtime service "${serviceName}": ${actionableFailure}${serviceOutputExcerpt ? ` | output: ${serviceOutputExcerpt.trim()}` : ""}`,
+    );
+  });
 
   return { record, readiness: readinessPromise };
 }
@@ -7682,13 +7109,9 @@ async function spawnLocalRuntimeService(
 async function prepareRuntimeProvisioning(
   input: StartLocalRuntimeServiceInput,
 ): Promise<RuntimeServiceRecord | null> {
-  const runtimeProvisionCommand = asString(
-    input.runtimeProvisionCommand,
-    "",
-  ).trim();
+  const runtimeProvisionCommand = asString(input.runtimeProvisionCommand, "").trim();
   if (!runtimeProvisionCommand) return null;
-  const coordinator =
-    input.provisionCoordinator ?? createRuntimeProvisionCoordinator();
+  const coordinator = input.provisionCoordinator ?? createRuntimeProvisionCoordinator();
   if (coordinator.promise) {
     await coordinator.promise;
     return null;
@@ -7697,20 +7120,15 @@ async function prepareRuntimeProvisioning(
   const identity = resolveRuntimeServiceReuseIdentity({
     service: input.service,
     workspace: input.workspace,
+    executionWorkspaceId: input.executionWorkspaceId,
     agent: input.agent,
     issue: input.issue,
     adapterEnv: input.adapterEnv,
     scopeType: input.scopeType,
     scopeId: input.scopeId,
   });
-  if (!identity.command)
-    throw new Error(
-      `Runtime service "${identity.serviceName}" is missing command`,
-    );
-  const provisioningRecord = createProvisioningRuntimeServiceRecord(
-    input,
-    identity,
-  );
+  if (!identity.command) throw new Error(`Runtime service "${identity.serviceName}" is missing command`);
+  const provisioningRecord = createProvisioningRuntimeServiceRecord(input, identity);
   await persistRuntimeServiceRecord(input.db, provisioningRecord);
   if (input.onLog) {
     await input.onLog(
@@ -7732,9 +7150,7 @@ async function prepareRuntimeProvisioning(
     provisioningRecord.healthStatus = "unhealthy";
     provisioningRecord.lastUsedAt = nowIso;
     provisioningRecord.stoppedAt = nowIso;
-    await persistRuntimeServiceRecord(input.db, provisioningRecord).catch(
-      () => undefined,
-    );
+    await persistRuntimeServiceRecord(input.db, provisioningRecord).catch(() => undefined);
     if (input.onLog) {
       await input.onLog(
         "stderr",
@@ -7749,22 +7165,15 @@ async function startLocalRuntimeService(
   input: StartLocalRuntimeServiceInput,
   options?: { deferReadiness?: boolean },
 ): Promise<LocalRuntimeServiceStart> {
-  const runtimeProvisionCommand = asString(
-    input.runtimeProvisionCommand,
-    "",
-  ).trim();
-  const provisioningRecord =
-    input.preparedProvisioningRecord === undefined
-      ? await prepareRuntimeProvisioning(input)
-      : input.preparedProvisioningRecord;
+  const runtimeProvisionCommand = asString(input.runtimeProvisionCommand, "").trim();
+  const provisioningRecord = input.preparedProvisioningRecord === undefined
+    ? await prepareRuntimeProvisioning(input)
+    : input.preparedProvisioningRecord;
   let started: LocalRuntimeServiceStart | null = null;
   const excludedPorts = new Set(input.excludedPorts ?? []);
   const portConfig = parseObject(input.service.port);
   const portType = asString(portConfig.type, "");
-  const explicitPort = asNumber(
-    portConfig.value,
-    asNumber(input.service.port, 0),
-  );
+  const explicitPort = asNumber(portConfig.value, asNumber(input.service.port, 0));
   const fixedPortFallbackEnabled = Boolean(
     input.allowFixedPortFallback && portType !== "auto" && explicitPort > 0,
   );
@@ -7772,11 +7181,7 @@ async function startLocalRuntimeService(
   const deferReadiness = Boolean(options?.deferReadiness);
 
   try {
-    for (
-      let attempt = 0;
-      attempt < WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS;
-      attempt += 1
-    ) {
+    for (let attempt = 0; attempt < WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS; attempt += 1) {
       try {
         started = await spawnLocalRuntimeService({
           ...input,
@@ -7786,11 +7191,7 @@ async function startLocalRuntimeService(
         if (runtimeProvisionCommand) {
           await persistRuntimeServiceRecord(input.db, started.record);
         }
-        if (
-          provisioningRecord &&
-          started.record.id !== provisioningRecord.id &&
-          input.db
-        ) {
+        if (provisioningRecord && started.record.id !== provisioningRecord.id && input.db) {
           await input.db
             .delete(workspaceRuntimeServices)
             .where(eq(workspaceRuntimeServices.id, provisioningRecord.id));
@@ -7801,8 +7202,8 @@ async function startLocalRuntimeService(
         return started;
       } catch (error) {
         if (
-          !(error instanceof RuntimeServicePortBindCollision) ||
-          !(retryBindCollisions || error.exposureReallocatable)
+          !(error instanceof RuntimeServicePortBindCollision)
+          || !(retryBindCollisions || error.exposureReallocatable)
         ) {
           throw error;
         }
@@ -7820,29 +7221,19 @@ async function startLocalRuntimeService(
         attemptedPorts: [...excludedPorts],
       });
     }
-    throw conflict(
-      "No safe automatically allocated runtime service port is available.",
-      {
-        code: "workspace_runtime_port_allocation_exhausted",
-        attemptedPortCount: excludedPorts.size,
-        remediation:
-          "Retry the start or configure a different runtime service port.",
-      },
-    );
+    throw conflict("No safe automatically allocated runtime service port is available.", {
+      code: "workspace_runtime_port_allocation_exhausted",
+      attemptedPortCount: excludedPorts.size,
+      remediation: "Retry the start or configure a different runtime service port.",
+    });
   } catch (error) {
-    if (
-      !started &&
-      provisioningRecord &&
-      provisioningRecord.status === "starting"
-    ) {
+    if (!started && provisioningRecord && provisioningRecord.status === "starting") {
       const nowIso = new Date().toISOString();
       provisioningRecord.status = "failed";
       provisioningRecord.healthStatus = "unhealthy";
       provisioningRecord.lastUsedAt = nowIso;
       provisioningRecord.stoppedAt = nowIso;
-      await persistRuntimeServiceRecord(input.db, provisioningRecord).catch(
-        () => undefined,
-      );
+      await persistRuntimeServiceRecord(input.db, provisioningRecord).catch(() => undefined);
     }
     throw error;
   }
@@ -7852,10 +7243,7 @@ function scheduleIdleStop(record: RuntimeServiceRecord) {
   clearIdleTimer(record);
   const stopType = asString(record.stopPolicy?.type, "manual");
   if (stopType !== "idle_timeout") return;
-  const idleSeconds = Math.max(
-    1,
-    asNumber(record.stopPolicy?.idleSeconds, 1800),
-  );
+  const idleSeconds = Math.max(1, asNumber(record.stopPolicy?.idleSeconds, 1800));
   record.idleTimer = setTimeout(() => {
     stopRuntimeService(record.id).catch(() => undefined);
   }, idleSeconds * 1000);
@@ -7873,30 +7261,19 @@ async function cleanupRecordExposure(
     handle: record.exposureHandle,
     ports,
   });
-  for (const port of result.quarantinedPorts)
-    quarantinedRuntimeExposurePorts.add(port);
+  for (const port of result.quarantinedPorts) quarantinedRuntimeExposurePorts.add(port);
   // Drop the in-process pair claim on teardown. The *lease* reservation is what
   // still protects the pair from another workspace (PAP-17419) — this only
   // releases the short-lived hold that keeps concurrent allocators apart, and
   // keeping it would block this very lane's own restart.
   if (record.port !== null && isRuntimeExposureAppPort(record.port)) {
-    exposurePortPairClaims.release({
-      appPort: record.port,
-      hmrPort: deriveViteHmrPort(record.port),
-    });
+    exposurePortPairClaims.release({ appPort: record.port, hmrPort: deriveViteHmrPort(record.port) });
   }
   if (result.status.state === "removed") {
     record.exposureHandle = null;
-    record.exposure =
-      options?.preserveFailure && previous.state === "failed"
-        ? { ...previous, publicUrl: null, updatedAt: new Date().toISOString() }
-        : {
-            ...previous,
-            state: "removed",
-            publicUrl: null,
-            lastError: null,
-            updatedAt: new Date().toISOString(),
-          };
+    record.exposure = options?.preserveFailure && previous.state === "failed"
+      ? { ...previous, publicUrl: null, updatedAt: new Date().toISOString() }
+      : { ...previous, state: "removed", publicUrl: null, lastError: null, updatedAt: new Date().toISOString() };
   } else {
     record.exposure = {
       ...previous,
@@ -7910,7 +7287,21 @@ async function cleanupRecordExposure(
   await persistRuntimeServiceRecord(record.db, record).catch(() => undefined);
 }
 
+async function withRuntimeStopWork<T>(stop: () => Promise<T>): Promise<T> {
+  runtimeStopsInFlight += 1;
+  try { return await stop(); }
+  catch (error) {
+    runtimeReconstructionComplete = false;
+    runtimeReconstructionEpoch += 1;
+    throw error;
+  } finally { runtimeStopsInFlight -= 1; }
+}
+
 async function stopRuntimeService(serviceId: string) {
+  return withRuntimeStopWork(() => stopRuntimeServiceRecord(serviceId));
+}
+
+async function stopRuntimeServiceRecord(serviceId: string) {
   const record = runtimeServicesById.get(serviceId);
   if (!record) return;
   clearIdleTimer(record);
@@ -7938,10 +7329,7 @@ async function stopRuntimeService(serviceId: string) {
   record.lastUsedAt = new Date().toISOString();
   record.stoppedAt = new Date().toISOString();
   runtimeServicesById.delete(serviceId);
-  if (
-    record.reuseKey &&
-    runtimeServicesByReuseKey.get(record.reuseKey) === record.id
-  ) {
+  if (record.reuseKey && runtimeServicesByReuseKey.get(record.reuseKey) === record.id) {
     runtimeServicesByReuseKey.delete(record.reuseKey);
   }
   await removeLocalServiceRegistryRecord(record.serviceKey);
@@ -7997,15 +7385,8 @@ async function markPersistedRuntimeServicesStoppedForExecutionWorkspace(input: {
     .from(workspaceRuntimeServices)
     .where(
       and(
-        eq(
-          workspaceRuntimeServices.executionWorkspaceId,
-          input.executionWorkspaceId,
-        ),
-        inArray(workspaceRuntimeServices.status, [
-          "provisioning",
-          "starting",
-          "running",
-        ]),
+        eq(workspaceRuntimeServices.executionWorkspaceId, input.executionWorkspaceId),
+        inArray(workspaceRuntimeServices.status, ["provisioning", "starting", "running"]),
       ),
     );
   for (const row of exposureRows) {
@@ -8015,8 +7396,7 @@ async function markPersistedRuntimeServicesStoppedForExecutionWorkspace(input: {
       handle: row.exposureHandle,
       ports: row.exposure.listeners.map((listener) => listener.targetPort),
     });
-    for (const port of cleanup.quarantinedPorts)
-      quarantinedRuntimeExposurePorts.add(port);
+    for (const port of cleanup.quarantinedPorts) quarantinedRuntimeExposurePorts.add(port);
     const exposure: RuntimeExposureStatus = {
       ...row.exposure,
       state: cleanup.status.state,
@@ -8028,8 +7408,7 @@ async function markPersistedRuntimeServicesStoppedForExecutionWorkspace(input: {
       .update(workspaceRuntimeServices)
       .set({
         exposure,
-        exposureHandle:
-          cleanup.status.state === "removed" ? null : row.exposureHandle,
+        exposureHandle: cleanup.status.state === "removed" ? null : row.exposureHandle,
         url: null,
       })
       .where(eq(workspaceRuntimeServices.id, row.id));
@@ -8045,15 +7424,8 @@ async function markPersistedRuntimeServicesStoppedForExecutionWorkspace(input: {
     })
     .where(
       and(
-        eq(
-          workspaceRuntimeServices.executionWorkspaceId,
-          input.executionWorkspaceId,
-        ),
-        inArray(workspaceRuntimeServices.status, [
-          "provisioning",
-          "starting",
-          "running",
-        ]),
+        eq(workspaceRuntimeServices.executionWorkspaceId, input.executionWorkspaceId),
+        inArray(workspaceRuntimeServices.status, ["provisioning", "starting", "running"]),
       ),
     );
 }
@@ -8096,9 +7468,7 @@ export function decideStaleExposureReclaim(input: {
   if (input.ownedListeners === null) {
     return { action: "defer", reason: "broker_unreachable" };
   }
-  const owned = input.ownedListeners.some(
-    (listener) => listener.runtimeId === input.runtimeId,
-  );
+  const owned = input.ownedListeners.some((listener) => listener.runtimeId === input.runtimeId);
   return owned
     ? { action: "reclaim", reason: "owned_by_broker" }
     : { action: "clear_bookkeeping", reason: "not_owned_by_broker" };
@@ -8169,8 +7539,7 @@ async function cleanupPersistedExposureRows(
       handle: row.exposureHandle,
       ports: row.exposure.listeners.map((listener) => listener.targetPort),
     });
-    for (const port of cleanup.quarantinedPorts)
-      quarantinedRuntimeExposurePorts.add(port);
+    for (const port of cleanup.quarantinedPorts) quarantinedRuntimeExposurePorts.add(port);
     await db
       .update(workspaceRuntimeServices)
       .set({
@@ -8182,17 +7551,13 @@ async function cleanupPersistedExposureRows(
           lastError: cleanup.status.lastError,
           updatedAt: new Date().toISOString(),
         },
-        exposureHandle:
-          cleanup.status.state === "removed" ? null : row.exposureHandle,
+        exposureHandle: cleanup.status.state === "removed" ? null : row.exposureHandle,
       })
       .where(eq(workspaceRuntimeServices.id, row.id));
   }
 }
 
-function registerRuntimeService(
-  db: Db | undefined,
-  record: RuntimeServiceRecord,
-) {
+function registerRuntimeService(db: Db | undefined, record: RuntimeServiceRecord) {
   record.db = db;
   runtimeServicesById.set(record.id, record);
   if (record.reuseKey) {
@@ -8204,15 +7569,11 @@ function registerRuntimeService(
     if (!current) return;
     clearIdleTimer(current);
     current.status = code === 0 || signal === "SIGTERM" ? "stopped" : "failed";
-    current.healthStatus =
-      current.status === "failed" ? "unhealthy" : "unknown";
+    current.healthStatus = current.status === "failed" ? "unhealthy" : "unknown";
     current.lastUsedAt = new Date().toISOString();
     current.stoppedAt = new Date().toISOString();
     runtimeServicesById.delete(current.id);
-    if (
-      current.reuseKey &&
-      runtimeServicesByReuseKey.get(current.reuseKey) === current.id
-    ) {
+    if (current.reuseKey && runtimeServicesByReuseKey.get(current.reuseKey) === current.id) {
       runtimeServicesByReuseKey.delete(current.reuseKey);
     }
     void (async () => {
@@ -8237,14 +7598,11 @@ function registerRuntimeService(
 }
 
 function readRuntimeServiceEntries(config: Record<string, unknown>) {
-  return listWorkspaceServiceCommandDefinitions(
-    parseObject(config.workspaceRuntime),
-  ).map((command) => command.rawConfig);
+  return listWorkspaceServiceCommandDefinitions(parseObject(config.workspaceRuntime))
+    .map((command) => command.rawConfig);
 }
 
-export function listConfiguredRuntimeServiceEntries(
-  config: Record<string, unknown>,
-) {
+export function listConfiguredRuntimeServiceEntries(config: Record<string, unknown>) {
   return readRuntimeServiceEntries(config);
 }
 
@@ -8259,12 +7617,8 @@ function readConfiguredServiceStates(config: Record<string, unknown>) {
   return states;
 }
 
-function readDesiredRuntimeState(
-  value: unknown,
-): WorkspaceRuntimeDesiredState | null {
-  return value === "running" || value === "stopped" || value === "manual"
-    ? value
-    : null;
+function readDesiredRuntimeState(value: unknown): WorkspaceRuntimeDesiredState | null {
+  return value === "running" || value === "stopped" || value === "manual" ? value : null;
 }
 
 export function buildWorkspaceRuntimeDesiredStatePatch(input: {
@@ -8278,17 +7632,14 @@ export function buildWorkspaceRuntimeDesiredStatePatch(input: {
   serviceStates: WorkspaceRuntimeServiceStateMap | null;
 } {
   const configuredServices = listConfiguredRuntimeServiceEntries(input.config);
-  const fallbackState: WorkspaceRuntimeDesiredState =
-    readDesiredRuntimeState(input.currentDesiredState) ?? "stopped";
+  const fallbackState: WorkspaceRuntimeDesiredState = readDesiredRuntimeState(input.currentDesiredState) ?? "stopped";
   const nextServiceStates: WorkspaceRuntimeServiceStateMap = {};
 
   for (let index = 0; index < configuredServices.length; index += 1) {
-    nextServiceStates[String(index)] =
-      input.currentServiceStates?.[String(index)] ?? fallbackState;
+    nextServiceStates[String(index)] = input.currentServiceStates?.[String(index)] ?? fallbackState;
   }
 
-  const nextState: WorkspaceRuntimeDesiredState =
-    input.action === "stop" ? "stopped" : "running";
+  const nextState: WorkspaceRuntimeDesiredState = input.action === "stop" ? "stopped" : "running";
   const applyActionState = (index: number) => {
     const key = String(index);
     // Manual services are intentionally left under operator control even when
@@ -8300,16 +7651,11 @@ export function buildWorkspaceRuntimeDesiredStatePatch(input: {
     for (let index = 0; index < configuredServices.length; index += 1) {
       applyActionState(index);
     }
-  } else if (
-    input.serviceIndex >= 0 &&
-    input.serviceIndex < configuredServices.length
-  ) {
+  } else if (input.serviceIndex >= 0 && input.serviceIndex < configuredServices.length) {
     applyActionState(input.serviceIndex);
   }
 
-  const desiredState = Object.values(nextServiceStates).some(
-    (state) => state === "running",
-  )
+  const desiredState = Object.values(nextServiceStates).some((state) => state === "running")
     ? "running"
     : Object.values(nextServiceStates).some((state) => state === "manual")
       ? "manual"
@@ -8317,8 +7663,7 @@ export function buildWorkspaceRuntimeDesiredStatePatch(input: {
 
   return {
     desiredState,
-    serviceStates:
-      Object.keys(nextServiceStates).length > 0 ? nextServiceStates : null,
+    serviceStates: Object.keys(nextServiceStates).length > 0 ? nextServiceStates : null,
   };
 }
 
@@ -8330,10 +7675,8 @@ function selectRuntimeServiceEntries(input: {
   serviceStates?: WorkspaceRuntimeServiceStateMap | null;
 }) {
   const entries = listConfiguredRuntimeServiceEntries(input.config);
-  const states =
-    input.serviceStates ?? readConfiguredServiceStates(input.config);
-  const fallbackState: WorkspaceRuntimeDesiredState =
-    readDesiredRuntimeState(input.defaultDesiredState) ?? "stopped";
+  const states = input.serviceStates ?? readConfiguredServiceStates(input.config);
+  const fallbackState: WorkspaceRuntimeDesiredState = readDesiredRuntimeState(input.defaultDesiredState) ?? "stopped";
 
   return entries.filter((_, index) => {
     if (input.serviceIndex !== undefined && input.serviceIndex !== null) {
@@ -8344,14 +7687,14 @@ function selectRuntimeServiceEntries(input: {
   });
 }
 
-async function isPersistedIsolatedExecutionWorkspace(input: {
+async function inspectPersistedRuntimeWorkspace(input: {
   db?: Db;
   companyId: string;
   executionWorkspaceId?: string | null;
 }) {
-  if (!input.db || !input.executionWorkspaceId) return false;
+  if (!input.db || !input.executionWorkspaceId) return { isolated: false, remote: false };
   const row = await input.db
-    .select({ mode: executionWorkspaces.mode })
+    .select({ mode: executionWorkspaces.mode, metadata: executionWorkspaces.metadata })
     .from(executionWorkspaces)
     .where(
       and(
@@ -8361,7 +7704,7 @@ async function isPersistedIsolatedExecutionWorkspace(input: {
     )
     .limit(1)
     .then((rows) => rows[0] ?? null);
-  return row?.mode === "isolated_workspace";
+  return { isolated: row?.mode === "isolated_workspace", remote: Boolean(readRemoteWorkspaceAuthority(row?.metadata)) };
 }
 
 type EnsureRuntimeServicesForRunInput = {
@@ -8372,6 +7715,7 @@ type EnsureRuntimeServicesForRunInput = {
   workspace: RealizedExecutionWorkspace;
   executionWorkspaceId?: string | null;
   config: Record<string, unknown>;
+  skipHostProvision?: boolean;
   adapterEnv: Record<string, string>;
   onLog?: (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
   recorder?: WorkspaceOperationRecorder | null;
@@ -8383,20 +7727,29 @@ async function ensureRuntimeServicesForRunInvocation(
   const rawServices = selectRuntimeServiceEntries({
     config: input.config,
     respectDesiredStates: true,
-    defaultDesiredState:
-      readDesiredRuntimeState(input.config.desiredState) ?? "running",
+    defaultDesiredState: readDesiredRuntimeState(input.config.desiredState) ?? "running",
     serviceStates: readConfiguredServiceStates(input.config),
   });
   const acquiredServiceIds: string[] = [];
   const refs: RuntimeServiceRef[] = [];
-  const runtimeProvision = resolveRuntimeProvision(input);
-  const runtimeProvisionCommand = runtimeProvision.command;
-  const provisionCoordinator = createRuntimeProvisionCoordinator();
-  const allowFixedPortFallback = await isPersistedIsolatedExecutionWorkspace({
+  const persistedWorkspace = await inspectPersistedRuntimeWorkspace({
     db: input.db,
     companyId: input.agent.companyId,
     executionWorkspaceId: input.executionWorkspaceId,
   });
+  if (persistedWorkspace.remote) {
+    if (rawServices.length > 0) {
+      throw new WorkspaceRuntimeValidationFailure("Remote workspace storage does not support Core workspace services.",
+        { reason: "remote_workspace_runtime_services_unsupported" });
+    }
+    return [];
+  }
+  const allowFixedPortFallback = persistedWorkspace.isolated;
+  const runtimeProvision = input.skipHostProvision
+    ? { command: "", kind: null }
+    : resolveRuntimeProvision(input);
+  const runtimeProvisionCommand = runtimeProvision.command;
+  const provisionCoordinator = createRuntimeProvisionCoordinator();
   runtimeServiceLeasesByRun.set(input.runId, acquiredServiceIds);
 
   try {
@@ -8412,6 +7765,7 @@ async function ensureRuntimeServicesForRunInvocation(
       const reuseKey = resolveRuntimeServiceReuseIdentity({
         service,
         workspace: input.workspace,
+        executionWorkspaceId: input.executionWorkspaceId,
         agent: input.agent,
         issue: input.issue,
         adapterEnv: input.adapterEnv,
@@ -8470,12 +7824,8 @@ async function ensureRuntimeServicesForRunInvocation(
   return refs;
 }
 
-async function withRuntimeStartMutex<T>(
-  ownerKey: string,
-  start: () => Promise<T>,
-): Promise<T> {
-  const previous =
-    runtimeControlStartByOwner.get(ownerKey) ?? Promise.resolve();
+async function withRuntimeStartMutex<T>(ownerKey: string, start: () => Promise<T>): Promise<T> {
+  const previous = runtimeControlStartByOwner.get(ownerKey) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
     release = resolve;
@@ -8487,8 +7837,7 @@ async function withRuntimeStartMutex<T>(
     return await start();
   } finally {
     release();
-    if (runtimeControlStartByOwner.get(ownerKey) === queued)
-      runtimeControlStartByOwner.delete(ownerKey);
+    if (runtimeControlStartByOwner.get(ownerKey) === queued) runtimeControlStartByOwner.delete(ownerKey);
   }
 }
 
@@ -8501,10 +7850,9 @@ function resolveRuntimeStartMutexPlan(input: {
   agent: ExecutionWorkspaceAgentRef;
   adapterEnv: Record<string, string>;
 }) {
-  const fallbackOwnerId =
-    input.executionWorkspaceId ??
-    input.workspace.workspaceId ??
-    path.resolve(input.workspace.cwd);
+  const fallbackOwnerId = input.executionWorkspaceId
+    ?? input.workspace.workspaceId
+    ?? path.resolve(input.workspace.cwd);
   const replacementReuseKeys: string[] = [];
   const keys = input.services.map((service) => {
     const { scopeType, scopeId } = resolveServiceScopeId({
@@ -8518,6 +7866,7 @@ function resolveRuntimeStartMutexPlan(input: {
     const reuseKey = resolveRuntimeServiceReuseIdentity({
       service,
       workspace: input.workspace,
+      executionWorkspaceId: input.executionWorkspaceId,
       agent: input.agent,
       issue: input.issue,
       adapterEnv: input.adapterEnv,
@@ -8528,9 +7877,8 @@ function resolveRuntimeStartMutexPlan(input: {
     // reuse identity. For an initial start, retain owner-level concurrency so
     // the exposure allocator's in-flight pair claims remain authoritative.
     if (
-      reuseKey &&
-      (runtimeServicesByReuseKey.has(reuseKey) ||
-        runtimeReplacementClaimsByReuseKey.has(reuseKey))
+      reuseKey
+      && (runtimeServicesByReuseKey.has(reuseKey) || runtimeReplacementClaimsByReuseKey.has(reuseKey))
     ) {
       runtimeReplacementClaimsByReuseKey.set(
         reuseKey,
@@ -8567,14 +7915,30 @@ async function withRuntimeStartMutexes<T>(
   return await acquire(0);
 }
 
+async function withRuntimeServiceSourceLocks<T>(input: {
+  db?: Db; workspace: RealizedExecutionWorkspace; agent: ExecutionWorkspaceAgentRef;
+  issue: ExecutionWorkspaceIssueRef | null; adapterEnv: Record<string, string>; services: Record<string, unknown>[];
+}, action: () => Promise<T>): Promise<T> {
+  if (!input.db || input.services.length === 0) return action();
+  const paths = [...localWorkspaceSourcePaths({ cwd: input.workspace.cwd, providerRef: input.workspace.worktreePath }),
+    input.workspace.baseCwd, ...input.services.map(service =>
+    resolveRuntimeServiceReuseIdentity({ ...input, service, scopeType: "project_workspace", scopeId: input.workspace.workspaceId }).serviceCwd)];
+  const projectIds: string[] = [], issueIds: string[] = [];
+  for (const cwd of new Set(paths)) {
+    const identities = await workspaceSourceIdentities(input.agent.companyId, cwd);
+    projectIds.push(...identities.projectIds);
+    issueIds.push(...identities.issueIds);
+  }
+  return withWorkspaceSourceLocks(input.db, { companyId: input.agent.companyId, projectIds, issueIds }, action);
+}
+
 export async function ensureRuntimeServicesForRun(
   input: EnsureRuntimeServicesForRunInput,
 ): Promise<RuntimeServiceRef[]> {
   const services = selectRuntimeServiceEntries({
     config: input.config,
     respectDesiredStates: true,
-    defaultDesiredState:
-      readDesiredRuntimeState(input.config.desiredState) ?? "running",
+    defaultDesiredState: readDesiredRuntimeState(input.config.desiredState) ?? "running",
     serviceStates: readConfiguredServiceStates(input.config),
   });
   const mutexPlan = resolveRuntimeStartMutexPlan({
@@ -8587,8 +7951,9 @@ export async function ensureRuntimeServicesForRun(
     adapterEnv: input.adapterEnv,
   });
   try {
-    return await withRuntimeStartMutexes(mutexPlan.ownerKeys, () =>
-      ensureRuntimeServicesForRunInvocation(input),
+    return await withRuntimeStartMutexes(
+      mutexPlan.ownerKeys,
+      () => withRuntimeServiceSourceLocks({ ...input, services }, () => ensureRuntimeServicesForRunInvocation(input)),
     );
   } finally {
     releaseRuntimeReplacementClaims(mutexPlan.replacementReuseKeys);
@@ -8639,8 +8004,7 @@ async function startRuntimeServicesForWorkspaceControlUnlocked(
   const refs: RuntimeServiceRef[] = [];
   const pendingReadiness: PendingRuntimeServiceReadiness[] = [];
   const startedServiceIds: string[] = [];
-  const requestedRuntimeServiceId =
-    rawServices.length === 1 ? input.runtimeServiceId : null;
+  const requestedRuntimeServiceId = rawServices.length === 1 ? input.runtimeServiceId : null;
 
   for (const service of rawServices) {
     const { scopeType, scopeId } = resolveServiceScopeId({
@@ -8654,6 +8018,7 @@ async function startRuntimeServicesForWorkspaceControlUnlocked(
     const reuseKey = resolveRuntimeServiceReuseIdentity({
       service,
       workspace: input.workspace,
+      executionWorkspaceId: input.executionWorkspaceId,
       agent: input.actor,
       issue: input.issue,
       adapterEnv: input.adapterEnv,
@@ -8663,17 +8028,9 @@ async function startRuntimeServicesForWorkspaceControlUnlocked(
 
     if (reuseKey) {
       const existing = await findHealthyRunningRuntimeService(reuseKey);
-      if (
-        existing &&
-        (!requestedRuntimeServiceId ||
-          existing.id === requestedRuntimeServiceId)
-      ) {
+      if (existing && (!requestedRuntimeServiceId || existing.id === requestedRuntimeServiceId)) {
         const prepared = options?.preparedProvisioning;
-        if (
-          prepared?.service === service &&
-          prepared.record.id !== existing.id &&
-          persistenceDb
-        ) {
+        if (prepared?.service === service && prepared.record.id !== existing.id && persistenceDb) {
           await persistenceDb
             .delete(workspaceRuntimeServices)
             .where(eq(workspaceRuntimeServices.id, prepared.record.id));
@@ -8728,11 +8085,7 @@ async function startRuntimeServicesForWorkspaceControlUnlocked(
     await persistRuntimeServiceRecord(persistenceDb, started.record);
     refs.push(toRuntimeServiceRef(started.record));
 
-    if (
-      options?.deferReadiness &&
-      started.record.status === "starting" &&
-      !started.record.reused
-    ) {
+    if (options?.deferReadiness && started.record.status === "starting" && !started.record.reused) {
       // Attach a rejection handler immediately; the caller awaits the same promise after
       // the DB transaction commits, but transaction failures may skip that wait path.
       started.readiness.catch(() => undefined);
@@ -8760,12 +8113,8 @@ async function lockWorkspaceRuntimeStartParents(
         ),
       )
       .for("update");
-    if (!lockedExecutionWorkspace)
-      throw new Error(
-        "Execution workspace not found before starting runtime services",
-      );
-    allowFixedPortFallback =
-      lockedExecutionWorkspace.mode === "isolated_workspace";
+    if (!lockedExecutionWorkspace) throw new Error("Execution workspace not found before starting runtime services");
+    allowFixedPortFallback = lockedExecutionWorkspace.mode === "isolated_workspace";
   }
 
   if (input.workspace.workspaceId) {
@@ -8779,10 +8128,7 @@ async function lockWorkspaceRuntimeStartParents(
         ),
       )
       .for("update");
-    if (!lockedProjectWorkspace)
-      throw new Error(
-        "Project workspace not found before starting runtime services",
-      );
+    if (!lockedProjectWorkspace) throw new Error("Project workspace not found before starting runtime services");
   }
 
   return allowFixedPortFallback;
@@ -8795,27 +8141,16 @@ function canRetryDeferredPortBindCollision(
   const portConfig = parseObject(service.port);
   const portType = asString(portConfig.type, "");
   const explicitPort = asNumber(portConfig.value, asNumber(service.port, 0));
-  return (
-    portType === "auto" || Boolean(allowFixedPortFallback && explicitPort > 0)
-  );
+  return portType === "auto" || Boolean(allowFixedPortFallback && explicitPort > 0);
 }
 
-async function discardFailedDeferredRuntimeStart(
-  db: Db,
-  record: RuntimeServiceRecord,
-) {
+async function discardFailedDeferredRuntimeStart(db: Db, record: RuntimeServiceRecord) {
   clearIdleTimer(record);
-  if (runtimeServicesById.get(record.id) === record)
-    runtimeServicesById.delete(record.id);
-  if (
-    record.reuseKey &&
-    runtimeServicesByReuseKey.get(record.reuseKey) === record.id
-  ) {
+  if (runtimeServicesById.get(record.id) === record) runtimeServicesById.delete(record.id);
+  if (record.reuseKey && runtimeServicesByReuseKey.get(record.reuseKey) === record.id) {
     runtimeServicesByReuseKey.delete(record.reuseKey);
   }
-  await removeLocalServiceRegistryRecord(record.serviceKey).catch(
-    () => undefined,
-  );
+  await removeLocalServiceRegistryRecord(record.serviceKey).catch(() => undefined);
   await persistRuntimeServiceRecord(db, record);
 }
 
@@ -8826,25 +8161,23 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
     config: input.config,
     serviceIndex: input.serviceIndex,
     respectDesiredStates: input.respectDesiredStates,
-    defaultDesiredState:
-      readDesiredRuntimeState(input.config.desiredState) ?? "stopped",
+    defaultDesiredState: readDesiredRuntimeState(input.config.desiredState) ?? "stopped",
     serviceStates: readConfiguredServiceStates(input.config),
   });
   const invocationId = input.invocationId ?? randomUUID();
   const runtimeProvision = resolveRuntimeProvision(input);
   const runtimeProvisionCommand = runtimeProvision.command;
   const provisionCoordinator = createRuntimeProvisionCoordinator();
-  const hasHttpsExposure =
-    await anyRuntimeServiceUsesHttpsExposure(rawServices);
+  const hasHttpsExposure = await anyRuntimeServiceUsesHttpsExposure(rawServices);
 
   if (
-    rawServices.length === 0 ||
-    !input.db ||
-    (!input.executionWorkspaceId && !input.workspace.workspaceId) ||
+    rawServices.length === 0
+    || !input.db
+    || (!input.executionWorkspaceId && !input.workspace.workspaceId)
     // The reservation row must commit before the backend binds. Keeping this
     // path outside the parent-row transaction avoids a crash window where the
     // broker lease exists but the DB transaction has not committed its handle.
-    hasHttpsExposure
+    || hasHttpsExposure
   ) {
     const batch = await startRuntimeServicesForWorkspaceControlUnlocked(
       input,
@@ -8885,6 +8218,7 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
         const reuseKey = resolveRuntimeServiceReuseIdentity({
           service,
           workspace: input.workspace,
+          executionWorkspaceId: input.executionWorkspaceId,
           agent: input.actor,
           issue: input.issue,
           adapterEnv: input.adapterEnv,
@@ -8921,10 +8255,7 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
 
     await input.db.transaction(async (tx) => {
       const txDb = tx as unknown as Db;
-      allowFixedPortFallback = await lockWorkspaceRuntimeStartParents(
-        txDb,
-        input,
-      );
+      allowFixedPortFallback = await lockWorkspaceRuntimeStartParents(txDb, input);
 
       // Branch reconciliation takes these same parent row locks before mutating
       // a recorded branch. Persisting a `starting` service row before commit closes
@@ -8961,31 +8292,18 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
         } catch (error) {
           await discardFailedDeferredRuntimeStart(input.db, pending.record);
           if (
-            !(error instanceof RuntimeServicePortBindCollision) ||
-            !canRetryDeferredPortBindCollision(
-              pending.service,
-              allowFixedPortFallback,
-            )
+            !(error instanceof RuntimeServicePortBindCollision)
+            || !canRetryDeferredPortBindCollision(pending.service, allowFixedPortFallback)
           ) {
             throw error;
           }
 
           excludedPorts.add(error.port);
-          if (
-            excludedPorts.size >= WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS
-          ) {
+          if (excludedPorts.size >= WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS) {
             const portConfig = parseObject(pending.service.port);
             const portType = asString(portConfig.type, "");
-            const preferredPort = asNumber(
-              portConfig.value,
-              asNumber(pending.service.port, 0),
-            );
-            if (
-              allowFixedPortFallback &&
-              portType !== "auto" &&
-              preferredPort > 0 &&
-              input.executionWorkspaceId
-            ) {
+            const preferredPort = asNumber(portConfig.value, asNumber(pending.service.port, 0));
+            if (allowFixedPortFallback && portType !== "auto" && preferredPort > 0 && input.executionWorkspaceId) {
               throw await buildRuntimePortAllocationConflict({
                 db: input.db,
                 companyId: input.actor.companyId,
@@ -8994,15 +8312,11 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
                 attemptedPorts: [...excludedPorts],
               });
             }
-            throw conflict(
-              "No safe automatically allocated runtime service port is available.",
-              {
-                code: "workspace_runtime_port_allocation_exhausted",
-                attemptedPortCount: excludedPorts.size,
-                remediation:
-                  "Retry the start or configure a different runtime service port.",
-              },
-            );
+            throw conflict("No safe automatically allocated runtime service port is available.", {
+              code: "workspace_runtime_port_allocation_exhausted",
+              attemptedPortCount: excludedPorts.size,
+              remediation: "Retry the start or configure a different runtime service port.",
+            });
           }
 
           const failedRecordId = pending.record.id;
@@ -9014,14 +8328,8 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
           let retryAllowsFixedPortFallback = false;
           await input.db.transaction(async (tx) => {
             const txDb = tx as unknown as Db;
-            retryAllowsFixedPortFallback =
-              await lockWorkspaceRuntimeStartParents(txDb, input);
-            if (
-              !canRetryDeferredPortBindCollision(
-                pending!.service,
-                retryAllowsFixedPortFallback,
-              )
-            ) {
+            retryAllowsFixedPortFallback = await lockWorkspaceRuntimeStartParents(txDb, input);
+            if (!canRetryDeferredPortBindCollision(pending!.service, retryAllowsFixedPortFallback)) {
               throw error;
             }
             retryBatch = await startRuntimeServicesForWorkspaceControlUnlocked(
@@ -9045,11 +8353,8 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
             }
           }
           const replacementRef = retryBatch.refs[0];
-          const failedRefIndex = startBatch.refs.findIndex(
-            (ref) => ref.id === failedRecordId,
-          );
-          if (replacementRef && failedRefIndex >= 0)
-            startBatch.refs[failedRefIndex] = replacementRef;
+          const failedRefIndex = startBatch.refs.findIndex((ref) => ref.id === failedRecordId);
+          if (replacementRef && failedRefIndex >= 0) startBatch.refs[failedRefIndex] = replacementRef;
           pending = retryBatch.pendingReadiness[0] ?? null;
         }
       }
@@ -9069,10 +8374,7 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
       preparedProvisioning.record.healthStatus = "unhealthy";
       preparedProvisioning.record.lastUsedAt = nowIso;
       preparedProvisioning.record.stoppedAt = nowIso;
-      await persistRuntimeServiceRecord(
-        input.db,
-        preparedProvisioning.record,
-      ).catch(() => undefined);
+      await persistRuntimeServiceRecord(input.db, preparedProvisioning.record).catch(() => undefined);
     }
     throw error;
   }
@@ -9085,10 +8387,10 @@ export async function startRuntimeServicesForWorkspaceControl(
     config: input.config,
     serviceIndex: input.serviceIndex,
     respectDesiredStates: input.respectDesiredStates,
-    defaultDesiredState:
-      readDesiredRuntimeState(input.config.desiredState) ?? "stopped",
+    defaultDesiredState: readDesiredRuntimeState(input.config.desiredState) ?? "stopped",
     serviceStates: readConfiguredServiceStates(input.config),
   });
+  if (services.length === 0) return [];
   const invocationId = input.invocationId ?? "workspace_control";
   const mutexPlan = resolveRuntimeStartMutexPlan({
     services,
@@ -9100,8 +8402,32 @@ export async function startRuntimeServicesForWorkspaceControl(
     adapterEnv: input.adapterEnv,
   });
   try {
-    return await withRuntimeStartMutexes(mutexPlan.ownerKeys, () =>
-      startRuntimeServicesForWorkspaceControlInvocation(input),
+    return await withRuntimeStartMutexes(
+      mutexPlan.ownerKeys,
+      () => withRuntimeServiceSourceLocks({ ...input, agent: input.actor, services }, async () => {
+        if (!input.db || !input.executionWorkspaceId) return startRuntimeServicesForWorkspaceControlInvocation(input);
+        // Startup and direct callers can bypass the HTTP operation recorder.
+        // Keep migration fenced through provision/bind/persistence, including the
+        // HTTPS path which intentionally commits its reservation before binding.
+        return withExecutionWorkspaceLifecycleLock(input.db, input.executionWorkspaceId, async (tx) => {
+          const [fresh] = await tx.select({ cwd: executionWorkspaces.cwd, metadata: executionWorkspaces.metadata })
+            .from(executionWorkspaces).where(and(eq(executionWorkspaces.id, input.executionWorkspaceId!),
+              eq(executionWorkspaces.companyId, input.actor.companyId)));
+          if (!fresh) throw new Error("Execution workspace not found before starting runtime services");
+          if (readRemoteWorkspaceAuthority(fresh.metadata)) {
+            throw unprocessable("Workspace commands are not supported for remote workspaces yet. Run the command through an agent task.",
+              { code: "remote_workspace_runtime_commands_unsupported" });
+          }
+          if (fresh.metadata?.remoteWorkspaceMigration) {
+            throw conflict("The workspace is being moved to remote storage. Retry after migration completes.",
+              { code: "workspace_runtime_migration_in_progress" });
+          }
+          if (fresh.cwd !== input.workspace.cwd) {
+            throw conflict("Execution workspace changed before command admission.", { code: "workspace_runtime_authority_changed" });
+          }
+          return startRuntimeServicesForWorkspaceControlInvocation(input);
+        });
+      }),
     );
   } finally {
     releaseRuntimeReplacementClaims(mutexPlan.replacementReuseKeys);
@@ -9116,20 +8442,16 @@ export async function releaseRuntimeServicesForRun(runId: string) {
     if (!record) continue;
     record.leaseRunIds.delete(runId);
     record.lastUsedAt = new Date().toISOString();
-    const stopType = asString(
-      record.stopPolicy?.type,
-      record.lifecycle === "ephemeral" ? "on_run_finish" : "manual",
-    );
+    const stopType = asString(record.stopPolicy?.type, record.lifecycle === "ephemeral" ? "on_run_finish" : "manual");
     await persistRuntimeServiceRecord(record.db, record);
     if (record.leaseRunIds.size === 0) {
-      const detachedUnhealthySharedRuntime =
-        record.healthStatus === "unhealthy" &&
-        Boolean(record.reuseKey) &&
-        runtimeServicesByReuseKey.get(record.reuseKey!) !== record.id;
+      const detachedUnhealthySharedRuntime = record.healthStatus === "unhealthy"
+        && Boolean(record.reuseKey)
+        && runtimeServicesByReuseKey.get(record.reuseKey!) !== record.id;
       if (
-        record.lifecycle === "ephemeral" ||
-        stopType === "on_run_finish" ||
-        detachedUnhealthySharedRuntime
+        record.lifecycle === "ephemeral"
+        || stopType === "on_run_finish"
+        || detachedUnhealthySharedRuntime
       ) {
         await stopRuntimeService(serviceId);
         continue;
@@ -9139,20 +8461,21 @@ export async function releaseRuntimeServicesForRun(runId: string) {
   }
 }
 
-export async function stopRuntimeServicesForExecutionWorkspace(input: {
+export async function stopRuntimeServicesForExecutionWorkspace(input: Parameters<typeof stopRuntimeServicesForExecutionWorkspaceOwned>[0]) {
+  return withRuntimeStopWork(() => stopRuntimeServicesForExecutionWorkspaceOwned(input));
+}
+
+async function stopRuntimeServicesForExecutionWorkspaceOwned(input: {
   db?: Db;
   executionWorkspaceId: string;
   workspaceCwd?: string | null;
   runtimeServiceId?: string | null;
 }) {
-  const normalizedWorkspaceCwd = input.workspaceCwd
-    ? path.resolve(input.workspaceCwd)
-    : null;
+  const normalizedWorkspaceCwd = input.workspaceCwd ? path.resolve(input.workspaceCwd) : null;
   const matchingServiceIds = Array.from(runtimeServicesById.values())
     .filter((record) => {
       if (input.runtimeServiceId) return record.id === input.runtimeServiceId;
-      if (record.executionWorkspaceId === input.executionWorkspaceId)
-        return true;
+      if (record.executionWorkspaceId === input.executionWorkspaceId) return true;
       if (!normalizedWorkspaceCwd || !record.cwd) return false;
       const resolvedCwd = path.resolve(record.cwd);
       return (
@@ -9197,7 +8520,11 @@ export async function stopRuntimeServicesForExecutionWorkspace(input: {
   }
 }
 
-export async function stopRuntimeServicesForProjectWorkspace(input: {
+export async function stopRuntimeServicesForProjectWorkspace(input: Parameters<typeof stopRuntimeServicesForProjectWorkspaceOwned>[0]) {
+  return withRuntimeStopWork(() => stopRuntimeServicesForProjectWorkspaceOwned(input));
+}
+
+async function stopRuntimeServicesForProjectWorkspaceOwned(input: {
   db?: Db;
   projectWorkspaceId: string;
   runtimeServiceId?: string | null;
@@ -9205,10 +8532,7 @@ export async function stopRuntimeServicesForProjectWorkspace(input: {
   const matchingServiceIds = Array.from(runtimeServicesById.values())
     .filter((record) => {
       if (input.runtimeServiceId) return record.id === input.runtimeServiceId;
-      return (
-        record.projectWorkspaceId === input.projectWorkspaceId &&
-        record.scopeType === "project_workspace"
-      );
+      return record.projectWorkspaceId === input.projectWorkspaceId && record.scopeType === "project_workspace";
     })
     .map((record) => record.id);
 
@@ -9221,16 +8545,9 @@ export async function stopRuntimeServicesForProjectWorkspace(input: {
     const exposureCondition = input.runtimeServiceId
       ? eq(workspaceRuntimeServices.id, input.runtimeServiceId)
       : and(
-          eq(
-            workspaceRuntimeServices.projectWorkspaceId,
-            input.projectWorkspaceId,
-          ),
+          eq(workspaceRuntimeServices.projectWorkspaceId, input.projectWorkspaceId),
           eq(workspaceRuntimeServices.scopeType, "project_workspace"),
-          inArray(workspaceRuntimeServices.status, [
-            "provisioning",
-            "starting",
-            "running",
-          ]),
+          inArray(workspaceRuntimeServices.status, ["provisioning", "starting", "running"]),
         );
     const exposureRows = await input.db
       .select({
@@ -9250,7 +8567,9 @@ export async function stopRuntimeServicesForProjectWorkspace(input: {
         lastUsedAt: now,
         updatedAt: now,
       })
-      .where(exposureCondition);
+      .where(
+        exposureCondition,
+      );
   }
 }
 
@@ -9259,30 +8578,20 @@ export async function listWorkspaceRuntimeServicesForProjectWorkspaces(
   companyId: string,
   projectWorkspaceIds: string[],
 ) {
-  if (projectWorkspaceIds.length === 0)
-    return new Map<string, (typeof workspaceRuntimeServices.$inferSelect)[]>();
+  if (projectWorkspaceIds.length === 0) return new Map<string, typeof workspaceRuntimeServices.$inferSelect[]>();
   const rows = await db
     .select()
     .from(workspaceRuntimeServices)
     .where(
       and(
         eq(workspaceRuntimeServices.companyId, companyId),
-        inArray(
-          workspaceRuntimeServices.projectWorkspaceId,
-          projectWorkspaceIds,
-        ),
+        inArray(workspaceRuntimeServices.projectWorkspaceId, projectWorkspaceIds),
         eq(workspaceRuntimeServices.scopeType, "project_workspace"),
       ),
     )
-    .orderBy(
-      desc(workspaceRuntimeServices.updatedAt),
-      desc(workspaceRuntimeServices.createdAt),
-    );
+    .orderBy(desc(workspaceRuntimeServices.updatedAt), desc(workspaceRuntimeServices.createdAt));
 
-  const grouped = new Map<
-    string,
-    (typeof workspaceRuntimeServices.$inferSelect)[]
-  >();
+  const grouped = new Map<string, typeof workspaceRuntimeServices.$inferSelect[]>();
   for (const row of rows) {
     if (!row.projectWorkspaceId) continue;
     const existing = grouped.get(row.projectWorkspaceId);
@@ -9297,11 +8606,7 @@ export async function listWorkspaceRuntimeServicesForProjectWorkspaces(
  * A row in one of these states is what the backfill has to reprovision; a
  * `stopped` row simply picks the default up on its next start.
  */
-const LIVE_RUNTIME_SERVICE_STATUSES = new Set([
-  "provisioning",
-  "starting",
-  "running",
-]);
+const LIVE_RUNTIME_SERVICE_STATUSES = new Set(["provisioning", "starting", "running"]);
 
 export type ManagedRuntimeExposureBackfillDecision = {
   action: "keep" | "reprovision";
@@ -9332,23 +8637,14 @@ export function decideManagedRuntimeExposureBackfill(input: {
   hasExposure: boolean;
   declaredIntent: RuntimeExposureIntent | null;
 }): ManagedRuntimeExposureBackfillDecision {
-  if (input.mode === "off")
-    return { action: "keep", reason: "https_default_disabled" };
-  if (input.provider !== "local_process")
-    return { action: "keep", reason: "not_a_managed_local_process" };
+  if (input.mode === "off") return { action: "keep", reason: "https_default_disabled" };
+  if (input.provider !== "local_process") return { action: "keep", reason: "not_a_managed_local_process" };
   // Idempotence: a row that already carries exposure state is never re-driven,
   // so repeated deploys and restarts converge instead of churning listeners.
   if (input.hasExposure) return { action: "keep", reason: "already_exposed" };
-  if (input.declaredIntent === "disabled")
-    return { action: "keep", reason: "deliberate_opt_out" };
-  if (input.declaredIntent === null)
-    return { action: "keep", reason: "no_configured_service_entry" };
-  if (
-    !isManagedHttpsDefaultCandidate({
-      serviceName: input.serviceName,
-      command: input.command,
-    })
-  ) {
+  if (input.declaredIntent === "disabled") return { action: "keep", reason: "deliberate_opt_out" };
+  if (input.declaredIntent === null) return { action: "keep", reason: "no_configured_service_entry" };
+  if (!isManagedHttpsDefaultCandidate({ serviceName: input.serviceName, command: input.command })) {
     return { action: "keep", reason: "unmanaged_or_custom_service" };
   }
   if (input.mode !== "force" && !input.brokerAvailable) {
@@ -9370,51 +8666,26 @@ async function buildPersistedRuntimeExposureIntentLookup(db: Db) {
     db.select().from(projectWorkspaces),
     db.select().from(executionWorkspaces),
   ]);
-  const projectRuntimeById = new Map(
-    projectWorkspaceRows.map(
-      (row) =>
-        [
-          row.id,
-          readProjectWorkspaceRuntimeConfig(
-            (row.metadata as Record<string, unknown> | null) ?? null,
-          )?.workspaceRuntime ?? null,
-        ] as const,
-    ),
-  );
-  const executionRuntimeById = new Map(
-    executionWorkspaceRows.map(
-      (row) =>
-        [
-          row.id,
-          readExecutionWorkspaceConfig(
-            (row.metadata as Record<string, unknown> | null) ?? null,
-          )?.workspaceRuntime ??
-            (row.projectWorkspaceId
-              ? (projectRuntimeById.get(row.projectWorkspaceId) ?? null)
-              : null),
-        ] as const,
-    ),
-  );
+  const projectRuntimeById = new Map(projectWorkspaceRows.map((row) => [
+    row.id,
+    readProjectWorkspaceRuntimeConfig((row.metadata as Record<string, unknown> | null) ?? null)?.workspaceRuntime ?? null,
+  ] as const));
+  const executionRuntimeById = new Map(executionWorkspaceRows.map((row) => [
+    row.id,
+    readExecutionWorkspaceConfig((row.metadata as Record<string, unknown> | null) ?? null)?.workspaceRuntime
+      ?? (row.projectWorkspaceId ? projectRuntimeById.get(row.projectWorkspaceId) ?? null : null),
+  ] as const));
 
   return (row: {
     serviceName: string;
     projectWorkspaceId: string | null;
     executionWorkspaceId: string | null;
   }): RuntimeExposureIntent | null => {
-    const runtime =
-      (row.executionWorkspaceId
-        ? executionRuntimeById.get(row.executionWorkspaceId)
-        : null) ??
-      (row.projectWorkspaceId
-        ? (projectRuntimeById.get(row.projectWorkspaceId) ?? null)
-        : null);
+    const runtime = (row.executionWorkspaceId ? executionRuntimeById.get(row.executionWorkspaceId) : null)
+      ?? (row.projectWorkspaceId ? projectRuntimeById.get(row.projectWorkspaceId) ?? null : null);
     if (!runtime) return null;
-    const entries = listConfiguredRuntimeServiceEntries({
-      workspaceRuntime: runtime,
-    });
-    const entry = entries.find(
-      (candidate) => asString(candidate.name, "service") === row.serviceName,
-    );
+    const entries = listConfiguredRuntimeServiceEntries({ workspaceRuntime: runtime });
+    const entry = entries.find((candidate) => asString(candidate.name, "service") === row.serviceName);
     if (!entry) return null;
     return readRuntimeExposureIntent(parseObject(entry.expose));
   };
@@ -9428,22 +8699,13 @@ export async function refreshPersistedRuntimeServiceHealth(input: {
 }) {
   const ownershipCondition = input.projectWorkspaceId
     ? or(
-        eq(
-          workspaceRuntimeServices.executionWorkspaceId,
-          input.executionWorkspaceId,
-        ),
+        eq(workspaceRuntimeServices.executionWorkspaceId, input.executionWorkspaceId),
         and(
-          eq(
-            workspaceRuntimeServices.projectWorkspaceId,
-            input.projectWorkspaceId,
-          ),
+          eq(workspaceRuntimeServices.projectWorkspaceId, input.projectWorkspaceId),
           eq(workspaceRuntimeServices.scopeType, "project_workspace"),
         ),
       )
-    : eq(
-        workspaceRuntimeServices.executionWorkspaceId,
-        input.executionWorkspaceId,
-      );
+    : eq(workspaceRuntimeServices.executionWorkspaceId, input.executionWorkspaceId);
   const rows = await input.db
     .select({
       id: workspaceRuntimeServices.id,
@@ -9458,92 +8720,76 @@ export async function refreshPersistedRuntimeServiceHealth(input: {
       companyId: workspaceRuntimeServices.companyId,
     })
     .from(workspaceRuntimeServices)
-    .where(
-      and(
-        eq(workspaceRuntimeServices.companyId, input.companyId),
-        eq(workspaceRuntimeServices.provider, "local_process"),
-        eq(workspaceRuntimeServices.status, "running"),
-        ownershipCondition,
-      ),
-    );
-  const results = await Promise.all(
-    rows.map(async (row) => ({
-      row,
-      healthStatus: (await isRuntimeServiceUrlHealthy(row.url, {
-        ...row,
-        db: input.db,
-      }))
-        ? ("healthy" as const)
-        : ("unhealthy" as const),
-    })),
-  );
-  await Promise.all(
-    results.map(async ({ row, healthStatus }) => {
-      const liveRecord = runtimeServicesById.get(row.id);
-      if (liveRecord) liveRecord.healthStatus = healthStatus;
-      if (row.healthStatus === healthStatus) return;
-      await input.db
-        .update(workspaceRuntimeServices)
-        .set({ healthStatus, updatedAt: new Date() })
-        .where(
-          and(
-            eq(workspaceRuntimeServices.id, row.id),
-            eq(workspaceRuntimeServices.companyId, input.companyId),
-            eq(workspaceRuntimeServices.status, "running"),
-          ),
-        );
-    }),
-  );
+    .where(and(
+      eq(workspaceRuntimeServices.companyId, input.companyId),
+      eq(workspaceRuntimeServices.provider, "local_process"),
+      eq(workspaceRuntimeServices.status, "running"),
+      ownershipCondition,
+    ));
+  const results = await Promise.all(rows.map(async (row) => ({
+    row,
+    healthStatus: await isRuntimeServiceUrlHealthy(row.url, { ...row, db: input.db })
+      ? "healthy" as const
+      : "unhealthy" as const,
+  })));
+  await Promise.all(results.map(async ({ row, healthStatus }) => {
+    const liveRecord = runtimeServicesById.get(row.id);
+    if (liveRecord) liveRecord.healthStatus = healthStatus;
+    if (row.healthStatus === healthStatus) return;
+    await input.db.update(workspaceRuntimeServices).set({ healthStatus, updatedAt: new Date() }).where(and(
+      eq(workspaceRuntimeServices.id, row.id),
+      eq(workspaceRuntimeServices.companyId, input.companyId),
+      eq(workspaceRuntimeServices.status, "running"),
+    ));
+  }));
   return {
     checked: results.length,
-    healthy: results.filter((result) => result.healthStatus === "healthy")
-      .length,
-    unhealthy: results.filter((result) => result.healthStatus === "unhealthy")
-      .length,
+    healthy: results.filter((result) => result.healthStatus === "healthy").length,
+    unhealthy: results.filter((result) => result.healthStatus === "unhealthy").length,
   };
 }
 
 export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
+  if (runtimeReconciliation) return runtimeReconciliation;
+  runtimeReconstructionComplete = false;
+  const epoch = ++runtimeReconstructionEpoch;
+  runtimeReconciliation = reconstructRuntimeServices(db).then(result => {
+    if (epoch === runtimeReconstructionEpoch) {
+      runtimeReconstructionComplete = result.restartFailed === 0 && result.exposureReservationDrift.length === 0;
+    }
+    return result;
+  }).finally(() => { runtimeReconciliation = null; });
+  return runtimeReconciliation;
+}
+
+async function reconstructRuntimeServices(db: Db) {
   const rows = await db
     .select()
     .from(workspaceRuntimeServices)
     .where(
       and(
         eq(workspaceRuntimeServices.provider, "local_process"),
-        inArray(workspaceRuntimeServices.status, [
-          "provisioning",
-          "starting",
-          "running",
-          "stopped",
-        ]),
+        inArray(workspaceRuntimeServices.status, ["provisioning", "starting", "running", "stopped"]),
       ),
     );
 
   // Backfill inputs, resolved once per startup rather than per row.
   const httpsMode = resolveManagedRuntimeHttpsMode();
-  const brokerAvailable =
-    httpsMode === "off"
-      ? false
-      : await workspaceRuntimeExposureDeps
-          .isBrokerAvailable()
-          .catch(() => false);
-  const readDeclaredExposureIntent =
-    await buildPersistedRuntimeExposureIntentLookup(db);
+  const brokerAvailable = httpsMode === "off"
+    ? false
+    : await workspaceRuntimeExposureDeps.isBrokerAvailable().catch(() => false);
+  const readDeclaredExposureIntent = await buildPersistedRuntimeExposureIntentLookup(db);
 
-  let ownedExposureListeners: Awaited<ReturnType<BrokerClient["list"]>> | null =
-    [];
+  let ownedExposureListeners: Awaited<ReturnType<BrokerClient["list"]>> | null = [];
   // Also fetch when a row merely *reserves* a dedicated-range port. The row that
   // matters most to PAP-17419 is exactly the one with `exposure.state ===
   // "removed"`: it claims nothing, yet its leased pair can still be mapped by
   // someone else. Skipping the broker read for those rows is what let a false
   // `removed` go unnoticed.
-  if (
-    rows.some(
-      (row) =>
-        (row.exposure && row.exposure.state !== "removed") ||
-        (row.port !== null && isRuntimeExposureAppPort(row.port)),
-    )
-  ) {
+  if (rows.some((row) => (
+    (row.exposure && row.exposure.state !== "removed")
+    || (row.port !== null && isRuntimeExposureAppPort(row.port))
+  ))) {
     try {
       ownedExposureListeners = await workspaceRuntimeExposureDeps.broker.list();
     } catch {
@@ -9551,19 +8797,14 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
     }
   }
 
-  const exposureReservationDrift =
-    await detectPersistedExposureReservationDrift({
-      rows,
-      ownedListeners: ownedExposureListeners,
-    });
-  const companyIdByRowId = new Map(
-    rows.map((row) => [row.id, row.companyId] as const),
-  );
+  const exposureReservationDrift = await detectPersistedExposureReservationDrift({
+    rows,
+    ownedListeners: ownedExposureListeners,
+  });
+  const companyIdByRowId = new Map(rows.map((row) => [row.id, row.companyId] as const));
   for (const entry of exposureReservationDrift) {
     const description = describeExposureReservationDrift(entry);
-    console.warn(
-      `[workspace-runtime] exposure reservation drift: ${description}`,
-    );
+    console.warn(`[workspace-runtime] exposure reservation drift: ${description}`);
     const companyId = companyIdByRowId.get(entry.runtimeServiceId);
     if (!companyId) continue;
     await logActivity(db, {
@@ -9571,9 +8812,7 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
       actorType: "system",
       actorId: "workspace_runtime",
       action: "workspace_runtime.exposure_reservation_drift",
-      entityType: entry.owner.executionWorkspaceId
-        ? "execution_workspace"
-        : "workspace_runtime_service",
+      entityType: entry.owner.executionWorkspaceId ? "execution_workspace" : "workspace_runtime_service",
       entityId: entry.owner.executionWorkspaceId ?? entry.runtimeServiceId,
       issueId: entry.owner.issueId,
       details: {
@@ -9582,10 +8821,8 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
         port: entry.port,
         reason: entry.reason,
         executionWorkspaceId: entry.owner.executionWorkspaceId,
-        conflictingExecutionWorkspaceId:
-          entry.conflictingOwner?.executionWorkspaceId ?? null,
-        conflictingRuntimeServiceId:
-          entry.conflictingOwner?.runtimeServiceId ?? null,
+        conflictingExecutionWorkspaceId: entry.conflictingOwner?.executionWorkspaceId ?? null,
+        conflictingRuntimeServiceId: entry.conflictingOwner?.runtimeServiceId ?? null,
       },
     }).catch(() => undefined);
   }
@@ -9594,9 +8831,7 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
   let adopted = 0;
   let stopped = 0;
   let backfilled = 0;
-  const driftedRuntimeServiceIds = new Set(
-    exposureReservationDrift.map((entry) => entry.runtimeServiceId),
-  );
+  const driftedRuntimeServiceIds = new Set(exposureReservationDrift.map((entry) => entry.runtimeServiceId));
   for (const row of rows) {
     // PAP-17419: this row's reserved pair is live, or Serve-mapped, under an
     // identity that is not this row's. Every branch below is unsafe for such a
@@ -9610,11 +8845,7 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
       reconciled += 1;
       continue;
     }
-    if (
-      row.status === "stopped" &&
-      row.exposure &&
-      row.exposure.state !== "removed"
-    ) {
+    if (row.status === "stopped" && row.exposure && row.exposure.state !== "removed") {
       // This branch is a GLOBAL sweep: `rows` spans every execution workspace and
       // company on the host, at any age, and it runs on every server start. It
       // used to issue a broker removal for each stale row on the row's authority
@@ -9624,41 +8855,28 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
       // this function has already fetched, instead of trusting the row.
       await cleanupPersistedExposureRows(
         db,
-        [
-          {
-            id: row.id,
-            exposure: row.exposure,
-            exposureHandle: row.exposureHandle,
-          },
-        ],
+        [{ id: row.id, exposure: row.exposure, exposureHandle: row.exposureHandle }],
         { ownedListeners: ownedExposureListeners },
       );
       reconciled += 1;
       continue;
     }
-    const rowExposureListeners =
-      ownedExposureListeners?.filter(
-        (listener) => listener.runtimeId === row.id,
-      ) ?? [];
-    const exposureMappingMatches =
-      !row.exposure ||
-      (row.exposure.state === "ready" &&
-        Boolean(row.exposureHandle) &&
-        rowExposureListeners.length === row.exposure.listeners.length &&
-        row.exposure.listeners.every((expected) =>
-          rowExposureListeners.some(
-            (actual) =>
-              actual.port === expected.targetPort &&
-              actual.purpose === expected.purpose,
-          ),
-        ));
-    const exposureHealthMatches =
-      !row.exposure ||
-      (exposureMappingMatches &&
-        Boolean(row.exposure.publicUrl) &&
-        (await workspaceRuntimeExposureDeps.probeHealth(
-          new URL("/api/health", row.exposure.publicUrl!).toString(),
-        )));
+    const rowExposureListeners = ownedExposureListeners?.filter((listener) => listener.runtimeId === row.id) ?? [];
+    const exposureMappingMatches = !row.exposure || (
+      row.exposure.state === "ready"
+      && Boolean(row.exposureHandle)
+      && rowExposureListeners.length === row.exposure.listeners.length
+      && row.exposure.listeners.every((expected) => rowExposureListeners.some((actual) => (
+        actual.port === expected.targetPort && actual.purpose === expected.purpose
+      )))
+    );
+    const exposureHealthMatches = !row.exposure || (
+      exposureMappingMatches
+      && Boolean(row.exposure.publicUrl)
+      && await workspaceRuntimeExposureDeps.probeHealth(
+        new URL("/api/health", row.exposure.publicUrl!).toString(),
+      )
+    );
     // Pre-feature rows carry no exposure state at all. An eligible one that is
     // still serving plain HTTP must not be adopted as-is, or the deploy would
     // leave `http://taskcore-dev:<port>` as the canonical URL forever. Stopping
@@ -9683,13 +8901,14 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
       profileKind: "workspace-runtime",
     });
     if (
-      adoptedRecord &&
-      (adoptedRecord.command !== row.command ||
-        adoptedRecord.serviceName !== row.serviceName ||
-        adoptedRecord.envFingerprint !== (row.reuseKey ?? "") ||
-        adoptedRecord.port !== (row.port ?? null) ||
-        (row.cwd !== null &&
-          path.resolve(adoptedRecord.cwd) !== path.resolve(row.cwd)))
+      adoptedRecord
+      && (
+        adoptedRecord.command !== row.command
+        || adoptedRecord.serviceName !== row.serviceName
+        || adoptedRecord.envFingerprint !== (row.reuseKey ?? "")
+        || adoptedRecord.port !== (row.port ?? null)
+        || (row.cwd !== null && path.resolve(adoptedRecord.cwd) !== path.resolve(row.cwd))
+      )
     ) {
       await removeLocalServiceRegistryRecord(adoptedRecord.serviceKey);
       adoptedRecord = null;
@@ -9735,21 +8954,15 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
       // busy at startup. One timeout is not enough evidence to terminate it.
       // Confirm an unhealthy verdict with a second probe after a short bounded
       // delay, the same way the reuse path protects a shared runtime.
-      let adoptedHealthy = await isRuntimeServiceUrlHealthy(
-        adoptedUrl,
-        adoptedHealthInput,
-      );
+      let adoptedHealthy = await isRuntimeServiceUrlHealthy(adoptedUrl, adoptedHealthInput);
       if (!adoptedHealthy) {
         await delay(250);
-        adoptedHealthy = await isRuntimeServiceUrlHealthy(
-          adoptedUrl,
-          adoptedHealthInput,
-        );
+        adoptedHealthy = await isRuntimeServiceUrlHealthy(adoptedUrl, adoptedHealthInput);
       }
       if (
-        backfillDecision.action === "reprovision" ||
-        !exposureHealthMatches ||
-        !adoptedHealthy
+        backfillDecision.action === "reprovision"
+        || !exposureHealthMatches
+        || !adoptedHealthy
       ) {
         if (backfillDecision.action === "reprovision") backfilled += 1;
         await terminateLocalService(adoptedRecord);
@@ -9779,8 +8992,7 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
           lastUsedAt: new Date().toISOString(),
           startedAt: row.startedAt.toISOString(),
           stoppedAt: null,
-          stopPolicy:
-            (row.stopPolicy as Record<string, unknown> | null) ?? null,
+          stopPolicy: (row.stopPolicy as Record<string, unknown> | null) ?? null,
           healthStatus: "healthy",
           exposure: row.exposure ?? null,
           reused: true,
@@ -9821,8 +9033,7 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
         handle: stoppedExposureHandle,
         ports: stoppedExposure.listeners.map((listener) => listener.targetPort),
       });
-      for (const port of cleanup.quarantinedPorts)
-        quarantinedRuntimeExposurePorts.add(port);
+      for (const port of cleanup.quarantinedPorts) quarantinedRuntimeExposurePorts.add(port);
       stoppedExposure = {
         ...stoppedExposure,
         state: cleanup.status.state,
@@ -9840,10 +9051,7 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
         // A row queued for HTTPS backfill drops its HTTP URL now rather than
         // keeping it until the restart succeeds: if the restart fails, the
         // fail-closed contract says show no URL, not a working HTTP one.
-        url:
-          stoppedExposure || backfillDecision.action === "reprovision"
-            ? null
-            : row.url,
+        url: stoppedExposure || backfillDecision.action === "reprovision" ? null : row.url,
         exposure: stoppedExposure,
         exposureHandle: stoppedExposureHandle,
         stoppedAt: now,
@@ -9851,11 +9059,10 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
         updatedAt: now,
       })
       .where(eq(workspaceRuntimeServices.id, row.id));
-    const registryRecord =
-      await findLocalServiceRegistryRecordByRuntimeServiceId({
-        runtimeServiceId: row.id,
-        profileKind: "workspace-runtime",
-      });
+    const registryRecord = await findLocalServiceRegistryRecordByRuntimeServiceId({
+      runtimeServiceId: row.id,
+      profileKind: "workspace-runtime",
+    });
     if (registryRecord) {
       await removeLocalServiceRegistryRecord(registryRecord.serviceKey);
     }
@@ -9891,21 +9098,14 @@ export async function restartDesiredRuntimeServicesOnStartup(db: Db) {
   let restarted = 0;
   let failed = 0;
 
-  const projectWorkspaceRows = await db.select().from(projectWorkspaces);
-  const projectWorkspaceRowsById = new Map(
-    projectWorkspaceRows.map((row) => [row.id, row] as const),
-  );
+  const projectWorkspaceRows = await db
+    .select()
+    .from(projectWorkspaces);
+  const projectWorkspaceRowsById = new Map(projectWorkspaceRows.map((row) => [row.id, row] as const));
 
   for (const row of projectWorkspaceRows) {
-    const runtimeConfig = readProjectWorkspaceRuntimeConfig(
-      (row.metadata as Record<string, unknown> | null) ?? null,
-    );
-    if (
-      runtimeConfig?.desiredState !== "running" ||
-      !runtimeConfig.workspaceRuntime ||
-      !row.cwd
-    )
-      continue;
+    const runtimeConfig = readProjectWorkspaceRuntimeConfig((row.metadata as Record<string, unknown> | null) ?? null);
+    if (runtimeConfig?.desiredState !== "running" || !runtimeConfig.workspaceRuntime || !row.cwd) continue;
 
     try {
       const refs = await startRuntimeServicesForWorkspaceControl({
@@ -9935,8 +9135,7 @@ export async function restartDesiredRuntimeServicesOnStartup(db: Db) {
         adapterEnv: {},
         respectDesiredStates: true,
       });
-      if (refs.length > 0)
-        restarted += refs.filter((ref) => !ref.reused).length;
+      if (refs.length > 0) restarted += refs.filter((ref) => !ref.reused).length;
     } catch {
       failed += 1;
     }
@@ -9945,33 +9144,17 @@ export async function restartDesiredRuntimeServicesOnStartup(db: Db) {
   const executionWorkspaceRows = await db
     .select()
     .from(executionWorkspaces)
-    .where(
-      inArray(executionWorkspaces.status, [
-        "active",
-        "idle",
-        "in_review",
-        "cleanup_failed",
-      ]),
-    );
+    .where(inArray(executionWorkspaces.status, ["active", "idle", "in_review", "cleanup_failed"]));
 
   for (const row of executionWorkspaceRows) {
-    const config = readExecutionWorkspaceConfig(
-      (row.metadata as Record<string, unknown> | null) ?? null,
-    );
+    const config = readExecutionWorkspaceConfig((row.metadata as Record<string, unknown> | null) ?? null);
     const inheritedRuntimeConfig = row.projectWorkspaceId
-      ? (readProjectWorkspaceRuntimeConfig(
-          (projectWorkspaceRowsById.get(row.projectWorkspaceId)
-            ?.metadata as Record<string, unknown> | null) ?? null,
-        )?.workspaceRuntime ?? null)
+      ? readProjectWorkspaceRuntimeConfig(
+          (projectWorkspaceRowsById.get(row.projectWorkspaceId)?.metadata as Record<string, unknown> | null) ?? null,
+        )?.workspaceRuntime ?? null
       : null;
-    const effectiveRuntimeConfig =
-      config?.workspaceRuntime ?? inheritedRuntimeConfig;
-    if (
-      config?.desiredState !== "running" ||
-      !effectiveRuntimeConfig ||
-      !row.cwd
-    )
-      continue;
+    const effectiveRuntimeConfig = config?.workspaceRuntime ?? inheritedRuntimeConfig;
+    if (config?.desiredState !== "running" || !effectiveRuntimeConfig || !row.cwd) continue;
 
     try {
       const refs = await startRuntimeServicesForWorkspaceControl({
@@ -9986,18 +9169,12 @@ export async function restartDesiredRuntimeServicesOnStartup(db: Db) {
           : null,
         workspace: {
           baseCwd: row.cwd,
-          source:
-            row.mode === "shared_workspace"
-              ? "project_primary"
-              : "task_session",
+          source: row.mode === "shared_workspace" && !isPersistedTaskDirectory(row) ? "project_primary" : "task_session",
           projectId: row.projectId,
           workspaceId: row.projectWorkspaceId ?? null,
           repoUrl: row.repoUrl ?? null,
           repoRef: row.baseRef ?? null,
-          strategy:
-            row.strategyType === "git_worktree"
-              ? "git_worktree"
-              : "project_primary",
+          strategy: row.strategyType === "git_worktree" ? "git_worktree" : "project_primary",
           cwd: row.cwd,
           branchName: row.branchName ?? null,
           worktreePath: row.strategyType === "git_worktree" ? row.cwd : null,
@@ -10017,8 +9194,7 @@ export async function restartDesiredRuntimeServicesOnStartup(db: Db) {
         adapterEnv: {},
         respectDesiredStates: true,
       });
-      if (refs.length > 0)
-        restarted += refs.filter((ref) => !ref.reused).length;
+      if (refs.length > 0) restarted += refs.filter((ref) => !ref.reused).length;
     } catch {
       failed += 1;
     }
@@ -10043,12 +9219,7 @@ export async function persistAdapterManagedRuntimeServices(input: {
   const existingRows = await input.db
     .select()
     .from(workspaceRuntimeServices)
-    .where(
-      inArray(
-        workspaceRuntimeServices.id,
-        refs.map((ref) => ref.id),
-      ),
-    );
+    .where(inArray(workspaceRuntimeServices.id, refs.map((ref) => ref.id)));
   const existingById = new Map(existingRows.map((row) => [row.id, row]));
 
   for (const ref of refs) {
@@ -10162,50 +9333,31 @@ export function buildWorkspaceReadyMetadata(
   const workspaceRows: IssueCommentMetadata["sections"][number]["rows"] = [
     { type: "key_value", label: "Strategy", value: input.workspace.strategy },
     ...(input.workspace.branchName
-      ? [
-          {
-            type: "key_value" as const,
-            label: "Branch",
-            value: input.workspace.branchName,
-          },
-        ]
+      ? [{ type: "key_value" as const, label: "Branch", value: input.workspace.branchName }]
       : []),
     { type: "key_value", label: "CWD", value: input.workspace.cwd },
-    ...(input.workspace.worktreePath &&
-    input.workspace.worktreePath !== input.workspace.cwd
-      ? [
-          {
-            type: "key_value" as const,
-            label: "Worktree",
-            value: input.workspace.worktreePath,
-          },
-        ]
+    ...(input.workspace.worktreePath && input.workspace.worktreePath !== input.workspace.cwd
+      ? [{ type: "key_value" as const, label: "Worktree", value: input.workspace.worktreePath }]
       : []),
   ];
-  const serviceRows: IssueCommentMetadata["sections"][number]["rows"] =
-    input.runtimeServices.map((service) => ({
+  const serviceRows: IssueCommentMetadata["sections"][number]["rows"] = input.runtimeServices.map(
+    (service) => ({
       type: "key_value",
       label: workspaceReadyServiceLabel(service.serviceName),
       value: `${service.url ?? "running"}${service.reused ? " (reused)" : ""}`,
-    }));
+    }),
+  );
 
   return {
     version: 1,
     sections: [
       { title: "Workspace", rows: workspaceRows },
-      ...(serviceRows.length > 0
-        ? [{ title: "Services", rows: serviceRows }]
-        : []),
+      ...(serviceRows.length > 0 ? [{ title: "Services", rows: serviceRows }] : []),
       ...(input.workspace.warnings.length > 0
-        ? [
-            {
-              title: "Warnings",
-              rows: input.workspace.warnings.map((warning) => ({
-                type: "text" as const,
-                text: warning,
-              })),
-            },
-          ]
+        ? [{
+            title: "Warnings",
+            rows: input.workspace.warnings.map((warning) => ({ type: "text" as const, text: warning })),
+          }]
         : []),
     ],
   };
@@ -10214,22 +9366,16 @@ export function buildWorkspaceReadyMetadata(
 export function buildWorkspaceReadyComment(input: WorkspaceReadyCommentInput) {
   const lines = ["## Workspace Ready", ""];
   lines.push(`- Strategy: \`${input.workspace.strategy}\``);
-  if (input.workspace.branchName)
-    lines.push(`- Branch: \`${input.workspace.branchName}\``);
+  if (input.workspace.branchName) lines.push(`- Branch: \`${input.workspace.branchName}\``);
   lines.push(`- CWD: \`${input.workspace.cwd}\``);
-  if (
-    input.workspace.worktreePath &&
-    input.workspace.worktreePath !== input.workspace.cwd
-  ) {
+  if (input.workspace.worktreePath && input.workspace.worktreePath !== input.workspace.cwd) {
     lines.push(`- Worktree: \`${input.workspace.worktreePath}\``);
   }
   for (const warning of input.workspace.warnings) {
     lines.push(`- Warning: ${warning}`);
   }
   for (const service of input.runtimeServices) {
-    const detail = service.url
-      ? `${service.serviceName}: ${service.url}`
-      : `${service.serviceName}: running`;
+    const detail = service.url ? `${service.serviceName}: ${service.url}` : `${service.serviceName}: running`;
     const suffix = service.reused ? " (reused)" : "";
     lines.push(`- Service: ${detail}${suffix}`);
   }
