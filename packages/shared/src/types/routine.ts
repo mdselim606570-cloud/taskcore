@@ -11,10 +11,7 @@ import type {
   RoutineVariableType,
 } from "../constants.js";
 import type { EnvBinding } from "./secrets.js";
-import type {
-  ExecutionWorkspaceMode,
-  IssueExecutionWorkspaceSettings,
-} from "./workspace-runtime.js";
+import type { ExecutionWorkspaceMode, IssueExecutionWorkspaceSettings } from "./workspace-runtime.js";
 
 export interface RoutineDescriptionDocument {
   id: string;
@@ -76,6 +73,7 @@ export interface Routine {
   id: string;
   companyId: string;
   projectId: string | null;
+  configurationWarnings?: import("../runner-configuration-warnings.js").AgentConfigurationWarning[];
   folderId?: string | null;
   goalId: string | null;
   parentIssueId: string | null;
@@ -181,6 +179,8 @@ export interface RoutineWebhookDelivery {
   status: "received" | "rejected";
   receivedAt: string;
   test: boolean;
+  /** While testing, the last real (non-test) delivery, restored when testing ends. */
+  previous?: RoutineWebhookDelivery | null;
 }
 
 export interface RoutineTrigger {
@@ -223,6 +223,7 @@ export interface RoutineRun {
   routineRevisionId?: string | null;
   idempotencyKey: string | null;
   triggerPayload: Record<string, unknown> | null;
+  createdByRunId?: string | null;
   dispatchFingerprint: string | null;
   linkedIssueId: string | null;
   coalescedIntoRunId: string | null;
@@ -238,6 +239,8 @@ export interface RoutineTriggerSecretMaterial {
 }
 
 export interface RoutineDetail extends Routine {
+  /** Actor-specific affordance. The update route remains authoritative. */
+  canChangeResponsibleUser?: boolean;
   project: RoutineProjectSummary | null;
   assignee: RoutineAgentSummary | null;
   parentIssue: RoutineIssueSummary | null;
@@ -267,18 +270,7 @@ export interface RoutineRunWorkspaceContext {
 }
 
 export interface RoutineListItem extends Routine {
-  triggers: Pick<
-    RoutineTrigger,
-    | "id"
-    | "kind"
-    | "label"
-    | "enabled"
-    | "cronExpression"
-    | "timezone"
-    | "nextRunAt"
-    | "lastFiredAt"
-    | "lastResult"
-  >[];
+  triggers: Pick<RoutineTrigger, "id" | "kind" | "label" | "enabled" | "cronExpression" | "timezone" | "nextRunAt" | "lastFiredAt" | "lastResult">[];
   lastRun: RoutineRunSummary | null;
   activeIssue: RoutineIssueSummary | null;
 }
