@@ -1,9 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AdapterModel } from "@taskcore/adapter-utils";
-import {
-  asString,
-  runChildProcess,
-} from "@taskcore/adapter-utils/server-utils";
+import { asString, runChildProcess, sanitizeInheritedTaskcoreEnv } from "@taskcore/adapter-utils/server-utils";
 
 const MODELS_CACHE_TTL_MS = 60_000;
 
@@ -19,35 +16,32 @@ function firstNonEmptyLine(text: string): string {
 function parseModelsOutput(stdout: string): AdapterModel[] {
   const parsed: AdapterModel[] = [];
   const lines = stdout.split(/\r?\n/);
-
+  
   // Skip header line if present
   let startIndex = 0;
-  if (
-    lines.length > 0 &&
-    (lines[0].includes("provider") || lines[0].includes("model"))
-  ) {
+  if (lines.length > 0 && (lines[0].includes("provider") || lines[0].includes("model"))) {
     startIndex = 1;
   }
-
+  
   for (let i = startIndex; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
-
+    
     // Parse format: "provider   model   context  max-out  thinking  images"
     // Split by 2+ spaces to handle the columnar format
     const parts = line.split(/\s{2,}/);
     if (parts.length < 2) continue;
-
+    
     const provider = parts[0].trim();
     const model = parts[1].trim();
-
+    
     if (!provider || !model) continue;
     if (provider === "provider" && model === "model") continue; // Skip header
-
+    
     const id = `${provider}/${model}`;
     parsed.push({ id, label: id });
   }
-
+  
   return parsed;
 }
 
@@ -78,18 +72,9 @@ function resolvePiCommand(input: unknown): string {
   return asString(input, envOverride);
 }
 
-const discoveryCache = new Map<
-  string,
-  { expiresAt: number; models: AdapterModel[] }
->();
+const discoveryCache = new Map<string, { expiresAt: number; models: AdapterModel[] }>();
 const VOLATILE_ENV_KEY_PREFIXES = ["TASKCORE_", "npm_", "NPM_"] as const;
-const VOLATILE_ENV_KEY_EXACT = new Set([
-  "PWD",
-  "OLDPWD",
-  "SHLVL",
-  "_",
-  "TERM_SESSION_ID",
-]);
+const VOLATILE_ENV_KEY_EXACT = new Set(["PWD", "OLDPWD", "SHLVL", "_", "TERM_SESSION_ID"]);
 
 function isVolatileEnvKey(key: string): boolean {
   if (VOLATILE_ENV_KEY_EXACT.has(key)) return true;
@@ -100,11 +85,7 @@ function hashValue(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function discoveryCacheKey(
-  command: string,
-  cwd: string,
-  env: Record<string, string>,
-) {
+function discoveryCacheKey(command: string, cwd: string, env: Record<string, string>) {
   const envKey = Object.entries(env)
     .filter(([key]) => !isVolatileEnvKey(key))
     .sort(([a], [b]) => a.localeCompare(b))
@@ -119,17 +100,15 @@ function pruneExpiredDiscoveryCache(now: number) {
   }
 }
 
-export async function discoverPiModels(
-  input: {
-    command?: unknown;
-    cwd?: unknown;
-    env?: unknown;
-  } = {},
-): Promise<AdapterModel[]> {
+export async function discoverPiModels(input: {
+  command?: unknown;
+  cwd?: unknown;
+  env?: unknown;
+} = {}): Promise<AdapterModel[]> {
   const command = resolvePiCommand(input.command);
   const cwd = asString(input.cwd, process.cwd());
   const env = normalizeEnv(input.env);
-  const runtimeEnv = normalizeEnv({ ...process.env, ...env });
+  const runtimeEnv = normalizeEnv({ ...sanitizeInheritedTaskcoreEnv(process.env), ...env });
 
   const result = await runChildProcess(
     `pi-models-${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -148,13 +127,8 @@ export async function discoverPiModels(
     throw new Error("`pi --list-models` timed out.");
   }
   if ((result.exitCode ?? 1) !== 0) {
-    const detail =
-      firstNonEmptyLine(result.stderr) || firstNonEmptyLine(result.stdout);
-    throw new Error(
-      detail
-        ? `\`pi --list-models\` failed: ${detail}`
-        : "`pi --list-models` failed.",
-    );
+    const detail = firstNonEmptyLine(result.stderr) || firstNonEmptyLine(result.stdout);
+    throw new Error(detail ? `\`pi --list-models\` failed: ${detail}` : "`pi --list-models` failed.");
   }
 
   // Pi outputs model list to stderr, but fall back to stdout for older versions
@@ -163,10 +137,9 @@ export async function discoverPiModels(
 }
 
 function normalizeEnv(input: unknown): Record<string, string> {
-  const envInput =
-    typeof input === "object" && input !== null && !Array.isArray(input)
-      ? (input as Record<string, unknown>)
-      : {};
+  const envInput = typeof input === "object" && input !== null && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {};
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(envInput)) {
     if (typeof value === "string") env[key] = value;
@@ -174,13 +147,11 @@ function normalizeEnv(input: unknown): Record<string, string> {
   return env;
 }
 
-export async function discoverPiModelsCached(
-  input: {
-    command?: unknown;
-    cwd?: unknown;
-    env?: unknown;
-  } = {},
-): Promise<AdapterModel[]> {
+export async function discoverPiModelsCached(input: {
+  command?: unknown;
+  cwd?: unknown;
+  env?: unknown;
+} = {}): Promise<AdapterModel[]> {
   const command = resolvePiCommand(input.command);
   const cwd = asString(input.cwd, process.cwd());
   const env = normalizeEnv(input.env);
@@ -203,9 +174,7 @@ export async function ensurePiModelConfiguredAndAvailable(input: {
 }): Promise<AdapterModel[]> {
   const model = asString(input.model, "").trim();
   if (!model) {
-    throw new Error(
-      "Pi requires `adapterConfig.model` in provider/model format.",
-    );
+    throw new Error("Pi requires `adapterConfig.model` in provider/model format.");
   }
 
   const models = await discoverPiModelsCached({
@@ -215,18 +184,12 @@ export async function ensurePiModelConfiguredAndAvailable(input: {
   });
 
   if (models.length === 0) {
-    throw new Error(
-      "Pi returned no models. Run `pi --list-models` and verify provider auth.",
-    );
+    throw new Error("Pi returned no models. Run `pi --list-models` and verify provider auth.");
   }
 
   if (!models.some((entry) => entry.id === model)) {
-    const sample = models
-      .slice(0, 12)
-      .map((entry) => entry.id)
-      .join(", ");
     throw new Error(
-      `Configured Pi model is unavailable: ${model}. Available models: ${sample}${models.length > 12 ? ", ..." : ""}`,
+      `Configured Pi model is unavailable: ${model}. ${models.length} models are available; list them with \`pi --list-models\`.`,
     );
   }
 
