@@ -1,3 +1,4 @@
+import type { AgentLifecycleState } from "./agent-lifecycle.js";
 import type { AgentAppearance } from "../agent-appearance.js";
 import type { AiConnectionLoginIntent } from "../ai-connections.js";
 import type {
@@ -6,16 +7,29 @@ import type {
   AgentRole,
   AgentStatus,
 } from "../constants.js";
-import type { CompanyMembership, PrincipalPermissionGrant } from "./access.js";
-import type { TrustAuthorizationPolicy, TrustPreset } from "../trust-policy.js";
+import type {
+  CompanyMembership,
+  PrincipalPermissionGrant,
+} from "./access.js";
+import type {
+  TrustAuthorizationPolicy,
+  TrustPreset,
+} from "../trust-policy.js";
 import type { AgentOrgChainHealth } from "../agent-eligibility.js";
 import type { AgentApiKeyScope } from "../validators/agent.js";
+import type { AgentInteractionPermissions } from "../agent-interaction-permissions.js";
 
 export interface AgentPermissions extends Record<string, unknown> {
   canCreateAgents: boolean;
   canCreateSkills?: boolean;
   trustPreset?: TrustPreset;
   authorizationPolicy?: TrustAuthorizationPolicy;
+  interactions?: AgentInteractionPermissions;
+}
+
+export interface AgentProjectAccess {
+  projectIds: string[];
+  canManage: boolean;
 }
 
 export type AgentRuntimeConfig = Record<string, unknown> & {
@@ -26,6 +40,9 @@ export type AgentInstructionsBundleMode = "managed" | "external";
 
 export interface AgentInstructionsFileSummary {
   path: string;
+  /** Creation is exposed only when recorded; historical files may only have a modification date. */
+  createdAt?: string;
+  updatedAt?: string;
   contentHash?: string;
   binary?: boolean;
   size: number;
@@ -61,8 +78,7 @@ export interface AgentInstructionsBundle {
 
 export interface AgentAccessState {
   canAssignTasks: boolean;
-  taskAssignSource:
-    "simple_default" | "explicit_grant" | "agent_creator" | "ceo_role" | "none";
+  taskAssignSource: "simple_default" | "explicit_grant" | "agent_creator" | "ceo_role" | "none";
   membership: CompanyMembership | null;
   grants: PrincipalPermissionGrant[];
 }
@@ -85,10 +101,15 @@ export interface Agent {
   appearance?: AgentAppearance | null;
   avatarUrl?: string;
   status: AgentStatus;
+  lifecycleState?: AgentLifecycleState;
+  lifecycleVersion?: number;
+  lifecycleError?: string | null;
   reportsTo: string | null;
   capabilities: string | null;
   adapterType: AgentAdapterType;
   adapterConfig: Record<string, unknown>;
+  /** Non-fatal options ignored by this configuration write; not persisted. */
+  configurationWarnings?: import("../runner-configuration-warnings.js").AgentConfigurationWarning[];
   runtimeConfig: AgentRuntimeConfig;
   defaultEnvironmentId?: string | null;
   budgetMonthlyCents: number;
@@ -100,6 +121,7 @@ export interface Agent {
   lastHeartbeatAt: Date | null;
   metadata: Record<string, unknown> | null;
   orgChainHealth?: AgentOrgChainHealth;
+  createdByUserId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -144,8 +166,7 @@ export const ADAPTER_AUTH_SESSION_STATUSES = [
   "timed_out",
   "cancelled",
 ] as const;
-export type AdapterAuthSessionStatus =
-  (typeof ADAPTER_AUTH_SESSION_STATUSES)[number];
+export type AdapterAuthSessionStatus = (typeof ADAPTER_AUTH_SESSION_STATUSES)[number];
 
 // The internal status union. It extends the public union with two server-only
 // states. The server never returns these two states in a public response.
@@ -204,6 +225,8 @@ export interface CodexAccountBindingClaim {
 // The owner read of a login session. It adds the one-time prompt to the public
 // response. Only the owner principal that started the session reads this shape.
 export interface AdapterAuthSessionOwnerResponse extends AdapterAuthSessionResponse {
+  /** The saved computer executing this login; independent of account grants. */
+  agentId?: string;
   aiConnection?: AiConnectionLoginIntent;
   prompt: AdapterAuthSessionPrompt | null;
   codexAccountBinding?: CodexAccountBindingClaim | null;
@@ -212,6 +235,7 @@ export interface AdapterAuthSessionOwnerResponse extends AdapterAuthSessionRespo
 // The request that starts a login session for one adapter in one environment.
 // The owner principal comes from the authenticated caller, not from this body.
 export interface StartAdapterAuthSessionRequest {
+  agentId?: string;
   aiConnection?: AiConnectionLoginIntent;
   environmentId: string;
   adapterType: AgentAdapterType;
@@ -246,10 +270,8 @@ export type AdapterAuthPanelMode = (typeof ADAPTER_AUTH_PANEL_MODES)[number];
 // non-blocking disclaimer and the login still proceeds. A confidential transport
 // (direct TLS, a local-trusted loopback, or an allowlisted TLS proxy) carries no
 // advisory.
-export const SETUP_TOKEN_TRANSPORT_ADVISORY_CODE =
-  "insecure_transport" as const;
-export type SetupTokenTransportAdvisoryCode =
-  typeof SETUP_TOKEN_TRANSPORT_ADVISORY_CODE;
+export const SETUP_TOKEN_TRANSPORT_ADVISORY_CODE = "insecure_transport" as const;
+export type SetupTokenTransportAdvisoryCode = typeof SETUP_TOKEN_TRANSPORT_ADVISORY_CODE;
 
 // The advisory signal on a setup-token confidential response. A `null` or an
 // absent value means the transport is confidential and needs no disclaimer.
@@ -287,7 +309,9 @@ export interface ClaudeSetupTokenSessionResponse {
 // The owner read of a Claude login session. It adds the panel mode and the
 // one-time prompt to the public response. Only the owner principal that started
 // the session reads this shape.
-export interface ClaudeSetupTokenSessionOwnerResponse extends ClaudeSetupTokenSessionResponse {
+export interface ClaudeSetupTokenSessionOwnerResponse
+  extends ClaudeSetupTokenSessionResponse {
+  agentId?: string;
   aiConnection?: AiConnectionLoginIntent;
   panelMode: AdapterAuthPanelMode;
   prompt: ClaudeSetupTokenSessionPrompt | null;
@@ -318,6 +342,8 @@ export interface AdapterEnvironmentCheck {
   message: string;
   detail?: string | null;
   hint?: string | null;
+  /** The check could not complete because its execution target was unavailable. */
+  retryable?: boolean;
 }
 
 export interface AdapterEnvironmentTestResult {
@@ -339,8 +365,7 @@ export interface AdapterAuthSignalResponse {
   status: AdapterAuthSignal;
 }
 
-export type AgentInstructionSource =
-  "seed" | "board" | "api" | "tool" | "cleanup" | "restore";
+export type AgentInstructionSource = "seed" | "board" | "api" | "tool" | "cleanup" | "restore";
 export interface AgentInstructionRevision {
   id: string;
   companyId: string;
