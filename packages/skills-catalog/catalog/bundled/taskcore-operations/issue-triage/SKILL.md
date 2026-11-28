@@ -1,7 +1,7 @@
 ---
 name: issue-triage
 description: Triage Taskcore inbox issues that are stale, blocked, in-review, or assigned-but-not-progressing, and decide a single next action per issue (resume, reassign, unblock, escalate, or close).
-key: taskcore/bundled/taskcore-operations/issue-triage
+key: khulnasoft/bundled/taskcore-operations/issue-triage
 recommendedForRoles:
   - manager
   - ceo
