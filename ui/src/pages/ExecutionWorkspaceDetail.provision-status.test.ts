@@ -2,9 +2,7 @@ import type { WorkspaceOperation } from "@taskcore/shared";
 import { describe, expect, it } from "vitest";
 import { resolveRuntimeProvisionStatus } from "./ExecutionWorkspaceDetail";
 
-function operation(
-  overrides: Partial<WorkspaceOperation> = {},
-): WorkspaceOperation {
+function operation(overrides: Partial<WorkspaceOperation> = {}): WorkspaceOperation {
   return {
     id: overrides.id ?? "op-1",
     companyId: "company-1",
@@ -12,8 +10,7 @@ function operation(
     heartbeatRunId: null,
     issueId: null,
     phase: overrides.phase ?? "workspace_seed",
-    command:
-      overrides.command ?? "bash ./scripts/provision-worktree-runtime.sh",
+    command: overrides.command ?? "bash ./scripts/provision-worktree-runtime.sh",
     cwd: null,
     status: overrides.status ?? "succeeded",
     exitCode: overrides.exitCode ?? 0,
@@ -26,10 +23,7 @@ function operation(
     stderrExcerpt: null,
     metadata: null,
     startedAt: overrides.startedAt ?? new Date("2026-08-01T00:00:00.000Z"),
-    finishedAt:
-      "finishedAt" in overrides
-        ? overrides.finishedAt!
-        : new Date("2026-08-01T00:01:00.000Z"),
+    finishedAt: "finishedAt" in overrides ? overrides.finishedAt! : new Date("2026-08-01T00:01:00.000Z"),
     createdAt: new Date("2026-08-01T00:00:00.000Z"),
     updatedAt: new Date("2026-08-01T00:01:00.000Z"),
   };
@@ -37,20 +31,10 @@ function operation(
 
 describe("resolveRuntimeProvisionStatus", () => {
   it("reports eager when no runtime provision command is configured", () => {
-    expect(
-      resolveRuntimeProvisionStatus({
-        runtimeProvisionCommand: null,
-        operations: [],
-      }),
-    ).toEqual({
+    expect(resolveRuntimeProvisionStatus({ runtimeProvisionCommand: null, operations: [] })).toEqual({
       kind: "eager",
     });
-    expect(
-      resolveRuntimeProvisionStatus({
-        runtimeProvisionCommand: "   ",
-        operations: undefined,
-      }),
-    ).toEqual({
+    expect(resolveRuntimeProvisionStatus({ runtimeProvisionCommand: "   ", operations: undefined })).toEqual({
       kind: "eager",
     });
   });
@@ -88,9 +72,7 @@ describe("resolveRuntimeProvisionStatus", () => {
     expect(
       resolveRuntimeProvisionStatus({
         runtimeProvisionCommand: "bash ./seed.sh",
-        operations: [
-          operation({ status: "running", startedAt, finishedAt: null }),
-        ],
+        operations: [operation({ status: "running", startedAt, finishedAt: null })],
       }),
     ).toEqual({ kind: "provisioning", at: startedAt });
   });
@@ -110,12 +92,7 @@ describe("resolveRuntimeProvisionStatus", () => {
     const status = resolveRuntimeProvisionStatus({
       runtimeProvisionCommand: "bash ./seed.sh",
       operations: [
-        operation({
-          id: "op-new",
-          status: "failed",
-          finishedAt: latest,
-          exitCode: 1,
-        }),
+        operation({ id: "op-new", status: "failed", finishedAt: latest, exitCode: 1 }),
         operation({ id: "op-old", status: "succeeded" }),
       ],
     });
