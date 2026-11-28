@@ -1,4 +1,11 @@
-import { configuredEnvironmentKeys } from "../../configured-environment.js";
+import { kimiManagedConfiguration } from "./kimi-config.js";
+import { kimiInstructionBinding } from "./kimi-instructions.js";
+import { acpxInstructionsAdmissionError } from "./admission-diagnostics.js";
+import { AGENT_OBSERVABILITY_ENV_KEYS, codexObservabilityToml } from "../agent-observability.js";
+import { piProviderConfiguration } from "./pi-provider-config.js";
+import { CERTIFICATE_ENVIRONMENT_KEYS, configuredEnvironmentKeys } from "../../configured-environment.js";
+import { COPILOT_SYSTEM_INSTRUCTIONS_FILE } from "./copilot-profile.js";
+import { preparedHarnessHome, preconfiguredHomeEnvironment, usesPreconfiguredHome } from "../preconfigured-home.js";
 import { randomBytes } from "node:crypto";
 import {
   constants,
@@ -30,7 +37,7 @@ import {
 
 import { createSanitizedAcpxSpawnInput } from "./environment.js";
 import { cursorInstructionBinding } from "./cursor-instructions.js";
-import { claudeTaskcorePermissionRules } from "./permission-policy.js";
+import { CLAUDE_SELF_SCHEDULING_TOOLS, claudeTaskcorePermissionRules } from "./permission-policy.js";
 import type { QualifiedAcpxAgent } from "./qualified-profiles.js";
 import {
   resolveAcpxRuntimeRoot,
@@ -41,6 +48,7 @@ const PRIVATE_DIRECTORY_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 const MAX_SANDBOX_ENVIRONMENT_BYTES = 512 * 1024;
 const MAX_WORKSPACE_RECORD_BYTES = 64 * 1024;
+const MAX_PROVIDER_INSTRUCTIONS_BYTES = 32 * 1024;
 
 export interface AcpxRuntimeSandbox {
   root: string;
@@ -51,6 +59,7 @@ export interface AcpxRuntimeSandbox {
   cacheDirectory: string;
   agentHomeDirectory: string;
   workspaceRecordPath: string;
+  initializeOwnedConfiguration?: () => Promise<void>;
   launchEnvironment: Readonly<NodeJS.ProcessEnv>;
   persistedEnvironment: Readonly<NodeJS.ProcessEnv>;
   /** The host sandbox must protect these runtime/config paths from tools. */
@@ -205,8 +214,7 @@ export async function readAcpxRecoveryWorkspace(
       const lease: AcpxRecoveryWorkspaceLease = {
         path: physicalWorkspace,
         assertHeld() {
-          if (closed)
-            throw new Error("ACPX recovery workspace lease is closed");
+          if (closed) throw new Error("ACPX recovery workspace lease is closed");
           assertPinnedDirectory(
             physicalNamespace,
             physicalNamespace,
@@ -245,7 +253,11 @@ export async function readAcpxRecoveryWorkspace(
       await recordHandle.close();
     }
   } finally {
-    await closeRecoveryHandles([workspaceHandle, rootHandle, namespaceHandle]);
+    await closeRecoveryHandles([
+      workspaceHandle,
+      rootHandle,
+      namespaceHandle,
+    ]);
   }
 }
 
@@ -312,7 +324,8 @@ async function closeRecoveryHandles(
   );
   const errors = results
     .filter(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
+      (result): result is PromiseRejectedResult =>
+        result.status === "rejected",
     )
     .map((result) => result.reason);
   if (errors.length > 0) {
@@ -338,14 +351,10 @@ export async function prepareAcpxRuntimeSandbox(input: {
   tools?: readonly Readonly<Record<string, unknown>>[];
   providerPolicy?: AcpxProviderRuntimePolicy;
 }): Promise<AcpxRuntimeSandbox> {
-  if (
-    input.agent === "pi" &&
-    (input.providerPolicy === undefined ||
-      typeof input.providerPolicy.readOnly !== "boolean")
-  ) {
+  if (input.agent === "pi" && (input.providerPolicy === undefined || typeof input.providerPolicy.readOnly !== "boolean")) {
     throw new Error("Pi admission requires an explicit task execution policy");
   }
-  const policy = await validateProviderPolicy(input.providerPolicy);
+  const policy = await validateProviderPolicy(input.providerPolicy, input.agent);
   const expectedRoot = input.binding.runtimeRoot;
   if (resolve(expectedRoot) !== expectedRoot) {
     throw new Error("ACPX runtime root must be an absolute normalized path");
@@ -368,7 +377,35 @@ export async function prepareAcpxRuntimeSandbox(input: {
     join(root, "acpx-state"),
     root,
   );
-  const homeDirectory = await ensurePrivateDirectory(join(root, "home"), root);
+  if (usesPreconfiguredHome(input.environment)) {
+    if (input.agent !== "claude" && input.agent !== "codex") throw new Error("preconfigured_home_unsupported_provider");
+    const homes = preconfiguredHomeEnvironment(input.environment);
+    const workspaceRecordPath = join(root, "workspace");
+    await writePrivateFile(workspaceRecordPath, `${input.binding.workspacePath}\n`);
+    const launchEnvironment = {
+      ...createSanitizedAcpxSpawnInput(input.environment, input.agent).env,
+      ...homes,
+      TASKCORE_ACPX_PROFILE: input.agent,
+      TASKCORE_RUNNER_HOME_MODE: "preconfigured",
+      ...(input.agent === "claude" ? { ACPX_CLAUDE_INCLUDE_USER_SETTINGS: "1" } : {}),
+    };
+    return {
+      root, stateDirectory, workspaceRecordPath,
+      homeDirectory: homes.HOME,
+      configDirectory: homes.XDG_CONFIG_HOME ?? join(homes.HOME, ".config"),
+      dataDirectory: homes.XDG_DATA_HOME ?? join(homes.HOME, ".local/share"),
+      cacheDirectory: homes.XDG_CACHE_HOME ?? join(homes.HOME, ".cache"),
+      agentHomeDirectory: input.agent === "claude"
+        ? homes.CLAUDE_CONFIG_DIR ?? join(homes.HOME, ".claude")
+        : homes.CODEX_HOME ?? join(homes.HOME, ".codex"),
+      protectedPaths: Object.freeze([physicalRuntimeDirectory, ...policy.protectedPaths]),
+      launchEnvironment: Object.freeze(launchEnvironment),
+      persistedEnvironment: Object.freeze({ ...homes, TASKCORE_RUNNER_HOME_MODE: "preconfigured" }),
+    };
+  }
+  const preparedHome = preparedHarnessHome(input.environment, input.agent);
+  const homeDirectory = preparedHome ? preconfiguredHomeEnvironment(input.environment).HOME
+    : await ensurePrivateDirectory(join(root, "home"), root);
   const configDirectory = await ensurePrivateDirectory(
     join(root, "config"),
     root,
@@ -378,19 +415,24 @@ export async function prepareAcpxRuntimeSandbox(input: {
     join(root, "cache"),
     root,
   );
-  const agentHomeDirectory = await ensurePrivateDirectory(
+  const agentHomeDirectory = preparedHome ?? await ensurePrivateDirectory(
     join(root, `${input.agent}-home`),
     root,
   );
-  const protectedPaths = Object.freeze([
-    ...new Set([physicalRuntimeDirectory, ...policy.protectedPaths]),
-  ]);
+  const protectedPaths = Object.freeze([...new Set([physicalRuntimeDirectory, ...(preparedHome ? [preparedHome] : []), ...policy.protectedPaths])]);
   const workspaceRecordPath = join(root, "workspace");
   await writePrivateFile(
     workspaceRecordPath,
     `${input.binding.workspacePath}\n`,
   );
-  if (input.agent === "claude") {
+  if (input.agent === "kimi") {
+    await writePrivateFile(join(agentHomeDirectory, "config.toml"), kimiManagedConfiguration(input.binding.requestedModel));
+  }
+  if (input.agent === "pi") {
+    const configuration = piProviderConfiguration(input.environment);
+    if (configuration) await writePrivateFile(join(agentHomeDirectory, "models.json"), configuration.json);
+  }
+  const initializeOwnedConfiguration = input.agent === "claude" ? async () => {
     // ACP otherwise rewrites exact IDs (including user-entered model IDs) to
     // picker aliases such as "sonnet". Its supported availableModels setting
     // preserves our requested ID through selection and model verification.
@@ -399,58 +441,41 @@ export async function prepareAcpxRuntimeSandbox(input: {
       `${JSON.stringify({
         model: input.binding.requestedModel,
         availableModels: [input.binding.requestedModel],
-        ...(input.binding.permissionMode === "approve-reads" ||
-        input.binding.permissionMode === "approve-taskcore"
-          ? {
-              permissions: {
-                allow: claudeTaskcorePermissionRules(
-                  input.tools ?? [],
-                  input.binding.permissionMode,
-                ),
-              },
-            }
-          : {}),
+        ...(input.binding.claudeEffort ? { effortLevel: input.binding.claudeEffort } : {}),
+        permissions: {
+          ...((input.binding.permissionMode === "approve-reads" || input.binding.permissionMode === "approve-taskcore")
+            ? { allow: claudeTaskcorePermissionRules(input.tools ?? [], input.binding.permissionMode) }
+            : {}),
+          deny: [...CLAUDE_SELF_SCHEDULING_TOOLS],
+        },
       })}\n`,
     );
-  }
+  } : input.agent === "antigravity" ? async () => {
+    const profile = await ensurePrivateDirectory(join(agentHomeDirectory, "antigravity-acp"), agentHomeDirectory);
+    const method = input.environment?.TASKCORE_ACPX_ANTIGRAVITY_AUTH_JSON_SECRET ? "oauth-personal" : "gemini-api-key";
+    await writePrivateFile(join(profile, "settings.json"), `${JSON.stringify({ auth: { type: method } })}\n`);
+  } : undefined;
   if (input.agent === "grok") {
     // Native project rules merge with global rules. Ask rules win over project
     // allows, keeping operation approval at the runner's authenticated boundary.
-    await writePrivateFile(
-      join(agentHomeDirectory, "config.toml"),
-      [
-        "[permission]",
-        'ask = ["Bash", "Read", "Edit", "Grep", "MCPTool", "WebFetch", "WebSearch"]',
-        "[ui]",
-        'permission_mode = "ask"',
-        "[compat.claude]",
-        "hooks = false",
-        "mcps = false",
-        "[compat.cursor]",
-        "hooks = false",
-        "mcps = false",
-        "[managed_mcps]",
-        "enabled = false",
-        "gateway_tools_enabled = false",
-        "[toolset.bash]",
-        "login_shell_capture = false",
-        "[shell_environment_policy]",
-        'exclude = ["XAI_API_KEY"]',
-        "[subagents]",
-        "enabled = false",
-        "[workflows]",
-        "enabled = false",
-        "[goal]",
-        "enabled = false",
-        "",
-      ].join("\n"),
-    );
+    await writePrivateFile(join(agentHomeDirectory, "config.toml"), [
+      `disable_web_search = ${input.binding.grokDisableWebSearch === true}`,
+      "[permission]",
+      'ask = ["Bash", "Read", "Edit", "Grep", "MCPTool", "WebFetch", "WebSearch"]',
+      "[ui]", 'permission_mode = "ask"',
+      "[compat.claude]", "hooks = false", "mcps = false",
+      "[compat.cursor]", "hooks = false", "mcps = false",
+      "[managed_mcps]", "enabled = false", "gateway_tools_enabled = false",
+      "[toolset.bash]", "login_shell_capture = false",
+      "[shell_environment_policy]", 'exclude = ["XAI_API_KEY"]',
+      "[subagents]", "enabled = false",
+      "[workflows]", "enabled = false",
+      "[goal]", "enabled = false", "",
+    ].join("\n"));
     // Always-approve may otherwise be enabled by compatible project settings.
     // Even approve-all runs use one host decision per requested operation.
-    await writePrivateFile(
-      join(agentHomeDirectory, "requirements.toml"),
-      "[ui]\ndisable_bypass_permissions_mode = true\n",
-    );
+    await writePrivateFile(join(agentHomeDirectory, "requirements.toml"),
+      `${input.binding.grokDisableWebSearch === true ? "disable_web_search = true\n" : ""}[ui]\ndisable_bypass_permissions_mode = true\n`);
   }
   if (input.agent === "pi") {
     await writePrivateFile(
@@ -463,16 +488,13 @@ export async function prepareAcpxRuntimeSandbox(input: {
     );
   }
   if (input.agent === "copilot") {
-    await writePrivateFile(
-      join(agentHomeDirectory, "config.json"),
-      `${JSON.stringify({
-        autoUpdate: false,
-        trustedFolders: [],
-        disableAllHooks: true,
-        memory: false,
-        ide: { autoConnect: false, openDiffOnEdit: false },
-      })}\n`,
-    );
+    await writePrivateFile(join(agentHomeDirectory, "config.json"), `${JSON.stringify({
+      autoUpdate: false,
+      trustedFolders: [],
+      disableAllHooks: true,
+      memory: false,
+      ide: { autoConnect: false, openDiffOnEdit: false },
+    })}\n`);
   }
   if (input.agent === "codex") {
     const taskEnvironmentKeys = configuredEnvironmentKeys(input.environment);
@@ -485,40 +507,22 @@ export async function prepareAcpxRuntimeSandbox(input: {
         // durable runtime state. Keep this identical to the proven native
         // Codex isolation policy: broader shell-environment filtering can
         // also affect provider startup and belongs at the launch boundary.
+        ...(input.environment?.TASKCORE_OBSERVABILITY_CODEX_CONFIG ? [codexObservabilityToml(JSON.parse(input.environment.TASKCORE_OBSERVABILITY_CODEX_CONFIG))] : []),
         "[features]",
         "shell_snapshot = false",
-        ...(input.environment?.TASKCORE_AGENT_KEY_ID ||
-        taskEnvironmentKeys.length > 0
-          ? [
-              "[shell_environment_policy]",
-              'inherit = "all"',
-              "ignore_default_excludes = true",
-              `include_only = ${JSON.stringify([
-                ...new Set([
-                  "PATH",
-                  "HOME",
-                  "LANG",
-                  "LANGUAGE",
-                  "TZ",
-                  "TMPDIR",
-                  "TEMP",
-                  "TMP",
-                  "CODEX_HOME",
-                  "TASKCORE_AGENT_KEY_ID",
-                  "TASKCORE_AGENT_PUBLIC_KEY",
-                  "TASKCORE_AGENT_PRIVATE_KEY",
-                  ...taskEnvironmentKeys,
-                  // Unselected provider/config secrets keep Codex's default shell exclusions;
-                  // only Taskcore's scoped API token is required by Bash/curl skills.
-                  ...Object.keys(input.environment ?? {}).filter(
-                    (key) =>
-                      key === "TASKCORE_API_KEY" ||
-                      !/key|secret|token/i.test(key),
-                  ),
-                ]),
-              ])}`,
-            ]
-          : []),
+        ...(input.environment?.TASKCORE_AGENT_KEY_ID || taskEnvironmentKeys.length > 0 ? [
+          "[shell_environment_policy]", 'inherit = "all"', "ignore_default_excludes = true",
+          `include_only = ${JSON.stringify([...new Set([
+            "PATH", "HOME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TEMP", "TMP", "CODEX_HOME",
+            "TASKCORE_AGENT_KEY_ID", "TASKCORE_AGENT_PUBLIC_KEY", "TASKCORE_AGENT_PRIVATE_KEY",
+            // Certificate-trust names stay inheritable for execution-side injection.
+            ...CERTIFICATE_ENVIRONMENT_KEYS,
+            ...taskEnvironmentKeys,
+            // Unselected provider/config secrets keep Codex's default shell exclusions;
+            // only Taskcore's scoped API token is required by Bash/curl skills.
+            ...Object.keys(input.environment ?? {}).filter(key => !(AGENT_OBSERVABILITY_ENV_KEYS as readonly string[]).includes(key) && (key === "TASKCORE_API_KEY" || !/key|secret|token/i.test(key))),
+          ])])}`,
+        ] : []),
         "",
       ].join("\n"),
     );
@@ -541,13 +545,9 @@ export async function prepareAcpxRuntimeSandbox(input: {
     XDG_CACHE_HOME: cacheDirectory,
     TASKCORE_ACPX_PROFILE: input.agent,
     TASKCORE_ACPX_ISOLATED_CONTEXT: "1",
-    ...(input.agent === "grok"
-      ? {
-          GROK_HOME: agentHomeDirectory,
-          NO_BROWSER: "1",
-          GROK_DISABLE_AUTOUPDATER: "1",
-        }
-      : {}),
+    ...(input.agent === "kimi" ? { KIMI_CODE_HOME: agentHomeDirectory, TASKCORE_KIMI_INSTRUCTIONS: kimiInstructionBinding(policy.systemInstructions).payload } : {}),
+    ...(input.agent === "antigravity" ? { GEMINI_HOME: agentHomeDirectory, AGY_ACP_FORCE_FILE_STORAGE: "1" } : {}),
+    ...(input.agent === "grok" ? { GROK_HOME: agentHomeDirectory, NO_BROWSER: "1", GROK_DISABLE_AUTOUPDATER: "1" } : {}),
     ...(input.agent === "pi"
       ? {
           PI_CODING_AGENT_DIR: agentHomeDirectory,
@@ -566,9 +566,7 @@ export async function prepareAcpxRuntimeSandbox(input: {
           AGENT_CLI_CREDENTIAL_STORE: "memory",
           NO_OPEN_BROWSER: "1",
           NODE_DISABLE_COMPILE_CACHE: "1",
-          TASKCORE_CURSOR_INSTRUCTIONS: cursorInstructionBinding(
-            policy.systemInstructions,
-          ).payload,
+          TASKCORE_CURSOR_INSTRUCTIONS: cursorInstructionBinding(policy.systemInstructions).payload,
         }
       : {}),
     ...(input.agent === "copilot"
@@ -613,49 +611,28 @@ export async function prepareAcpxRuntimeSandbox(input: {
     cacheDirectory,
     agentHomeDirectory,
     workspaceRecordPath,
+    ...(initializeOwnedConfiguration ? { initializeOwnedConfiguration } : {}),
     protectedPaths,
     launchEnvironment: Object.freeze({ ...launchEnvironment }),
     persistedEnvironment: Object.freeze(persistedEnvironment),
   };
 }
 
-async function validateProviderPolicy(
-  policy: AcpxProviderRuntimePolicy | undefined,
-): Promise<{
-  readOnly: boolean;
-  readRoots: string[];
-  protectedPaths: string[];
-  systemInstructions: string;
+async function validateProviderPolicy(policy: AcpxProviderRuntimePolicy | undefined, agent: QualifiedAcpxAgent): Promise<{
+  readOnly: boolean; readRoots: string[]; protectedPaths: string[]; systemInstructions: string;
 }> {
-  if (policy !== undefined && typeof policy.readOnly !== "boolean")
-    throw new Error("Provider task execution policy is invalid");
-  const paths = async (
-    values: readonly string[] | undefined,
-    requireExisting: boolean,
-  ): Promise<string[]> => {
-    if (values !== undefined && (!Array.isArray(values) || values.length > 128))
-      throw new Error("Provider runtime paths are invalid");
-    return await Promise.all(
-      (values ?? []).map(async (value) => {
-        if (
-          typeof value !== "string" ||
-          !isAbsolute(value) ||
-          value === dirname(value) ||
-          /[\0\r\n]/.test(value)
-        )
-          throw new Error("Provider runtime path is invalid");
-        const normalized = resolve(value);
-        return requireExisting ? await realpath(normalized) : normalized;
-      }),
-    );
+  if (policy !== undefined && typeof policy.readOnly !== "boolean") throw new Error("Provider task execution policy is invalid");
+  const paths = async (values: readonly string[] | undefined, requireExisting: boolean): Promise<string[]> => {
+    if (values !== undefined && (!Array.isArray(values) || values.length > 128)) throw new Error("Provider runtime paths are invalid");
+    return await Promise.all((values ?? []).map(async (value) => {
+      if (typeof value !== "string" || !isAbsolute(value) || value === dirname(value) || /[\0\r\n]/.test(value)) throw new Error("Provider runtime path is invalid");
+      const normalized = resolve(value);
+      return requireExisting ? await realpath(normalized) : normalized;
+    }));
   };
   const systemInstructions = policy?.systemInstructions ?? "";
-  if (
-    typeof systemInstructions !== "string" ||
-    systemInstructions.includes("\0") ||
-    Buffer.byteLength(systemInstructions) > 32 * 1024
-  )
-    throw new Error("Provider runtime instructions exceed their bounded size");
+  if (typeof systemInstructions !== "string" || systemInstructions.includes("\0")) throw acpxInstructionsAdmissionError("Provider runtime instructions are invalid");
+  if (agent === "pi" && Buffer.byteLength(systemInstructions) > MAX_PROVIDER_INSTRUCTIONS_BYTES) throw acpxInstructionsAdmissionError("Provider runtime instructions exceed their bounded size");
   return {
     readOnly: policy?.readOnly ?? true,
     readRoots: await paths(policy?.readRoots, true),
@@ -716,6 +693,21 @@ async function ensurePrivateDirectory(
   // the entry and crashed before making that mkdir durable.
   await syncDirectory(physicalParent);
   return physical;
+}
+
+/** Call only while the host owns the provider lifetime lease, before launch. */
+export async function refreshCopilotSystemInstructions(
+  sandbox: Pick<AcpxRuntimeSandbox, "agentHomeDirectory">,
+  instructions: string,
+): Promise<void> {
+  if (instructions.includes("\0") || Buffer.byteLength(instructions) > MAX_PROVIDER_INSTRUCTIONS_BYTES) {
+    throw acpxInstructionsAdmissionError("Provider runtime instructions exceed their bounded size");
+  }
+  // Native Copilot reloads this file on session/load. Empty text clears old text.
+  await writePrivateFile(
+    join(sandbox.agentHomeDirectory, COPILOT_SYSTEM_INSTRUCTIONS_FILE),
+    `${instructions}\n`,
+  );
 }
 
 async function writePrivateFile(
@@ -789,13 +781,10 @@ function isPersistableEnvironmentName(name: string): boolean {
     /^(?:HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XDG_CACHE_HOME)$/.test(name) ||
     /^(?:TASKCORE_ACPX_PROFILE|TASKCORE_ACPX_ISOLATED_CONTEXT)$/.test(name) ||
     /^(?:PI_CODING_AGENT_DIR|PI_SKIP_VERSION_CHECK|PI_TELEMETRY)$/.test(name) ||
-    /^(?:CURSOR_CONFIG_DIR|CURSOR_DATA_DIR|AGENT_CLI_CREDENTIAL_STORE|NO_OPEN_BROWSER|NODE_DISABLE_COMPILE_CACHE)$/.test(
-      name,
-    ) ||
-    /^(?:COPILOT_HOME|COPILOT_CACHE_HOME|COPILOT_AUTO_UPDATE|COPILOT_ALLOW_ALL|COPILOT_DISABLE_TERMINAL_TITLE|NO_COLOR)$/.test(
-      name,
-    ) ||
-    /^(?:CLAUDE_CONFIG_DIR|CODEX_HOME|NO_BROWSER|DEFAULT_AUTH_REQUEST)$/.test(
+    /^(?:CURSOR_CONFIG_DIR|CURSOR_DATA_DIR|AGENT_CLI_CREDENTIAL_STORE|NO_OPEN_BROWSER|NODE_DISABLE_COMPILE_CACHE)$/.test(name) ||
+    /^(?:COPILOT_HOME|COPILOT_CACHE_HOME|COPILOT_AUTO_UPDATE|COPILOT_ALLOW_ALL|COPILOT_DISABLE_TERMINAL_TITLE|NO_COLOR)$/.test(name) ||
+    /^(?:GEMINI_HOME|AGY_ACP_FORCE_FILE_STORAGE)$/.test(name) ||
+    /^(?:CLAUDE_CONFIG_DIR|CODEX_HOME|NO_BROWSER|DEFAULT_AUTH_REQUEST|TASKCORE_RUNNER_PREPARED_HARNESS_HOME)$/.test(
       name,
     )
   );
