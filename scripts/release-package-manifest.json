@@ -101,7 +101,7 @@
   },
   {
     "dir": "cli",
-    "name": "taskcore",
+    "name": "khulnasoft",
     "publishFromCi": true
   },
   {
@@ -122,6 +122,11 @@
   {
     "dir": "packages/plugins/create-taskcore-plugin",
     "name": "@taskcore/create-taskcore-plugin",
+    "publishFromCi": true
+  },
+  {
+    "dir": "packages/plugins/sandbox-providers/boxd",
+    "name": "@taskcore/plugin-boxd",
     "publishFromCi": true
   },
   {
