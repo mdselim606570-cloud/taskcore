@@ -34,12 +34,8 @@ export function resolveImage(
   config: ResolveImageConfig,
 ): string {
   if (target.imageOverride) {
-    if (
-      !config.imageAllowList.some((p) => globMatch(p, target.imageOverride!))
-    ) {
-      throw new Error(
-        `Image override "${target.imageOverride}" is not in allowlist`,
-      );
+    if (!config.imageAllowList.some((p) => globMatch(p, target.imageOverride!))) {
+      throw new Error(`Image override "${target.imageOverride}" is not in allowlist`);
     }
     return target.imageOverride;
   }
@@ -50,7 +46,7 @@ export function resolveImage(
 }
 
 function rewriteRegistry(image: string, registry: string): string {
-  // image is like "ghcr.io/taskcore/agent-runtime-claude:v1"
+  // image is like "ghcr.io/khulnasoft/agent-runtime-claude:v1"
   // we want to replace the first two path segments (host + org) with `registry`
   const cleanRegistry = registry.replace(/\/+$/, "");
   const colonIdx = image.lastIndexOf(":");
@@ -58,7 +54,6 @@ function rewriteRegistry(image: string, registry: string): string {
   const path = colonIdx >= 0 ? image.slice(0, colonIdx) : image;
   const segments = path.split("/");
   // Strip the host+org (first two segments), keep the image name
-  const imageName =
-    segments.slice(2).join("/") || segments[segments.length - 1];
+  const imageName = segments.slice(2).join("/") || segments[segments.length - 1];
   return `${cleanRegistry}/${imageName}${tag}`;
 }
