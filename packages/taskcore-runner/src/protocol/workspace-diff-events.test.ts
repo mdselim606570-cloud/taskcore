@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { validatePrpEvent, type PrpEvent } from "./replay-contract.js";
 
-function workspaceEvent(
-  eventType: "workspace.change.updated" | "workspace.diff.recorded",
-): PrpEvent {
+function workspaceEvent(eventType: "workspace.change.updated" | "workspace.diff.recorded"): PrpEvent {
   return {
     schema: "taskcore.prp.event.v1",
     sourceEventId: `workspace:${eventType}`,
@@ -12,6 +10,7 @@ function workspaceEvent(
     sourceInstanceId: "runner-1",
     sourceKind: "runner",
     runId: "run-1",
+    normalizedSessionId: "session-1",
     turnId: "turn-1",
     eventType,
     schemaVersion: 1,
@@ -23,17 +22,15 @@ function workspaceEvent(
       revision: 1,
       source: "runner_verified",
       complete: eventType === "workspace.diff.recorded",
-      files: [
-        {
-          path: "src/index.ts",
-          operation: "modify",
-          previousPath: null,
-          additions: 1,
-          deletions: 1,
-          binary: false,
-          diff: "--- a/src/index.ts\n+++ b/src/index.ts\n-old\n+new\n",
-        },
-      ],
+      files: [{
+        path: "src/index.ts",
+        operation: "modify",
+        previousPath: null,
+        additions: 1,
+        deletions: 1,
+        binary: false,
+        diff: "--- a/src/index.ts\n+++ b/src/index.ts\n-old\n+new\n",
+      }],
       totals: { files: 1, additions: 1, deletions: 1 },
       patchArtifactRef: null,
     },
@@ -42,17 +39,13 @@ function workspaceEvent(
 
 describe("PRP workspace change events", () => {
   it("accepts provisional and complete canonical workspace changes", () => {
-    expect(
-      validatePrpEvent(workspaceEvent("workspace.change.updated")).ok,
-    ).toBe(true);
-    expect(validatePrpEvent(workspaceEvent("workspace.diff.recorded")).ok).toBe(
-      true,
-    );
+    expect(validatePrpEvent(workspaceEvent("workspace.change.updated")).ok).toBe(true);
+    expect(validatePrpEvent(workspaceEvent("workspace.diff.recorded")).ok).toBe(true);
   });
 
   it("rejects traversal paths and incomplete recorded diffs", () => {
     const traversal = workspaceEvent("workspace.diff.recorded");
-    traversal.payload.files[0]!.path = "../secret";
+    (traversal.payload.files as Array<{ path: string }>)[0]!.path = "../secret";
     expect(validatePrpEvent(traversal).ok).toBe(false);
     const incomplete = workspaceEvent("workspace.diff.recorded");
     incomplete.payload.complete = false;
@@ -67,6 +60,7 @@ describe("PRP workspace change events", () => {
       sourceInstanceId: "runner-1",
       sourceKind: "runner",
       runId: "run-1",
+      normalizedSessionId: "session-1",
       turnId: "turn-1",
       eventType: "workspace.file.referenced",
       schemaVersion: 1,
@@ -83,8 +77,7 @@ describe("PRP workspace change events", () => {
         line: null,
         preview: "# Guide\n",
         previewTruncated: false,
-        contentDigest:
-          "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        contentDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       },
     };
     expect(validatePrpEvent(event).ok).toBe(true);
