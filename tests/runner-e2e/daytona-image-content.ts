@@ -10,11 +10,7 @@ export const DAYTONA_IMAGE_CONTENT_SCHEMA =
 export const DAYTONA_IMAGE_PLATFORM = "linux/amd64";
 export const DAYTONA_IMAGE_DOCKERFILE_PATH = "docker/daytona-runner/Dockerfile";
 
-// This mirrors the explicit repository-local build inputs copied by
-// docker/daytona-runner/Dockerfile. Broad package-tree COPYs are forbidden by
-// the contract test so development-only files cannot silently enter the image
-// without first changing this content-identity contract.
-export const DAYTONA_IMAGE_INPUT_PATHS = [
+export const DAYTONA_IMAGE_INPUT_PATHS = [...new Set([
   ".dockerignore",
   ".npmrc",
   "docker/daytona-runner/Dockerfile",
@@ -29,33 +25,58 @@ export const DAYTONA_IMAGE_INPUT_PATHS = [
   "packages/taskcore-eval-kernel/tsconfig.json",
   "packages/taskcore-runner/scripts/provision-grok.mjs",
   "packages/taskcore-runner/package.json",
+  "packages/taskcore-runner/acpx-profiles.json",
   "packages/taskcore-runner/cursor-distributions.json",
   "packages/taskcore-runner/cursor-contract.json",
+  // The pack's contract digest fingerprints these generated contracts.
+  "packages/taskcore-runner/generated",
   "packages/taskcore-runner/protocol",
   "packages/taskcore-runner/runner/Cargo.lock",
   "packages/taskcore-runner/runner/Cargo.toml",
   "packages/taskcore-runner/runner/crates",
   "packages/taskcore-runner/scripts/acpx-sidecar-contract.mjs",
   "packages/taskcore-runner/scripts/build-provider-pack.mjs",
+  "packages/taskcore-runner/scripts/contracts/contract-fingerprints.mjs",
   "packages/taskcore-runner/scripts/provider-pack-executable-shims.mjs",
   "packages/taskcore-runner/scripts/build-node-startup-timeout.mjs",
   "packages/taskcore-runner/scripts/candidate-provider-pack.mjs",
+  "packages/taskcore-runner/scripts/build-copilot-distribution.mjs",
+  "packages/taskcore-runner/scripts/copilot-inner-distribution.mjs",
+  // ACPX generation recomputes the Copilot, Grok, Pi and Kimi release attestations.
+  "packages/taskcore-runner/scripts/acpx-release-attestations.mjs",
+  "packages/taskcore-runner/scripts/generate-acpx-profiles.mjs",
+  "packages/taskcore-runner/scripts/materialize-copilot-binary.mjs",
+  "packages/taskcore-runner/scripts/install-copilot-assets.mjs",
   "packages/taskcore-runner/scripts/materialize-cursor-distribution.mjs",
   "packages/taskcore-runner/scripts/cursor-runtime-patch.mjs",
+  "packages/taskcore-runner/scripts/build-verified-provider-entrypoints.mjs",
+  "packages/taskcore-runner/antigravity-distributions.json",
+  "packages/taskcore-runner/scripts/provision-antigravity.mjs",
+  "packages/taskcore-runner/scripts/antigravity-provisioner-layout.mjs",
+  "packages/taskcore-runner/scripts/materialize-antigravity-distribution.mjs",
+  "packages/taskcore-runner/scripts/patch-antigravity-runtime.mjs",
+  "packages/taskcore-runner/scripts/patch-antigravity-runtime.admission.py",
+  "packages/taskcore-runner/scripts/provider-pack-runtime-tree.mjs",
+  "packages/taskcore-runner/scripts/generate-acpx-sidecar-contract.mjs",
+  "packages/taskcore-runner/scripts/generate-protocol-schema-module.mjs",
+  "packages/taskcore-runner/scripts/materialize-pi-distribution.mjs",
+  "packages/taskcore-runner/scripts/pi-distribution",
+  "packages/taskcore-runner/scripts/materialize-kimi-distribution.mjs",
+  "packages/taskcore-runner/scripts/patch-kimi-runtime.mjs",
+  "packages/taskcore-runner/scripts/kimi-instructions-runtime.mjs",
+  "packages/taskcore-runner/scripts/provision-kimi.mjs",
+  "packages/taskcore-runner/scripts/kimi-distribution",
   "packages/taskcore-runner/scripts/cursor-native-usage.mjs",
   "packages/taskcore-runner/scripts/cursor-native-usage-source.json",
   "packages/taskcore-runner/scripts/provision-cursor.mjs",
   "packages/taskcore-runner/cursor-distributions.json",
   "packages/taskcore-runner/cursor-contract.json",
-  "packages/taskcore-runner/scripts/build-verified-provider-entrypoints.mjs",
-  "packages/taskcore-runner/scripts/generate-acpx-sidecar-contract.mjs",
-  "packages/taskcore-runner/scripts/generate-protocol-schema-module.mjs",
   // Pi runtime/extension/Node/closure pins are included by the src tree below.
   "packages/taskcore-runner/src",
   "packages/taskcore-runner/styles.css",
   "packages/taskcore-runner/tsconfig.json",
   "packages/taskcore-runner/tsconfig.surfaces.json",
-] as const;
+])] as const;
 
 const ignoredRunnerDevelopmentDirectoryPaths = new Set([
   "packages/taskcore-runner/devtools",
@@ -83,17 +104,11 @@ export interface DaytonaImageContentOptions {
   candidateProviders?: readonly string[];
 }
 
-export function normalizedDaytonaCandidateProviders(
-  values: readonly string[],
-): string[] {
+export function normalizedDaytonaCandidateProviders(values: readonly string[]): string[] {
   const selected = [...values].sort();
-  if (
-    selected.some((value) => !["cursor", "copilot", "pi"].includes(value)) ||
-    new Set(selected).size !== selected.length
-  ) {
-    throw new Error(
-      "Daytona candidate providers must be distinct known ACP profiles",
-    );
+  if (selected.some(value => !["cursor", "copilot", "pi", "kimi", "antigravity"].includes(value))
+    || new Set(selected).size !== selected.length) {
+    throw new Error("Daytona candidate providers must be distinct known ACP profiles");
   }
   return selected;
 }
@@ -293,9 +308,7 @@ export async function computeDaytonaImageContentId(
   for (const baseImage of await resolveBaseImages(root, options.baseImages)) {
     updateRecord(hash, "base-image", baseImage);
   }
-  for (const candidate of normalizedDaytonaCandidateProviders(
-    options.candidateProviders ?? [],
-  )) {
+  for (const candidate of normalizedDaytonaCandidateProviders(options.candidateProviders ?? [])) {
     updateRecord(hash, "candidate-provider", candidate);
   }
   for (const inputPath of inputPaths) {
@@ -308,18 +321,10 @@ const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : null;
 if (invokedPath && import.meta.url === pathToFileURL(invokedPath).href) {
   const arguments_ = process.argv.slice(2);
   const candidateFlag = arguments_[0];
-  if (
-    arguments_.length > 1 ||
-    (candidateFlag !== undefined &&
-      !candidateFlag.startsWith("--candidate-providers="))
-  ) {
-    throw new Error("Expected only --candidate-providers=cursor,copilot,pi");
+  if (arguments_.length > 1 || (candidateFlag !== undefined && !candidateFlag.startsWith("--candidate-providers="))) {
+    throw new Error("Expected only --candidate-providers=cursor,copilot,pi,kimi");
   }
-  const candidateProviders =
-    candidateFlag
-      ?.slice("--candidate-providers=".length)
-      .split(",")
-      .filter(Boolean) ?? [];
+  const candidateProviders = candidateFlag?.slice("--candidate-providers=".length).split(",").filter(Boolean) ?? [];
   computeDaytonaImageContentId({ candidateProviders })
     .then((contentId) => process.stdout.write(`${contentId}\n`))
     .catch((error: unknown) => {
