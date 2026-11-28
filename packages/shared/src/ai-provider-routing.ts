@@ -6,7 +6,9 @@ export const aiProviderRoutingSchema = z
     kind: z.enum(["openrouter", "bedrock", "gateway", "local"]),
     protocol: z.enum(["responses", "messages", "chat", "bedrock"]),
     baseUrl: z.string().trim().max(2048).optional(),
-    auth: z.enum(["bearer", "api_key", "none"]).default("bearer"),
+    auth: z
+      .enum(["bearer", "api_key", "none"])
+      .default("bearer"),
     region: z
       .string()
       .regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/)
@@ -34,8 +36,13 @@ export const aiProviderRoutingSchema = z
         route.auth !== "bearer" ||
         route.baseUrl
       )
-        invalid("Bedrock requires a region and a Bedrock API key.");
-    } else if (route.protocol === "bedrock" || route.region)
+        invalid(
+          "Bedrock requires a region and a Bedrock API key.",
+        );
+    } else if (
+      route.protocol === "bedrock" ||
+      route.region
+    )
       invalid("AWS settings require Bedrock.");
     if (
       route.kind === "openrouter" &&
@@ -74,8 +81,10 @@ export function aiRoutingHarness(
   acpxAgent?: unknown,
 ): string {
   if (adapter !== "taskcore_runner") return adapter;
+  if (provider === "acpx" && acpxAgent === "copilot") return "copilot_runtime";
+  if (provider === "acpx" && acpxAgent === "antigravity") return "antigravity_runtime";
   const runner =
-    provider === "acpx" && (acpxAgent === "claude" || acpxAgent === "grok")
+    provider === "acpx" && ["claude", "grok", "pi"].includes(String(acpxAgent))
       ? acpxAgent
       : provider;
   return (
@@ -85,6 +94,7 @@ export function aiRoutingHarness(
         codex: "codex_local",
         opencode: "opencode_local",
         grok: "grok_local",
+        pi: "pi_local",
       } as Record<string, string>
     )[String(runner)] ?? "unsupported"
   );
@@ -99,6 +109,7 @@ export function isAiRoutingCompatible(
       "claude_local",
       "codex_local",
       "opencode_local",
+      "pi_local",
       "hermes_local",
     ].includes(harness);
   if (route.protocol === "responses") return harness === "codex_local";
@@ -114,68 +125,42 @@ export function aiRoutingBaseUrl(
     : (route.baseUrl ?? "").replace(/\/+$/, "");
 }
 
-/** OpenCode names models with a provider prefix; other harnesses use the raw ID. */
 export function aiRoutingModel(
   route: AiProviderRouting,
   harness: string,
   model: string,
 ): string {
-  if (!model || harness !== "opencode_local") return model;
+  if (!model || (harness !== "opencode_local" && !(harness === "pi_local" && route.kind === "openrouter"))) return model;
   const prefix = route.kind === "openrouter" ? "openrouter" : "taskcore";
   return model.startsWith(`${prefix}/`) ? model : `${prefix}/${model}`;
 }
 
 /** Catalog identity is derived from routing, including accounts saved before these rows existed. */
-export function aiConnectionCatalogSlug(
-  provider: string,
-  routing?: Pick<AiProviderRouting, "kind" | "protocol">,
-): string {
+export function aiConnectionCatalogSlug(provider: string, routing?: Pick<AiProviderRouting, "kind" | "protocol">): string {
   if (routing?.kind === "gateway") {
-    return routing.protocol === "messages"
-      ? "messages-api"
-      : routing.protocol === "chat"
-        ? "chat-completions-api"
-        : "responses-api";
+    return routing.protocol === "messages" ? "messages-api"
+      : routing.protocol === "chat" ? "chat-completions-api" : "responses-api";
   }
+  if (!routing && provider === "github") return "github-copilot";
+  if (!routing && provider === "google") return "antigravity";
   return routing?.kind ?? provider;
 }
 
 /** Direct catalog setup presets; legacy gateway links still open their existing setup. */
-export function aiProviderSetupPreset(source: string | null):
-  | {
-      provider: "openrouter" | "bedrock" | "gateway" | "local" | "google";
-      protocol?: AiProviderRouting["protocol"];
-      label?: string;
-    }
-  | undefined {
+export function aiProviderSetupPreset(source: string | null): {
+  provider: "openrouter" | "bedrock" | "gateway" | "local" | "google";
+  protocol?: AiProviderRouting["protocol"];
+  label?: string;
+} | undefined {
   switch (source) {
-    case "responses-api":
-      return {
-        provider: "gateway",
-        protocol: "responses",
-        label: "Responses API",
-      };
-    case "messages-api":
-      return {
-        provider: "gateway",
-        protocol: "messages",
-        label: "Messages API",
-      };
-    case "chat-completions-api":
-      return {
-        provider: "gateway",
-        protocol: "chat",
-        label: "Chat Completions API",
-      };
-    case "google-ai":
-      return { provider: "google" };
+    case "responses-api": return { provider: "gateway", protocol: "responses", label: "Responses API" };
+    case "messages-api": return { provider: "gateway", protocol: "messages", label: "Messages API" };
+    case "chat-completions-api": return { provider: "gateway", protocol: "chat", label: "Chat Completions API" };
+    case "antigravity":
     case "google":
-    case "openrouter":
-    case "bedrock":
-    case "gateway":
-    case "local":
-      return { provider: source };
-    default:
-      return undefined;
+    case "google-ai":
+      return { provider: "google", label: "Antigravity" };
+    case "openrouter": case "bedrock": case "gateway": case "local": return { provider: source };
+    default: return undefined;
   }
 }
