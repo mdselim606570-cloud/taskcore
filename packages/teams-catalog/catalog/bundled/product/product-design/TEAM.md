@@ -4,7 +4,7 @@ description: Bundled product design team with a Principal Product Designer who o
 schema: agentcompanies/v1
 slug: product-design
 category: product
-key: taskcore/bundled/product/product-design
+key: khulnasoft/bundled/product/product-design
 manager: agents/ux-designer/AGENTS.md
 includes:
   - projects/product-design/PROJECT.md
@@ -18,9 +18,9 @@ tags:
   - ux
   - product
 requiredSkills:
-  - taskcore/bundled/product/wireframe
-  - taskcore/optional/product/design-critique
-  - taskcore/bundled/taskcore-operations/task-planning
+  - khulnasoft/bundled/product/wireframe
+  - khulnasoft/optional/product/design-critique
+  - khulnasoft/bundled/taskcore-operations/task-planning
 ---
 
 # Product Design
@@ -37,7 +37,7 @@ A minimal design team built around a single Principal Product Designer. Install 
 
 - `wireframe` (bundled) — structured low-fidelity wireframing for new flows.
 - `design-critique` (optional skill catalog) — structured visual/UX critique format. Installs from the skill catalog as a prerequisite at team install time.
-- `task-planning` — breaks larger design asks into reviewable child issues.
+- `task-planning` — defines scope and review steps for larger design asks.
 
 ## Migration notes
 
