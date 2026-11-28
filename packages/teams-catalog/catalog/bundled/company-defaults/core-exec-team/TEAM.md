@@ -4,7 +4,7 @@ description: Default leadership and engineering team for bootstrapping a Taskcor
 schema: agentcompanies/v1
 slug: core-exec-team
 category: company-defaults
-key: taskcore/bundled/company-defaults/core-exec-team
+key: khulnasoft/bundled/company-defaults/core-exec-team
 manager: agents/ceo/AGENTS.md
 includes:
   - agents/cto/AGENTS.md
@@ -21,10 +21,10 @@ tags:
   - engineering
   - qa
 requiredSkills:
-  - taskcore/bundled/taskcore-operations/task-planning
-  - taskcore/bundled/taskcore-operations/issue-triage
-  - taskcore/bundled/software-development/github-pr-workflow
-  - taskcore/bundled/quality/qa-acceptance
+  - khulnasoft/bundled/taskcore-operations/task-planning
+  - khulnasoft/bundled/taskcore-operations/issue-triage
+  - khulnasoft/bundled/software-development/github-pr-workflow
+  - khulnasoft/bundled/quality/qa-acceptance
 ---
 
 # Core Exec Team
