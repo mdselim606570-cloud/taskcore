@@ -11,46 +11,44 @@ export interface AdapterDefaults {
 
 const REGISTRY: Record<string, AdapterDefaults> = {
   claude_local: {
-    runtimeImage: "ghcr.io/taskcore/agent-runtime-claude:v1",
+    runtimeImage: "ghcr.io/khulnasoft/agent-runtime-claude:v1",
     envKeys: ["ANTHROPIC_API_KEY"],
     allowFqdns: ["api.anthropic.com"],
     probeCommand: ["claude", "--version"],
   },
   codex_local: {
-    runtimeImage: "ghcr.io/taskcore/agent-runtime-codex:v1",
+    runtimeImage: "ghcr.io/khulnasoft/agent-runtime-codex:v1",
     envKeys: ["OPENAI_API_KEY"],
     allowFqdns: ["api.openai.com"],
     probeCommand: ["codex", "--version"],
   },
   gemini_local: {
-    runtimeImage: "ghcr.io/taskcore/agent-runtime-gemini:v1",
+    runtimeImage: "ghcr.io/khulnasoft/agent-runtime-gemini:v1",
     envKeys: ["GOOGLE_API_KEY", "GEMINI_API_KEY"],
     allowFqdns: ["generativelanguage.googleapis.com"],
     probeCommand: ["gemini", "--version"],
   },
   cursor_local: {
-    runtimeImage: "ghcr.io/taskcore/agent-runtime-cursor:v1",
+    runtimeImage: "ghcr.io/khulnasoft/agent-runtime-cursor:v1",
     envKeys: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
     allowFqdns: ["api.anthropic.com", "api.openai.com"],
     probeCommand: ["cursor-agent", "--version"],
   },
   opencode_local: {
-    runtimeImage: "ghcr.io/taskcore/agent-runtime-opencode:v1",
+    runtimeImage: "ghcr.io/khulnasoft/agent-runtime-opencode:v1",
     envKeys: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"],
     allowFqdns: ["api.anthropic.com", "api.openai.com", "openrouter.ai"],
     probeCommand: ["opencode", "--version"],
   },
   pi_local: {
-    runtimeImage: "ghcr.io/taskcore/agent-runtime-pi:v1",
+    runtimeImage: "ghcr.io/khulnasoft/agent-runtime-pi:v1",
     envKeys: ["ANTHROPIC_API_KEY"],
     allowFqdns: ["api.anthropic.com"],
     probeCommand: ["pi", "--version"],
   },
 };
 
-export const KNOWN_ADAPTER_TYPES: ReadonlySet<string> = new Set(
-  Object.keys(REGISTRY),
-);
+export const KNOWN_ADAPTER_TYPES: ReadonlySet<string> = new Set(Object.keys(REGISTRY));
 
 function fromRegistryEntry(entry: AdapterRegistryEntry): AdapterDefaults {
   // Only runtimeImage is strictly required. The array fields are optional and
@@ -83,9 +81,7 @@ export function getAdapterDefaults(
   if (registry && registry.length > 0) {
     const entry = registry.find((e) => e.adapterType === adapterType);
     if (!entry) {
-      throw new Error(
-        `Adapter "${adapterType}" is not in the configured adapter registry`,
-      );
+      throw new Error(`Adapter "${adapterType}" is not in the configured adapter registry`);
     }
     return fromRegistryEntry(entry);
   }
@@ -105,8 +101,7 @@ export function resolveRunAdapterType(
   runAdapterType: string | null | undefined,
   configAdapterType: string,
 ): string {
-  const trimmed =
-    typeof runAdapterType === "string" ? runAdapterType.trim() : "";
+  const trimmed = typeof runAdapterType === "string" ? runAdapterType.trim() : "";
   return trimmed.length > 0 ? trimmed : configAdapterType;
 }
 
