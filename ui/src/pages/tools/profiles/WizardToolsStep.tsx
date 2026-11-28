@@ -6,11 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Select,
   SelectContent,
@@ -38,10 +34,7 @@ type NewToolsAction = "deny" | "allow";
 
 const CAPABILITY_FILTERS: ToolCapability[] = ["read", "write", "destructive"];
 
-const CAPABILITY_VARIANT: Record<
-  ToolCapability,
-  "outline" | "secondary" | "destructive"
-> = {
+const CAPABILITY_VARIANT: Record<ToolCapability, "outline" | "secondary" | "destructive"> = {
   read: "outline",
   write: "secondary",
   destructive: "destructive",
@@ -61,16 +54,14 @@ export interface WizardToolsStepProps {
 export function WizardToolsStep(props: WizardToolsStepProps) {
   const { appGroups, catalogLoading, selections, onSelectionsChange } = props;
   const [search, setSearch] = useState("");
-  const [capabilityFilter, setCapabilityFilter] =
-    useState<ToolCapability | null>(null);
+  const [capabilityFilter, setCapabilityFilter] = useState<ToolCapability | null>(null);
 
   const filteredGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
     return appGroups
       .map((group) => {
         const tools = group.tools.filter((tool) => {
-          if (capabilityFilter && toolCapability(tool) !== capabilityFilter)
-            return false;
+          if (capabilityFilter && toolCapability(tool) !== capabilityFilter) return false;
           if (!q) return true;
           return (
             tool.toolName.toLowerCase().includes(q) ||
@@ -91,12 +82,10 @@ export function WizardToolsStep(props: WizardToolsStepProps) {
       <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border py-12 text-center">
         <Plug className="h-6 w-6 text-muted-foreground" />
         <div>
-          <p className="text-sm font-medium text-foreground">
-            App connections are coming soon
-          </p>
+          <p className="text-sm font-medium text-foreground">App connections are coming soon</p>
           <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-            Profiles will be available once app connections are ready. Browse
-            the planned integrations in the meantime.
+            Profiles will be available once app connections are ready. Browse the planned integrations in the
+            meantime.
           </p>
         </div>
         <Button asChild variant="outline">
@@ -123,9 +112,7 @@ export function WizardToolsStep(props: WizardToolsStepProps) {
             <button
               key={cap}
               type="button"
-              onClick={() =>
-                setCapabilityFilter((cur) => (cur === cap ? null : cap))
-              }
+              onClick={() => setCapabilityFilter((cur) => (cur === cap ? null : cap))}
               className={cn(
                 "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
                 capabilityFilter === cap
@@ -142,9 +129,7 @@ export function WizardToolsStep(props: WizardToolsStepProps) {
       {filteredGroups.length === 0 ? (
         // Cold state B (AP17): a search/filter that matches nothing.
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border py-10 text-center">
-          <p className="text-sm font-medium text-foreground">
-            No tools match “{search}”.
-          </p>
+          <p className="text-sm font-medium text-foreground">No tools match “{search}”.</p>
           <button
             type="button"
             onClick={() => {
@@ -165,19 +150,12 @@ export function WizardToolsStep(props: WizardToolsStepProps) {
               visibleTools={tools}
               selection={selections[group.appKey]}
               onToggleApp={() =>
-                onSelectionsChange({
-                  ...selections,
-                  [group.appKey]: toggleApp(group, selections[group.appKey]),
-                })
+                onSelectionsChange({ ...selections, [group.appKey]: toggleApp(group, selections[group.appKey]) })
               }
               onToggleTool={(toolId) =>
                 onSelectionsChange({
                   ...selections,
-                  [group.appKey]: toggleTool(
-                    group,
-                    selections[group.appKey],
-                    toolId,
-                  ),
+                  [group.appKey]: toggleTool(group, selections[group.appKey], toolId),
                 })
               }
             />
@@ -185,15 +163,9 @@ export function WizardToolsStep(props: WizardToolsStepProps) {
         </div>
       )}
 
-      <NewToolsRadio
-        value={props.newToolsAction}
-        onChange={props.onNewToolsActionChange}
-      />
+      <NewToolsRadio value={props.newToolsAction} onChange={props.onNewToolsActionChange} />
 
-      <AdvancedRules
-        rules={props.advancedRules}
-        onChange={props.onAdvancedRulesChange}
-      />
+      <AdvancedRules rules={props.advancedRules} onChange={props.onAdvancedRulesChange} />
     </div>
   );
 }
@@ -213,21 +185,12 @@ function AppRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const state = appCheckState(group, selection);
-  const checked =
-    state === "checked"
-      ? true
-      : state === "indeterminate"
-        ? "indeterminate"
-        : false;
+  const checked = state === "checked" ? true : state === "indeterminate" ? "indeterminate" : false;
 
   return (
     <div>
       <div className="flex items-center gap-2.5 px-3 py-2">
-        <Checkbox
-          checked={checked}
-          onCheckedChange={onToggleApp}
-          aria-label={`All ${group.name} tools`}
-        />
+        <Checkbox checked={checked} onCheckedChange={onToggleApp} aria-label={`All ${group.name} tools`} />
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -267,20 +230,13 @@ function AppRow({
                 />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-2">
-                    <code className="font-mono text-xs text-foreground">
-                      {tool.toolName}
-                    </code>
-                    <Badge
-                      variant={CAPABILITY_VARIANT[cap]}
-                      className="text-(length:--text-nano)"
-                    >
+                    <code className="font-mono text-xs text-foreground">{tool.toolName}</code>
+                    <Badge variant={CAPABILITY_VARIANT[cap]} className="text-(length:--text-nano)">
                       {CAPABILITY_LABEL[cap]}
                     </Badge>
                   </span>
                   {tool.title || tool.description ? (
-                    <span className="text-xs text-muted-foreground">
-                      {tool.title ?? tool.description}
-                    </span>
+                    <span className="text-xs text-muted-foreground">{tool.title ?? tool.description}</span>
                   ) : null}
                 </span>
               </label>
@@ -299,12 +255,7 @@ function NewToolsRadio({
   value: NewToolsAction;
   onChange: (next: NewToolsAction) => void;
 }) {
-  const options: Array<{
-    value: NewToolsAction;
-    label: string;
-    hint: string;
-    recommended?: boolean;
-  }> = [
+  const options: Array<{ value: NewToolsAction; label: string; hint: string; recommended?: boolean }> = [
     {
       value: "deny",
       label: "Stay blocked until someone allows them",
@@ -319,15 +270,10 @@ function NewToolsRadio({
   ];
   return (
     <fieldset className="space-y-2 rounded-lg border border-border p-4">
-      <legend className="px-1 text-sm font-medium text-foreground">
-        New tools that appear later
-      </legend>
+      <legend className="px-1 text-sm font-medium text-foreground">New tools that appear later</legend>
       <div className="space-y-2">
         {options.map((opt) => (
-          <label
-            key={opt.value}
-            className="flex cursor-pointer items-start gap-2.5"
-          >
+          <label key={opt.value} className="flex cursor-pointer items-start gap-2.5">
             <input
               type="radio"
               name="new-tools-action"
@@ -339,16 +285,11 @@ function NewToolsRadio({
               <span className="flex items-center gap-2 text-sm font-medium text-foreground">
                 {opt.label}
                 {opt.recommended ? (
-                  <Badge
-                    variant="outline"
-                    className="text-(length:--text-nano)"
-                  >
+                  <Badge variant="outline" className="text-(length:--text-nano)">
                     Recommended
                   </Badge>
                 ) : (
-                  <span className="text-xs font-normal text-amber-600">
-                    (risky)
-                  </span>
+                  <span className="text-xs font-normal text-amber-600">(risky)</span>
                 )}
               </span>
               <span className="text-xs text-muted-foreground">{opt.hint}</span>
@@ -375,8 +316,7 @@ function createAdvancedRuleId() {
 function ruleSummary(rule: AdvancedRule): string {
   const verb = rule.effect === "include" ? "Allow" : "Block";
   if (rule.kind === "tool_name") return `${verb} tools matching ${rule.value}`;
-  if (rule.kind === "risk_level")
-    return `${verb} ${rule.riskLevel ?? rule.value} tools`;
+  if (rule.kind === "risk_level") return `${verb} ${rule.riskLevel ?? rule.value} tools`;
   return `${verb} tool ${rule.value}`;
 }
 
@@ -398,11 +338,8 @@ function AdvancedRules({
     const rule: AdvancedRule = {
       id: createAdvancedRuleId(),
       kind,
-      value: kind === "risk_level" ? trimmed || "destructive" : trimmed,
-      riskLevel:
-        kind === "risk_level"
-          ? ((trimmed || "destructive") as AdvancedRule["riskLevel"])
-          : undefined,
+      value: kind === "risk_level" ? (trimmed || "destructive") : trimmed,
+      riskLevel: kind === "risk_level" ? ((trimmed || "destructive") as AdvancedRule["riskLevel"]) : undefined,
       effect,
     };
     onChange([...rules, rule]);
@@ -410,26 +347,15 @@ function AdvancedRules({
   };
 
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="rounded-lg border border-border"
-    >
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border border-border">
       <CollapsibleTrigger className="flex w-full items-center justify-between px-4 py-3 text-left">
-        <span className="text-sm font-medium text-foreground">
-          Advanced rules
-        </span>
-        <ChevronDown
-          className={cn(
-            "h-4 w-4 text-muted-foreground transition-transform",
-            open && "rotate-180",
-          )}
-        />
+        <span className="text-sm font-medium text-foreground">Advanced rules</span>
+        <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-3 border-t border-border px-4 py-3">
         <p className="text-xs text-muted-foreground">
-          Match tools by a name pattern, a risk level, or a specific tool ID.
-          These run on top of the choices above.
+          Match tools by a name pattern, a risk level, or a specific tool ID. These run on top of the choices
+          above.
         </p>
 
         {rules.length > 0 ? (
@@ -443,9 +369,7 @@ function AdvancedRules({
                 <button
                   type="button"
                   aria-label="Remove rule"
-                  onClick={() =>
-                    onChange(rules.filter((r) => r.id !== rule.id))
-                  }
+                  onClick={() => onChange(rules.filter((r) => r.id !== rule.id))}
                   className="text-muted-foreground hover:text-destructive"
                 >
                   <X className="h-4 w-4" />
@@ -456,10 +380,7 @@ function AdvancedRules({
         ) : null}
 
         <div className="flex flex-wrap items-end gap-2">
-          <Select
-            value={effect}
-            onValueChange={(v) => setEffect(v as "include" | "exclude")}
-          >
+          <Select value={effect} onValueChange={(v) => setEffect(v as "include" | "exclude")}>
             <SelectTrigger className="w-28">
               <SelectValue />
             </SelectTrigger>
@@ -468,10 +389,7 @@ function AdvancedRules({
               <SelectItem value="exclude">Block</SelectItem>
             </SelectContent>
           </Select>
-          <Select
-            value={kind}
-            onValueChange={(v) => setKind(v as AdvancedRuleKind)}
-          >
+          <Select value={kind} onValueChange={(v) => setKind(v as AdvancedRuleKind)}>
             <SelectTrigger className="w-40">
               <SelectValue />
             </SelectTrigger>
@@ -498,9 +416,7 @@ function AdvancedRules({
             <Input
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder={
-                kind === "tool_name" ? "e.g. gmail.send*" : "tool ID"
-              }
+              placeholder={kind === "tool_name" ? "e.g. gmail.send*" : "tool ID"}
               className="w-44"
             />
           )}
