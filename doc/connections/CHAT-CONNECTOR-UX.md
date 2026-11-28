@@ -259,6 +259,32 @@ assignment, delegation, and origin-thread completion use normal Taskcore
 workflows. Identify missing workflow capabilities separately rather than adding
 a connector-specific task lifecycle.
 
+## Questions and review cards through the channel
+
+A connected conversation must carry every user-question form, including requests
+shown above the Taskcore composer and questions from the runtime. Follow the
+[chat channel contract](./CONNECTOR-PLAYBOOK.md#chat-channel-connectors) for the
+complete inventory, native-response versus Taskcore-handoff decision, current
+authorization, and resolution/continuation behavior. Show the actual question
+and useful context in the channel; a title and **Respond** button alone do not
+satisfy that contract. Unsupported native controls need an explicit, usable
+handoff, not a missing request.
+
+Use the [eleven-experience inventory](./CONNECTOR-PLAYBOOK.md#question-experience-inventory)
+and [provider coverage index](./CHAT-QUESTION-COVERAGE.md) to record the best
+supported controls and justified handoffs. Grade functional correctness, good
+experience, and best feasible experience separately. Review actual unanswered,
+answering, and settled screens yourself; saved answers must remain readable
+within the conversation's authorized audience. A browser fallback does not pass
+the quality bar when a suitable native control avoids it.
+
+The optional first-message test in onboarding does not replace engineering
+qualification of these conversation loops. Follow the
+[per-format evidence standard](./CONNECTOR-PLAYBOOK.md#retain-inspectable-per-format-evidence),
+including actual link clicks, saved responses, continuation and delivery receipts,
+and retained failures. Keep real-provider evidence separate from local simulations,
+live-model runs, and deployed verification.
+
 ## Apply and verify
 
 For a requested redesign, identify the relevant principles and fix the concrete
@@ -282,15 +308,15 @@ Use these as design prompts, not a current provider API specification. Verify th
 selected adapter and official provider documentation before implementing steps,
 links, credential validation, or test-message instructions.
 
-| Decision               | Slack lesson                                                                         | Transfer to other providers                                                                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Step boundaries        | App creation, credentials, verification, linking, and testing became separate steps. | Separate distinct actions, not every field. An OAuth-only provider may need fewer steps; bot creation elsewhere may need a dedicated handoff.               |
-| Editable identity      | App name, bot display name, command drive the same manifest.                         | Expose only editable properties supported by that provider. Keep creation artifacts and later instructions consistent with saved values.                    |
-| Credential acquisition | Bot token and Signing Secret live on different screens.                              | Use the provider's exact credential labels and locations. An API key, bot token, application secret, and signing secret are not interchangeable.            |
-| Reachability           | HTTP callbacks need provider-reachable HTTPS.                                        | Derive the prerequisite from the actual delivery mechanism. Outbound sockets or polling do not automatically require an inbound public URL.                 |
-| First message          | Prefer a real @mention for normal conversation.                                      | Prefer the provider's simplest supported trigger. Never offer a mention if privacy rules or the adapter prevent receiving it.                               |
-| Identity link          | A private connect action links a person to their Taskcore account.                   | Use a provider-supported private interaction or equivalent verified confirmation. Do not assume slash commands, ephemeral replies, or DMs exist everywhere. |
-| Ongoing scope          | “Allowed Channels” makes the policy concrete.                                        | Use the relevant destination noun: channels, groups, repositories, chats, or mailboxes. Show only scope controls the integration enforces.                  |
+| Decision | Slack lesson | Transfer to other providers |
+| --- | --- | --- |
+| Step boundaries | App creation, credentials, verification, linking, and testing became separate steps. | Separate distinct actions, not every field. An OAuth-only provider may need fewer steps; bot creation elsewhere may need a dedicated handoff. |
+| Editable identity | App name, bot display name, command drive the same manifest. | Expose only editable properties supported by that provider. Keep creation artifacts and later instructions consistent with saved values. |
+| Credential acquisition | Bot token and Signing Secret live on different screens. | Use the provider's exact credential labels and locations. An API key, bot token, application secret, and signing secret are not interchangeable. |
+| Reachability | HTTP callbacks need provider-reachable HTTPS. | Derive the prerequisite from the actual delivery mechanism. Outbound sockets or polling do not automatically require an inbound public URL. |
+| First message | Prefer a real @mention for normal conversation. | Prefer the provider's simplest supported trigger. Never offer a mention if privacy rules or the adapter prevent receiving it. |
+| Identity link | A private connect action links a person to their Taskcore account. | Use a provider-supported private interaction or equivalent verified confirmation. Do not assume slash commands, ephemeral replies, or DMs exist everywhere. |
+| Ongoing scope | “Allowed Channels” makes the policy concrete. | Use the relevant destination noun: channels, groups, repositories, chats, or mailboxes. Show only scope controls the integration enforces. |
 
 ### Discord example
 
