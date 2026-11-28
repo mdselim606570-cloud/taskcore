@@ -22,6 +22,9 @@ import { AGENT_ADAPTER_TYPES } from "@taskcore/shared";
 import { teamCatalogApi } from "../api/teamCatalog";
 import { agentsApi } from "../api/agents";
 import { getAdapterLabel } from "../adapters/adapter-display-registry";
+import { useCloudInstance } from "@/hooks/useCloudInstance";
+import { useCloudHarnessPolicy } from "@/hooks/useCloudHarnessPolicy";
+import { unrestrictedCloudHarnessPolicy, type CloudHarnessPolicy } from "@/lib/cloud-harness-policy";
 import {
   useAdapterRegistryLoaded,
   useDisabledAdaptersSync,
@@ -39,6 +42,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
+import { describeError } from "../api/errors";
 import {
   Dialog,
   DialogContent,
@@ -69,11 +74,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -116,6 +117,7 @@ import {
   XOctagon,
 } from "lucide-react";
 import { GithubIcon } from "../components/icons/github-icon";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 
 // Matches design §11 breakpoints. Module-level so stories and the page agree.
 const DESKTOP_MIN = 1024;
@@ -126,9 +128,12 @@ const TEAM_INSTALL_FORBIDDEN_ADAPTER_TYPES = new Set(["process", "http"]);
 export function listTeamInstallAdapterTypes(
   disabledTypes: Set<string>,
   adapterRegistryLoaded: boolean,
+  cloud = false,
+  harnessPolicy: CloudHarnessPolicy = unrestrictedCloudHarnessPolicy,
 ) {
   return AGENT_ADAPTER_TYPES.filter(
     (type) =>
+      (!cloud || harnessPolicy.isCloudHarnessAllowed(type)) &&
       !TEAM_INSTALL_FORBIDDEN_ADAPTER_TYPES.has(type) &&
       !disabledTypes.has(type) &&
       (type !== "taskcore_runner" || adapterRegistryLoaded),
@@ -138,12 +143,29 @@ export function listTeamInstallAdapterTypes(
 export function resolveTeamInstallAdapterType(
   requestedType: string,
   selectableAdapterTypes: readonly string[],
+  { cloud = false, adapterConfig = {}, harnessPolicy = unrestrictedCloudHarnessPolicy, nativeRunnerAvailable = selectableAdapterTypes.includes("taskcore_runner") }: {
+    cloud?: boolean; adapterConfig?: Record<string, unknown>; harnessPolicy?: CloudHarnessPolicy; nativeRunnerAvailable?: boolean;
+  } = {},
 ) {
-  if (selectableAdapterTypes.includes(requestedType)) return requestedType;
+  const profileAllowed = !cloud || harnessPolicy.isCloudHarnessAllowed(requestedType, adapterConfig);
+  // A saved native profile can be allowed even when the default Codex profile
+  // is excluded. Keep that profile without adding an invalid generic fallback.
+  if (profileAllowed && (selectableAdapterTypes.includes(requestedType) || (requestedType === "taskcore_runner" && nativeRunnerAvailable))) return requestedType;
   if (selectableAdapterTypes.includes(TEAM_INSTALL_FALLBACK_ADAPTER_TYPE)) {
     return TEAM_INSTALL_FALLBACK_ADAPTER_TYPE;
   }
   return selectableAdapterTypes[0] ?? null;
+}
+
+function teamInstallSelectionConfig(
+  source: { adapterType: string; adapterConfig: Record<string, unknown> },
+  overrideType: string | undefined,
+  cloud: boolean,
+  harnessPolicy: CloudHarnessPolicy,
+) {
+  const preserveSource = !overrideType || (overrideType === source.adapterType
+    && (!cloud || harnessPolicy.isCloudHarnessAllowed(source.adapterType, source.adapterConfig)));
+  return preserveSource ? source.adapterConfig : {};
 }
 
 function useMediaQuery(query: string): boolean {
@@ -196,9 +218,7 @@ function externalSourceCount(team: CatalogTeam): number {
 
 function skillCount(team: CatalogTeam): number {
   return (
-    team.counts.localSkills +
-    team.counts.catalogSkills +
-    team.counts.externalSkillSources
+    team.counts.localSkills + team.counts.catalogSkills + team.counts.externalSkillSources
   );
 }
 
@@ -233,10 +253,7 @@ export function parseTeamRoute(routePath: string | undefined): ParsedRoute {
   return { catalogRef, filePath: null };
 }
 
-export function teamRoute(
-  catalogRef: string,
-  filePath?: string | null,
-): string {
+export function teamRoute(catalogRef: string, filePath?: string | null): string {
   const base = `${TEAM_CATALOG_ROUTE_ROOT}/${encodeURIComponent(catalogRef)}`;
   if (filePath) return `${base}/files/${encodeTeamFilePath(filePath)}`;
   return base;
@@ -276,21 +293,17 @@ const TRUST_META: Record<
   },
 };
 
-function TrustChip({
-  level,
-  iconOnly = false,
-}: {
-  level: CatalogTeamTrustLevel;
-  iconOnly?: boolean;
-}) {
+function TrustChip({ level, iconOnly = false }: { level: CatalogTeamTrustLevel; iconOnly?: boolean }) {
   const meta = TRUST_META[level];
   const { Icon } = meta;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge
-          variant="outline"
-          className={cn("px-1.5 text-(length:--text-micro)", meta.tone)}
+        <Badge variant="outline"
+          className={cn(
+            "px-1.5 text-(length:--text-micro)",
+            meta.tone,
+          )}
         >
           <Icon className="h-3 w-3" />
           {!iconOnly && meta.label}
@@ -305,30 +318,19 @@ const COMPAT_META: Record<
   CatalogTeamCompatibility,
   { label: string; tone: string }
 > = {
-  compatible: {
-    label: "Compatible",
-    tone: "text-emerald-600 dark:text-emerald-300 border-emerald-500/30",
-  },
-  unknown: {
-    label: "Unknown compat",
-    tone: "text-muted-foreground border-border",
-  },
-  invalid: {
-    label: "Invalid",
-    tone: "text-rose-600 dark:text-rose-300 border-rose-500/30",
-  },
+  compatible: { label: "Compatible", tone: "text-emerald-600 dark:text-emerald-300 border-emerald-500/30" },
+  unknown: { label: "Unknown compat", tone: "text-muted-foreground border-border" },
+  invalid: { label: "Invalid", tone: "text-rose-600 dark:text-rose-300 border-rose-500/30" },
 };
 
-function CompatChip({
-  compatibility,
-}: {
-  compatibility: CatalogTeamCompatibility;
-}) {
+function CompatChip({ compatibility }: { compatibility: CatalogTeamCompatibility }) {
   const meta = COMPAT_META[compatibility];
   return (
-    <Badge
-      variant="outline"
-      className={cn("px-1.5 text-(length:--text-micro)", meta.tone)}
+    <Badge variant="outline"
+      className={cn(
+        "px-1.5 text-(length:--text-micro)",
+        meta.tone,
+      )}
     >
       {meta.label}
     </Badge>
@@ -340,10 +342,7 @@ function ProvenanceBadge({ team }: { team: CatalogTeam }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge
-          variant="outline"
-          className="border-border px-1.5 text-(length:--text-micro) text-muted-foreground"
-        >
+        <Badge variant="outline" className="border-border px-1.5 text-(length:--text-micro) text-muted-foreground">
           <Package className="h-3 w-3" />
           {team.packageName}
           {team.packageVersion ? `@${team.packageVersion}` : ""}
@@ -355,7 +354,9 @@ function ProvenanceBadge({ team }: { team: CatalogTeam }) {
 }
 
 function RiskBanner({ team }: { team: CatalogTeam }) {
-  const unsafe = team.sourceRefs.filter((s) => sourceWarningCode(s) !== "ok");
+  const unsafe = team.sourceRefs.filter(
+    (s) => sourceWarningCode(s) !== "ok",
+  );
   if (unsafe.length === 0) return null;
   return (
     <div
@@ -372,11 +373,7 @@ function RiskBanner({ team }: { team: CatalogTeam }) {
           <li key={`${s.type}:${s.ref}`} className="font-mono">
             {s.ref}{" "}
             <span className="not-italic font-sans opacity-80">
-              (
-              {sourceWarningCode(s) === "unsupported_in_ui"
-                ? "unsupported in browser install"
-                : "unpinned"}
-              )
+              ({sourceWarningCode(s) === "unsupported_in_ui" ? "unsupported in browser install" : "unpinned"})
             </span>
           </li>
         ))}
@@ -474,11 +471,7 @@ function TeamFileTree({
                 className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 hover:bg-accent/40"
                 style={{ paddingLeft: depth * 14 + 6 }}
               >
-                {open ? (
-                  <ChevronDown className="h-3 w-3" />
-                ) : (
-                  <ChevronRight className="h-3 w-3" />
-                )}
+                {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 <DirIcon className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="truncate">{node.name}</span>
               </button>
@@ -544,18 +537,13 @@ export function TeamHierarchyPreview({ team }: { team: CatalogTeam }) {
           </li>
         ))}
         {members.map((slug) => (
-          <li
-            key={slug}
-            className="flex items-center gap-2 px-3 py-2 pl-7 text-sm"
-          >
+          <li key={slug} className="flex items-center gap-2 px-3 py-2 pl-7 text-sm">
             <Users2 className="h-3.5 w-3.5 text-muted-foreground" />
             <span>{titleCase(slug)}</span>
           </li>
         ))}
         {team.agentSlugs.length === 0 && (
-          <li className="px-3 py-2 text-xs text-muted-foreground">
-            No agents in this team.
-          </li>
+          <li className="px-3 py-2 text-xs text-muted-foreground">No agents in this team.</li>
         )}
       </ul>
     </div>
@@ -594,13 +582,8 @@ function MetricTile({
   );
 }
 
-export function RequiredSkillsList({
-  skills,
-}: {
-  skills: CatalogTeamSkillRequirement[];
-}) {
-  if (skills.length === 0)
-    return <p className="text-sm text-muted-foreground">No required skills.</p>;
+export function RequiredSkillsList({ skills }: { skills: CatalogTeamSkillRequirement[] }) {
+  if (skills.length === 0) return <p className="text-sm text-muted-foreground">No required skills.</p>;
   return (
     <ul className="space-y-1">
       {skills.map((skill) => (
@@ -610,24 +593,15 @@ export function RequiredSkillsList({
         >
           <Boxes className="h-3.5 w-3.5 text-muted-foreground" />
           <span className="font-mono text-xs">{skill.ref}</span>
-          <Badge
-            variant="outline"
-            className="ml-auto text-(length:--text-nano)"
-          >
+          <Badge variant="outline" className="ml-auto text-(length:--text-nano)">
             {skill.type}
           </Badge>
           {skill.resolved ? (
-            <Badge
-              variant="outline"
-              className="text-(length:--text-nano) text-emerald-600 dark:text-emerald-300 border-emerald-500/30"
-            >
+            <Badge variant="outline" className="text-(length:--text-nano) text-emerald-600 dark:text-emerald-300 border-emerald-500/30">
               resolved
             </Badge>
           ) : (
-            <Badge
-              variant="outline"
-              className="text-(length:--text-nano) text-amber-600 dark:text-amber-300 border-amber-500/30"
-            >
+            <Badge variant="outline" className="text-(length:--text-nano) text-amber-600 dark:text-amber-300 border-amber-500/30">
               external
             </Badge>
           )}
@@ -637,11 +611,7 @@ export function RequiredSkillsList({
   );
 }
 
-export function EnvInputsList({
-  inputs,
-}: {
-  inputs: CatalogTeamEnvInputSummary[];
-}) {
+export function EnvInputsList({ inputs }: { inputs: CatalogTeamEnvInputSummary[] }) {
   if (inputs.length === 0) return null;
   return (
     <div className="space-y-1.5">
@@ -653,9 +623,7 @@ export function EnvInputsList({
             className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
           >
             <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="font-mono text-xs uppercase tracking-wide">
-              {input.key}
-            </span>
+            <span className="font-mono text-xs uppercase tracking-wide">{input.key}</span>
             <Badge
               variant="outline"
               className={cn(
@@ -668,9 +636,7 @@ export function EnvInputsList({
               {input.kind}
             </Badge>
             {input.requirement === "required" && (
-              <Badge variant="outline" className="text-(length:--text-nano)">
-                required
-              </Badge>
+              <Badge variant="outline" className="text-(length:--text-nano)">required</Badge>
             )}
           </li>
         ))}
@@ -685,11 +651,7 @@ function envInputFormKey(input: CatalogTeamEnvInputSummary) {
   return input.key;
 }
 
-export function ExternalSourcesList({
-  sources,
-}: {
-  sources: CatalogTeamSourceRef[];
-}) {
+export function ExternalSourcesList({ sources }: { sources: CatalogTeamSourceRef[] }) {
   const external = sources.filter((s) => s.type !== "include");
   const [open, setOpen] = useState(false);
   if (external.length === 0) return null;
@@ -700,11 +662,7 @@ export function ExternalSourcesList({
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
       >
-        {open ? (
-          <ChevronDown className="h-3 w-3" />
-        ) : (
-          <ChevronRight className="h-3 w-3" />
-        )}
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         External sources · {external.length}
       </button>
       {open && (
@@ -713,27 +671,18 @@ export function ExternalSourcesList({
             const Icon = sourceKindIcon(source.type);
             const code = sourceWarningCode(source);
             return (
-              <li
-                key={`${source.type}:${source.ref}`}
-                className="flex items-center gap-2 px-3 py-2 text-sm"
-              >
+              <li key={`${source.type}:${source.ref}`} className="flex items-center gap-2 px-3 py-2 text-sm">
                 <Icon className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="font-mono text-xs truncate">{source.ref}</span>
                 <span className="ml-auto text-(length:--text-micro)">
                   {code === "ok" && (
-                    <span className="text-emerald-600 dark:text-emerald-300">
-                      Pinned
-                    </span>
+                    <span className="text-emerald-600 dark:text-emerald-300">Pinned</span>
                   )}
                   {code === "unpinned" && (
-                    <span className="text-amber-600 dark:text-amber-300">
-                      Unpinned
-                    </span>
+                    <span className="text-amber-600 dark:text-amber-300">Unpinned</span>
                   )}
                   {code === "unsupported_in_ui" && (
-                    <span className="text-rose-600 dark:text-rose-300">
-                      Unsupported in browser install
-                    </span>
+                    <span className="text-rose-600 dark:text-rose-300">Unsupported in browser install</span>
                   )}
                 </span>
               </li>
@@ -804,23 +753,15 @@ export function TeamDetailPane({
           <div className="min-w-0 space-y-1.5">
             <h2 className="text-base font-semibold">{team.name}</h2>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge
-                variant={team.kind === "bundled" ? "secondary" : "outline"}
-                className="text-(length:--text-nano) capitalize"
-              >
+              <Badge variant={team.kind === "bundled" ? "secondary" : "outline"} className="text-(length:--text-nano) capitalize">
                 {team.kind}
               </Badge>
-              <span className="text-xs text-muted-foreground">
-                {team.category}
-              </span>
+              <span className="text-xs text-muted-foreground">{team.category}</span>
               <TrustChip level={team.trustLevel} />
               <CompatChip compatibility={team.compatibility} />
               <ProvenanceBadge team={team} />
               {isInstalled && !outOfDate && (
-                <Badge
-                  variant="secondary"
-                  className="gap-1 text-(length:--text-nano)"
-                >
+                <Badge variant="secondary" className="gap-1 text-(length:--text-nano)">
                   <CheckCircle2 className="h-3 w-3" /> Installed
                 </Badge>
               )}
@@ -839,18 +780,14 @@ export function TeamDetailPane({
               <TooltipTrigger asChild>
                 <span tabIndex={0}>{installButton}</span>
               </TooltipTrigger>
-              <TooltipContent>
-                This team cannot be installed — the package manifest is invalid.
-              </TooltipContent>
+              <TooltipContent>This team cannot be installed — the package manifest is invalid.</TooltipContent>
             </Tooltip>
           ) : !canInstall ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span tabIndex={0}>{installButton}</span>
               </TooltipTrigger>
-              <TooltipContent>
-                Requires board operator or agent-create permissions.
-              </TooltipContent>
+              <TooltipContent>Requires board operator or agent-create permissions.</TooltipContent>
             </Tooltip>
           ) : (
             installButton
@@ -869,21 +806,9 @@ export function TeamDetailPane({
         {/* Summary grid */}
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <MetricTile label="Agents" value={team.counts.agents} Icon={Users2} />
-          <MetricTile
-            label="Projects"
-            value={team.counts.projects}
-            Icon={FolderKanban}
-          />
-          <MetricTile
-            label="Routines"
-            value={team.counts.routines}
-            Icon={Repeat}
-          />
-          <MetricTile
-            label="Required skills"
-            value={skillCount(team)}
-            Icon={Boxes}
-          />
+          <MetricTile label="Projects" value={team.counts.projects} Icon={FolderKanban} />
+          <MetricTile label="Routines" value={team.counts.routines} Icon={Repeat} />
+          <MetricTile label="Required skills" value={skillCount(team)} Icon={Boxes} />
         </div>
 
         {/* Agent hierarchy */}
@@ -898,15 +823,10 @@ export function TeamDetailPane({
             <SectionHeader>Projects</SectionHeader>
             <ul className="space-y-1">
               {team.projectSlugs.map((slug) => (
-                <li
-                  key={slug}
-                  className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
-                >
+                <li key={slug} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
                   <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" />
                   <span>{titleCase(slug)}</span>
-                  <span className="ml-auto font-mono text-(length:--text-micro) text-muted-foreground">
-                    {slug}
-                  </span>
+                  <span className="ml-auto font-mono text-(length:--text-micro) text-muted-foreground">{slug}</span>
                 </li>
               ))}
             </ul>
@@ -957,9 +877,7 @@ export function TeamDetailPane({
                     <MarkdownBody>{fileContent}</MarkdownBody>
                   </div>
                 ) : (
-                  <pre className="whitespace-pre-wrap break-words font-mono text-xs">
-                    {fileContent}
-                  </pre>
+                  <pre className={cn("whitespace-pre-wrap break-words font-mono text-xs", ANALYTICS_MASK_CLASS)}>{fileContent}</pre>
                 )}
               </div>
             </div>
@@ -991,12 +909,8 @@ const STEP_LABELS: Record<WizardStep, string> = {
 // exist so resolution stays honest.
 function computeSteps(team: CatalogTeam, simplified = false): WizardStep[] {
   const steps: WizardStep[] = [];
-  if (!simplified && team.rootAgentSlugs.length > 0)
-    steps.push("target_manager");
-  if (
-    !simplified &&
-    team.sourceRefs.some((s) => sourceWarningCode(s) !== "ok")
-  ) {
+  if (!simplified && team.rootAgentSlugs.length > 0) steps.push("target_manager");
+  if (!simplified && team.sourceRefs.some((s) => sourceWarningCode(s) !== "ok")) {
     steps.push("source_policy");
   }
   if (team.requiredSkills.length > 0) steps.push("skill_plan");
@@ -1068,9 +982,7 @@ export interface UseInstallTeamCatalogEntryResult {
   runPreview: (form: TeamInstallFormState) => void;
   runInstall: (form: TeamInstallFormState) => void;
   buildPreviewOptions: (form: TeamInstallFormState) => CatalogTeamImportOptions;
-  buildInstallOptions: (
-    form: TeamInstallFormState,
-  ) => CatalogTeamInstallOptions;
+  buildInstallOptions: (form: TeamInstallFormState) => CatalogTeamInstallOptions;
   reset: () => void;
 }
 
@@ -1081,28 +993,20 @@ export function useInstallTeamCatalogEntry({
   onInstalled,
 }: UseInstallTeamCatalogEntryOptions): UseInstallTeamCatalogEntryResult {
   const [phase, setPhase] = useState<ApplyPhase>("form");
-  const [previewResult, setPreviewResult] =
-    useState<CatalogTeamImportPreviewResult | null>(null);
+  const [previewResult, setPreviewResult] = useState<CatalogTeamImportPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [installResult, setInstallResult] =
-    useState<CatalogTeamInstallResult | null>(null);
+  const [installResult, setInstallResult] = useState<CatalogTeamInstallResult | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
-  const steps = useMemo(
-    () => computeSteps(team, simplified),
-    [team, simplified],
-  );
+  const steps = useMemo(() => computeSteps(team, simplified), [team, simplified]);
 
   // Preview body — the preview schema is strict and does NOT accept adapterOverrides.
   const buildPreviewOptions = useCallback(
     (form: TeamInstallFormState): CatalogTeamImportOptions => ({
-      targetManagerAgentId:
-        simplified || form.fullCompany ? null : form.targetManagerAgentId,
+      targetManagerAgentId: simplified || form.fullCompany ? null : form.targetManagerAgentId,
       collisionStrategy: form.collisionStrategy,
       nameOverrides:
-        Object.keys(form.nameOverrides).length > 0
-          ? form.nameOverrides
-          : undefined,
+        Object.keys(form.nameOverrides).length > 0 ? form.nameOverrides : undefined,
       sourcePolicy: {
         allowExternalSources: form.allowExternalSources,
         allowUnpinnedOptionalSources: form.allowUnpinnedOptionalSources,
@@ -1121,12 +1025,8 @@ export function useInstallTeamCatalogEntry({
       }
       return {
         ...buildPreviewOptions(form),
-        adapterOverrides:
-          Object.keys(overrides).length > 0 ? overrides : undefined,
-        secretValues:
-          Object.keys(form.secretValues).length > 0
-            ? form.secretValues
-            : undefined,
+        adapterOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+        secretValues: Object.keys(form.secretValues).length > 0 ? form.secretValues : undefined,
       };
     },
     [buildPreviewOptions],
@@ -1140,11 +1040,7 @@ export function useInstallTeamCatalogEntry({
       setPreviewError(null);
     },
     onError: (error) => {
-      setPreviewError(
-        error instanceof Error
-          ? error.message
-          : "Failed to load install preview.",
-      );
+      setPreviewError(describeError(error, { action: "load the install preview" }).body);
     },
   });
 
@@ -1162,7 +1058,7 @@ export function useInstallTeamCatalogEntry({
     },
     onError: (error) => {
       setPhase("error");
-      setApplyError(error instanceof Error ? error.message : "Install failed.");
+      setApplyError(describeError(error, { action: "install the team" }).body);
     },
   });
 
@@ -1192,68 +1088,61 @@ export function useInstallTeamCatalogEntry({
   };
 }
 
-function TeamInstallerDialog({
+export function TeamInstallerDialog({
   team,
   companyId,
   agents,
   open,
   onClose,
   onInstalled,
+  onReturnFocus,
+  defaultCollisionStrategy = "rename",
 }: {
   team: CatalogTeam;
   companyId: string;
   agents: Agent[];
   open: boolean;
   onClose: () => void;
-  onInstalled: () => void;
+  onReturnFocus?: () => void;
+  defaultCollisionStrategy?: CompanyPortabilityCollisionStrategy;
+  onInstalled: (result: CatalogTeamInstallResult) => void;
 }) {
   const steps = useMemo(() => computeSteps(team), [team]);
   const [stepIndex, setStepIndex] = useState(0);
   const [phase, setPhase] = useState<ApplyPhase>("form");
   const disabledAdapterTypes = useDisabledAdaptersSync({ enabled: open });
   const adapterRegistryLoaded = useAdapterRegistryLoaded({ enabled: open });
+  const nativeRunnerAvailable = adapterRegistryLoaded && !disabledAdapterTypes.has("taskcore_runner");
+  const cloud = Boolean(useCloudInstance());
+  const harnessPolicy = useCloudHarnessPolicy();
   const selectableAdapterTypes = useMemo(
-    () =>
-      listTeamInstallAdapterTypes(disabledAdapterTypes, adapterRegistryLoaded),
-    [adapterRegistryLoaded, disabledAdapterTypes],
+    () => listTeamInstallAdapterTypes(disabledAdapterTypes, adapterRegistryLoaded, cloud, harnessPolicy),
+    [adapterRegistryLoaded, disabledAdapterTypes, cloud, harnessPolicy],
   );
 
   // Step 1 — target manager
-  const [targetManagerAgentId, setTargetManagerAgentId] = useState<
-    string | null
-  >(null);
+  const [targetManagerAgentId, setTargetManagerAgentId] = useState<string | null>(null);
   const [fullCompany, setFullCompany] = useState(false);
-  const canBypassManager =
-    team.recommendedForCompanyTypes.includes("company-root");
+  const canBypassManager = team.recommendedForCompanyTypes.includes("company-root");
 
   // Step 2 — source policy (the strict API exposes 3 booleans)
   const [allowExternalSources, setAllowExternalSources] = useState(false);
-  const [allowUnpinnedOptionalSources, setAllowUnpinnedOptionalSources] =
-    useState(false);
+  const [allowUnpinnedOptionalSources, setAllowUnpinnedOptionalSources] = useState(false);
   const [allowLocalPathSources, setAllowLocalPathSources] = useState(false);
 
   // Step 4 — preview controls
-  const [collisionStrategy, setCollisionStrategy] =
-    useState<CompanyPortabilityCollisionStrategy>("rename");
-  const [nameOverrides, setNameOverrides] = useState<Record<string, string>>(
-    {},
-  );
+  const [collisionStrategy, setCollisionStrategy] = useState<CompanyPortabilityCollisionStrategy>(defaultCollisionStrategy);
+  const [nameOverrides, setNameOverrides] = useState<Record<string, string>>({});
   // slug -> adapterType override (the install schema accepts adapterOverrides).
-  const [adapterOverrides, setAdapterOverrides] = useState<
-    Record<string, string>
-  >({});
+  const [adapterOverrides, setAdapterOverrides] = useState<Record<string, string>>({});
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
-  const [visibleSecretKeys, setVisibleSecretKeys] = useState<
-    Record<string, boolean>
-  >({});
+  const [visibleSecretKeys, setVisibleSecretKeys] = useState<Record<string, boolean>>({});
   const [confirmScripts, setConfirmScripts] = useState(false);
 
-  const [previewResult, setPreviewResult] =
-    useState<CatalogTeamImportPreviewResult | null>(null);
+  const [previewResult, setPreviewResult] = useState<CatalogTeamImportPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
-  const [installResult, setInstallResult] =
-    useState<CatalogTeamInstallResult | null>(null);
+  const [installResult, setInstallResult] = useState<CatalogTeamInstallResult | null>(null);
 
   // Reset on open
   useEffect(() => {
@@ -1265,7 +1154,7 @@ function TeamInstallerDialog({
       setAllowExternalSources(false);
       setAllowUnpinnedOptionalSources(false);
       setAllowLocalPathSources(false);
-      setCollisionStrategy("rename");
+      setCollisionStrategy(defaultCollisionStrategy);
       setNameOverrides({});
       setAdapterOverrides({});
       setSecretValues({});
@@ -1276,7 +1165,7 @@ function TeamInstallerDialog({
       setApplyError(null);
       setInstallResult(null);
     }
-  }, [open]);
+  }, [open, defaultCollisionStrategy]);
 
   const currentStep = steps[stepIndex];
 
@@ -1284,8 +1173,7 @@ function TeamInstallerDialog({
   const buildPreviewOptions = () => ({
     targetManagerAgentId: fullCompany ? null : targetManagerAgentId,
     collisionStrategy,
-    nameOverrides:
-      Object.keys(nameOverrides).length > 0 ? nameOverrides : undefined,
+    nameOverrides: Object.keys(nameOverrides).length > 0 ? nameOverrides : undefined,
     sourcePolicy: {
       allowExternalSources,
       allowUnpinnedOptionalSources,
@@ -1298,69 +1186,63 @@ function TeamInstallerDialog({
     const overrides: Record<string, CompanyPortabilityAdapterOverride> = {};
     for (const [slug, adapterType] of Object.entries(adapterOverrides)) {
       if (adapterType) {
+        const source = previewResult?.portabilityPreview.manifest.agents.find(agent => agent.slug === slug);
+        const adapterConfig = source ? teamInstallSelectionConfig(source, adapterType, cloud, harnessPolicy) : {};
         const resolvedAdapterType = resolveTeamInstallAdapterType(
           adapterType,
           selectableAdapterTypes,
+          { cloud, adapterConfig, harnessPolicy, nativeRunnerAvailable },
         );
         if (!resolvedAdapterType) {
-          throw new Error(
-            "Enable a legacy adapter before installing this team.",
-          );
+          throw new Error("Enable a legacy adapter before installing this team.");
         }
+        if (cloud && source?.adapterType === "taskcore_runner" && resolvedAdapterType === source.adapterType
+          && harnessPolicy.isCloudHarnessAllowed(source.adapterType, source.adapterConfig)) continue;
         overrides[slug] = {
           adapterType: resolvedAdapterType,
+          ...(cloud ? { adapterConfig: resolvedAdapterType === "taskcore_runner" ? { provider: "codex" } : {} } : {}),
         };
       }
     }
-    for (const agent of previewResult?.portabilityPreview.manifest.agents ??
-      []) {
+    for (const agent of previewResult?.portabilityPreview.manifest.agents ?? []) {
       if (overrides[agent.slug]) continue;
       const adapterType = resolveTeamInstallAdapterType(
         agent.adapterType,
         selectableAdapterTypes,
+        { cloud, adapterConfig: agent.adapterConfig, harnessPolicy, nativeRunnerAvailable },
       );
       if (!adapterType) {
         throw new Error("Enable a legacy adapter before installing this team.");
       }
-      if (adapterType !== agent.adapterType) {
-        overrides[agent.slug] = { adapterType };
+      if (adapterType !== agent.adapterType || (cloud && !harnessPolicy.isCloudHarnessAllowed(agent.adapterType, agent.adapterConfig))) {
+        overrides[agent.slug] = { adapterType,
+          ...(cloud ? { adapterConfig: adapterType === "taskcore_runner" ? { provider: "codex" } : {} } : {}),
+        };
       }
     }
     const enteredSecretValues = Object.fromEntries(
-      Object.entries(secretValues).filter(
-        ([, value]) => value.trim().length > 0,
-      ),
+      Object.entries(secretValues).filter(([, value]) => value.trim().length > 0),
     );
     return {
       ...buildPreviewOptions(),
-      adapterOverrides:
-        Object.keys(overrides).length > 0 ? overrides : undefined,
-      secretValues:
-        Object.keys(enteredSecretValues).length > 0
-          ? enteredSecretValues
-          : undefined,
+      adapterOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+      secretValues: Object.keys(enteredSecretValues).length > 0 ? enteredSecretValues : undefined,
     };
   };
 
   const previewMutation = useMutation({
-    mutationFn: () =>
-      teamCatalogApi.preview(companyId, team.id, buildPreviewOptions()),
+    mutationFn: () => teamCatalogApi.preview(companyId, team.id, buildPreviewOptions()),
     onSuccess: (result) => {
       setPreviewResult(result);
       setPreviewError(null);
     },
     onError: (error) => {
-      setPreviewError(
-        error instanceof Error
-          ? error.message
-          : "Failed to load install preview.",
-      );
+      setPreviewError(describeError(error, { action: "load the install preview" }).body);
     },
   });
 
   const installMutation = useMutation({
-    mutationFn: () =>
-      teamCatalogApi.install(companyId, team.id, buildInstallOptions()),
+    mutationFn: () => teamCatalogApi.install(companyId, team.id, buildInstallOptions()),
     onMutate: () => {
       setPhase("applying");
       setApplyError(null);
@@ -1368,22 +1250,18 @@ function TeamInstallerDialog({
     onSuccess: (result) => {
       setInstallResult(result);
       setPhase("done");
-      onInstalled();
+      onInstalled(result);
     },
     onError: (error) => {
       setPhase("error");
-      setApplyError(error instanceof Error ? error.message : "Install failed.");
+      setApplyError(describeError(error, { action: "install the team" }).body);
     },
   });
 
   // Auto-load preview when reaching the preview step.
   const previewRequested = useRef(false);
   useEffect(() => {
-    if (
-      currentStep === "preview" &&
-      !previewRequested.current &&
-      !previewMutation.isPending
-    ) {
+    if (currentStep === "preview" && !previewRequested.current && !previewMutation.isPending) {
       previewRequested.current = true;
       previewMutation.mutate();
     }
@@ -1397,9 +1275,7 @@ function TeamInstallerDialog({
     if (step === "target_manager") return targetManagerResolved;
     if (step === "source_policy") {
       // Block forward when an unsupported source is present and not (cannot be) allowed.
-      const hasUnsupported = team.sourceRefs.some(
-        (s) => sourceWarningCode(s) === "unsupported_in_ui",
-      );
+      const hasUnsupported = team.sourceRefs.some((s) => sourceWarningCode(s) === "unsupported_in_ui");
       if (hasUnsupported && !allowLocalPathSources) return false;
       return true;
     }
@@ -1408,13 +1284,8 @@ function TeamInstallerDialog({
 
   const hasErrors = (previewResult?.errors.length ?? 0) > 0;
   const blockedCount = previewResult?.errors.length ?? 0;
-  const missingRequiredSecretInputs = (
-    previewResult?.portabilityPreview.envInputs ?? []
-  ).filter(
-    (input) =>
-      input.requirement === "required" &&
-      (secretValues[envInputFormKey(input)] ?? "").trim().length === 0,
-  );
+  const missingRequiredSecretInputs = (previewResult?.portabilityPreview.envInputs ?? [])
+    .filter((input) => input.requirement === "required" && (secretValues[envInputFormKey(input)] ?? "").trim().length === 0);
   const missingRequiredSecretCount = missingRequiredSecretInputs.length;
   const missingEnabledAdapter = Boolean(
     previewResult?.portabilityPreview.manifest.agents.some(
@@ -1422,11 +1293,11 @@ function TeamInstallerDialog({
         !resolveTeamInstallAdapterType(
           adapterOverrides[agent.slug] ?? agent.adapterType,
           selectableAdapterTypes,
+          { cloud, adapterConfig: teamInstallSelectionConfig(agent, adapterOverrides[agent.slug], cloud, harnessPolicy), harnessPolicy, nativeRunnerAvailable },
         ),
     ),
   );
-  const installBlocked =
-    hasErrors || missingRequiredSecretCount > 0 || missingEnabledAdapter;
+  const installBlocked = hasErrors || missingRequiredSecretCount > 0 || missingEnabledAdapter;
   const needsScriptsConfirm = team.trustLevel === "scripts_executables";
 
   function goNext() {
@@ -1465,11 +1336,7 @@ function TeamInstallerDialog({
               key={s}
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
-                i === stepIndex
-                  ? "bg-primary"
-                  : i < stepIndex
-                    ? "bg-primary/50"
-                    : "bg-muted",
+                i === stepIndex ? "bg-primary" : i < stepIndex ? "bg-primary/50" : "bg-muted",
               )}
             />
           ))}
@@ -1479,104 +1346,80 @@ function TeamInstallerDialog({
 
   const body = (
     <>
-      {phase === "form" && (
-        <div className="space-y-4 overflow-auto pr-1 md:max-h-(--sz-60vh)">
-          {currentStep === "target_manager" && (
-            <StepTargetManager
-              team={team}
-              agents={agents}
-              targetManagerAgentId={targetManagerAgentId}
-              onPickManager={(id) => {
-                setTargetManagerAgentId(id);
-                setFullCompany(false);
-              }}
-              fullCompany={fullCompany}
-              onToggleFullCompany={(v) => {
-                setFullCompany(v);
-                if (v) setTargetManagerAgentId(null);
-              }}
-              canBypassManager={canBypassManager}
-            />
-          )}
+        {phase === "form" && (
+          <div className="space-y-4 overflow-auto pr-1 md:max-h-(--sz-60vh)">
+            {currentStep === "target_manager" && (
+              <StepTargetManager
+                team={team}
+                agents={agents}
+                targetManagerAgentId={targetManagerAgentId}
+                onPickManager={(id) => { setTargetManagerAgentId(id); setFullCompany(false); }}
+                fullCompany={fullCompany}
+                onToggleFullCompany={(v) => { setFullCompany(v); if (v) setTargetManagerAgentId(null); }}
+                canBypassManager={canBypassManager}
+              />
+            )}
 
-          {currentStep === "source_policy" && (
-            <StepSourcePolicy
-              team={team}
-              allowExternalSources={allowExternalSources}
-              allowUnpinnedOptionalSources={allowUnpinnedOptionalSources}
-              allowLocalPathSources={allowLocalPathSources}
-              onChange={(key, value) => {
-                if (key === "external") setAllowExternalSources(value);
-                if (key === "unpinned") setAllowUnpinnedOptionalSources(value);
-                if (key === "localPath") setAllowLocalPathSources(value);
-              }}
-            />
-          )}
+            {currentStep === "source_policy" && (
+              <StepSourcePolicy
+                team={team}
+                allowExternalSources={allowExternalSources}
+                allowUnpinnedOptionalSources={allowUnpinnedOptionalSources}
+                allowLocalPathSources={allowLocalPathSources}
+                onChange={(key, value) => {
+                  if (key === "external") setAllowExternalSources(value);
+                  if (key === "unpinned") setAllowUnpinnedOptionalSources(value);
+                  if (key === "localPath") setAllowLocalPathSources(value);
+                }}
+              />
+            )}
 
-          {currentStep === "skill_plan" && (
-            <StepSkillPlan
-              team={team}
-              preparations={previewResult?.skillPreparations ?? null}
-            />
-          )}
+            {currentStep === "skill_plan" && (
+              <StepSkillPlan team={team} preparations={previewResult?.skillPreparations ?? null} />
+            )}
 
-          {currentStep === "preview" && (
-            <StepPreview
-              team={team}
-              loading={previewMutation.isPending}
-              error={previewError}
-              result={previewResult}
-              collisionStrategy={collisionStrategy}
-              onCollisionStrategyChange={(s) => {
-                setCollisionStrategy(s);
-                previewRequested.current = false;
-                previewMutation.mutate();
-              }}
-              nameOverrides={nameOverrides}
-              onRename={(slug, name) =>
-                setNameOverrides((cur) => ({ ...cur, [slug]: name }))
-              }
-              adapterOverrides={adapterOverrides}
-              selectableAdapterTypes={selectableAdapterTypes}
-              onAdapterChange={(slug, adapterType) =>
-                setAdapterOverrides((cur) => ({ ...cur, [slug]: adapterType }))
-              }
-              secretValues={secretValues}
-              visibleSecretKeys={visibleSecretKeys}
-              onSecretChange={(key, value) =>
-                setSecretValues((cur) => ({ ...cur, [key]: value }))
-              }
-              onToggleSecretVisibility={(key) =>
-                setVisibleSecretKeys((cur) => ({ ...cur, [key]: !cur[key] }))
-              }
-              onRetry={() => previewMutation.mutate()}
-            />
-          )}
-        </div>
-      )}
+            {currentStep === "preview" && (
+              <StepPreview
+                team={team}
+                loading={previewMutation.isPending}
+                error={previewError}
+                result={previewResult}
+                collisionStrategy={collisionStrategy}
+                onCollisionStrategyChange={(s) => { setCollisionStrategy(s); previewRequested.current = false; previewMutation.mutate(); }}
+                nameOverrides={nameOverrides}
+                onRename={(slug, name) => setNameOverrides((cur) => ({ ...cur, [slug]: name }))}
+                adapterOverrides={adapterOverrides}
+                selectableAdapterTypes={selectableAdapterTypes}
+                cloud={cloud}
+                harnessPolicy={harnessPolicy}
+                nativeRunnerAvailable={nativeRunnerAvailable}
+                onAdapterChange={(slug, adapterType) => setAdapterOverrides((cur) => ({ ...cur, [slug]: adapterType }))}
+                secretValues={secretValues}
+                visibleSecretKeys={visibleSecretKeys}
+                onSecretChange={(key, value) => setSecretValues((cur) => ({ ...cur, [key]: value }))}
+                onToggleSecretVisibility={(key) => setVisibleSecretKeys((cur) => ({ ...cur, [key]: !cur[key] }))}
+                onRetry={() => previewMutation.mutate()}
+              />
+            )}
+          </div>
+        )}
 
-      {phase === "applying" && <ApplyProgress team={team} />}
-      {phase === "done" && (
-        <ApplySuccess team={team} result={installResult} onClose={onClose} />
-      )}
-      {phase === "error" && (
-        <div className="space-y-3">
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300"
-          >
-            <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <p className="font-medium">Install failed</p>
-              <p className="mt-0.5 text-xs">{applyError}</p>
-              <p className="mt-1 text-xs opacity-80">
-                Partial state is not rolled back. Review the organization
-                activity log before retrying.
-              </p>
+        {phase === "applying" && <ApplyProgress team={team} />}
+        {phase === "done" && <ApplySuccess team={team} result={installResult} onClose={onClose} />}
+        {phase === "error" && (
+          <div className="space-y-3">
+            <div role="alert" className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300">
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <p className="font-medium">Install failed</p>
+                <p className="mt-0.5 text-xs">{applyError}</p>
+                <p className="mt-1 text-xs opacity-80">
+                  Partial state is not rolled back. Review the organization activity log before retrying.
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
     </>
   );
 
@@ -1585,76 +1428,47 @@ function TeamInstallerDialog({
       <div className="flex items-center justify-between gap-3">
         <div>
           {stepIndex > 0 ? (
-            <Button variant="ghost" onClick={goBack}>
-              Back
-            </Button>
+            <Button variant="ghost" onClick={goBack}>Back</Button>
           ) : (
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
           )}
         </div>
         <div className="flex items-center gap-3">
           {currentStep === "preview" && hasErrors && (
             <span className="text-xs text-rose-600 dark:text-rose-300">
-              Install blocked: {blockedCount} error
-              {blockedCount === 1 ? "" : "s"}
+              Install blocked: {blockedCount} error{blockedCount === 1 ? "" : "s"}
             </span>
           )}
-          {currentStep === "preview" &&
-            !hasErrors &&
-            missingRequiredSecretCount > 0 && (
-              <span className="text-xs text-rose-600 dark:text-rose-300">
-                Required secrets missing: {missingRequiredSecretCount}
-              </span>
-            )}
-          {currentStep === "preview" &&
-            !hasErrors &&
-            missingRequiredSecretCount === 0 &&
-            missingEnabledAdapter && (
-              <span className="text-xs text-rose-600 dark:text-rose-300">
-                Enable a legacy adapter to install this team
-              </span>
-            )}
+          {currentStep === "preview" && !hasErrors && missingRequiredSecretCount > 0 && (
+            <span className="text-xs text-rose-600 dark:text-rose-300">
+              Required secrets missing: {missingRequiredSecretCount}
+            </span>
+          )}
+          {currentStep === "preview" && !hasErrors && missingRequiredSecretCount === 0 && missingEnabledAdapter && (
+            <span className="text-xs text-rose-600 dark:text-rose-300">
+              Enable a legacy adapter to install this team
+            </span>
+          )}
           {currentStep === "preview" ? (
             needsScriptsConfirm && confirmScripts ? (
-              <Button
-                variant="destructive"
-                onClick={submitInstall}
-                disabled={installBlocked || previewMutation.isPending}
-              >
+              <Button variant="destructive" onClick={submitInstall} disabled={installBlocked || previewMutation.isPending}>
                 <AlertTriangle className="h-4 w-4" />
                 Confirm — install with executables
               </Button>
             ) : (
-              <Button
-                onClick={submitInstall}
-                disabled={
-                  installBlocked || previewMutation.isPending || !previewResult
-                }
-              >
-                {needsScriptsConfirm ? (
-                  <AlertTriangle className="h-4 w-4" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                {needsScriptsConfirm
-                  ? "Install with executables"
-                  : "Install team"}
+              <Button onClick={submitInstall} disabled={installBlocked || previewMutation.isPending || !previewResult}>
+                {needsScriptsConfirm ? <AlertTriangle className="h-4 w-4" /> : <Download className="h-4 w-4" />}
+                {needsScriptsConfirm ? "Install with executables" : "Install team"}
               </Button>
             )
           ) : (
-            <Button onClick={goNext} disabled={!canContinue(currentStep)}>
-              Continue
-            </Button>
+            <Button onClick={goNext} disabled={!canContinue(currentStep)}>Continue</Button>
           )}
         </div>
       </div>
     ) : phase === "error" ? (
       <div className="flex justify-end">
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
       </div>
     ) : null;
 
@@ -1663,46 +1477,25 @@ function TeamInstallerDialog({
   // <768px → full-height Sheet with sticky footer (design §11); otherwise Dialog.
   if (isMobileSheet) {
     return (
-      <Sheet
-        open={open}
-        onOpenChange={(next) => {
-          if (!next && dismissable) onClose();
-        }}
-      >
-        <SheetContent
-          side="bottom"
-          className="flex h-(--sz-100dvh) flex-col gap-0 p-0"
-        >
+      <Sheet open={open} onOpenChange={(next) => { if (!next && dismissable) onClose(); }}>
+        <SheetContent onCloseAutoFocus={onReturnFocus ? (event) => { event.preventDefault(); onReturnFocus(); } : undefined} side="bottom" className="flex h-(--sz-100dvh) flex-col gap-0 p-0">
           <SheetHeader className="border-b border-border">
             <SheetTitle>{headerTitle}</SheetTitle>
-            {headerDescription && (
-              <SheetDescription>{headerDescription}</SheetDescription>
-            )}
+            {headerDescription && <SheetDescription>{headerDescription}</SheetDescription>}
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-auto p-4">{body}</div>
-          {footer && (
-            <div className="border-t border-border bg-background p-4">
-              {footer}
-            </div>
-          )}
+          {footer && <div className="border-t border-border bg-background p-4">{footer}</div>}
         </SheetContent>
       </Sheet>
     );
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && dismissable) onClose();
-      }}
-    >
-      <DialogContent className="max-w-3xl">
+    <Dialog open={open} onOpenChange={(next) => { if (!next && dismissable) onClose(); }}>
+      <DialogContent onCloseAutoFocus={onReturnFocus ? (event) => { event.preventDefault(); onReturnFocus(); } : undefined} className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>{headerTitle}</DialogTitle>
-          {headerDescription && (
-            <DialogDescription>{headerDescription}</DialogDescription>
-          )}
+          {headerDescription && <DialogDescription>{headerDescription}</DialogDescription>}
         </DialogHeader>
         {body}
         {footer && <DialogFooter>{footer}</DialogFooter>}
@@ -1734,25 +1527,18 @@ export function StepTargetManager({
         className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-2.5 text-sm text-blue-700 dark:text-blue-300"
         id="target-manager-help"
       >
-        This team&apos;s root agents need a manager in your organization. Pick
-        the agent who will become their parent. Internal team hierarchy is
-        preserved.
+        This team&apos;s root agents need a manager in your organization. Pick the agent who will become
+        their parent. Internal team hierarchy is preserved.
       </div>
 
       <div className="space-y-1.5">
         <SectionHeader>Root agents</SectionHeader>
         <ul className="rounded-md border border-border">
           {team.rootAgentSlugs.map((slug) => (
-            <li
-              key={slug}
-              className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm last:border-b-0"
-            >
+            <li key={slug} className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm last:border-b-0">
               <Crown className="h-3.5 w-3.5 text-amber-500" />
               <span className="font-medium">{titleCase(slug)}</span>
-              <Badge
-                variant="ghost"
-                className="ml-auto bg-amber-500/15 text-(length:--text-micro) text-amber-600 dark:text-amber-300"
-              >
+              <Badge variant="ghost" className="ml-auto bg-accent text-(length:--text-micro) text-accent-foreground">
                 → ?
               </Badge>
             </li>
@@ -1763,7 +1549,7 @@ export function StepTargetManager({
       {!fullCompany && (
         <div className="space-y-1.5" aria-describedby="target-manager-help">
           <SectionHeader>Target manager</SectionHeader>
-          <Command className="rounded-md border border-border">
+          {agents.length === 0 ? <p role="status" className="rounded-md border border-border p-3 text-sm text-muted-foreground">No agents are available to manage this team. Create an agent in your company, then try again.</p> : <Command className="rounded-md border border-border">
             <CommandInput placeholder="Search agents…" />
             <CommandList>
               <CommandEmpty>No agents found.</CommandEmpty>
@@ -1777,18 +1563,14 @@ export function StepTargetManager({
                     <div className="flex w-full items-center gap-2">
                       <Users2 className="h-3.5 w-3.5 text-muted-foreground" />
                       <span className="font-medium">{agent.name}</span>
-                      <span className="text-xs text-muted-foreground capitalize">
-                        {agent.role}
-                      </span>
-                      {targetManagerAgentId === agent.id && (
-                        <Check className="ml-auto h-4 w-4 text-emerald-500" />
-                      )}
+                      <span className="text-xs capitalize">{agent.role}</span>
+                      {targetManagerAgentId === agent.id && <Check className="ml-auto h-4 w-4 text-emerald-500" />}
                     </div>
                   </CommandItem>
                 ))}
               </CommandGroup>
             </CommandList>
-          </Command>
+          </Command>}
         </div>
       )}
 
@@ -1817,24 +1599,15 @@ export function StepSourcePolicy({
   allowExternalSources: boolean;
   allowUnpinnedOptionalSources: boolean;
   allowLocalPathSources: boolean;
-  onChange: (
-    key: "external" | "unpinned" | "localPath",
-    value: boolean,
-  ) => void;
+  onChange: (key: "external" | "unpinned" | "localPath", value: boolean) => void;
 }) {
   const external = team.sourceRefs.filter((s) => s.type !== "include");
-  const hasUnsupported = external.some(
-    (s) => sourceWarningCode(s) === "unsupported_in_ui",
-  );
+  const hasUnsupported = external.some((s) => sourceWarningCode(s) === "unsupported_in_ui");
   return (
     <div className="space-y-4">
-      <div
-        role="alert"
-        className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-700 dark:text-amber-300"
-      >
-        This team references {external.length} external source
-        {external.length === 1 ? "" : "s"}. Review each one and decide what to
-        allow before continuing.
+      <div role="alert" className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-700 dark:text-amber-300">
+        This team references {external.length} external source{external.length === 1 ? "" : "s"}.
+        Review each one and decide what to allow before continuing.
       </div>
 
       <ul className="divide-y divide-border rounded-md border border-border">
@@ -1842,18 +1615,14 @@ export function StepSourcePolicy({
           const Icon = sourceKindIcon(source.type);
           const code = sourceWarningCode(source);
           return (
-            <li
-              key={`${source.type}:${source.ref}`}
-              className="flex items-center gap-2 px-3 py-2.5 text-sm"
-            >
+            <li key={`${source.type}:${source.ref}`} className="flex items-center gap-2 px-3 py-2.5 text-sm">
               <Icon className="h-3.5 w-3.5 text-muted-foreground" />
               <div className="min-w-0">
                 <p className="font-mono text-xs truncate">{source.ref}</p>
                 <p className="text-(length:--text-micro) text-muted-foreground">
                   {code === "ok" && "pinned"}
                   {code === "unpinned" && "unpinned reference"}
-                  {code === "unsupported_in_ui" &&
-                    "not installable from the browser"}
+                  {code === "unsupported_in_ui" && "not installable from the browser"}
                 </p>
               </div>
               <Badge
@@ -1897,8 +1666,8 @@ export function StepSourcePolicy({
 
       {hasUnsupported && !allowLocalPathSources && (
         <p className="text-xs text-rose-600 dark:text-rose-300">
-          This team has local-path sources. Enable &ldquo;Allow local-path
-          sources&rdquo; to continue, or install it from the CLI.
+          This team has local-path sources. Enable &ldquo;Allow local-path sources&rdquo; to continue,
+          or install it from the CLI.
         </p>
       )}
     </div>
@@ -1931,22 +1700,10 @@ const SKILL_ACTION_META: Record<
   CatalogTeamSkillPreparation["action"],
   { label: string; tone: string }
 > = {
-  already_in_package: {
-    label: "Bundled in package",
-    tone: "text-emerald-600 dark:text-emerald-300 border-emerald-500/30",
-  },
-  catalog_install_required: {
-    label: "Will install from catalog",
-    tone: "text-blue-600 dark:text-blue-300 border-blue-500/30",
-  },
-  external_import_required: {
-    label: "Will import from source",
-    tone: "text-amber-600 dark:text-amber-300 border-amber-500/30",
-  },
-  blocked: {
-    label: "Blocked",
-    tone: "text-rose-600 dark:text-rose-300 border-rose-500/30",
-  },
+  already_in_package: { label: "Bundled in package", tone: "text-emerald-600 dark:text-emerald-300 border-emerald-500/30" },
+  catalog_install_required: { label: "Will install from catalog", tone: "text-blue-600 dark:text-blue-300 border-blue-500/30" },
+  external_import_required: { label: "Will import from source", tone: "text-amber-600 dark:text-amber-300 border-amber-500/30" },
+  blocked: { label: "Blocked", tone: "text-rose-600 dark:text-rose-300 border-rose-500/30" },
 };
 
 export function StepSkillPlan({
@@ -1961,49 +1718,32 @@ export function StepSkillPlan({
   // per-skill plan override, design §7 graceful degradation).
   return (
     <div className="space-y-4">
-      <div
-        role="alert"
-        className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-2.5 text-sm text-blue-700 dark:text-blue-300"
-      >
-        Before agents are imported, the catalog resolves the skills they depend
-        on. This is the resolution plan.
+      <div role="alert" className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-2.5 text-sm text-blue-700 dark:text-blue-300">
+        Before agents are imported, the catalog resolves the skills they depend on. This is the
+        resolution plan.
       </div>
       <ul className="divide-y divide-border rounded-md border border-border">
-        {(preparations ?? team.requiredSkills.map(toPreparation)).map(
-          (prep) => {
-            const meta = SKILL_ACTION_META[prep.action];
-            return (
-              <li
-                key={`${prep.type}:${prep.ref}`}
-                className="flex items-center gap-2 px-3 py-2.5 text-sm"
-              >
-                <Boxes className="h-3.5 w-3.5 text-muted-foreground" />
-                <div className="min-w-0">
-                  <p className="font-mono text-xs truncate">{prep.ref}</p>
-                  {prep.reason && (
-                    <p className="text-(length:--text-micro) text-muted-foreground">
-                      {prep.reason}
-                    </p>
-                  )}
-                </div>
-                <Badge
-                  variant="outline"
-                  className={cn("ml-auto text-(length:--text-nano)", meta.tone)}
-                >
-                  {meta.label}
-                </Badge>
-              </li>
-            );
-          },
-        )}
+        {(preparations ?? team.requiredSkills.map(toPreparation)).map((prep) => {
+          const meta = SKILL_ACTION_META[prep.action];
+          return (
+            <li key={`${prep.type}:${prep.ref}`} className="flex items-center gap-2 px-3 py-2.5 text-sm">
+              <Boxes className="h-3.5 w-3.5 text-muted-foreground" />
+              <div className="min-w-0">
+                <p className="font-mono text-xs truncate">{prep.ref}</p>
+                {prep.reason && <p className="text-(length:--text-micro) text-muted-foreground">{prep.reason}</p>}
+              </div>
+              <Badge variant="outline" className={cn("ml-auto text-(length:--text-nano)", meta.tone)}>
+                {meta.label}
+              </Badge>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-function toPreparation(
-  skill: CatalogTeamSkillRequirement,
-): CatalogTeamSkillPreparation {
+function toPreparation(skill: CatalogTeamSkillRequirement): CatalogTeamSkillPreparation {
   return {
     type: skill.type,
     ref: skill.ref,
@@ -2047,23 +1787,10 @@ function PlanRow({
 }) {
   return (
     <li className="flex items-center gap-2 px-3 py-2 text-sm">
-      <Badge
-        variant="outline"
-        className={cn(
-          "text-(length:--text-nano) uppercase",
-          PLAN_ACTION_TONE[action] ?? "border-border",
-        )}
-      >
+      <Badge variant="outline" className={cn("text-(length:--text-nano) uppercase", PLAN_ACTION_TONE[action] ?? "border-border")}>
         {action}
       </Badge>
-      <span
-        className={cn(
-          "font-mono text-xs",
-          action === "skip" && "line-through opacity-60",
-        )}
-      >
-        {slug}
-      </span>
+      <span className={cn("font-mono text-xs", action === "skip" && "line-through opacity-60")}>{slug}</span>
       <ArrowRight className="h-3 w-3 text-muted-foreground" />
       {canRename && onRename ? (
         <Input
@@ -2074,11 +1801,7 @@ function PlanRow({
       ) : (
         <span className="font-mono text-xs">{plannedName}</span>
       )}
-      {reason && (
-        <span className="ml-auto text-(length:--text-micro) text-muted-foreground">
-          {reason}
-        </span>
-      )}
+      {reason && <span className="ml-auto text-(length:--text-micro) text-muted-foreground">{reason}</span>}
     </li>
   );
 }
@@ -2094,6 +1817,9 @@ export function StepPreview({
   onRename,
   adapterOverrides,
   selectableAdapterTypes,
+  cloud = false,
+  harnessPolicy = unrestrictedCloudHarnessPolicy,
+  nativeRunnerAvailable = selectableAdapterTypes.includes("taskcore_runner"),
   onAdapterChange,
   secretValues = {},
   visibleSecretKeys = {},
@@ -2111,6 +1837,9 @@ export function StepPreview({
   onRename: (slug: string, name: string) => void;
   adapterOverrides: Record<string, string>;
   selectableAdapterTypes: readonly string[];
+  cloud?: boolean;
+  harnessPolicy?: CloudHarnessPolicy;
+  nativeRunnerAvailable?: boolean;
   onAdapterChange: (slug: string, adapterType: string) => void;
   secretValues?: Record<string, string>;
   visibleSecretKeys?: Record<string, boolean>;
@@ -2128,10 +1857,7 @@ export function StepPreview({
   if (error) {
     return (
       <div className="space-y-3">
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300"
-        >
+        <div role="alert" className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300">
           <XOctagon className="mt-0.5 h-4 w-4 shrink-0" />
           {error}
         </div>
@@ -2157,22 +1883,14 @@ export function StepPreview({
           <SummaryCount label="Agents" value={plan.agentPlans.length} />
           <SummaryCount label="Projects" value={plan.projectPlans.length} />
           <SummaryCount label="Starter tasks" value={plan.issuePlans.length} />
-          <SummaryCount
-            label="Required skills"
-            value={result.skillPreparations.length}
-          />
+          <SummaryCount label="Required skills" value={result.skillPreparations.length} />
         </div>
       </div>
 
       {/* Collision strategy */}
       <div className="flex items-center gap-3">
         <span className="text-sm font-medium">Collision strategy</span>
-        <Select
-          value={collisionStrategy}
-          onValueChange={(v) =>
-            onCollisionStrategyChange(v as CompanyPortabilityCollisionStrategy)
-          }
-        >
+        <Select value={collisionStrategy} onValueChange={(v) => onCollisionStrategyChange(v as CompanyPortabilityCollisionStrategy)}>
           <SelectTrigger className="h-8 w-40">
             <SelectValue />
           </SelectTrigger>
@@ -2185,24 +1903,17 @@ export function StepPreview({
 
       {/* Errors / warnings */}
       {result.errors.length > 0 && (
-        <div
-          role="alert"
-          className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300"
-        >
+        <div role="alert" className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300">
           <p className="font-medium">Install blocked</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
-            {result.errors.map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
+            {result.errors.map((e, i) => <li key={i}>{e}</li>)}
           </ul>
         </div>
       )}
       {result.warnings.length > 0 && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-700 dark:text-amber-300">
           <ul className="list-disc space-y-0.5 pl-4">
-            {result.warnings.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
+            {result.warnings.map((w, i) => <li key={i}>{w}</li>)}
           </ul>
         </div>
       )}
@@ -2247,14 +1958,7 @@ export function StepPreview({
       {plan.issuePlans.length > 0 && (
         <PreviewSection title={`Starter tasks · ${plan.issuePlans.length}`}>
           {plan.issuePlans.map((p) => (
-            <PlanRow
-              key={p.slug}
-              slug={p.slug}
-              action={p.action}
-              plannedName={p.plannedTitle}
-              reason={p.reason}
-              canRename={false}
-            />
+            <PlanRow key={p.slug} slug={p.slug} action={p.action} plannedName={p.plannedTitle} reason={p.reason} canRename={false} />
           ))}
         </PreviewSection>
       )}
@@ -2263,34 +1967,30 @@ export function StepPreview({
       {manifestAgents.length > 0 && (
         <PreviewSection title={`Adapter selection · ${manifestAgents.length}`}>
           {manifestAgents.map((agent) => {
+            const savedRunnerSelectable = agent.adapterType === "taskcore_runner" && nativeRunnerAvailable
+              && (!cloud || harnessPolicy.isCloudHarnessAllowed(agent.adapterType, agent.adapterConfig));
             const selected = resolveTeamInstallAdapterType(
               adapterOverrides[agent.slug] ?? agent.adapterType,
               selectableAdapterTypes,
+              { cloud, adapterConfig: teamInstallSelectionConfig(agent, adapterOverrides[agent.slug], cloud, harnessPolicy), harnessPolicy, nativeRunnerAvailable },
             );
             return (
-              <li
-                key={agent.slug}
-                className="flex items-center gap-2 px-3 py-2 text-sm"
-              >
+              <li key={agent.slug} className="flex items-center gap-2 px-3 py-2 text-sm">
                 <Cpu className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="min-w-0 truncate">{agent.name}</span>
-                <span className="font-mono text-(length:--text-micro) text-muted-foreground">
-                  {agent.slug}
-                </span>
+                <span className="font-mono text-(length:--text-micro) text-muted-foreground">{agent.slug}</span>
                 {selected ? (
-                  <Select
-                    value={selected}
-                    onValueChange={(v) => onAdapterChange(agent.slug, v)}
-                  >
+                  <Select value={selected} onValueChange={(v) => onAdapterChange(agent.slug, v)}>
                     <SelectTrigger className="ml-auto h-8 w-48">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       {selectableAdapterTypes.map((type) => (
-                        <SelectItem key={type} value={type}>
-                          {getAdapterLabel(type)}
-                        </SelectItem>
+                        <SelectItem key={type} value={type}>{getAdapterLabel(type)}</SelectItem>
                       ))}
+                      {savedRunnerSelectable && !selectableAdapterTypes.includes("taskcore_runner") && (
+                        <SelectItem value="taskcore_runner">{getAdapterLabel("taskcore_runner")}</SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
                 ) : (
@@ -2302,9 +2002,8 @@ export function StepPreview({
             );
           })}
           <li className="px-3 py-1.5 text-(length:--text-micro) text-muted-foreground">
-            Each imported agent defaults to its package adapter; override here
-            before install. Deeper per-adapter model config is editable on the
-            agent after install.
+            Each imported agent defaults to its package adapter; override here before install.
+            Deeper per-adapter model config is editable on the agent after install.
           </li>
         </PreviewSection>
       )}
@@ -2315,40 +2014,19 @@ export function StepPreview({
           {envInputs.map((input) => {
             const formKey = envInputFormKey(input);
             const visible = Boolean(visibleSecretKeys[formKey]);
-            const missingRequired =
-              input.requirement === "required" &&
-              (secretValues[formKey] ?? "").trim().length === 0;
+            const missingRequired = input.requirement === "required" && (secretValues[formKey] ?? "").trim().length === 0;
             return (
-              <li
-                key={formKey}
-                className="grid gap-2 px-3 py-2 text-sm sm:grid-cols-(--gtc-56) sm:items-center"
-              >
+              <li key={formKey} className="grid gap-2 px-3 py-2 text-sm sm:grid-cols-(--gtc-56) sm:items-center">
                 <div className="flex min-w-0 items-center gap-2">
                   <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span className="font-mono text-xs uppercase tracking-wide">
-                    {input.key}
-                  </span>
-                  {input.description && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {input.description}
-                    </span>
-                  )}
+                  <span className="font-mono text-xs uppercase tracking-wide">{input.key}</span>
+                  {input.description && <span className="truncate text-xs text-muted-foreground">{input.description}</span>}
                   {input.requirement === "required" && (
-                    <Badge
-                      variant="outline"
-                      className="text-(length:--text-nano)"
-                    >
-                      required
-                    </Badge>
+                    <Badge variant="outline" className="text-(length:--text-nano)">required</Badge>
                   )}
                   <Badge
                     variant="outline"
-                    className={cn(
-                      "ml-auto text-(length:--text-nano)",
-                      input.kind === "secret"
-                        ? "text-rose-600 dark:text-rose-300 border-rose-500/30"
-                        : "text-muted-foreground",
-                    )}
+                    className={cn("ml-auto text-(length:--text-nano)", input.kind === "secret" ? "text-rose-600 dark:text-rose-300 border-rose-500/30" : "text-muted-foreground")}
                   >
                     {input.kind}
                   </Badge>
@@ -2357,19 +2035,11 @@ export function StepPreview({
                   <Input
                     type={visible ? "text" : "password"}
                     value={secretValues[formKey] ?? ""}
-                    onChange={(event) =>
-                      onSecretChange(formKey, event.target.value)
-                    }
-                    placeholder={
-                      input.requirement === "required" ? "Required" : "Optional"
-                    }
+                    onChange={(event) => onSecretChange(formKey, event.target.value)}
+                    placeholder={input.requirement === "required" ? "Required" : "Optional"}
                     aria-label={`${input.key} value`}
                     aria-invalid={missingRequired || undefined}
-                    className={cn(
-                      "h-8 min-w-0",
-                      missingRequired &&
-                        "border-rose-500/60 focus-visible:ring-rose-500/30",
-                    )}
+                    className={cn("h-8 min-w-0", missingRequired && "border-rose-500/60 focus-visible:ring-rose-500/30")}
                   />
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -2379,20 +2049,12 @@ export function StepPreview({
                         size="icon-xs"
                         className="h-8 w-8"
                         onClick={() => onToggleSecretVisibility(formKey)}
-                        aria-label={
-                          visible ? `Hide ${input.key}` : `Show ${input.key}`
-                        }
+                        aria-label={visible ? `Hide ${input.key}` : `Show ${input.key}`}
                       >
-                        {visible ? (
-                          <EyeOff className="h-3.5 w-3.5" />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5" />
-                        )}
+                        {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>
-                      {visible ? "Hide value" : "Show value"}
-                    </TooltipContent>
+                    <TooltipContent>{visible ? "Hide value" : "Show value"}</TooltipContent>
                   </Tooltip>
                 </div>
               </li>
@@ -2403,10 +2065,8 @@ export function StepPreview({
 
       {/* Provenance */}
       <div className="rounded-md border border-border px-3 py-2.5 text-xs text-muted-foreground">
-        Imported entities are stamped with{" "}
-        <code className="font-mono">metadata.taskcore.catalogTeam</code> (
-        {team.packageName ?? team.key}, content hash{" "}
-        <code className="font-mono">{team.contentHash.slice(0, 16)}…</code>),
+        Imported entities are stamped with <code className="font-mono">metadata.taskcore.catalogTeam</code>{" "}
+        ({team.packageName ?? team.key}, content hash <code className="font-mono">{team.contentHash.slice(0, 16)}…</code>),
         and an activity event is recorded for preview and install.
       </div>
     </div>
@@ -2422,13 +2082,7 @@ function SummaryCount({ label, value }: { label: string; value: number }) {
   );
 }
 
-function PreviewSection({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
+function PreviewSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-md border border-border">
       <div className="border-b border-border px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -2449,8 +2103,7 @@ export function ApplyProgress({ team }: { team: CatalogTeam }) {
       <div>
         <p className="font-medium">Installing {team.name}…</p>
         <p className="text-xs text-muted-foreground">
-          Resolving skills, importing agents, projects, and routines. This may
-          take a moment.
+          Resolving skills, importing agents, projects, and routines. This may take a moment.
         </p>
       </div>
     </div>
@@ -2462,9 +2115,7 @@ function ResultRow({ label, count }: { label: string; count: number }) {
     <li className="flex items-center gap-2.5 py-1.5 text-sm">
       <CheckCircle2 className="h-4 w-4 text-emerald-500" />
       <span>{label}</span>
-      <span className="ml-auto font-mono tabular-nums text-muted-foreground">
-        {count}
-      </span>
+      <span className="ml-auto font-mono tabular-nums text-muted-foreground">{count}</span>
     </li>
   );
 }
@@ -2479,10 +2130,8 @@ export function ApplySuccess({
   onClose: () => void;
 }) {
   const imp = result?.portabilityImport;
-  const agentsCreated =
-    imp?.agents.filter((a) => a.action !== "skipped").length ?? 0;
-  const projectsCreated =
-    imp?.projects.filter((p) => p.action !== "skipped").length ?? 0;
+  const agentsCreated = imp?.agents.filter((a) => a.action !== "skipped").length ?? 0;
+  const projectsCreated = imp?.projects.filter((p) => p.action !== "skipped").length ?? 0;
   const skillsResolved = result?.skillPreparations.length ?? 0;
   const warnings = result?.warnings ?? [];
   return (
@@ -2492,8 +2141,7 @@ export function ApplySuccess({
         <p className="text-base font-semibold">Team installed</p>
       </div>
       <p className="text-sm text-muted-foreground">
-        {team.name} was imported into your organization. Imported entities are
-        stamped with catalog provenance.
+        {team.name} was imported into your organization. Imported entities are stamped with catalog provenance.
       </p>
       {result && (
         <ul className="divide-y divide-border/60 rounded-md border border-border px-3">
@@ -2505,33 +2153,15 @@ export function ApplySuccess({
       {warnings.length > 0 && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
           <ul className="list-disc space-y-0.5 pl-4">
-            {warnings.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
+            {warnings.map((w, i) => <li key={i}>{w}</li>)}
           </ul>
         </div>
       )}
       <ul className="space-y-1 text-sm">
-        <li>
-          <a className="text-primary hover:underline" href="/agents/all">
-            View imported agents →
-          </a>
-        </li>
-        <li>
-          <a className="text-primary hover:underline" href="/projects">
-            View imported projects →
-          </a>
-        </li>
-        <li>
-          <a className="text-primary hover:underline" href="/routines">
-            View routines →
-          </a>
-        </li>
-        <li>
-          <a className="text-primary hover:underline" href="/activity">
-            View activity log →
-          </a>
-        </li>
+        <li><a className="text-primary hover:underline" href="/agents/all">View imported agents →</a></li>
+        <li><a className="text-primary hover:underline" href="/projects">View imported projects →</a></li>
+        <li><a className="text-primary hover:underline" href="/routines">View routines →</a></li>
+        <li><a className="text-primary hover:underline" href="/activity">View activity log →</a></li>
       </ul>
       <div className="flex justify-end">
         <Button onClick={onClose}>Done</Button>
@@ -2567,18 +2197,8 @@ export function TeamRow({
       )}
     >
       <div className="flex items-center gap-2">
-        <Users2
-          className={cn(
-            "h-3.5 w-3.5 text-muted-foreground",
-            team.kind === "optional" && "opacity-70",
-          )}
-        />
-        <span
-          className={cn(
-            "line-clamp-2 text-(length:--text-compact) font-medium",
-            selected && "text-foreground",
-          )}
-        >
+        <Users2 className={cn("h-3.5 w-3.5 text-muted-foreground", team.kind === "optional" && "opacity-70")} />
+        <span className={cn("line-clamp-2 text-(length:--text-compact) font-medium", selected && "text-foreground")}>
           {team.name}
         </span>
         {outOfDate && (
@@ -2591,20 +2211,13 @@ export function TeamRow({
                 <ChevronUp className="h-3 w-3" />
               </span>
             </TooltipTrigger>
-            <TooltipContent>
-              Update available — installed team is out of date
-            </TooltipContent>
+            <TooltipContent>Update available — installed team is out of date</TooltipContent>
           </Tooltip>
         )}
         {risk !== "safe" && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <AlertTriangle
-                className={cn(
-                  "ml-auto h-3.5 w-3.5",
-                  risk === "blocked" ? "text-rose-500" : "text-amber-500",
-                )}
-              />
+              <AlertTriangle className={cn("ml-auto h-3.5 w-3.5", risk === "blocked" ? "text-rose-500" : "text-amber-500")} />
             </TooltipTrigger>
             <TooltipContent>Has external sources</TooltipContent>
           </Tooltip>
@@ -2612,8 +2225,7 @@ export function TeamRow({
       </div>
       <div className="flex items-center gap-1.5 text-(length:--text-micro) text-muted-foreground">
         <span>
-          {team.counts.agents}a · {team.counts.projects}p ·{" "}
-          {team.counts.routines}r · {skillCount(team)}s
+          {team.counts.agents}a · {team.counts.projects}p · {team.counts.routines}r · {skillCount(team)}s
         </span>
         <TrustChip level={team.trustLevel} iconOnly />
       </div>
@@ -2652,35 +2264,26 @@ export function TeamCard({
         <span className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background">
           <Users2 className="h-4 w-4 text-muted-foreground" />
         </span>
-        {team.trustLevel !== "markdown_only" && (
-          <TrustChip level={team.trustLevel} iconOnly />
-        )}
+        {team.trustLevel !== "markdown_only" && <TrustChip level={team.trustLevel} iconOnly />}
       </div>
 
       <div className="space-y-0.5">
         <h3 className="text-sm font-semibold leading-snug">{team.name}</h3>
         <p className="text-xs text-muted-foreground">
           {team.counts.agents} agent{team.counts.agents === 1 ? "" : "s"} ·{" "}
-          {team.counts.projects} project{team.counts.projects === 1 ? "" : "s"}{" "}
-          · {team.counts.routines} routine
-          {team.counts.routines === 1 ? "" : "s"}
+          {team.counts.projects} project{team.counts.projects === 1 ? "" : "s"} ·{" "}
+          {team.counts.routines} routine{team.counts.routines === 1 ? "" : "s"}
         </p>
       </div>
 
       {team.description && (
-        <p className="line-clamp-3 text-xs text-muted-foreground">
-          {team.description}
-        </p>
+        <p className="line-clamp-3 text-xs text-muted-foreground">{team.description}</p>
       )}
 
       {team.tags.length > 0 && (
         <div className="mt-auto flex flex-wrap gap-1">
           {team.tags.map((tag) => (
-            <Badge
-              key={tag}
-              variant="outline"
-              className="text-(length:--text-nano)"
-            >
+            <Badge key={tag} variant="outline" className="text-(length:--text-nano)">
               {tag}
             </Badge>
           ))}
@@ -2748,15 +2351,11 @@ export function TeamCatalog() {
   }, [setBreadcrumbs]);
 
   const catalogQuery = useQuery({
-    queryKey: queryKeys.teamCatalog.catalog({
-      kind: kindFilter === "all" ? undefined : kindFilter,
-    }),
-    queryFn: () =>
-      teamCatalogApi.catalogList(
-        kindFilter === "all" ? {} : { kind: kindFilter },
-      ),
+    queryKey: queryKeys.teamCatalog.catalog({ kind: kindFilter === "all" ? undefined : kindFilter }),
+    queryFn: () => teamCatalogApi.catalogList(kindFilter === "all" ? {} : { kind: kindFilter }),
     enabled: Boolean(selectedCompanyId),
   });
+  const catalogView = useQueryView(catalogQuery);
 
   const teams = catalogQuery.data ?? [];
 
@@ -2776,13 +2375,7 @@ export function TeamCatalog() {
   }, [teams, kindFilter, categoryFilter, riskFilter, q]);
 
   const selectedTeam = useMemo(
-    () =>
-      teams.find(
-        (t) =>
-          t.id === selectedRef ||
-          t.key === selectedRef ||
-          t.slug === selectedRef,
-      ) ?? null,
+    () => teams.find((t) => t.id === selectedRef || t.key === selectedRef || t.slug === selectedRef) ?? null,
     [teams, selectedRef],
   );
 
@@ -2796,12 +2389,8 @@ export function TeamCatalog() {
   }, [isDesktop, selectedRef, filtered, navigate, withFilters]);
 
   const fileQuery = useQuery({
-    queryKey: queryKeys.teamCatalog.catalogFile(
-      selectedTeam?.id ?? "",
-      selectedFilePath ?? "",
-    ),
-    queryFn: () =>
-      teamCatalogApi.catalogFile(selectedTeam!.id, selectedFilePath!),
+    queryKey: queryKeys.teamCatalog.catalogFile(selectedTeam?.id ?? "", selectedFilePath ?? ""),
+    queryFn: () => teamCatalogApi.catalogFile(selectedTeam!.id, selectedFilePath!),
     enabled: Boolean(selectedTeam && selectedFilePath),
   });
 
@@ -2831,18 +2420,13 @@ export function TeamCatalog() {
   function setFilterParam(key: string, value: string | null) {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      if (value === null || value === "" || value === "all" || value === "any")
-        next.delete(key);
+      if (value === null || value === "" || value === "all" || value === "any") next.delete(key);
       else next.set(key, value);
       return next;
     });
   }
 
-  const anyFilterActive =
-    q !== "" ||
-    kindFilter !== "all" ||
-    categoryFilter !== "" ||
-    riskFilter !== "any";
+  const anyFilterActive = q !== "" || kindFilter !== "all" || categoryFilter !== "" || riskFilter !== "any";
 
   // Installed teams collapse under a single `INSTALLED · N` group and drop out
   // of their BUNDLED/OPTIONAL home (design §5 "Already installed").
@@ -2859,10 +2443,7 @@ export function TeamCatalog() {
   if (!selectedCompanyId) {
     return (
       <div className="p-8">
-        <EmptyState
-          icon={Users2}
-          message="Select an organization to browse the team catalog."
-        />
+        <EmptyState icon={Users2} message="Select an organization to browse the team catalog." />
       </div>
     );
   }
@@ -2870,7 +2451,7 @@ export function TeamCatalog() {
   return (
     <div className="flex h-full flex-col">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3">
+      <div data-canonical-toolbar="teams" role="toolbar" aria-label="Teams controls" className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3">
         <h1 className="text-lg font-semibold">Teams</h1>
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -2886,29 +2467,16 @@ export function TeamCatalog() {
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="h-8">
               <Filter className="h-3.5 w-3.5" />
-              {kindFilter === "all"
-                ? "All kinds"
-                : kindFilter === "bundled"
-                  ? "Bundled"
-                  : "Optional"}
+              {kindFilter === "all" ? "All kinds" : kindFilter === "bundled" ? "Bundled" : "Optional"}
               <ChevronDown className="h-3.5 w-3.5" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             <DropdownMenuLabel>Kind</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={kindFilter}
-              onValueChange={(v) => setFilterParam("kind", v)}
-            >
-              <DropdownMenuRadioItem value="all">
-                All kinds
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="bundled">
-                Bundled
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="optional">
-                Optional
-              </DropdownMenuRadioItem>
+            <DropdownMenuRadioGroup value={kindFilter} onValueChange={(v) => setFilterParam("kind", v)}>
+              <DropdownMenuRadioItem value="all">All kinds</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="bundled">Bundled</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="optional">Optional</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -2917,25 +2485,16 @@ export function TeamCatalog() {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="h-8">
-                {categoryFilter
-                  ? `Category · ${titleCase(categoryFilter)}`
-                  : "All categories"}
+                {categoryFilter ? `Category · ${titleCase(categoryFilter)}` : "All categories"}
                 <ChevronDown className="h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               <DropdownMenuLabel>Category</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={categoryFilter}
-                onValueChange={(v) => setFilterParam("category", v)}
-              >
-                <DropdownMenuRadioItem value="">
-                  All categories
-                </DropdownMenuRadioItem>
+              <DropdownMenuRadioGroup value={categoryFilter} onValueChange={(v) => setFilterParam("category", v)}>
+                <DropdownMenuRadioItem value="">All categories</DropdownMenuRadioItem>
                 {categories.map((cat) => (
-                  <DropdownMenuRadioItem key={cat} value={cat}>
-                    {titleCase(cat)}
-                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem key={cat} value={cat}>{titleCase(cat)}</DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
@@ -2945,34 +2504,17 @@ export function TeamCatalog() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="h-8">
-              {riskFilter === "any"
-                ? "Any risk"
-                : riskFilter === "safe"
-                  ? "Safe only"
-                  : riskFilter === "has_warnings"
-                    ? "Has warnings"
-                    : "Blocked"}
+              {riskFilter === "any" ? "Any risk" : riskFilter === "safe" ? "Safe only" : riskFilter === "has_warnings" ? "Has warnings" : "Blocked"}
               <ChevronDown className="h-3.5 w-3.5" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             <DropdownMenuLabel>Risk</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={riskFilter}
-              onValueChange={(v) => setFilterParam("risk", v)}
-            >
-              <DropdownMenuRadioItem value="any">
-                Any risk
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="safe">
-                Safe only
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="has_warnings">
-                Has warnings
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="blocked">
-                Blocked
-              </DropdownMenuRadioItem>
+            <DropdownMenuRadioGroup value={riskFilter} onValueChange={(v) => setFilterParam("risk", v)}>
+              <DropdownMenuRadioItem value="any">Any risk</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="safe">Safe only</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="has_warnings">Has warnings</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="blocked">Blocked</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
             {anyFilterActive && (
               <>
@@ -2990,12 +2532,7 @@ export function TeamCatalog() {
         </DropdownMenu>
 
         {anyFilterActive && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 text-xs"
-            onClick={() => setSearchParams(new URLSearchParams())}
-          >
+          <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setSearchParams(new URLSearchParams())}>
             Reset filters
           </Button>
         )}
@@ -3009,28 +2546,20 @@ export function TeamCatalog() {
             !isDesktop && selectedTeam && "hidden",
           )}
         >
-          {catalogQuery.isLoading ? (
+          {catalogView.kind === "loading" || catalogView.kind === "reconnecting" ? (
             <div className="space-y-2 p-3">
               {Array.from({ length: 6 }).map((_, i) => (
                 <Skeleton key={i} className="h-12 w-full" />
               ))}
             </div>
-          ) : catalogQuery.isError ? (
+          ) : catalogView.kind === "error" ? (
             <div className="p-4">
-              <div
-                role="alert"
-                className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-700 dark:text-rose-300"
-              >
-                Failed to load team catalog.
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                onClick={() => catalogQuery.refetch()}
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> Retry
-              </Button>
+              <QueryErrorState
+                error={catalogView.error}
+                action="load the team catalog"
+                onRetry={catalogView.retry}
+                retrying={catalogView.isFetching}
+              />
             </div>
           ) : teams.length === 0 ? (
             <EmptyState icon={Users2} message="No team catalog configured." />
@@ -3115,13 +2644,7 @@ export function TeamCatalog() {
                 team={selectedTeam}
                 selectedPath={selectedFilePath}
                 onSelectFile={(path) =>
-                  navigate(
-                    withFilters(
-                      path
-                        ? teamRoute(selectedTeam.id, path)
-                        : teamRoute(selectedTeam.id),
-                    ),
-                  )
+                  navigate(withFilters(path ? teamRoute(selectedTeam.id, path) : teamRoute(selectedTeam.id)))
                 }
                 onInstall={() => setInstallOpen(true)}
                 canInstall={canInstall}
@@ -3145,18 +2668,12 @@ export function TeamCatalog() {
           open={installOpen}
           onClose={() => setInstallOpen(false)}
           onInstalled={() => {
-            pushToast({
-              tone: "success",
-              title: "Team installed",
-              body: `${selectedTeam.name} was imported.`,
-            });
+            pushToast({ tone: "success", title: "Team installed", body: `${selectedTeam.name} was imported.` });
             // Provenance now lives on the new agents — refresh installed/out-of-date state.
             void queryClient.invalidateQueries({
               queryKey: queryKeys.teamCatalog.installed(selectedCompanyId),
             });
-            void queryClient.invalidateQueries({
-              queryKey: queryKeys.agents.list(selectedCompanyId),
-            });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId) });
           }}
         />
       )}
