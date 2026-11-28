@@ -9,7 +9,7 @@ The first built-ins are `briefs` and `learning`. Operators can provision them fr
 The subsystem has four layers:
 
 - Registry: `server/src/services/built-in-agents.ts` defines the static `BuiltInAgentDefinition` list.
-- Marker: `server/src/services/built-in-agent-metadata.ts` reads and writes `metadata.taskcoreBuiltInAgent`.
+- Marker: `server/src/lib/built-in-agent-metadata.ts` reads and writes `metadata.taskcoreBuiltInAgent`.
 - Provisioning service: `builtInAgentService(db)` finds, creates, updates, resets, and requires built-ins per company.
 - Routes: `server/src/routes/built-in-agents.ts` exposes list, provision, and reset APIs.
 
@@ -82,25 +82,19 @@ Hypothetical registry diff:
 Add focused test coverage:
 
 ```ts
-expect(
-  listBuiltInAgentDefinitions()
-    .map((definition) => definition.key)
-    .sort(),
-).toEqual(["briefs", "digest", "learning"]);
+expect(listBuiltInAgentDefinitions().map((definition) => definition.key).sort()).toEqual([
+  "briefs",
+  "digest",
+  "learning",
+]);
 ```
 
 If a background job needs the agent:
 
 ```ts
-const { agent, warning } = await builtInAgentService(db).requireBuiltInAgent(
-  companyId,
-  "digest",
-);
+const { agent, warning } = await builtInAgentService(db).requireBuiltInAgent(companyId, "digest");
 if (warning) {
-  logger.info(
-    { warning },
-    "Skipping digest work because built-in agent is paused",
-  );
+  logger.info({ warning }, "Skipping digest work because built-in agent is paused");
   return;
 }
 
