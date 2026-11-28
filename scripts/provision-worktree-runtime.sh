@@ -58,7 +58,7 @@ EOF
 fi
 
 if [[ ! -f "$worktree_config_path" ]]; then
-  initial_provision_script="$base_cwd/scripts/provision-worktree.sh"
+  initial_provision_script="$base_cwd/scripts/setup-taskcore-worktree.sh"
   if [[ ! -f "$initial_provision_script" ]]; then
     echo "Worktree config does not exist and the built-in provision script is unavailable: $worktree_config_path" >&2
     exit 1
@@ -155,18 +155,18 @@ run_ensure_seeded() {
     return
   fi
 
-  if command -v pnpm >/dev/null 2>&1 && pnpm taskcore --help >/dev/null 2>&1; then
+  if command -v pnpm >/dev/null 2>&1 && pnpm khulnasoft --help >/dev/null 2>&1; then
     (
       cd "$worktree_cwd" &&
-        pnpm taskcore worktree ensure-seeded --config "$worktree_config_path" ${source_config_args[@]+"${source_config_args[@]}"}
+        pnpm khulnasoft worktree ensure-seeded --config "$worktree_config_path" ${source_config_args[@]+"${source_config_args[@]}"}
     )
     return
   fi
 
-  if command -v taskcore >/dev/null 2>&1; then
+  if command -v khulnasoft >/dev/null 2>&1; then
     (
       cd "$worktree_cwd" &&
-        taskcore worktree ensure-seeded --config "$worktree_config_path" ${source_config_args[@]+"${source_config_args[@]}"}
+        khulnasoft worktree ensure-seeded --config "$worktree_config_path" ${source_config_args[@]+"${source_config_args[@]}"}
     )
     return
   fi
@@ -179,7 +179,7 @@ if run_ensure_seeded; then
 else
   exit_code=$?
   if [[ "$exit_code" -eq 127 ]]; then
-    echo "No usable taskcore CLI found; cannot seed the worktree database." >&2
+    echo "No usable khulnasoft CLI found; cannot seed the worktree database." >&2
   fi
   exit "$exit_code"
 fi
