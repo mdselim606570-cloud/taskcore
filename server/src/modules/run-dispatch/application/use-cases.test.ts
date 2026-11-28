@@ -6,18 +6,13 @@ import {
   createPromoteDueScheduledRetries,
   createPromoteScheduledRetry,
 } from "./use-cases.js";
-import type {
-  DueRetryRun,
-  RunDispatchWriter,
-  ScheduledRetryReader,
-} from "./ports.js";
+import type { DueRetryRun, RunDispatchWriter, ScheduledRetryReader } from "./ports.js";
 
-function fakeReader(
-  dueRuns: DueRetryRun[] = [],
-): ScheduledRetryReader & { evaluateCalls: unknown[] } {
+function fakeReader(dueRuns: DueRetryRun[] = []): ScheduledRetryReader & { evaluateCalls: unknown[] } {
   const evaluateCalls: unknown[] = [];
   return {
     evaluateCalls,
+    async nextScheduledRetryAt() { return null; },
     async evaluateScheduledRetryGate(input) {
       evaluateCalls.push(input);
       return { allowed: true };
@@ -28,9 +23,7 @@ function fakeReader(
   };
 }
 
-function fakeWriter(
-  overrides: Partial<RunDispatchWriter> = {},
-): RunDispatchWriter & {
+function fakeWriter(overrides: Partial<RunDispatchWriter> = {}): RunDispatchWriter & {
   promoteCalls: unknown[];
   cancelCalls: unknown[];
   dispatchCalls: unknown[];
@@ -91,9 +84,7 @@ describe("createPromoteScheduledRetry", () => {
     });
 
     expect(result).toEqual({ outcome: "promoted", postCommitEffects: [] });
-    expect(writer.promoteCalls).toEqual([
-      { runId: "run-1", companyId: "company-1", now },
-    ]);
+    expect(writer.promoteCalls).toEqual([{ runId: "run-1", companyId: "company-1", now }]);
   });
 
   it("passes a gate-suppressed outcome through without a persistence row", async () => {
@@ -130,9 +121,7 @@ describe("createPromoteDueScheduledRetries", () => {
     })({ cutoff: null });
 
     expect(result.promoted).toBe(50);
-    expect(result.runIds).toEqual(
-      dueRuns.slice(0, 50).map(({ runId }) => runId),
-    );
+    expect(result.runIds).toEqual(dueRuns.slice(0, 50).map(({ runId }) => runId));
   });
 });
 
@@ -169,16 +158,17 @@ describe("createDispatchResolvedInteractionIfCurrent", () => {
   it("delegates the lock, validation, cancellation, and dispatch boundary", async () => {
     const writer = fakeWriter();
     const dispatch = vi.fn(async () => "started");
-    const result = await createDispatchResolvedInteractionIfCurrent({ writer })(
-      {
-        runId: "run-1",
-        companyId: "company-1",
-        expectedStatus: "running",
-        dispatch,
-      },
-    );
+    const result = await createDispatchResolvedInteractionIfCurrent({ writer })({
+      runId: "run-1",
+      companyId: "company-1",
+      expectedStatus: "running",
+      reservationId: "reservation-1",
+      enforceContinuationOwnership: false,
+      dispatch,
+    });
 
     expect(result.dispatched).toBe(true);
     expect(writer.dispatchCalls).toHaveLength(1);
+    expect(writer.dispatchCalls[0]).toMatchObject({ enforceContinuationOwnership: false });
   });
 });
