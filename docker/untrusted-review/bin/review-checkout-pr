@@ -6,7 +6,7 @@ usage() {
 Usage: review-checkout-pr <owner/repo|github-url> <pr-number> [checkout-dir]
 
 Examples:
-  review-checkout-pr taskcore/taskcore 432
+  review-checkout-pr khulnasoft/taskcore 432
   review-checkout-pr https://github.com/khulnasoft/taskcore.git 432
 EOF
 }
