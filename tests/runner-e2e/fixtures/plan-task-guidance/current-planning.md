@@ -1,7 +1,7 @@
 ---
 name: task-planning
 description: Turn a Taskcore issue or request into a structured implementation plan with child task graph, blockers, owners, and acceptance criteria, then save it as the issue `plan` document.
-key: taskcore/bundled/taskcore-operations/task-planning
+key: khulnasoft/bundled/taskcore-operations/task-planning
 recommendedForRoles:
   - manager
   - engineer
