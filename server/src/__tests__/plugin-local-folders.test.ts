@@ -18,16 +18,12 @@ describe("plugin local folders", () => {
   const tempRoots: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(
-      tempRoots.map((root) => fs.rm(root, { recursive: true, force: true })),
-    );
+    await Promise.all(tempRoots.map((root) => fs.rm(root, { recursive: true, force: true })));
     tempRoots.length = 0;
   });
 
   async function makeRoot() {
-    const root = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-plugin-folder-"),
-    );
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-plugin-folder-"));
     tempRoots.push(root);
     return root;
   }
@@ -141,15 +137,9 @@ describe("plugin local folders", () => {
       },
     });
 
-    await expect(fs.stat(path.join(root, "sources"))).resolves.toMatchObject(
-      {},
-    );
-    await expect(
-      fs.stat(path.join(root, "wiki/concepts")),
-    ).resolves.toMatchObject({});
-    await expect(fs.stat(path.join(root, "schema.md"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expect(fs.stat(path.join(root, "sources"))).resolves.toMatchObject({});
+    await expect(fs.stat(path.join(root, "wiki/concepts"))).resolves.toMatchObject({});
+    await expect(fs.stat(path.join(root, "schema.md"))).rejects.toMatchObject({ code: "ENOENT" });
 
     const status = await inspectPluginLocalFolder({
       folderKey: "content-root",
@@ -176,9 +166,7 @@ describe("plugin local folders", () => {
     });
 
     expect(status.healthy).toBe(false);
-    expect(() => assertConfiguredLocalFolder(status)).toThrow(
-      "Local folder is not healthy",
-    );
+    expect(() => assertConfiguredLocalFolder(status)).toThrow("Local folder is not healthy");
     expect(() => assertWritableConfiguredLocalFolder(status)).not.toThrow();
 
     await writePluginLocalFolderTextAtomic(root, "schema.md", "schema");
@@ -196,9 +184,7 @@ describe("plugin local folders", () => {
   it("rejects traversal outside the configured folder", async () => {
     const root = await makeRoot();
 
-    await expect(
-      resolvePluginLocalFolderPath(root, "../outside.txt"),
-    ).rejects.toMatchObject({
+    await expect(resolvePluginLocalFolderPath(root, "../outside.txt")).rejects.toMatchObject({
       status: 403,
     });
   });
@@ -207,10 +193,7 @@ describe("plugin local folders", () => {
     const root = await makeRoot();
     const outside = await makeRoot();
     await fs.writeFile(path.join(outside, "secret.txt"), "nope", "utf8");
-    await fs.symlink(
-      path.join(outside, "secret.txt"),
-      path.join(root, "linked.txt"),
-    );
+    await fs.symlink(path.join(outside, "secret.txt"), path.join(root, "linked.txt"));
 
     const status = await inspectPluginLocalFolder({
       folderKey: "content-root",
@@ -221,9 +204,7 @@ describe("plugin local folders", () => {
     });
 
     expect(status.healthy).toBe(false);
-    expect(status.problems.some((item) => item.code === "symlink_escape")).toBe(
-      true,
-    );
+    expect(status.problems.some((item) => item.code === "symlink_escape")).toBe(true);
   });
 
   it("writes files atomically under the root and can read them back", async () => {
@@ -233,9 +214,7 @@ describe("plugin local folders", () => {
     await writePluginLocalFolderTextAtomic(root, "nested/page.md", "hello");
     await writePluginLocalFolderTextAtomic(root, "nested/page.md", "updated");
 
-    await expect(
-      readPluginLocalFolderText(root, "nested/page.md"),
-    ).resolves.toBe("updated");
+    await expect(readPluginLocalFolderText(root, "nested/page.md")).resolves.toBe("updated");
     const leftovers = await fs.readdir(path.join(root, "nested"));
     expect(leftovers.filter((name) => name.includes(".taskcore-"))).toEqual([]);
   });
@@ -243,42 +222,26 @@ describe("plugin local folders", () => {
   it("creates missing nested parent directories for atomic writes", async () => {
     const root = await makeRoot();
 
-    await writePluginLocalFolderTextAtomic(
-      root,
-      "cases/active/smoke/README.md",
-      "hello",
-    );
+    await writePluginLocalFolderTextAtomic(root, "cases/active/smoke/README.md", "hello");
 
-    await expect(
-      readPluginLocalFolderText(root, "cases/active/smoke/README.md"),
-    ).resolves.toBe("hello");
+    await expect(readPluginLocalFolderText(root, "cases/active/smoke/README.md")).resolves.toBe("hello");
   });
 
   it("returns the real folder key after deleting a file", async () => {
     const root = await makeRoot();
     await fs.writeFile(path.join(root, "stale.md"), "delete me", "utf8");
 
-    const status = await deletePluginLocalFolderFile(
-      root,
-      "stale.md",
-      "content-root",
-    );
+    const status = await deletePluginLocalFolderFile(root, "stale.md", "content-root");
 
     expect(status.folderKey).toBe("content-root");
-    await expect(fs.stat(path.join(root, "stale.md"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expect(fs.stat(path.join(root, "stale.md"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("lists nested local folder entries without following symlink escapes", async () => {
     const root = await makeRoot();
     const outside = await makeRoot();
     await fs.mkdir(path.join(root, "wiki/concepts"), { recursive: true });
-    await fs.writeFile(
-      path.join(root, "wiki/concepts/live.md"),
-      "# Live\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(root, "wiki/concepts/live.md"), "# Live\n", "utf8");
     await fs.writeFile(path.join(outside, "secret.md"), "# Secret\n", "utf8");
     await fs.symlink(outside, path.join(root, "wiki/outside"));
 
@@ -288,12 +251,8 @@ describe("plugin local folders", () => {
       maxEntries: 20,
     });
 
-    expect(listing.entries.map((entry) => entry.path)).toContain(
-      "wiki/concepts/live.md",
-    );
-    expect(listing.entries.map((entry) => entry.path)).not.toContain(
-      "wiki/outside/secret.md",
-    );
+    expect(listing.entries.map((entry) => entry.path)).toContain("wiki/concepts/live.md");
+    expect(listing.entries.map((entry) => entry.path)).not.toContain("wiki/outside/secret.md");
     expect(listing.truncated).toBe(false);
   });
 
@@ -311,14 +270,10 @@ describe("plugin local folders", () => {
     });
 
     try {
-      await expect(
-        writePluginLocalFolderTextAtomic(root, "nested/page.md", "secret"),
-      ).rejects.toMatchObject({
+      await expect(writePluginLocalFolderTextAtomic(root, "nested/page.md", "secret")).rejects.toMatchObject({
         status: 403,
       });
-      await expect(
-        fs.readFile(path.join(outside, "page.md"), "utf8"),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(fs.readFile(path.join(outside, "page.md"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
       expect(await fs.readdir(outside)).toEqual([]);
     } finally {
       openSpy.mockRestore();
