@@ -161,7 +161,7 @@ describe("chat provider lifecycle normalization", () => {
             id: 101,
             name: "enabled",
             full_name: "taskcore/enabled",
-            html_url: "https://github.com/khulnasoft/enabled",
+            html_url: "https://github.com/taskcore/enabled",
           },
         ],
         repositories_removed: [
