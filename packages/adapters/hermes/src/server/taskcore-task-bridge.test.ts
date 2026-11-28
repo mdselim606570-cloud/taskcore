@@ -5,10 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const helperPath = path.resolve(
-  __dirname,
-  "../../skills/taskcore-task-bridge/taskcore-task.mjs",
-);
+const helperPath = path.resolve(__dirname, "../../skills/taskcore-task-bridge/taskcore-task.mjs");
 const apiKey = "pc_test_secret_should_not_print";
 
 type RequestRecord = {
@@ -19,29 +16,27 @@ type RequestRecord = {
 };
 
 function runHelper(args: string[], env: Record<string, string>) {
-  return new Promise<{ code: number | null; stdout: string; stderr: string }>(
-    (resolve, reject) => {
-      const child = spawn(process.execPath, [helperPath, ...args], {
-        env: {
-          ...process.env,
-          ...env,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      child.stdout.setEncoding("utf8");
-      child.stderr.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
-        stdout += chunk;
-      });
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk;
-      });
-      child.on("error", reject);
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
-    },
-  );
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [helperPath, ...args], {
+      env: {
+        ...process.env,
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+  });
 }
 
 describe("taskcore-task-bridge helper", () => {
@@ -70,82 +65,63 @@ describe("taskcore-task-bridge helper", () => {
         return;
       }
       if (req.method === "GET" && req.url === "/api/agents/me") {
-        res.end(
-          JSON.stringify({
-            id: "11111111-1111-4111-8111-111111111111",
-            companyId: "22222222-2222-4222-8222-222222222222",
-          }),
-        );
+        res.end(JSON.stringify({ id: "11111111-1111-4111-8111-111111111111", companyId: "22222222-2222-4222-8222-222222222222" }));
         return;
       }
       if (req.method === "GET" && req.url === "/api/agents/me/inbox-lite") {
-        res.end(
-          JSON.stringify([
-            {
-              id: "33333333-3333-4333-8333-333333333333",
-              identifier: "PAP-123",
-              title: "Existing task",
-              status: "todo",
-              priority: "medium",
-              assigneeAgentId: "11111111-1111-4111-8111-111111111111",
-              updatedAt: "2026-06-26T00:00:00.000Z",
-            },
-          ]),
-        );
+        res.end(JSON.stringify([
+          {
+            id: "33333333-3333-4333-8333-333333333333",
+            identifier: "PAP-123",
+            title: "Existing task",
+            status: "todo",
+            priority: "medium",
+            assigneeAgentId: "11111111-1111-4111-8111-111111111111",
+            updatedAt: "2026-06-26T00:00:00.000Z",
+          },
+        ]));
         return;
       }
-      if (
-        req.method === "POST" &&
-        req.url === "/api/companies/22222222-2222-4222-8222-222222222222/issues"
-      ) {
+      if (req.method === "POST" && req.url === "/api/companies/22222222-2222-4222-8222-222222222222/issues") {
         res.statusCode = 201;
-        res.end(
-          JSON.stringify({
-            id: "44444444-4444-4444-8444-444444444444",
-            identifier: "PAP-124",
-            title: body.title,
-            status: body.status ?? "todo",
-            priority: body.priority,
-            assigneeAgentId: body.assigneeAgentId ?? null,
-          }),
-        );
+        res.end(JSON.stringify({
+          id: "44444444-4444-4444-8444-444444444444",
+          identifier: "PAP-124",
+          title: body.title,
+          status: body.status ?? "todo",
+          priority: body.priority,
+          assigneeAgentId: body.assigneeAgentId ?? null,
+        }));
         return;
       }
       if (req.method === "POST" && req.url === "/api/issues/PAP-123/comments") {
         res.statusCode = 201;
-        res.end(
-          JSON.stringify({
-            id: "55555555-5555-4555-8555-555555555555",
-            issueId: "33333333-3333-4333-8333-333333333333",
-            authorType: "agent",
-            authorAgentId: "11111111-1111-4111-8111-111111111111",
-            createdAt: "2026-06-26T00:00:00.000Z",
-          }),
-        );
+        res.end(JSON.stringify({
+          id: "55555555-5555-4555-8555-555555555555",
+          issueId: "33333333-3333-4333-8333-333333333333",
+          authorType: "agent",
+          authorAgentId: "11111111-1111-4111-8111-111111111111",
+          createdAt: "2026-06-26T00:00:00.000Z",
+        }));
         return;
       }
       if (req.method === "PATCH" && req.url === "/api/issues/PAP-123") {
-        res.end(
-          JSON.stringify({
-            id: "33333333-3333-4333-8333-333333333333",
-            identifier: "PAP-123",
-            title: "Existing task",
-            status: body.status,
-            priority: "medium",
-          }),
-        );
+        res.end(JSON.stringify({
+          id: "33333333-3333-4333-8333-333333333333",
+          identifier: "PAP-123",
+          title: "Existing task",
+          status: body.status,
+          priority: "medium",
+        }));
         return;
       }
       res.statusCode = 404;
       res.end(JSON.stringify({ error: "not found" }));
     });
 
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("missing server address");
+    if (!address || typeof address === "string") throw new Error("missing server address");
     baseUrl = `http://127.0.0.1:${address.port}/api`;
   });
 
@@ -173,32 +149,16 @@ describe("taskcore-task-bridge helper", () => {
     expect(result.stdout).toContain('"identifier": "PAP-123"');
     expect(result.stdout).not.toContain(apiKey);
     expect(result.stderr).not.toContain(apiKey);
-    expect(
-      requests.some((request) => request.url === "/api/agents/me/inbox-lite"),
-    ).toBe(true);
+    expect(requests.some((request) => request.url === "/api/agents/me/inbox-lite")).toBe(true);
   });
 
   it("creates tasks assigned to the authenticated agent by default", async () => {
-    const result = await runHelper(
-      [
-        "create-task",
-        "--title",
-        "Bridge task",
-        "--description",
-        "Created from Hermes",
-      ],
-      env(),
-    );
+    const result = await runHelper(["create-task", "--title", "Bridge task", "--description", "Created from Hermes"], env());
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('"identifier": "PAP-124"');
-    const createRequest = requests.find(
-      (request) =>
-        request.method === "POST" && request.url.includes("/companies/"),
-    );
-    expect(createRequest?.headers["x-taskcore-run-id"]).toBe(
-      "66666666-6666-4666-8666-666666666666",
-    );
+    const createRequest = requests.find((request) => request.method === "POST" && request.url.includes("/companies/"));
+    expect(createRequest?.headers["x-taskcore-run-id"]).toBe("66666666-6666-4666-8666-666666666666");
     expect(createRequest?.body).toMatchObject({
       title: "Bridge task",
       description: "Created from Hermes",
@@ -210,37 +170,15 @@ describe("taskcore-task-bridge helper", () => {
   });
 
   it("comments and updates status through direct issue identifier routes", async () => {
-    const comment = await runHelper(
-      ["comment", "--issue", "PAP-123", "--body", "Progress from Hermes"],
-      env(),
-    );
-    const update = await runHelper(
-      [
-        "update-status",
-        "--issue",
-        "PAP-123",
-        "--status",
-        "in_review",
-        "--comment",
-        "Ready",
-      ],
-      env(),
-    );
+    const comment = await runHelper(["comment", "--issue", "PAP-123", "--body", "Progress from Hermes"], env());
+    const update = await runHelper(["update-status", "--issue", "PAP-123", "--status", "in_review", "--comment", "Ready"], env());
 
     expect(comment.code).toBe(0);
     expect(update.code).toBe(0);
-    const commentRequest = requests.find(
-      (request) =>
-        request.method === "POST" && request.url.includes("/comments"),
-    );
+    const commentRequest = requests.find((request) => request.method === "POST" && request.url.includes("/comments"));
     const patchRequest = requests.find((request) => request.method === "PATCH");
-    expect(commentRequest?.body).toMatchObject({
-      body: "Progress from Hermes",
-    });
-    expect(patchRequest?.body).toMatchObject({
-      status: "in_review",
-      comment: "Ready",
-    });
+    expect(commentRequest?.body).toMatchObject({ body: "Progress from Hermes" });
+    expect(patchRequest?.body).toMatchObject({ status: "in_review", comment: "Ready" });
     expect(comment.stdout + update.stdout).not.toContain(apiKey);
   });
 });
