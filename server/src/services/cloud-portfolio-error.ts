@@ -1,29 +1,13 @@
 import { HttpError } from "../errors.js";
 
-const phases = [
-  "fetch",
-  "http_response",
-  "response_body",
-  "response_write",
-] as const;
-export type CloudPortfolioPhase = (typeof phases)[number];
+const phases = ["fetch", "http_response", "response_body", "response_write"] as const;
+export type CloudPortfolioPhase = typeof phases[number];
 const networkCodes = new Set([
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "ETIMEDOUT",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "ENETUNREACH",
-  "EHOSTUNREACH",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT",
-  "UND_ERR_SOCKET",
-  "ERR_TLS_CERT_ALTNAME_INVALID",
-  "CERT_HAS_EXPIRED",
-  "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-  "ABORT_ERR",
+  "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
+  "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
+  "ERR_TLS_CERT_ALTNAME_INVALID", "CERT_HAS_EXPIRED",
+  "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "ABORT_ERR",
 ]);
 
 // Inspect data properties only. A provider error can contain getters, cycles,
@@ -54,48 +38,25 @@ export class CloudPortfolioError extends HttpError {
 
   constructor(
     kind: "upstream" | "invalid_response",
-    input: {
-      phase: CloudPortfolioPhase;
-      elapsedMs: number;
-      upstreamStatus: number | null;
-      deadlineExceeded?: boolean;
-    },
+    input: { phase: CloudPortfolioPhase; elapsedMs: number; upstreamStatus: number | null; deadlineExceeded?: boolean },
     error?: unknown,
   ) {
-    super(
-      502,
-      kind === "invalid_response"
-        ? "Taskcore Cloud portfolio returned invalid JSON"
-        : "Taskcore Cloud portfolio request failed",
-      {
-        code:
-          kind === "invalid_response"
-            ? "cloud_portfolio_invalid_response"
-            : "cloud_portfolio_upstream_error",
-      },
-    );
+    super(502, kind === "invalid_response"
+      ? "Taskcore Cloud portfolio returned invalid JSON"
+      : "Taskcore Cloud portfolio request failed", {
+      code: kind === "invalid_response" ? "cloud_portfolio_invalid_response" : "cloud_portfolio_upstream_error",
+    });
     Error.captureStackTrace?.(this, CloudPortfolioError);
     const phase = phases.includes(input.phase) ? input.phase : "unknown";
     this.#diagnostics = Object.freeze({
       phase,
-      upstreamStatus:
-        Number.isInteger(input.upstreamStatus) &&
-        input.upstreamStatus! >= 100 &&
-        input.upstreamStatus! <= 599
-          ? input.upstreamStatus
-          : null,
-      elapsedMs:
-        Number.isFinite(input.elapsedMs) &&
-        input.elapsedMs >= 0 &&
-        input.elapsedMs <= 60_000
-          ? Math.round(input.elapsedMs)
-          : null,
-      networkCode:
-        phase === "fetch" || phase === "response_body"
-          ? input.deadlineExceeded === true
-            ? "DEADLINE_EXCEEDED"
-            : networkCode(error)
-          : "unknown",
+      upstreamStatus: Number.isInteger(input.upstreamStatus) && input.upstreamStatus! >= 100 && input.upstreamStatus! <= 599
+        ? input.upstreamStatus : null,
+      elapsedMs: Number.isFinite(input.elapsedMs) && input.elapsedMs >= 0 && input.elapsedMs <= 60_000
+        ? Math.round(input.elapsedMs) : null,
+      networkCode: phase === "fetch" || phase === "response_body"
+        ? input.deadlineExceeded === true ? "DEADLINE_EXCEEDED" : networkCode(error)
+        : "unknown",
     });
   }
 
