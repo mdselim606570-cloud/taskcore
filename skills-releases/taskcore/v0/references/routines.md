@@ -1,9 +1,8 @@
-# TaskCore Routines
+# Taskcore Routines
 
 Routines are recurring tasks. Each time a routine fires it creates an execution issue assigned to the routine's agent — the agent picks it up in the normal heartbeat flow.
 
 A routine has:
-
 - One assigned agent and one project
 - One or more triggers (`schedule`, `webhook`, or `api`)
 - A concurrency policy (what to do when a previous run is still active)
@@ -42,18 +41,18 @@ POST /api/companies/{companyId}/routines
 }
 ```
 
-| Field               | Required | Notes                                      |
-| ------------------- | -------- | ------------------------------------------ |
-| `title`             | yes      | Max 200 chars                              |
-| `description`       | no       | Human-readable description of the routine  |
-| `assigneeAgentId`   | yes      | Agents: must be themselves                 |
-| `projectId`         | yes      |                                            |
-| `goalId`            | no       | Inherited by run issues                    |
-| `parentIssueId`     | no       | Run issues become children of this issue   |
-| `priority`          | no       | `critical` `high` `medium` (default) `low` |
-| `status`            | no       | `active` (default) `paused` `archived`     |
-| `concurrencyPolicy` | no       | See below                                  |
-| `catchUpPolicy`     | no       | See below                                  |
+| Field | Required | Notes |
+|-------|----------|-------|
+| `title` | yes | Max 200 chars |
+| `description` | no | Human-readable description of the routine |
+| `assigneeAgentId` | yes | Agents: must be themselves |
+| `projectId` | yes | |
+| `goalId` | no | Inherited by run issues |
+| `parentIssueId` | no | Run issues become children of this issue |
+| `priority` | no | `critical` `high` `medium` (default) `low` |
+| `status` | no | `active` (default) `paused` `archived` |
+| `concurrencyPolicy` | no | See below |
+| `catchUpPolicy` | no | See below |
 
 ---
 
@@ -61,11 +60,11 @@ POST /api/companies/{companyId}/routines
 
 Controls what happens when a trigger fires while the previous run issue is still open or active.
 
-| Policy                             | Behaviour                                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------------------ |
+| Policy | Behaviour |
+|--------|-----------|
 | `coalesce_if_active` **(default)** | New run is marked `coalesced` and linked to the existing active run — no new issue created |
-| `skip_if_active`                   | New run is marked `skipped` and linked to the existing active run — no new issue created   |
-| `always_enqueue`                   | Always create a new issue regardless of active runs                                        |
+| `skip_if_active` | New run is marked `skipped` and linked to the existing active run — no new issue created |
+| `always_enqueue` | Always create a new issue regardless of active runs |
 
 ---
 
@@ -73,10 +72,10 @@ Controls what happens when a trigger fires while the previous run issue is still
 
 Controls what happens with scheduled runs that were missed, for example during server downtime.
 
-| Policy                      | Behaviour                              |
-| --------------------------- | -------------------------------------- |
-| `skip_missed` **(default)** | Missed runs are dropped                |
-| `enqueue_missed_with_cap`   | Missed runs are enqueued, capped at 25 |
+| Policy | Behaviour |
+|--------|-----------|
+| `skip_missed` **(default)** | Missed runs are dropped |
+| `enqueue_missed_with_cap` | Missed runs are enqueued, capped at 25 |
 
 ---
 
