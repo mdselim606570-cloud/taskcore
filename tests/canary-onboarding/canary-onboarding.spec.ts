@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-const expectedVersion = process.env.TASKCORE_VERSION!;
+const expectedVersion = process.env.KHULNASOFT_VERSION!;
 const companyName = `Canary Smoke ${Date.now()}`;
 const agentName = "Canary Smoke Lead";
 
@@ -22,14 +22,11 @@ test("the exact published canary installs and reaches Connect a model", async ({
   // this release check must prove that a refetch does not remount the wizard
   // from that old draft and leave the customer on the name screen.
   await page.addInitScript(() => {
-    localStorage.setItem(
-      "taskcore-onboarding-state",
-      JSON.stringify({
-        step: 1,
-        companyName: "",
-        createdCompanyId: null,
-      }),
-    );
+    localStorage.setItem("taskcore-onboarding-state", JSON.stringify({
+      step: 1,
+      companyName: "",
+      createdCompanyId: null,
+    }));
   });
   let delayCompanyListRefetch = false;
   await page.route("**/api/companies", async (route) => {
@@ -52,9 +49,7 @@ test("the exact published canary installs and reaches Connect a model", async ({
 
   await page.goto("/onboarding");
   await expect(
-    page.getByRole("heading", {
-      name: "What is the name of your organization?",
-    }),
+    page.getByRole("heading", { name: "What is the name of your organization?" }),
   ).toBeVisible();
   await page.getByRole("textbox").fill(companyName);
   delayCompanyListRefetch = true;
@@ -68,10 +63,7 @@ test("the exact published canary installs and reaches Connect a model", async ({
     "/api/companies",
   );
   const company = companies.find((candidate) => candidate.name === companyName);
-  expect(
-    company,
-    `organization ${companyName} should exist through the API`,
-  ).toBeTruthy();
+  expect(company, `organization ${companyName} should exist through the API`).toBeTruthy();
 
   expect(
     await getJson<Array<{ id: string }>>(
@@ -88,23 +80,35 @@ test("the exact published canary installs and reaches Connect a model", async ({
 
   await agentNameField.fill(agentName);
   await page.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Connect a model" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connect a model" })).toBeVisible();
 
-  // Stop before Connect: a public-repository gate must not require a Claude or
-  // Codex credential, and reaching this screen has not hired an agent or made
-  // a first task.
+  await expect.poll(
+    () => getJson<Array<{ id: string }>>(
+      page.request,
+      `/api/companies/${company!.id}/agents`,
+    ),
+    { message: "Connect a model must retain one paused setup record" },
+  ).toEqual([
+    expect.objectContaining({
+      name: agentName,
+      status: "paused",
+      pauseReason: "setup",
+      metadata: expect.objectContaining({ setupAdapterPending: true }),
+      runtimeConfig: expect.objectContaining({
+        heartbeat: expect.objectContaining({ enabled: false }),
+      }),
+    }),
+  ]);
   expect(
     await getJson<Array<{ id: string }>>(
       page.request,
-      `/api/companies/${company!.id}/agents`,
+      `/api/companies/${company!.id}/issues`,
     ),
   ).toEqual([]);
   expect(
     await getJson<Array<{ id: string }>>(
       page.request,
-      `/api/companies/${company!.id}/issues`,
+      `/api/companies/${company!.id}/heartbeat-runs`,
     ),
   ).toEqual([]);
   expect(pageErrors, pageErrors.join("\n")).toEqual([]);
