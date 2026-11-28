@@ -2,10 +2,7 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { authApi } from "@/api/auth";
 import { queryKeys } from "@/lib/queryKeys";
-import {
-  initBrowserErrorMonitoring,
-  teardownBrowserErrorMonitoring,
-} from "@/lib/sentry";
+import { initBrowserErrorMonitoring, teardownBrowserErrorMonitoring } from "@/lib/sentry";
 
 /**
  * Opens the browser Sentry gate for an authorized board actor. Reads the
@@ -25,7 +22,6 @@ export function SentryGate() {
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
-    retry: false,
   });
 
   const dsn = session?.sentryDsn;
