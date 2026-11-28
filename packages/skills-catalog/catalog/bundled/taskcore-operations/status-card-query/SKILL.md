@@ -1,7 +1,7 @@
 ---
 name: status-card-query
 description: Create and maintain agent-authored Taskcore status cards, or compile a prose interest prompt into bounded CompanySearchQuery objects and write the first summary from the assigned Summarizer run.
-key: taskcore/bundled/taskcore-operations/status-card-query
+key: khulnasoft/bundled/taskcore-operations/status-card-query
 recommendedForRoles:
   - general
   - manager
