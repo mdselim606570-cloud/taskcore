@@ -28,7 +28,7 @@ packages/adapters/<name>/
       build-config.ts   # CreateConfigValues -> adapterConfig JSON for agent creation form
     cli/
       index.ts          # CLI exports: formatStdoutEvent
-      format-event.ts   # Colored terminal output for `taskcore run --watch`
+      format-event.ts   # Colored terminal output for `khulnasoft run --watch`
   package.json
   tsconfig.json
 ```
@@ -393,7 +393,7 @@ The component must support both `create` mode (using `values`/`set`) and `edit` 
 
 #### `cli/format-event.ts` — Terminal Formatter
 
-Pretty-prints stdout lines for `taskcore run --watch`. Use `picocolors` for coloring.
+Pretty-prints stdout lines for `khulnasoft run --watch`. Use `picocolors` for coloring.
 
 ```ts
 import pc from "picocolors";
@@ -546,7 +546,7 @@ Import from `@taskcore/adapter-utils/server-utils`:
 ### Prompt Templates
 - Support `promptTemplate` for every run
 - Use `renderTemplate()` with the standard variable set
-- Default prompt should use `DEFAULT_TASKCORE_AGENT_PROMPT_TEMPLATE` from `@taskcore/adapter-utils/server-utils` so local adapters share Taskcore's execution contract: act in the same heartbeat, avoid planning-only exits unless requested, leave durable progress and a next action, use child issues instead of polling, mark blockers with owner/action, and respect governance boundaries.
+- Default prompt should use `DEFAULT_TASKCORE_AGENT_PROMPT_TEMPLATE` from `@taskcore/adapter-utils/server-utils` so local adapters share Taskcore's execution contract: act in the same heartbeat, avoid planning-only exits unless requested, leave durable progress and a next action, avoid busy-polling, mark blockers with owner/action, and respect governance boundaries.
 
 ### Error Handling
 - Differentiate timeout vs process error vs parse failure
