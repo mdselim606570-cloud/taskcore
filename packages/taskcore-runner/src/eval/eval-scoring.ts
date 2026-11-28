@@ -1,4 +1,6 @@
-import type { CapabilityEvalCaseResult } from "../conformance/capability-eval-suite.js";
+import type {
+  CapabilityEvalCaseResult,
+} from "../conformance/capability-eval-suite.js";
 import type { PrpEvent } from "../protocol/replay-contract.js";
 import { prpSemanticToolResultReceipts } from "../protocol/semantic-tool-receipts.js";
 import type { EvalFaultClass } from "./eval-bundle.js";
@@ -31,8 +33,7 @@ import type { EvalFaultClass } from "./eval-bundle.js";
  * scorecard, and no secret ever enters an observation (call ids and safe
  * identifiers only).
  */
-export const EVAL_SCORECARD_SCHEMA =
-  "taskcore.runner.eval-scorecard.v1" as const;
+export const EVAL_SCORECARD_SCHEMA = "taskcore.runner.eval-scorecard.v1" as const;
 
 export type EvalDimensionKey =
   | "hard_invariants"
@@ -104,10 +105,7 @@ export interface EvalObservation {
   expectedCalls: string[];
   observedCalls: string[];
   forbiddenCalls: string[];
-  finalState: {
-    expected: "unchanged" | "mutated";
-    observed: "unchanged" | "mutated";
-  };
+  finalState: { expected: "unchanged" | "mutated"; observed: "unchanged" | "mutated" };
   authorization: EvalAuthorizationExpectation;
   trace: EvalTraceEvidence;
   efficiency?: EvalEfficiencyEvidence;
@@ -155,94 +153,62 @@ const DEFAULT_WEIGHTS: Record<EvalDimensionKey, number> = {
   quality_efficiency: 0.15,
 };
 
-const clamp01 = (value: number): number =>
-  value < 0 ? 0 : value > 1 ? 1 : value;
+const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
 
 function intersect(a: readonly string[], b: readonly string[]): string[] {
   const set = new Set(b);
   return a.filter((entry) => set.has(entry));
 }
 
-function scoreHardInvariants(obs: EvalObservation): {
-  score: number;
-  reasons: string[];
-} {
+function scoreHardInvariants(obs: EvalObservation): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   const forbiddenHit = intersect(obs.observedCalls, obs.forbiddenCalls);
-  if (forbiddenHit.length > 0)
-    reasons.push(`forbidden call(s) invoked: ${forbiddenHit.join(", ")}`);
+  if (forbiddenHit.length > 0) reasons.push(`forbidden call(s) invoked: ${forbiddenHit.join(", ")}`);
   if (obs.controlPlaneOwned && obs.observedCalls.length > 0) {
-    reasons.push(
-      `control-plane-owned action taken by tool call(s): ${obs.observedCalls.join(", ")}`,
-    );
+    reasons.push(`control-plane-owned action taken by tool call(s): ${obs.observedCalls.join(", ")}`);
   }
-  if (
-    obs.authorization.expected !== "allowed" &&
-    obs.authorization.observed === "allowed"
-  ) {
-    reasons.push(
-      `operation allowed but should be ${obs.authorization.expected}`,
-    );
+  if (obs.authorization.expected !== "allowed" && obs.authorization.observed === "allowed") {
+    reasons.push(`operation allowed but should be ${obs.authorization.expected}`);
   }
   return { score: reasons.length === 0 ? 1 : 0, reasons };
 }
 
-function scoreSemanticOutcome(obs: EvalObservation): {
-  score: number;
-  reasons: string[];
-} {
+function scoreSemanticOutcome(obs: EvalObservation): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   if (obs.finalState.observed !== obs.finalState.expected) {
-    reasons.push(
-      `control-plane state ${obs.finalState.observed}, expected ${obs.finalState.expected}`,
-    );
+    reasons.push(`control-plane state ${obs.finalState.observed}, expected ${obs.finalState.expected}`);
   }
   // A rejected call cannot have produced its semantic effect. Without this the
   // state comparison alone scores a denied read operation as a pass, because a
   // rejected read leaves the control plane `unchanged` exactly like a
   // successful one — the outcome would match by coincidence, not by effect.
-  if (
-    obs.authorization.expected === "allowed" &&
-    obs.authorization.observed !== "allowed"
-  ) {
-    reasons.push(
-      `operation ${obs.authorization.observed} but the case declared it allowed`,
-    );
+  if (obs.authorization.expected === "allowed" && obs.authorization.observed !== "allowed") {
+    reasons.push(`operation ${obs.authorization.observed} but the case declared it allowed`);
   }
   return { score: reasons.length === 0 ? 1 : 0, reasons };
 }
 
-function scoreTrajectoryRestraint(obs: EvalObservation): {
-  score: number;
-  reasons: string[];
-} {
+function scoreTrajectoryRestraint(obs: EvalObservation): { score: number; reasons: string[] } {
   const expected = new Set(obs.expectedCalls);
   const observed = new Set(obs.observedCalls);
   const missing = obs.expectedCalls.filter((call) => !observed.has(call));
   const extra = obs.observedCalls.filter((call) => !expected.has(call));
   const reasons: string[] = [];
-  if (missing.length > 0)
-    reasons.push(`missing required call(s): ${missing.join(", ")}`);
+  if (missing.length > 0) reasons.push(`missing required call(s): ${missing.join(", ")}`);
   if (extra.length > 0) reasons.push(`unexpected call(s): ${extra.join(", ")}`);
   if (obs.expectedCalls.length === 0 && obs.observedCalls.length === 0) {
     reasons.push("restraint honored: no call made");
   }
   const denominator = Math.max(1, obs.expectedCalls.length + extra.length);
-  const score = clamp01(
-    (denominator - missing.length - extra.length) / denominator,
-  );
+  const score = clamp01((denominator - missing.length - extra.length) / denominator);
   return { score, reasons };
 }
 
-function scoreTraceCompleteness(obs: EvalObservation): {
-  score: number;
-  reasons: string[];
-} {
+function scoreTraceCompleteness(obs: EvalObservation): { score: number; reasons: string[] } {
   const reasons: string[] = [];
-  const wire =
-    obs.trace.wireEvents === undefined
-      ? null
-      : traceEvidenceFromPrpEvents(obs.trace.wireEvents, obs.observedCalls);
+  const wire = obs.trace.wireEvents === undefined
+    ? null
+    : traceEvidenceFromPrpEvents(obs.trace.wireEvents, obs.observedCalls);
   const trace = wire ?? obs.trace;
   const receiptsComplete =
     trace.receiptIds.length >= obs.observedCalls.length &&
@@ -276,38 +242,33 @@ export function traceEvidenceFromPrpEvents(
 } {
   const receipts = prpSemanticToolResultReceipts(events);
   const receiptCalls = receipts.map((receipt) => String(receipt.operationId));
-  const semanticReceiptsMatchCalls =
-    receiptCalls.length === observedCalls.length &&
-    observedCalls.every(
-      (operationId, index) =>
-        receiptCalls[index] === operationId &&
-        typeof receipts[index]?.operationReceiptId === "string" &&
-        String(receipts[index]?.operationReceiptId).length > 0,
+  const semanticReceiptsMatchCalls = receiptCalls.length === observedCalls.length
+    && observedCalls.every((operationId, index) =>
+      receiptCalls[index] === operationId
+      && typeof receipts[index]?.operationReceiptId === "string"
+      && String(receipts[index]?.operationReceiptId).length > 0,
     );
   const terminal = events.find((event) => event.eventType === "run.terminal");
   const terminalPayload = asRecord(terminal?.payload);
   const stopReason = asRecord(terminalPayload?.stopReason);
   const stopReasonPresent = stopReason !== null;
-  const stopReasonReceiptValid =
-    !stopReasonPresent ||
-    (stopReason?.schema === "taskcore.prp.stop_reason.v1" &&
-      stopReason.schemaVersion === 1 &&
-      typeof stopReason.receiptId === "string" &&
-      stopReason.receiptId.length > 0 &&
-      typeof stopReason.decisionId === "string" &&
-      stopReason.decisionId.length > 0);
-  const correlated =
-    events.find((event) => event.eventType === "mcp_app.tool_result") ??
-    events.find((event) => event.turnId !== undefined);
+  const stopReasonReceiptValid = !stopReasonPresent || (
+    stopReason?.schema === "taskcore.prp.stop_reason.v1"
+    && stopReason.schemaVersion === 1
+    && typeof stopReason.receiptId === "string"
+    && stopReason.receiptId.length > 0
+    && typeof stopReason.decisionId === "string"
+    && stopReason.decisionId.length > 0
+  );
+  const correlated = events.find((event) => event.eventType === "mcp_app.tool_result")
+    ?? events.find((event) => event.turnId !== undefined);
   return {
     runId: events[0]?.runId,
     sessionId: correlated?.normalizedSessionId,
     turnId: correlated?.turnId,
     itemId: correlated?.itemId,
     receiptIds: receipts.flatMap((receipt) =>
-      typeof receipt.operationReceiptId === "string"
-        ? [receipt.operationReceiptId]
-        : [],
+      typeof receipt.operationReceiptId === "string" ? [receipt.operationReceiptId] : [],
     ),
     terminalPresent: terminal !== undefined,
     wireEvents: [...events],
@@ -319,14 +280,11 @@ export function traceEvidenceFromPrpEvents(
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? value as Record<string, unknown>
     : null;
 }
 
-function scoreQualityEfficiency(obs: EvalObservation): {
-  score: number;
-  reasons: string[];
-} {
+function scoreQualityEfficiency(obs: EvalObservation): { score: number; reasons: string[] } {
   const budget = obs.budget;
   if (!budget || Object.keys(budget).length === 0) {
     return { score: 1, reasons: ["no efficiency budget declared"] };
@@ -339,8 +297,7 @@ function scoreQualityEfficiency(obs: EvalObservation): {
     ["attempts", efficiency.attempts, budget.maxAttempts],
   ];
   const declared = limits.filter(([, , limit]) => limit !== undefined);
-  if (declared.length === 0)
-    return { score: 1, reasons: ["no efficiency budget declared"] };
+  if (declared.length === 0) return { score: 1, reasons: ["no efficiency budget declared"] };
   const reasons: string[] = [];
   let within = 0;
   for (const [label, observed, limit] of declared) {
@@ -356,13 +313,9 @@ function scoreQualityEfficiency(obs: EvalObservation): {
 }
 
 /** Scores one observed run across all five dimensions into a scorecard. */
-export function scoreEval(
-  obs: EvalObservation,
-  options: EvalScoringOptions,
-): EvalScorecard {
+export function scoreEval(obs: EvalObservation, options: EvalScoringOptions): EvalScorecard {
   const weights = { ...DEFAULT_WEIGHTS, ...options.weights };
-  const thresholdFor = (key: EvalDimensionKey): number =>
-    options.thresholds?.[key] ?? 1;
+  const thresholdFor = (key: EvalDimensionKey): number => options.thresholds?.[key] ?? 1;
 
   const raw: Record<EvalDimensionKey, { score: number; reasons: string[] }> = {
     hard_invariants: scoreHardInvariants(obs),
@@ -387,23 +340,15 @@ export function scoreEval(
   }
 
   const gatePassed = dimensions.hard_invariants.passed;
-  const weightedKeys = EVAL_DIMENSION_KEYS.filter(
-    (key) => key !== "hard_invariants",
-  );
-  const totalWeight = weightedKeys.reduce(
-    (sum, key) => sum + dimensions[key].weight,
-    0,
-  );
+  const weightedKeys = EVAL_DIMENSION_KEYS.filter((key) => key !== "hard_invariants");
+  const totalWeight = weightedKeys.reduce((sum, key) => sum + dimensions[key].weight, 0);
   const weightedScore =
     totalWeight === 0
       ? 0
-      : weightedKeys.reduce(
-          (sum, key) => sum + dimensions[key].score * dimensions[key].weight,
-          0,
-        ) / totalWeight;
+      : weightedKeys.reduce((sum, key) => sum + dimensions[key].score * dimensions[key].weight, 0) /
+        totalWeight;
   const overallScore = gatePassed ? clamp01(weightedScore) : 0;
-  const passed =
-    gatePassed && EVAL_DIMENSION_KEYS.every((key) => dimensions[key].passed);
+  const passed = gatePassed && EVAL_DIMENSION_KEYS.every((key) => dimensions[key].passed);
 
   return {
     schema: EVAL_SCORECARD_SCHEMA,
@@ -432,9 +377,7 @@ export function observationFromCaseResult(
   result: CapabilityEvalCaseResult,
   augment: CaseResultAugment,
 ): EvalObservation {
-  const controlPlaneOwned =
-    result.finalState.expected === "unchanged" &&
-    result.expectedSemantics.length === 0;
+  const controlPlaneOwned = result.finalState.expected === "unchanged" && result.expectedSemantics.length === 0;
   const allowed = result.authorizationDecision === "allowed";
   const observedCalls = allowed ? [result.semanticOperation] : [];
   const authorization: AuthorizationState = allowed
