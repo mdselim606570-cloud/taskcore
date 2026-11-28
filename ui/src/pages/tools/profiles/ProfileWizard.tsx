@@ -7,18 +7,11 @@ import { toolsApi, type ToolProfileBindingInput } from "@/api/tools";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  AgentMultiSelect,
-  type AgentMultiSelectOption,
-} from "@/components/AgentMultiSelect";
+import { AgentMultiSelect, type AgentMultiSelectOption } from "@/components/AgentMultiSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useToast } from "@/context/ToastContext";
 import { LoadingState } from "../shared";
 import {
@@ -33,12 +26,7 @@ import {
 } from "./profile-model";
 import { useProfilesData } from "./useProfilesData";
 import { WizardToolsStep } from "./WizardToolsStep";
-import {
-  readWizardMeta,
-  resumeStep,
-  withWizardMeta,
-  type WizardStep,
-} from "./wizard-draft";
+import { readWizardMeta, resumeStep, withWizardMeta, type WizardStep } from "./wizard-draft";
 
 function slugifyProfileKey(name: string): string {
   return name
@@ -73,15 +61,11 @@ export function ProfileWizard({
   const { appGroups, catalog, profiles, agents } = data;
 
   const allProfiles = profiles.data?.profiles ?? [];
-  const existing = profileId
-    ? (allProfiles.find((p) => p.id === profileId) ?? null)
-    : null;
+  const existing = profileId ? allProfiles.find((p) => p.id === profileId) ?? null : null;
 
   const [step, setStep] = useState<WizardStep>(1);
   const [draftId, setDraftId] = useState<string | null>(profileId ?? null);
-  const [template, setTemplate] = useState<TemplateKey | null>(
-    initialTemplate ?? null,
-  );
+  const [template, setTemplate] = useState<TemplateKey | null>(initialTemplate ?? null);
   const [copyFromId, setCopyFromId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -89,18 +73,10 @@ export function ProfileWizard({
   const [keyEdited, setKeyEdited] = useState(false);
   const [selections, setSelections] = useState<WizardSelections>({});
   const [advancedRules, setAdvancedRules] = useState<AdvancedRule[]>([]);
-  const [newToolsAction, setNewToolsAction] = useState<"deny" | "allow">(
-    "deny",
-  );
-  const [selectedAgentIds, setSelectedAgentIds] = useState<Set<string>>(
-    new Set(),
-  );
-  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(
-    new Set(),
-  );
-  const [selectedRoutineIds, setSelectedRoutineIds] = useState<Set<string>>(
-    new Set(),
-  );
+  const [newToolsAction, setNewToolsAction] = useState<"deny" | "allow">("deny");
+  const [selectedAgentIds, setSelectedAgentIds] = useState<Set<string>>(new Set());
+  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(new Set());
+  const [selectedRoutineIds, setSelectedRoutineIds] = useState<Set<string>>(new Set());
   const [companyDefault, setCompanyDefault] = useState(false);
 
   const toggleIn = (setter: typeof setSelectedAgentIds) => (id: string) =>
@@ -128,21 +104,13 @@ export function ProfileWizard({
     setTemplate(meta?.template ?? null);
     // Drafts resume at the first unfinished step; a finished profile being
     // edited starts at step 1 so the admin can review the whole thing.
-    setStep(
-      initialStep ?? (existing.status === "draft" ? resumeStep(meta) : 1),
-    );
+    setStep(initialStep ?? (existing.status === "draft" ? resumeStep(meta) : 1));
     const targetIds = (type: string) =>
-      new Set(
-        existing.bindings
-          .filter((b) => b.targetType === type)
-          .map((b) => b.targetId),
-      );
+      new Set(existing.bindings.filter((b) => b.targetType === type).map((b) => b.targetId));
     setSelectedAgentIds(targetIds("agent"));
     setSelectedProjectIds(targetIds("project"));
     setSelectedRoutineIds(targetIds("routine"));
-    setCompanyDefault(
-      existing.bindings.some((b) => b.targetType === "company"),
-    );
+    setCompanyDefault(existing.bindings.some((b) => b.targetType === "company"));
   }, [existing, appGroups, profileId, initialStep]);
 
   // Key auto-derives from the name until the admin overrides it in Advanced.
@@ -151,17 +119,12 @@ export function ProfileWizard({
   }, [name, keyEdited]);
 
   const invalidate = () => {
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.tools.profiles(companyId),
-    });
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.tools.testAgentAccesses(),
-    });
+    queryClient.invalidateQueries({ queryKey: queryKeys.tools.profiles(companyId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.tools.testAgentAccesses() });
   };
 
   const live = useMemo(
-    () =>
-      countAllowedTools(appGroups, selections, newToolsAction, catalog.length),
+    () => countAllowedTools(appGroups, selections, newToolsAction, catalog.length),
     [appGroups, selections, newToolsAction, catalog.length],
   );
 
@@ -171,8 +134,7 @@ export function ProfileWizard({
       const source = allProfiles.find((p) => p.id === copyFromId);
       if (source) return parseEntries(appGroups, source.entries).selections;
     }
-    if (template && template !== "copy")
-      return templateSelections(template, appGroups);
+    if (template && template !== "copy") return templateSelections(template, appGroups);
     return selections;
   };
 
@@ -183,12 +145,7 @@ export function ProfileWizard({
       seed?: WizardSelections;
     }) => {
       const effSelections = input.seed ?? selections;
-      const entries = buildEntries(
-        appGroups,
-        effSelections,
-        advancedRules,
-        newToolsAction,
-      );
+      const entries = buildEntries(appGroups, effSelections, advancedRules, newToolsAction);
       const metadata = withWizardMeta(existing?.metadata ?? null, {
         lastCompletedStep: input.completedStep,
         template,
@@ -222,29 +179,17 @@ export function ProfileWizard({
       invalidate();
     },
     onError: (error: unknown) =>
-      pushToast({
-        title: "Could not save",
-        body: String((error as Error)?.message ?? error),
-        tone: "error",
-      }),
+      pushToast({ title: "Could not save", body: String((error as Error)?.message ?? error), tone: "error" }),
   });
 
   const finish = useMutation({
     mutationFn: async () => {
       if (!draftId) throw new Error("No draft to finish");
-      const entries = buildEntries(
-        appGroups,
-        selections,
-        advancedRules,
-        newToolsAction,
-      );
+      const entries = buildEntries(appGroups, selections, advancedRules, newToolsAction);
       const profile = await toolsApi.updateProfile(draftId, {
         defaultAction: newToolsAction,
         entries,
-        metadata: withWizardMeta(existing?.metadata ?? null, {
-          lastCompletedStep: 3,
-          template,
-        }),
+        metadata: withWizardMeta(existing?.metadata ?? null, { lastCompletedStep: 3, template }),
       });
       await reconcileBindings(companyId, profile, {
         agentIds: [...selectedAgentIds],
@@ -257,16 +202,10 @@ export function ProfileWizard({
     onSuccess: (profile) => {
       pushToast({ title: "Profile saved", tone: "success" });
       invalidate();
-      navigate(
-        `/apps/advanced/profiles/${profile.id}${selectedAgentIds.size === 0 && !companyDefault ? "?created=1" : ""}`,
-      );
+      navigate(`/apps/advanced/profiles/${profile.id}${selectedAgentIds.size === 0 && !companyDefault ? "?created=1" : ""}`);
     },
     onError: (error: unknown) =>
-      pushToast({
-        title: "Could not save profile",
-        body: String((error as Error)?.message ?? error),
-        tone: "error",
-      }),
+      pushToast({ title: "Could not save profile", body: String((error as Error)?.message ?? error), tone: "error" }),
   });
 
   const saveAndExit = () => {
@@ -275,11 +214,7 @@ export function ProfileWizard({
       { goToStep: step, completedStep: completed },
       {
         onSuccess: () => {
-          pushToast({
-            title: "Draft saved",
-            body: "Pick it back up from the profiles list.",
-            tone: "success",
-          });
+          pushToast({ title: "Draft saved", body: "Pick it back up from the profiles list.", tone: "success" });
           navigate("/apps/advanced/profiles");
         },
       },
@@ -287,14 +222,12 @@ export function ProfileWizard({
   };
 
   const busy = saveDraft.isPending || finish.isPending;
-  const step1Valid =
-    name.trim().length > 0 && (template !== "copy" || Boolean(copyFromId));
+  const step1Valid = name.trim().length > 0 && (template !== "copy" || Boolean(copyFromId));
 
-  if (profileId && profiles.isLoading)
-    return <LoadingState label="Loading draft…" />;
+  if (profileId && profiles.isLoading) return <LoadingState label="Loading draft…" />;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-24">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-36 md:pb-24">
       <Stepper current={step} />
 
       <div className="min-h-(--sz-320px)">
@@ -304,9 +237,7 @@ export function ProfileWizard({
             onTemplate={setTemplate}
             copyFromId={copyFromId}
             onCopyFrom={setCopyFromId}
-            copyOptions={allProfiles.filter(
-              (p) => p.status !== "archived" && p.id !== profileId,
-            )}
+            copyOptions={allProfiles.filter((p) => p.status !== "archived" && p.id !== profileId)}
             name={name}
             onName={setName}
             description={description}
@@ -334,20 +265,9 @@ export function ProfileWizard({
 
         {step === 3 ? (
           <StepAssign
-            agents={(agents.data ?? []).map((a) => ({
-              id: a.id,
-              name: a.name,
-              title: a.title,
-              icon: a.icon,
-            }))}
-            projects={(data.projects.data ?? []).map((p) => ({
-              id: p.id,
-              name: p.name,
-            }))}
-            routines={(data.routines.data ?? []).map((r) => ({
-              id: r.id,
-              name: r.title,
-            }))}
+            agents={(agents.data ?? []).map((a) => ({ id: a.id, name: a.name, title: a.title, icon: a.icon }))}
+            projects={(data.projects.data ?? []).map((p) => ({ id: p.id, name: p.name }))}
+            routines={(data.routines.data ?? []).map((r) => ({ id: r.id, name: r.title }))}
             profiles={allProfiles}
             selectedAgentIds={selectedAgentIds}
             onToggleAgent={toggleIn(setSelectedAgentIds)}
@@ -362,16 +282,13 @@ export function ProfileWizard({
       </div>
 
       {/* Sticky footer: live count + navigation. */}
-      <div className="fixed inset-x-0 bottom-0 z-10 border-t border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3">
+      <div className="mobile-nav-composer fixed inset-x-0 bottom-(--tc-composer-bottom) z-20 border-t border-border bg-background/95 backdrop-blur md:bottom-0">
+        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3 text-sm text-muted-foreground">
             {step >= 2 ? (
               <span>
-                Allows{" "}
-                <span className="font-medium text-foreground">
-                  {live.allowed}
-                </span>{" "}
-                of {live.total} tools
+                Allows <span className="font-medium text-foreground">{live.allowed}</span> of {live.total}{" "}
+                tools
               </span>
             ) : null}
             {draftId ? (
@@ -388,19 +305,11 @@ export function ProfileWizard({
 
           <div className="flex items-center gap-2">
             {step > 1 ? (
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => setStep((s) => (s - 1) as WizardStep)}
-              >
+              <Button variant="outline" disabled={busy} onClick={() => setStep((s) => (s - 1) as WizardStep)}>
                 Back
               </Button>
             ) : (
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() => navigate("/apps/advanced/profiles")}
-              >
+              <Button variant="ghost" disabled={busy} onClick={() => navigate("/apps/advanced/profiles")}>
                 Cancel
               </Button>
             )}
@@ -409,16 +318,10 @@ export function ProfileWizard({
               <Button
                 disabled={!step1Valid || busy}
                 onClick={() =>
-                  saveDraft.mutate({
-                    goToStep: 2,
-                    completedStep: 1,
-                    seed: seedSelections(),
-                  })
+                  saveDraft.mutate({ goToStep: 2, completedStep: 1, seed: seedSelections() })
                 }
               >
-                {busy ? (
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                ) : null}
+                {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
                 Continue
               </Button>
             ) : null}
@@ -426,22 +329,16 @@ export function ProfileWizard({
             {step === 2 ? (
               <Button
                 disabled={busy}
-                onClick={() =>
-                  saveDraft.mutate({ goToStep: 3, completedStep: 2 })
-                }
+                onClick={() => saveDraft.mutate({ goToStep: 3, completedStep: 2 })}
               >
-                {busy ? (
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                ) : null}
+                {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
                 Continue
               </Button>
             ) : null}
 
             {step === 3 ? (
               <Button disabled={busy} onClick={() => finish.mutate()}>
-                {busy ? (
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                ) : null}
+                {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
                 Save profile
               </Button>
             ) : null}
@@ -456,32 +353,18 @@ export function ProfileWizard({
 async function reconcileBindings(
   companyId: string,
   profile: ToolProfileWithDetails,
-  desired: {
-    agentIds: string[];
-    projectIds: string[];
-    routineIds: string[];
-    companyDefault: boolean;
-  },
+  desired: { agentIds: string[]; projectIds: string[]; routineIds: string[]; companyDefault: boolean },
 ) {
   const want = new Map<string, ToolProfileBindingInput>();
-  if (desired.companyDefault)
-    want.set(`company:${companyId}`, {
-      targetType: "company",
-      targetId: companyId,
-    });
-  for (const id of desired.agentIds)
-    want.set(`agent:${id}`, { targetType: "agent", targetId: id });
-  for (const id of desired.projectIds)
-    want.set(`project:${id}`, { targetType: "project", targetId: id });
-  for (const id of desired.routineIds)
-    want.set(`routine:${id}`, { targetType: "routine", targetId: id });
+  if (desired.companyDefault) want.set(`company:${companyId}`, { targetType: "company", targetId: companyId });
+  for (const id of desired.agentIds) want.set(`agent:${id}`, { targetType: "agent", targetId: id });
+  for (const id of desired.projectIds) want.set(`project:${id}`, { targetType: "project", targetId: id });
+  for (const id of desired.routineIds) want.set(`routine:${id}`, { targetType: "routine", targetId: id });
 
   // Only the target types the wizard manages are reconciled — leave any
   // issue-scoped or other bindings untouched.
   const managed = new Set(["company", "agent", "project", "routine"]);
-  const have = new Set(
-    profile.bindings.map((b) => `${b.targetType}:${b.targetId}`),
-  );
+  const have = new Set(profile.bindings.map((b) => `${b.targetType}:${b.targetId}`));
 
   const operations = [
     ...[...want.entries()]
@@ -492,16 +375,9 @@ async function reconcileBindings(
         rollback: () => toolsApi.unbindProfile(companyId, profile.id, input),
       })),
     ...profile.bindings
-      .filter(
-        (binding) =>
-          managed.has(binding.targetType) &&
-          !want.has(`${binding.targetType}:${binding.targetId}`),
-      )
+      .filter((binding) => managed.has(binding.targetType) && !want.has(`${binding.targetType}:${binding.targetId}`))
       .map((binding) => {
-        const input = {
-          targetType: binding.targetType,
-          targetId: binding.targetId,
-        } as ToolProfileBindingInput;
+        const input = { targetType: binding.targetType, targetId: binding.targetId } as ToolProfileBindingInput;
         return {
           key: `${binding.targetType}:${binding.targetId}`,
           apply: () => toolsApi.unbindProfile(companyId, profile.id, input),
@@ -515,19 +391,10 @@ async function reconcileBindings(
       await operation.apply();
       completed.push(operation);
     } catch (error) {
-      const rollbacks = await Promise.allSettled(
-        completed.reverse().map((done) => done.rollback()),
-      );
-      const rollbackFailures = rollbacks.filter(
-        (result) => result.status === "rejected",
-      ).length;
-      const suffix =
-        rollbackFailures > 0
-          ? `; ${rollbackFailures} rollback operation(s) also failed`
-          : "";
-      throw new Error(`Could not update assignment ${operation.key}${suffix}`, {
-        cause: error,
-      });
+      const rollbacks = await Promise.allSettled(completed.reverse().map((done) => done.rollback()));
+      const rollbackFailures = rollbacks.filter((result) => result.status === "rejected").length;
+      const suffix = rollbackFailures > 0 ? `; ${rollbackFailures} rollback operation(s) also failed` : "";
+      throw new Error(`Could not update assignment ${operation.key}${suffix}`, { cause: error });
     }
   }
 }
@@ -550,17 +417,10 @@ function Stepper({ current }: { current: WizardStep }) {
             >
               {done ? <Check className="h-3.5 w-3.5" /> : step}
             </span>
-            <span
-              className={cn(
-                "font-medium",
-                active ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
+            <span className={cn("font-medium", active ? "text-foreground" : "text-muted-foreground")}>
               {label}
             </span>
-            {idx < STEP_LABELS.length - 1 ? (
-              <span className="mx-1 text-muted-foreground">→</span>
-            ) : null}
+            {idx < STEP_LABELS.length - 1 ? <span className="mx-1 text-muted-foreground">→</span> : null}
           </li>
         );
       })}
@@ -611,12 +471,8 @@ export function StepName({
                   : "border-border hover:border-primary/40 hover:bg-accent/40",
               )}
             >
-              <span className="text-sm font-medium text-foreground">
-                {t.title}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {t.description}
-              </span>
+              <span className="text-sm font-medium text-foreground">{t.title}</span>
+              <span className="text-xs text-muted-foreground">{t.description}</span>
             </button>
           ))}
         </div>
@@ -624,13 +480,9 @@ export function StepName({
 
       {template === "copy" ? (
         <div className="space-y-2">
-          <h3 className="text-sm font-medium text-foreground">
-            Which profile?
-          </h3>
+          <h3 className="text-sm font-medium text-foreground">Which profile?</h3>
           {copyOptions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              You don't have another profile to copy yet.
-            </p>
+            <p className="text-sm text-muted-foreground">You don't have another profile to copy yet.</p>
           ) : (
             <div className="space-y-1.5">
               {copyOptions.map((p) => (
@@ -644,9 +496,7 @@ export function StepName({
                     checked={copyFromId === p.id}
                     onChange={() => onCopyFrom(p.id)}
                   />
-                  <span className="text-sm font-medium text-foreground">
-                    {p.name}
-                  </span>
+                  <span className="text-sm font-medium text-foreground">{p.name}</span>
                 </label>
               ))}
             </div>
@@ -678,12 +528,7 @@ export function StepName({
 
       <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
         <CollapsibleTrigger className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-          <ChevronDown
-            className={cn(
-              "h-4 w-4 transition-transform",
-              advancedOpen && "rotate-180",
-            )}
-          />
+          <ChevronDown className={cn("h-4 w-4 transition-transform", advancedOpen && "rotate-180")} />
           Advanced
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-2">
@@ -753,8 +598,7 @@ export function StepAssign({
     return map;
   }, [profiles]);
 
-  const defaultProfileName =
-    profiles.find((p) => p.summary.isCompanyDefault)?.name ?? null;
+  const defaultProfileName = profiles.find((p) => p.summary.isCompanyDefault)?.name ?? null;
 
   return (
     <div className="space-y-5">
@@ -766,9 +610,7 @@ export function StepAssign({
           onChange={(e) => onCompanyDefault(e.target.checked)}
         />
         <span className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium text-foreground">
-            Make this the organization default
-          </span>
+          <span className="text-sm font-medium text-foreground">Make this the organization default</span>
           <span className="text-xs text-muted-foreground">
             Every agent without its own profile uses this one.
             {defaultProfileName ? ` Replaces “${defaultProfileName}”.` : ""}
@@ -777,56 +619,37 @@ export function StepAssign({
       </label>
 
       <div className="space-y-2">
-        <h3 className="text-sm font-medium text-foreground">
-          Assign to agents
-        </h3>
+        <h3 className="text-sm font-medium text-foreground">Assign to agents</h3>
         <AgentMultiSelect
           agents={agents}
           selectedAgentIds={selectedAgentIds}
           onChange={(nextAgentIds) => {
             for (const agent of agents) {
-              if (selectedAgentIds.has(agent.id) !== nextAgentIds.has(agent.id))
-                onToggleAgent(agent.id);
+              if (selectedAgentIds.has(agent.id) !== nextAgentIds.has(agent.id)) onToggleAgent(agent.id);
             }
           }}
           getDescription={(agent) => {
             const context = contextByAgent.get(agent.id) ?? [];
             const bits = [...context];
             if (defaultProfileName) bits.push("organization default");
-            return bits.length > 0
-              ? `already has: ${bits.join(" · ")}`
-              : "no profiles yet";
+            return bits.length > 0 ? `already has: ${bits.join(" · ")}` : "no profiles yet";
           }}
         />
         <p className="text-xs text-muted-foreground">
-          If an agent has several profiles, it can use anything any of them
-          allows.
+          If an agent has several profiles, it can use anything any of them allows.
         </p>
       </div>
 
-      {(projects.length > 0 || routines.length > 0) &&
-      onToggleProject &&
-      onToggleRoutine ? (
-        <Collapsible
-          open={moreOpen}
-          onOpenChange={setMoreOpen}
-          className="rounded-lg border border-border"
-        >
+      {(projects.length > 0 || routines.length > 0) && onToggleProject && onToggleRoutine ? (
+        <Collapsible open={moreOpen} onOpenChange={setMoreOpen} className="rounded-lg border border-border">
           <CollapsibleTrigger className="flex w-full items-center justify-between px-4 py-3 text-left">
-            <span className="text-sm font-medium text-foreground">
-              More targets
-            </span>
-            <ChevronDown
-              className={cn(
-                "h-4 w-4 text-muted-foreground transition-transform",
-                moreOpen && "rotate-180",
-              )}
-            />
+            <span className="text-sm font-medium text-foreground">More targets</span>
+            <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", moreOpen && "rotate-180")} />
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 border-t border-border px-4 py-3">
             <p className="text-xs text-muted-foreground">
-              Assign this profile to a whole project or a scheduled routine
-              instead of (or as well as) individual agents.
+              Assign this profile to a whole project or a scheduled routine instead of (or as well as)
+              individual agents.
             </p>
             <TargetChecklist
               label="Projects"
@@ -864,15 +687,8 @@ function TargetChecklist({
       <h4 className="text-xs font-medium text-muted-foreground">{label}</h4>
       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
         {options.map((option) => (
-          <label
-            key={option.id}
-            className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
-          >
-            <input
-              type="checkbox"
-              checked={selected.has(option.id)}
-              onChange={() => onToggle(option.id)}
-            />
+          <label key={option.id} className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+            <input type="checkbox" checked={selected.has(option.id)} onChange={() => onToggle(option.id)} />
             {option.name}
           </label>
         ))}
