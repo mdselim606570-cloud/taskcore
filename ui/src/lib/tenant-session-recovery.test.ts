@@ -27,9 +27,7 @@ describe("isTenantSessionRecoveryError", () => {
 
 describe("isArchivedStackRecoveryError", () => {
   it("recognizes a 423 archived status-page body", () => {
-    expect(
-      isArchivedStackRecoveryError(423, { statusPage: { code: "archived" } }),
-    ).toBe(true);
+    expect(isArchivedStackRecoveryError(423, { statusPage: { code: "archived" } })).toBe(true);
   });
 
   it.each([
@@ -45,16 +43,42 @@ describe("isArchivedStackRecoveryError", () => {
 });
 
 describe("tenant-session recovery coordinator", () => {
+  it.each(["tenant_session_required", "tenant_session_invalid"])(
+    "leaves public Dot consent mounted after an expected %s background failure",
+    (error) => {
+      const reload = vi.fn();
+      const pathname = `/dot-connect/pcmcp_request_${"a".repeat(43)}`;
+      const recovery = createTenantSessionRecoveryCoordinator(reload, () => pathname);
+
+      expect(recovery.recoverIfNeeded(401, { error })).toBeNull();
+      expect(reload).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["/DOT/agents/dot", "/dot-connect/not-a-request", `/dot-connect/pcmcp_request_${"a".repeat(43)}/extra`])(
+    "still recovers tenant sessions outside the public consent route: %s",
+    (pathname) => {
+      const reload = vi.fn();
+      const recovery = createTenantSessionRecoveryCoordinator(reload, () => pathname);
+
+      expect(recovery.recoverIfNeeded(401, { error: "tenant_session_required" })).not.toBeNull();
+      expect(reload).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("still leaves archived stacks from the public Dot consent route", () => {
+    const reload = vi.fn();
+    const recovery = createTenantSessionRecoveryCoordinator(reload, () => `/dot-connect/pcmcp_request_${"a".repeat(43)}`);
+
+    expect(recovery.recoverIfNeeded(423, { statusPage: { code: "archived" } })).not.toBeNull();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
   it("reloads once and shares one never-settling promise across concurrent failures", async () => {
     const reload = vi.fn();
     const recovery = createTenantSessionRecoveryCoordinator(reload);
 
-    const first = recovery.recoverIfNeeded(401, {
-      error: "tenant_session_required",
-    });
-    const second = recovery.recoverIfNeeded(401, {
-      error: "tenant_session_invalid",
-    });
+    const first = recovery.recoverIfNeeded(401, { error: "tenant_session_required" });
+    const second = recovery.recoverIfNeeded(401, { error: "tenant_session_invalid" });
 
     expect(first).not.toBeNull();
     expect(second).toBe(first);
@@ -62,12 +86,8 @@ describe("tenant-session recovery coordinator", () => {
 
     let settled = false;
     void first?.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
+      () => { settled = true; },
+      () => { settled = true; },
     );
     await Promise.resolve();
     expect(settled).toBe(false);
@@ -77,9 +97,7 @@ describe("tenant-session recovery coordinator", () => {
     const reload = vi.fn();
     const recovery = createTenantSessionRecoveryCoordinator(reload);
 
-    const recovered = recovery.recoverIfNeeded(423, {
-      statusPage: { code: "archived" },
-    });
+    const recovered = recovery.recoverIfNeeded(423, { statusPage: { code: "archived" } });
 
     expect(recovered).not.toBeNull();
     expect(reload).toHaveBeenCalledTimes(1);
@@ -90,9 +108,7 @@ describe("tenant-session recovery coordinator", () => {
     const recovery = createTenantSessionRecoveryCoordinator(reload);
 
     expect(recovery.recoverIfNeeded(401, { error: "unauthorized" })).toBeNull();
-    expect(
-      recovery.recoverIfNeeded(423, { statusPage: { code: "suspended" } }),
-    ).toBeNull();
+    expect(recovery.recoverIfNeeded(423, { statusPage: { code: "suspended" } })).toBeNull();
     expect(reload).not.toHaveBeenCalled();
   });
 });
