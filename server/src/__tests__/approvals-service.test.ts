@@ -1,22 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { approvalService } from "../services/approvals.ts";
-import { companies } from "@taskcore/db";
+import { approvals, companies, issueApprovals } from "@taskcore/db";
 
-vi.mock("../services/budgets.js", () => ({
+vi.mock("../services/budgets.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../services/budgets.js")>(),
   budgetService: () => ({ deliverPendingEnforcement: vi.fn(async () => {}) }),
   budgetServiceInTransaction: () => ({ upsertPolicy: vi.fn(async () => {}) }),
 }));
 
 const mockAgentService = vi.hoisted(() => ({
   activatePendingApproval: vi.fn(),
+  getById: vi.fn(async () => ({ id: "agent-1" })),
   create: vi.fn(),
   terminate: vi.fn(),
 }));
 
 const mockNotifyHireApproved = vi.hoisted(() => vi.fn());
 
-vi.mock("../services/agents.js", () => ({
-  agentService: vi.fn(() => mockAgentService),
+vi.mock("../modules/agent-lifecycle/adapters/records.js", () => ({
+  agentRecords: vi.fn(() => ({ ...mockAgentService, rejectPendingHire: mockAgentService.terminate })),
 }));
 
 vi.mock("../services/hire-hook.js", () => ({
@@ -44,57 +46,36 @@ function createApproval(status: string): ApprovalRecord {
   };
 }
 
-function createDbStub(
-  selectResults: ApprovalRecord[][],
-  updateResults: ApprovalRecord[],
-) {
+function createDbStub(selectResults: ApprovalRecord[][], updateResults: ApprovalRecord[]) {
   const pendingSelectResults = [...selectResults];
   let inTransaction = false;
-  const selectWhere = vi.fn(
-    async () =>
-      (inTransaction
-        ? pendingSelectResults.shift()
-        : pendingSelectResults[0]) ?? [],
-  );
-  const from = vi.fn((table) =>
-    table === companies
-      ? { where: () => ({ for: async () => [{ id: "company-1" }] }) }
-      : { where: selectWhere },
-  );
-  const select = vi.fn(() => ({ from }));
+  const selectWhere = vi.fn(async () => (inTransaction ? pendingSelectResults.shift() : pendingSelectResults[0]) ?? []);
+  const from = vi.fn((table) => table === issueApprovals
+    ? { where: async () => [] }
+    : table === companies
+    ? { where: () => ({ for: async () => [{ id: "company-1" }] }) }
+    : { where: selectWhere });
+  const select = vi.fn((fields?: { id?: unknown }) => fields?.id === approvals.id
+    ? { from: () => ({ where: () => ({ for: async () => [{ id: "approval-1" }] }) }) }
+    : { from });
 
   const returning = vi.fn(async () => updateResults);
   const updateWhere = vi.fn(() => ({ returning }));
   const set = vi.fn(() => ({ where: updateWhere }));
   const update = vi.fn(() => ({ set }));
 
-  return {
-    db: {
-      select,
-      update,
-      transaction: vi.fn(
-        async (callback: (db: unknown) => Promise<unknown>) => {
-          inTransaction = true;
-          try {
-            return await callback({ select, update });
-          } finally {
-            inTransaction = false;
-          }
-        },
-      ),
-    },
-    selectWhere,
-    returning,
-  };
+  const db = { select, update, transaction: vi.fn(async (callback: (db: unknown) => Promise<unknown>) => {
+    const outerTransaction = inTransaction;
+    inTransaction = true;
+    try { return await callback(db); } finally { inTransaction = outerTransaction; }
+  }) };
+  return { db, selectWhere, returning };
 }
 
 describe("approvalService resolution idempotency", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAgentService.activatePendingApproval.mockResolvedValue({
-      agent: { id: "agent-1" },
-      activated: true,
-    });
+    mockAgentService.activatePendingApproval.mockResolvedValue({ agent: { id: "agent-1" }, activated: true });
     mockAgentService.create.mockResolvedValue({ id: "agent-1" });
     mockAgentService.terminate.mockResolvedValue(undefined);
     mockNotifyHireApproved.mockResolvedValue(undefined);
@@ -137,75 +118,58 @@ describe("approvalService resolution idempotency", () => {
     const result = await svc.approve("approval-1", "board", "ship it");
 
     expect(result.applied).toBe(true);
-    expect(mockAgentService.activatePendingApproval).toHaveBeenCalledWith(
-      "agent-1",
-      approved.payload,
-    );
+    expect(mockAgentService.activatePendingApproval).toHaveBeenCalledWith("agent-1", approved.payload, approved.requestedByUserId);
     expect(mockNotifyHireApproved).toHaveBeenCalledTimes(1);
   });
 
   it("does not notify the adapter when the approval transaction fails to commit", async () => {
     const approved = createApproval("approved");
     const dbStub = createDbStub([[createApproval("pending")]], [approved]);
-    dbStub.db.transaction.mockImplementationOnce(async (callback) => {
+    dbStub.db.transaction.mockImplementationOnce(async callback => {
       await callback(dbStub.db);
       throw new Error("commit failed");
     });
-    await expect(
-      approvalService(dbStub.db as any).approve("approval-1", "board"),
-    ).rejects.toThrow("commit failed");
+    await expect(approvalService(dbStub.db as any).approve("approval-1", "board")).rejects.toThrow("commit failed");
     expect(mockNotifyHireApproved).not.toHaveBeenCalled();
   });
 
   it.each([
-    {
-      requestedByAgentId: "requester-1",
-      requestedByUserId: "on-behalf-user",
-      expectedCreator: null,
-    },
-    {
-      requestedByAgentId: null,
-      requestedByUserId: "original-creator",
-      expectedCreator: "original-creator",
-    },
-  ])(
-    "creates a legacy approved hire with its original human attribution ($expectedCreator)",
-    async ({ requestedByAgentId, requestedByUserId, expectedCreator }) => {
-      const approved = {
-        ...createApproval("approved"),
-        requestedByAgentId,
-        requestedByUserId,
-        payload: {
-          name: "New Agent",
-          adapterConfig: {
-            env: {
-              API_KEY: {
-                type: "secret_ref",
-                secretId: "secret-1",
-                version: "latest",
-              },
+    { requestedByAgentId: "requester-1", requestedByUserId: "on-behalf-user", expectedCreator: null },
+    { requestedByAgentId: null, requestedByUserId: "original-creator", expectedCreator: "original-creator" },
+  ])("creates a legacy approved hire with its original human attribution ($expectedCreator)", async ({ requestedByAgentId, requestedByUserId, expectedCreator }) => {
+    const approved = {
+      ...createApproval("approved"),
+      requestedByAgentId,
+      requestedByUserId,
+      payload: {
+        name: "New Agent",
+        adapterType: "codex_local",
+        adapterConfig: {
+          env: {
+            API_KEY: {
+              type: "secret_ref",
+              secretId: "secret-1",
+              version: "latest",
             },
           },
         },
-      };
-      const dbStub = createDbStub(
-        [[{ ...createApproval("pending"), payload: approved.payload }]],
-        [approved],
-      );
+      },
+    };
+    const dbStub = createDbStub([[{ ...createApproval("pending"), payload: approved.payload }]], [approved]);
 
-      const svc = approvalService(dbStub.db as any);
-      const result = await svc.approve("approval-1", "board", "ship it");
+    const svc = approvalService(dbStub.db as any);
+    const result = await svc.approve("approval-1", "board", "ship it");
 
-      expect(result.applied).toBe(true);
-      expect(mockAgentService.create).toHaveBeenCalledWith(
-        "company-1",
-        expect.objectContaining({
-          adapterConfig: approved.payload.adapterConfig,
-        }),
-        { createdByUserId: expectedCreator },
-      );
-    },
-  );
+    expect(result.applied).toBe(true);
+    expect(mockAgentService.create).toHaveBeenCalledWith(
+      "company-1",
+      expect.objectContaining({
+        adapterType: "codex_local",
+        adapterConfig: approved.payload.adapterConfig,
+      }),
+      { runnerResolved: true, createdByUserId: expectedCreator, responsibleUserId: requestedByUserId },
+    );
+  });
 });
 
 describe("approvalService.findOpenHireApprovalForAgent", () => {
@@ -224,10 +188,7 @@ describe("approvalService.findOpenHireApprovalForAgent", () => {
     const dbStub = createDbStub([[match]], []);
 
     const svc = approvalService(dbStub.db as any);
-    const result = await svc.findOpenHireApprovalForAgent(
-      "company-1",
-      "agent-1",
-    );
+    const result = await svc.findOpenHireApprovalForAgent("company-1", "agent-1");
 
     expect(result?.id).toBe("approval-match");
     expect(dbStub.selectWhere).toHaveBeenCalledTimes(1);
@@ -237,10 +198,7 @@ describe("approvalService.findOpenHireApprovalForAgent", () => {
     const dbStub = createDbStub([[]], []);
 
     const svc = approvalService(dbStub.db as any);
-    const result = await svc.findOpenHireApprovalForAgent(
-      "company-1",
-      "agent-1",
-    );
+    const result = await svc.findOpenHireApprovalForAgent("company-1", "agent-1");
 
     expect(result).toBeNull();
   });
