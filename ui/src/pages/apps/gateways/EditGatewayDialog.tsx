@@ -1,9 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type {
-  ToolMcpGatewayWithTokens,
-  ToolProfileWithDetails,
-} from "@taskcore/shared";
+import type { ToolMcpGatewayWithTokens, ToolProfileWithDetails } from "@taskcore/shared";
 import { toolsApi } from "@/api/tools";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +15,9 @@ import {
 import { useToast } from "@/context/ToastContext";
 import { allowedToolsLabel } from "./gateway-helpers";
 import { gatewaysQueryKey } from "./NewGatewayDialog";
+import { describeError } from "@/api/errors";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { cn } from "@/lib/utils";
 
 export function EditGatewayDialog({
   companyId,
@@ -45,9 +45,7 @@ export function EditGatewayDialog({
     setProfileId(gateway.profileId);
   }, [gateway, open]);
 
-  const activeProfiles = profiles.filter(
-    (profile) => profile.status !== "archived",
-  );
+  const activeProfiles = profiles.filter((profile) => profile.status !== "archived");
   const updateMutation = useMutation({
     mutationFn: () =>
       toolsApi.updateGateway(companyId, gateway.id, {
@@ -56,20 +54,14 @@ export function EditGatewayDialog({
         profileId,
       }),
     onSuccess: async (updated) => {
-      pushToast({
-        title: "Gateway updated",
-        body: updated.name,
-        tone: "success",
-      });
-      await queryClient.invalidateQueries({
-        queryKey: gatewaysQueryKey(companyId),
-      });
+      pushToast({ title: "Gateway updated", body: updated.name, tone: "success" });
+      await queryClient.invalidateQueries({ queryKey: gatewaysQueryKey(companyId) });
       onOpenChange(false);
     },
     onError: (error) => {
       pushToast({
         title: "Gateway was not updated",
-        body: error instanceof Error ? error.message : String(error),
+        body: describeError(error).body,
         tone: "error",
       });
     },
@@ -83,30 +75,20 @@ export function EditGatewayDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className={cn("sm:max-w-lg", ANALYTICS_MASK_CLASS)}>
         <DialogHeader>
           <DialogTitle>Edit gateway</DialogTitle>
           <DialogDescription>
-            Change the label or the access profile that controls which tools
-            this endpoint exposes.
+            Change the label or the access profile that controls which tools this endpoint exposes.
           </DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={submit}>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Name
-            </span>
-            <Input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              autoFocus
-            />
+            <span className="text-xs font-medium text-muted-foreground">Name</span>
+            <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Access profile
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Access profile</span>
             <select
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={profileId}
@@ -121,9 +103,7 @@ export function EditGatewayDialog({
             </select>
           </label>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Description (optional)
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Description (optional)</span>
             <textarea
               className="min-h-16 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={description}
@@ -132,17 +112,10 @@ export function EditGatewayDialog({
             />
           </label>
           <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => onOpenChange(false)}
-            >
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={updateMutation.isPending || !name.trim() || !profileId}
-            >
+            <Button type="submit" disabled={updateMutation.isPending || !name.trim() || !profileId}>
               {updateMutation.isPending ? "Saving…" : "Save changes"}
             </Button>
           </DialogFooter>
