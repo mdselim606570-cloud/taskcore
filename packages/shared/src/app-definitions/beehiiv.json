@@ -3,12 +3,16 @@
   "slug": "beehiiv",
   "name": "beehiiv",
   "description": "Connect beehiiv's provider-hosted MCP server.",
-  "categories": ["content"],
+  "categories": [
+    "content"
+  ],
   "featured": false,
   "branding": {
     "logoUrl": "/brands/apps/beehiiv.png"
   },
-  "urlPatterns": ["https://mcp.beehiiv.com/*"],
+  "urlPatterns": [
+    "https://mcp.beehiiv.com/*"
+  ],
   "docsUrl": "https://www.beehiiv.com/features/mcp/getting-started",
   "redirectConstraints": "https-or-loopback-http",
   "methods": [
@@ -16,11 +20,16 @@
       "key": "mcp-oauth",
       "transport": "mcp_remote",
       "auth": "oauth",
-      "ownershipModes": ["dcr"],
+      "ownershipModes": [
+        "dcr"
+      ],
       "whenToUse": "Use browser sign-in for the provider-hosted MCP server.",
       "defaults": {
         "serverUrl": "https://mcp.beehiiv.com/mcp",
-        "scopesHint": ["read", "write"]
+        "scopesHint": [
+          "read",
+          "write"
+        ]
       },
       "guidanceMd": "Connect beehiiv in the browser. A beehiiv account; the subscription plan controls available write capabilities.",
       "riskTier": "S3",
