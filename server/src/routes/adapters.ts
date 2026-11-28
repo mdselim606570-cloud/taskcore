@@ -19,16 +19,19 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Router } from "express";
+import { companies, type Db } from "@taskcore/db";
+import { adapterSettingsService } from "../services/adapter-settings.js";
+import { logActivity, publishActivity, type ActivityPublication } from "../services/activity-log.js";
 import {
   listServerAdapters,
   findServerAdapter,
   findActiveServerAdapter,
-  listEnabledServerAdapters,
   registerServerAdapter,
   resolveExternalAdapterRegistration,
   unregisterServerAdapter,
   isOverridePaused,
   setOverridePaused,
+  waitForExternalAdapters,
 } from "../adapters/registry.js";
 import {
   listAdapterPlugins,
@@ -36,51 +39,27 @@ import {
   removeAdapterPlugin,
   getAdapterPluginByType,
   getAdapterPluginsDir,
-  getDisabledAdapterTypes,
-  setAdapterDisabled,
 } from "../services/adapter-plugin-store.js";
 import type { AdapterPluginRecord } from "../services/adapter-plugin-store.js";
-import type {
-  ServerAdapterModule,
-  AdapterConfigSchema,
-} from "../adapters/types.js";
+import type { ServerAdapterModule, AdapterConfigSchema } from "../adapters/types.js";
 import type {
   AdapterLoginPanelMode,
   AdapterLoginTimeoutPolicy,
 } from "@taskcore/adapter-utils";
-import {
-  loadExternalAdapterPackage,
-  getUiParserSource,
-  getOrExtractUiParserSource,
-  reloadExternalAdapter,
-} from "../adapters/plugin-loader.js";
+import { loadExternalAdapterPackage, getUiParserSource, getOrExtractUiParserSource, reloadExternalAdapter } from "../adapters/plugin-loader.js";
 import { logger } from "../middleware/logger.js";
-import { forbidden } from "../errors.js";
+import { badRequest, forbidden, HttpError } from "../errors.js";
 import { isCloudManagedInstance } from "../services/cloud-instance.js";
+import { assertExternalAdapterCodeAllowed } from "../services/adapter-code-policy.js";
 import { getHiddenSettings } from "../services/settings-visibility.js";
-import { assertBoardOrgAccess, assertInstanceAdmin } from "./authz.js";
+import { assertBoardOrgAccess, assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
 import { BUILTIN_ADAPTER_TYPES } from "../adapters/builtin-adapter-types.js";
+import { agentRunnerAvailability, type RunnerTarget } from "../services/agent-runner-selection.js";
+import type { AgentRunnerAvailability } from "@taskcore/shared";
+import { antigravityCandidateForRunnerTarget } from "../services/native-runtime/antigravity-release.js";
 
 const execFileAsync = promisify(execFile);
-
-/**
- * Floor: on cloud-managed instances adapter code is bundled into the platform
- * image; fetching and loading external adapter packages at runtime stays off
- * for every actor, including instance admins. Adapter code executes in the
- * server process, so a runtime install would let an instance admin read the
- * platform trust anchors from the process environment (mirrors the
- * bundled-only plugin install floor in plugin-install-guard.ts).
- */
-function assertAdapterCodeInstallAllowed() {
-  if (isCloudManagedInstance()) {
-    throw forbidden(
-      "Adapter installation is platform-managed on cloud-managed instances",
-      {
-        code: "adapter_install_platform_managed",
-      },
-    );
-  }
-}
+let warnedMalformedAntigravityAdmission = false;
 
 /**
  * Floor: when the hosting operator hides the Adapters settings surface
@@ -90,12 +69,9 @@ function assertAdapterCodeInstallAllowed() {
  */
 function assertAdapterManagementVisible() {
   if (getHiddenSettings().has("instance.adapters")) {
-    throw forbidden(
-      "Adapter management is managed by the hosting operator on this instance",
-      {
-        code: "settings_operator_managed",
-      },
-    );
+    throw forbidden("Adapter management is managed by the hosting operator on this instance", {
+      code: "settings_operator_managed",
+    });
   }
 }
 
@@ -137,7 +113,8 @@ interface AdapterCapabilities {
   login?: AdapterLoginProjection;
 }
 
-interface AdapterInfo {
+interface AdapterInfo extends AgentRunnerAvailability {
+  candidateHarnesses?: Array<{ agent: "antigravity"; model: string }>;
   type: string;
   label: string;
   source: "builtin" | "external";
@@ -172,9 +149,7 @@ function resolveAdapterPackageDir(record: AdapterPluginRecord): string {
  * Read `version` from the adapter's package.json on disk.
  * This is the source of truth for what is actually installed (npm or local path).
  */
-function readAdapterPackageVersionFromDisk(
-  record: AdapterPluginRecord,
-): string | undefined {
+function readAdapterPackageVersionFromDisk(record: AdapterPluginRecord): string | undefined {
   try {
     const pkgDir = resolveAdapterPackageDir(record);
     const raw = fs.readFileSync(path.join(pkgDir, "package.json"), "utf-8");
@@ -190,16 +165,13 @@ function readAdapterPackageVersionFromDisk(
  * only the safe scalar fields; it drops the function members and the completion
  * claim, so the response holds no secret and no code.
  */
-export function buildAdapterCapabilities(
-  adapter: ServerAdapterModule,
-): AdapterCapabilities {
+export function buildAdapterCapabilities(adapter: ServerAdapterModule): AdapterCapabilities {
   const login = adapter.loginCapability;
   return {
     supportsInstructionsBundle: adapter.supportsInstructionsBundle ?? false,
     supportsSkills: Boolean(adapter.listSkills || adapter.syncSkills),
     supportsLocalAgentJwt: adapter.supportsLocalAgentJwt ?? false,
-    requiresMaterializedRuntimeSkills:
-      adapter.requiresMaterializedRuntimeSkills ?? false,
+    requiresMaterializedRuntimeSkills: adapter.requiresMaterializedRuntimeSkills ?? false,
     supportsAcp: Boolean(adapter.acp),
     ...(login
       ? {
@@ -212,14 +184,8 @@ export function buildAdapterCapabilities(
   };
 }
 
-function buildAdapterInfo(
-  adapter: ServerAdapterModule,
-  externalRecord: AdapterPluginRecord | undefined,
-  disabledSet: Set<string>,
-): AdapterInfo {
-  const fromDisk = externalRecord
-    ? readAdapterPackageVersionFromDisk(externalRecord)
-    : undefined;
+function buildAdapterInfo(adapter: ServerAdapterModule, externalRecord: AdapterPluginRecord | undefined, disabledSet: Set<string>, target?: RunnerTarget): AdapterInfo {
+  const fromDisk = externalRecord ? readAdapterPackageVersionFromDisk(externalRecord) : undefined;
   return {
     type: adapter.type,
     label: adapter.type, // ServerAdapterModule doesn't have a separate "label" field; type serves as label
@@ -228,13 +194,10 @@ function buildAdapterInfo(
     loaded: true, // If it's in the registry, it's loaded
     disabled: disabledSet.has(adapter.type),
     capabilities: buildAdapterCapabilities(adapter),
+    ...agentRunnerAvailability(adapter.type, target, [...disabledSet]),
     ...(adapter.acp ? { acp: adapter.acp } : {}),
-    overriddenBuiltin: externalRecord
-      ? BUILTIN_ADAPTER_TYPES.has(adapter.type)
-      : undefined,
-    overridePaused: BUILTIN_ADAPTER_TYPES.has(adapter.type)
-      ? isOverridePaused(adapter.type)
-      : undefined,
+    overriddenBuiltin: externalRecord ? BUILTIN_ADAPTER_TYPES.has(adapter.type) : undefined,
+    overridePaused: BUILTIN_ADAPTER_TYPES.has(adapter.type) ? isOverridePaused(adapter.type) : undefined,
     // Prefer on-disk package.json so the UI reflects bumps without relying on store-only fields.
     version: fromDisk ?? externalRecord?.version,
     packageName: externalRecord?.packageName,
@@ -260,10 +223,7 @@ async function normalizeLocalPath(rawPath: string): Promise<string> {
       const { stdout } = await execFileAsync("wslpath", ["-u", rawPath]);
       return stdout.trim();
     } catch (err) {
-      logger.warn(
-        { err, rawPath },
-        "wslpath conversion failed; using path as-is",
-      );
+      logger.warn({ err, rawPath }, "wslpath conversion failed; using path as-is");
       return rawPath;
     }
   }
@@ -289,13 +249,14 @@ function registerWithSessionManagement(adapter: ServerAdapterModule): void {
 // Router
 // ---------------------------------------------------------------------------
 
-export function adapterRoutes(
-  options: {
-    getNativeRunnerEnabled?: () => Promise<boolean>;
-    getOpenAiDotEnabled?: () => Promise<boolean>;
-  } = {},
-) {
+export function adapterRoutes(options: {
+  db?: Db;
+  getNativeRunnerEnabled?: () => Promise<boolean>;
+  getOpenAiDotEnabled?: () => Promise<boolean>;
+  resolveRunnerTarget?: (companyId: string, environmentId?: string) => Promise<RunnerTarget>;
+} = {}) {
   const router = Router();
+  const settings = adapterSettingsService(options.db);
 
   /**
    * GET /api/adapters
@@ -310,29 +271,59 @@ export function adapterRoutes(
     // instance-admin only because they affect the whole server runtime.
     assertBoardOrgAccess(_req);
 
+    const companyId = _req.query.companyId;
+    const environmentId = _req.query.environmentId;
+    if ((companyId !== undefined && (typeof companyId !== "string" || !companyId.trim()))
+      || (environmentId !== undefined && (typeof environmentId !== "string" || !environmentId.trim()))) {
+      throw badRequest("companyId and environmentId must be nonempty strings.");
+    }
+    if (environmentId !== undefined && companyId === undefined) throw badRequest("companyId is required when selecting an environment.");
+    let target: RunnerTarget | undefined;
+    if (typeof companyId === "string") {
+      assertCompanyAccess(_req, companyId);
+      if (!options.resolveRunnerTarget) throw badRequest("Scoped adapter discovery is unavailable.");
+      try {
+        target = await options.resolveRunnerTarget(companyId, typeof environmentId === "string" ? environmentId : undefined);
+      } catch (error) {
+        // API controllers do not need a Computer. Keep their catalog visible
+        // when only the implicit managed Computer is unavailable. This target
+        // grants no local execution support to any workspace harness.
+        if (environmentId !== undefined || !(error instanceof HttpError) || error.status !== 422
+          || (error.details as { code?: unknown } | undefined)?.code !== "managed_sandbox_unavailable") throw error;
+        target = { driver: "unavailable", ...((error.details as { executionMode?: unknown }).executionMode === "kubernetes"
+          ? { executionMode: "kubernetes" as const } : {}) };
+      }
+    }
+    await waitForExternalAdapters();
+
     const registeredAdapters = listServerAdapters();
     const externalRecords = new Map(
       listAdapterPlugins().map((r) => [r.type, r]),
     );
-    const disabledSet = new Set(getDisabledAdapterTypes());
-    const nativeRunnerEnabled =
-      (await options.getNativeRunnerEnabled?.().catch(() => false)) ?? false;
-    const openAiDotEnabled =
-      (await options.getOpenAiDotEnabled?.().catch(() => false)) ?? false;
+    const disabledSet = new Set(await settings.getDisabledTypes());
     // One shared implementation, with independent provider rollouts. Explicit
     // adapter-admin disabling still applies to both choices.
-    if (!nativeRunnerEnabled && !openAiDotEnabled)
-      disabledSet.add("taskcore_runner");
 
-    const result: AdapterInfo[] = registeredAdapters
-      .map((adapter) =>
-        buildAdapterInfo(
-          adapter,
-          externalRecords.get(adapter.type),
-          disabledSet,
-        ),
-      )
-      .sort((a, b) => a.type.localeCompare(b.type));
+    let candidate: ReturnType<typeof antigravityCandidateForRunnerTarget>;
+    if (typeof companyId === "string" && target) {
+      // An expired optional preview must not hide the ordinary adapter catalog.
+      // Execution and model discovery still perform strict admission checks.
+      try { candidate = antigravityCandidateForRunnerTarget(companyId, target); }
+      catch (error) {
+        candidate = undefined;
+        // Expiry is ordinary catalog state. Invalid trusted startup JSON needs
+        // one operator diagnostic, without logging its payload or error.
+        if (!warnedMalformedAntigravityAdmission && error instanceof Error && error.message === "Invalid Antigravity candidate admission") {
+          warnedMalformedAntigravityAdmission = true;
+          logger.warn({ code: "ANTIGRAVITY_CANDIDATE_ADMISSION_INVALID" }, "Invalid Google Antigravity preview authorization");
+        }
+      }
+    }
+    const result: AdapterInfo[] = registeredAdapters.map((adapter) => ({
+      ...buildAdapterInfo(adapter, externalRecords.get(adapter.type), disabledSet, target),
+      ...(candidate && adapter.type === "taskcore_runner" && !disabledSet.has(adapter.type) && !externalRecords.has(adapter.type)
+        ? { candidateHarnesses: [{ agent: "antigravity" as const, model: candidate.model }] } : {}),
+    })).sort((a, b) => a.type.localeCompare(b.type));
 
     res.json(result);
   });
@@ -349,19 +340,13 @@ export function adapterRoutes(
    */
   router.post("/adapters/install", async (req, res) => {
     assertInstanceAdmin(req);
-    assertAdapterCodeInstallAllowed();
+    assertExternalAdapterCodeAllowed();
     assertAdapterManagementVisible();
 
-    const {
-      packageName,
-      isLocalPath = false,
-      version,
-    } = req.body as AdapterInstallRequest;
+    const { packageName, isLocalPath = false, version } = req.body as AdapterInstallRequest;
 
     if (!packageName || typeof packageName !== "string") {
-      res
-        .status(400)
-        .json({ error: "packageName is required and must be a string." });
+      res.status(400).json({ error: "packageName is required and must be a string." });
       return;
     }
 
@@ -387,9 +372,7 @@ export function adapterRoutes(
       if (!isLocalPath) {
         // npm install into the managed directory
         const pluginsDir = getAdapterPluginsDir();
-        const spec = explicitVersion
-          ? `${canonicalName}@${explicitVersion}`
-          : canonicalName;
+        const spec = explicitVersion ? `${canonicalName}@${explicitVersion}` : canonicalName;
 
         logger.info({ spec, pluginsDir }, "Installing adapter package via npm");
 
@@ -400,20 +383,13 @@ export function adapterRoutes(
 
         // Read installed version from package.json
         try {
-          const pkgJsonPath = path.join(
-            pluginsDir,
-            "node_modules",
-            canonicalName,
-            "package.json",
-          );
+          const pkgJsonPath = path.join(pluginsDir, "node_modules", canonicalName, "package.json");
           const pkgContent = await import("node:fs/promises");
           const pkgRaw = await pkgContent.readFile(pkgJsonPath, "utf-8");
           const pkg = JSON.parse(pkgRaw);
           const v = pkg.version;
           installedVersion =
-            typeof v === "string" && v.trim().length > 0
-              ? v.trim()
-              : explicitVersion;
+            typeof v === "string" && v.trim().length > 0 ? v.trim() : explicitVersion;
         } catch {
           installedVersion = explicitVersion;
         }
@@ -421,10 +397,7 @@ export function adapterRoutes(
         // Local path — normalize (e.g., Windows → WSL) and use the resolved path
         moduleLocalPath = path.resolve(await normalizeLocalPath(packageName));
         try {
-          const pkgRaw = await readFile(
-            path.join(moduleLocalPath, "package.json"),
-            "utf-8",
-          );
+          const pkgRaw = await readFile(path.join(moduleLocalPath, "package.json"), "utf-8");
           const v = JSON.parse(pkgRaw).version;
           if (typeof v === "string" && v.trim().length > 0) {
             installedVersion = v.trim();
@@ -435,10 +408,7 @@ export function adapterRoutes(
       }
 
       // Load and register the adapter (use canonicalName for path resolution)
-      const adapterModule = await loadExternalAdapterPackage(
-        canonicalName,
-        moduleLocalPath,
-      );
+      const adapterModule = await loadExternalAdapterPackage(canonicalName, moduleLocalPath);
 
       // External adapters may intentionally override built-in adapter types.
       // registerServerAdapter preserves the built-in as a fallback so pausing or
@@ -449,14 +419,10 @@ export function adapterRoutes(
       // additionally require an existing external plugin record to
       // distinguish a true reinstall from a first-time override.
       const existing = findServerAdapter(adapterModule.type);
-      const isReinstall =
-        existing !== null && !!getAdapterPluginByType(adapterModule.type);
+      const isReinstall = existing !== null && !!getAdapterPluginByType(adapterModule.type);
       if (existing) {
         unregisterServerAdapter(adapterModule.type);
-        logger.info(
-          { type: adapterModule.type },
-          "Unregistered existing adapter for replacement",
-        );
+        logger.info({ type: adapterModule.type }, "Unregistered existing adapter for replacement");
       }
 
       // Register the new adapter
@@ -492,9 +458,7 @@ export function adapterRoutes(
       if (message.includes("npm") || message.includes("ERR!")) {
         res.status(500).json({ error: `npm install failed: ${message}` });
       } else {
-        res
-          .status(500)
-          .json({ error: `Failed to install adapter: ${message}` });
+        res.status(500).json({ error: `Failed to install adapter: ${message}` });
       }
     }
   });
@@ -505,14 +469,12 @@ export function adapterRoutes(
     const adapterType = req.params.type;
     const adapter = findServerAdapter(adapterType);
     if (!adapter) {
-      res
-        .status(404)
-        .json({ error: `Adapter "${adapterType}" is not registered.` });
+      res.status(404).json({ error: `Adapter "${adapterType}" is not registered.` });
       return;
     }
 
     const externalRecord = getAdapterPluginByType(adapterType);
-    const disabledSet = new Set(getDisabledAdapterTypes());
+    const disabledSet = new Set(await settings.getDisabledTypes());
     res.json(buildAdapterInfo(adapter, externalRecord, disabledSet));
   });
 
@@ -533,22 +495,39 @@ export function adapterRoutes(
     const { disabled } = req.body as { disabled?: boolean };
 
     if (typeof disabled !== "boolean") {
-      res.status(400).json({
-        error: 'Request body must include { "disabled": true|false }.',
-      });
+      res.status(400).json({ error: "Request body must include { \"disabled\": true|false }." });
       return;
     }
 
     // Check that the adapter exists in the registry
     const existing = findServerAdapter(adapterType);
     if (!existing) {
-      res
-        .status(404)
-        .json({ error: `Adapter "${adapterType}" is not registered.` });
+      res.status(404).json({ error: `Adapter "${adapterType}" is not registered.` });
       return;
     }
 
-    const changed = setAdapterDisabled(adapterType, disabled);
+    const publications: ActivityPublication[] = [];
+    const changed = await settings.setDisabled(adapterType, disabled, async (tx, current) => {
+      const actor = getActorInfo(req);
+      const companyIds = await tx.select({ id: companies.id }).from(companies);
+      for (const company of companyIds) {
+        await logActivity(tx as Db, {
+          companyId: company.id,
+          ...actor,
+          action: "instance.adapter.updated",
+          entityType: "instance_settings",
+          entityId: "adapter-settings:v1",
+          details: { adapterType, disabled, revision: current.revision },
+        }, publications);
+      }
+    });
+    for (const publication of publications) {
+      try {
+        publishActivity(publication);
+      } catch (error) {
+        logger.error({ err: error, companyId: publication.companyId }, "failed to publish adapter settings activity");
+      }
+    }
 
     if (changed) {
       logger.info({ type: adapterType, disabled }, "Adapter enabled/disabled");
@@ -567,6 +546,7 @@ export function adapterRoutes(
    */
   router.patch("/adapters/:type/override", async (req, res) => {
     assertInstanceAdmin(req);
+    assertExternalAdapterCodeAllowed();
 
     assertAdapterManagementVisible();
 
@@ -574,25 +554,18 @@ export function adapterRoutes(
     const { paused } = req.body as { paused?: boolean };
 
     if (typeof paused !== "boolean") {
-      res
-        .status(400)
-        .json({ error: '"paused" (boolean) is required in request body.' });
+      res.status(400).json({ error: "\"paused\" (boolean) is required in request body." });
       return;
     }
 
     if (!BUILTIN_ADAPTER_TYPES.has(adapterType)) {
-      res
-        .status(400)
-        .json({ error: `Type "${adapterType}" is not a builtin adapter.` });
+      res.status(400).json({ error: `Type "${adapterType}" is not a builtin adapter.` });
       return;
     }
 
     const changed = setOverridePaused(adapterType, paused);
 
-    logger.info(
-      { type: adapterType, paused, changed },
-      "Adapter override toggle",
-    );
+    logger.info({ type: adapterType, paused, changed }, "Adapter override toggle");
 
     res.json({ type: adapterType, paused, changed });
   });
@@ -604,6 +577,7 @@ export function adapterRoutes(
    */
   router.delete("/adapters/:type", async (req, res) => {
     assertInstanceAdmin(req);
+    assertExternalAdapterCodeAllowed();
     assertAdapterManagementVisible();
 
     const adapterType = req.params.type;
@@ -615,10 +589,7 @@ export function adapterRoutes(
 
     // Prevent removal of built-in adapters, unless this built-in type is
     // currently backed by an external adapter plugin override.
-    if (
-      BUILTIN_ADAPTER_TYPES.has(adapterType) &&
-      !getAdapterPluginByType(adapterType)
-    ) {
+    if (BUILTIN_ADAPTER_TYPES.has(adapterType) && !getAdapterPluginByType(adapterType)) {
       res.status(403).json({
         error: `Cannot remove built-in adapter "${adapterType}".`,
       });
@@ -669,10 +640,7 @@ export function adapterRoutes(
     // Remove from the persistent store
     removeAdapterPlugin(adapterType);
 
-    logger.info(
-      { type: adapterType },
-      "External adapter unregistered and removed",
-    );
+    logger.info({ type: adapterType }, "External adapter unregistered and removed");
 
     res.json({ type: adapterType, removed: true });
   });
@@ -687,6 +655,7 @@ export function adapterRoutes(
    */
   router.post("/adapters/:type/reload", async (req, res) => {
     assertInstanceAdmin(req);
+    assertExternalAdapterCodeAllowed();
     assertAdapterManagementVisible();
 
     const type = req.params.type;
@@ -703,9 +672,7 @@ export function adapterRoutes(
 
       // Not found in the external adapter store
       if (!newModule) {
-        res.status(404).json({
-          error: `Adapter "${type}" is not an externally installed adapter.`,
-        });
+        res.status(404).json({ error: `Adapter "${type}" is not an externally installed adapter.` });
         return;
       }
 
@@ -724,10 +691,7 @@ export function adapterRoutes(
         }
       }
 
-      logger.info(
-        { type, version: newVersion },
-        "External adapter reloaded at runtime",
-      );
+      logger.info({ type, version: newVersion }, "External adapter reloaded at runtime");
 
       res.json({ type, version: newVersion, reloaded: true });
     } catch (err) {
@@ -745,7 +709,7 @@ export function adapterRoutes(
   // package name, but without the risk of losing the store record.
   router.post("/adapters/:type/reinstall", async (req, res) => {
     assertInstanceAdmin(req);
-    assertAdapterCodeInstallAllowed();
+    assertExternalAdapterCodeAllowed();
     assertAdapterManagementVisible();
 
     const type = req.params.type;
@@ -757,26 +721,19 @@ export function adapterRoutes(
 
     const record = getAdapterPluginByType(type);
     if (!record) {
-      res.status(404).json({
-        error: `Adapter "${type}" is not an externally installed adapter.`,
-      });
+      res.status(404).json({ error: `Adapter "${type}" is not an externally installed adapter.` });
       return;
     }
 
     if (record.localPath) {
-      res.status(400).json({
-        error: "Local-path adapters cannot be reinstalled. Use Reload instead.",
-      });
+      res.status(400).json({ error: "Local-path adapters cannot be reinstalled. Use Reload instead." });
       return;
     }
 
     try {
       const pluginsDir = getAdapterPluginsDir();
 
-      logger.info(
-        { type, packageName: record.packageName },
-        "Reinstalling adapter package via npm",
-      );
+      logger.info({ type, packageName: record.packageName }, "Reinstalling adapter package via npm");
 
       await execFileAsync("npm", ["install", "--no-save", record.packageName], {
         cwd: pluginsDir,
@@ -786,9 +743,7 @@ export function adapterRoutes(
       // Reload the freshly installed adapter
       const newModule = await reloadExternalAdapter(type);
       if (!newModule) {
-        res
-          .status(500)
-          .json({ error: "npm install succeeded but adapter reload failed." });
+        res.status(500).json({ error: "npm install succeeded but adapter reload failed." });
         return;
       }
 
@@ -806,10 +761,7 @@ export function adapterRoutes(
         }
       }
 
-      logger.info(
-        { type, version: newVersion },
-        "Adapter reinstalled from npm",
-      );
+      logger.info({ type, version: newVersion }, "Adapter reinstalled from npm");
 
       res.json({ type, version: newVersion, reinstalled: true });
     } catch (err) {
@@ -823,14 +775,11 @@ export function adapterRoutes(
   // Serve a declarative config schema for an adapter's UI form fields.
   // The adapter's getConfigSchema() resolves all options (static and dynamic)
   // so the UI receives a fully hydrated schema in a single fetch.
-  const configSchemaCache = new Map<
-    string,
-    {
-      adapter: ServerAdapterModule;
-      schema: AdapterConfigSchema;
-      fetchedAt: number;
-    }
-  >();
+  const configSchemaCache = new Map<string, {
+    adapter: ServerAdapterModule;
+    schema: AdapterConfigSchema;
+    fetchedAt: number;
+  }>();
   const CONFIG_SCHEMA_TTL_MS = 30_000;
 
   router.get("/adapters/:type/config-schema", async (req, res) => {
@@ -845,18 +794,12 @@ export function adapterRoutes(
       return;
     }
     if (!adapter.getConfigSchema) {
-      res
-        .status(404)
-        .json({ error: `Adapter "${type}" does not provide a config schema.` });
+      res.status(404).json({ error: `Adapter "${type}" does not provide a config schema.` });
       return;
     }
 
     const cached = configSchemaCache.get(type);
-    if (
-      cached &&
-      cached.adapter === adapter &&
-      Date.now() - cached.fetchedAt < CONFIG_SCHEMA_TTL_MS
-    ) {
+    if (cached && cached.adapter === adapter && Date.now() - cached.fetchedAt < CONFIG_SCHEMA_TTL_MS) {
       res.json(cached.schema);
       return;
     }
@@ -868,9 +811,7 @@ export function adapterRoutes(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logger.error({ err, type }, "Failed to resolve config schema");
-      res
-        .status(500)
-        .json({ error: `Failed to resolve config schema: ${message}` });
+      res.status(500).json({ error: `Failed to resolve config schema: ${message}` });
     }
   });
 
@@ -888,9 +829,7 @@ export function adapterRoutes(
     const { type } = req.params;
     const source = getOrExtractUiParserSource(type);
     if (!source) {
-      res
-        .status(404)
-        .json({ error: `No UI parser available for adapter "${type}".` });
+      res.status(404).json({ error: `No UI parser available for adapter "${type}".` });
       return;
     }
     res.type("application/javascript").send(source);
