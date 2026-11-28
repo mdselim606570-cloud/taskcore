@@ -14,9 +14,7 @@ describe("healthApi", () => {
   it("initiates tenant-session recovery and keeps the bootstrap request pending", async () => {
     const reload = vi.fn();
     const recovery = createTenantSessionRecoveryCoordinator(reload);
-    vi.spyOn(tenantSessionRecovery, "recoverIfNeeded").mockImplementation(
-      recovery.recoverIfNeeded,
-    );
+    vi.spyOn(tenantSessionRecovery, "recoverIfNeeded").mockImplementation(recovery.recoverIfNeeded);
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "tenant_session_invalid" }), {
         status: 401,
@@ -30,12 +28,8 @@ describe("healthApi", () => {
 
     let settled = false;
     void request.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
+      () => { settled = true; },
+      () => { settled = true; },
     );
     await Promise.resolve();
     expect(settled).toBe(false);
