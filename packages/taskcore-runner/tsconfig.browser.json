@@ -2,18 +2,34 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "jsx": "react-jsx",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "rootDir": ".",
-    "types": ["vite/client", "node"],
-    "baseUrl": ".",
+    "types": [
+      "vite/client",
+      "node"
+    ],
     "paths": {
-      "@taskcore/taskcore-runner/browser": ["src/browser/index.ts"],
-      "@taskcore/taskcore-runner/react": ["src/react/index.ts"],
-      "@taskcore/taskcore-runner/standalone": ["src/standalone/index.ts"],
-      "@taskcore/taskcore-runner/styles.css": ["styles.css"],
-      "@taskcore-runner-local/capability": ["src/scenarios/index.ts"]
+      "@taskcore/taskcore-runner/browser": [
+        "./src/browser/index.ts"
+      ],
+      "@taskcore/taskcore-runner/react": [
+        "./src/react/index.ts"
+      ],
+      "@taskcore/taskcore-runner/standalone": [
+        "./src/standalone/index.ts"
+      ],
+      "@taskcore/taskcore-runner/styles.css": [
+        "./styles.css"
+      ],
+      "@taskcore-runner-local/capability": [
+        "./src/scenarios/index.ts"
+      ]
     }
   },
   "include": [
@@ -25,5 +41,8 @@
     "examples/*/src/**/*.tsx",
     "src/standalone/**/*.ts"
   ],
-  "exclude": ["**/*.test.ts", "**/*.test.tsx"]
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.test.tsx"
+  ]
 }
