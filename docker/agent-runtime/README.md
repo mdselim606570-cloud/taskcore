@@ -1,6 +1,6 @@
 # Agent Runtime Image Family
 
-Container images for running coding-agent harnesses in sandboxed environments (for example the kubernetes sandbox provider, stage 1 of the k8s contribution). Images are named `agent-runtime-{harness}:{version}` and published to `ghcr.io/taskcore/` by the `agent-runtime-images` workflow. The registry is overridable: every reference flows through the `REGISTRY` bake variable.
+Container images for running coding-agent harnesses in sandboxed environments (for example the kubernetes sandbox provider, stage 1 of the k8s contribution). Images are named `agent-runtime-{harness}:{version}` and published to `ghcr.io/khulnasoft/` by the `agent-runtime-images` workflow. The registry is overridable: every reference flows through the `REGISTRY` bake variable.
 
 ## Image Lineup
 
@@ -15,7 +15,6 @@ Container images for running coding-agent harnesses in sandboxed environments (f
 ## Base Image Contents
 
 **OS & Runtime:**
-
 - Ubuntu 22.04
 - Node.js 24 (via NodeSource APT repo)
 - git
@@ -31,11 +30,9 @@ exec path sources `nvm`. For the full exec-path contract, see
 `packages/plugins/sandbox-providers/SANDBOX-REQUIREMENTS.md`.
 
 **Taskcore Binaries:**
-
 - `/usr/local/bin/taskcore-agent-shim`: Go binary compiled from `tools/agent-shim/`. Reads `/run/taskcore/runtime-command.json` and `syscall.Exec`s the harness CLI.
 
 **Defaults:**
-
 - `USER`: 1000:1000 (taskcore, non-root)
 - `WORKDIR`: `/workspace` (mount workspace volumes here)
 - `ENTRYPOINT`: `/usr/bin/tini --` (PID-1 reaper, forwards signals)
@@ -62,7 +59,7 @@ Build and verify the `agent-runtime-claude` image runs locally:
 
 ```bash
 docker buildx bake -f docker/agent-runtime/buildx-bake.hcl base claude --load
-docker run --rm ghcr.io/taskcore/agent-runtime-claude:dev claude-code --version
+docker run --rm ghcr.io/khulnasoft/agent-runtime-claude:dev claude-code --version
 ```
 
 ## Agent Container (taskcore-agent-shim)
@@ -75,7 +72,6 @@ The main agent process runs as the shim (PID 1 under tini). The shim:
 4. SIGTERM from the kubelet propagates directly to the harness (no zombie processes)
 
 **runtime-command.json Contract:**
-
 ```json
 {
   "command": "claude-code",
