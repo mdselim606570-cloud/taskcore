@@ -1,4 +1,20 @@
 import type { IssueThreadInteraction } from "@/lib/issue-thread-interactions";
+import type { IssueDocument } from "@taskcore/shared";
+
+export function isOutdatedPlanConfirmation(
+  interaction: IssueThreadInteraction,
+  plan: Pick<IssueDocument, "id" | "companyId" | "issueId" | "latestRevisionId" | "latestRevisionNumber" | "updatedAt"> | null | undefined,
+): boolean {
+  if (!plan || interaction.status !== "pending" || interaction.kind !== "request_confirmation") return false;
+  const target = interaction.payload.target;
+  if (target?.type !== "issue_document" || target.key !== "plan") return false;
+  if (interaction.companyId !== plan.companyId || (target.issueId ?? interaction.issueId) !== plan.issueId) return false;
+  if (target.revisionId && target.revisionId === plan.latestRevisionId) return false;
+  if ((!target.documentId || target.documentId === plan.id) && target.revisionNumber != null) {
+    return target.revisionNumber < plan.latestRevisionNumber;
+  }
+  return new Date(plan.updatedAt).getTime() > new Date(interaction.createdAt).getTime();
+}
 
 /**
  * Thread-ordering + visibility rules for issue-thread interaction cards
@@ -37,9 +53,7 @@ const SUPPRESSED_CONFIRMATION_OUTCOMES = new Set([
   "superseded_by_newer_request",
 ]);
 
-function interactionOutcome(
-  interaction: IssueThreadInteraction,
-): string | null {
+function interactionOutcome(interaction: IssueThreadInteraction): string | null {
   const result = interaction.result;
   return result && "outcome" in result && typeof result.outcome === "string"
     ? result.outcome
@@ -50,16 +64,11 @@ function interactionOutcome(
  * A confirmation card that was withdrawn or superseded — hide it from the thread
  * so it never stacks above the confirmation that replaced it.
  */
-export function isSuppressedThreadInteraction(
-  interaction: IssueThreadInteraction,
-): boolean {
+export function isSuppressedThreadInteraction(interaction: IssueThreadInteraction): boolean {
   // A secret proposal is also a terminal audit receipt: even when a newer
   // request superseded it, the safe source/target/path metadata and recovery
   // guidance must remain visible in the issue where the proposal happened.
-  if (
-    interaction.kind === "request_confirmation" &&
-    interaction.payload.secretProposal
-  ) {
+  if (interaction.kind === "request_confirmation" && interaction.payload.secretProposal) {
     return false;
   }
   if (!CONFIRMATION_KINDS.has(interaction.kind)) return false;
