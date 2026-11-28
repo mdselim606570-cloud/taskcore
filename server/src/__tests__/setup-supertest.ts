@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import { createIsolatedTestHome } from "./helpers/isolated-test-home.js";
+import { beforeEach } from "vitest";
 import { createRequire } from "node:module";
 import type { AddressInfo, Server as NetServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Server as TlsServer } from "node:tls";
+
 
 type SupertestServer = NetServer & {
   address(): ReturnType<NetServer["address"]>;
@@ -16,48 +19,29 @@ type SupertestTestInstance = {
 
 type SupertestTestConstructor = {
   prototype: {
-    serverAddress(
-      this: SupertestTestInstance,
-      app: SupertestServer,
-      path: string,
-    ): string;
+    serverAddress(this: SupertestTestInstance, app: SupertestServer, path: string): string;
     __taskcoreLoopbackPatched?: boolean;
   };
 };
 
 // Keep the original home available only for read-only host port-lease checks.
-process.env.TASKCORE_TEST_HOST_HOME ??=
-  process.env.TASKCORE_HOME?.trim() || path.join(os.homedir(), ".taskcore");
+process.env.TASKCORE_TEST_HOST_HOME ??= process.env.TASKCORE_HOME?.trim() || path.join(os.homedir(), ".taskcore");
 
 // Receipt-spool recovery must never scan a developer's instance during tests.
-const taskcoreTestHome = fs.mkdtempSync(
-  path.join(os.tmpdir(), "taskcore-vitest-home-"),
-);
+const { home: taskcoreTestHome, cleanup: cleanupTaskcoreTestHome } = createIsolatedTestHome();
 process.env.TASKCORE_HOME = taskcoreTestHome;
+process.env.TASKCORE_CONFIG = path.join(taskcoreTestHome, "config.json");
+process.env.TASKCORE_INSTANCE_ID = `vt-${process.pid}`;
 // Setup-file afterAll hooks run before suites drain asynchronous heartbeats.
 // Cleanup at worker exit, after all suite teardown, avoids deleting live state.
-process.once("exit", () =>
-  fs.rmSync(taskcoreTestHome, {
-    recursive: true,
-    force: true,
-    maxRetries: 8,
-    retryDelay: 50,
-  }),
-);
+process.once("exit", cleanupTaskcoreTestHome);
 
 const require = createRequire(import.meta.url);
-const SupertestTest =
-  require("supertest/lib/test.js") as SupertestTestConstructor;
+const SupertestTest = require("supertest/lib/test.js") as SupertestTestConstructor;
 
 if (!process.env.CODEX_HOME) {
-  const codexHome = fs.mkdtempSync(
-    path.join(os.tmpdir(), "taskcore-vitest-codex-home-"),
-  );
-  fs.writeFileSync(
-    path.join(codexHome, "auth.json"),
-    '{"OPENAI_API_KEY":"sk-vitest"}\n',
-    { mode: 0o600 },
-  );
+  const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-vitest-codex-home-"));
+  fs.writeFileSync(path.join(codexHome, "auth.json"), '{"OPENAI_API_KEY":"sk-vitest"}\n', { mode: 0o600 });
   process.env.CODEX_HOME = codexHome;
 }
 
@@ -82,15 +66,19 @@ if (!SupertestTest.prototype.__taskcoreLoopbackPatched) {
       throw new Error("Expected Supertest server to listen on a TCP port");
     }
 
-    const host =
-      listeningAddress.address === "::"
-        ? "[::1]"
-        : listeningAddress.address === "0.0.0.0"
-          ? "127.0.0.1"
-          : listeningAddress.address;
+    const host = listeningAddress.address === "::"
+      ? "[::1]"
+      : listeningAddress.address === "0.0.0.0"
+        ? "127.0.0.1"
+        : listeningAddress.address;
     const protocol = app instanceof TlsServer ? "https" : "http";
     return `${protocol}://${host}:${listeningAddress.port}${path}`;
   };
 
   SupertestTest.prototype.__taskcoreLoopbackPatched = true;
 }
+
+beforeEach(async () => {
+  const { invalidateInstanceSettingsCache } = await import("../services/instance-settings-cache.js");
+  invalidateInstanceSettingsCache();
+});
