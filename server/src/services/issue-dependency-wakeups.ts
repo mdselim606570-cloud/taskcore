@@ -1,9 +1,56 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import type { Db } from "@taskcore/db";
-import { agentWakeupRequests } from "@taskcore/db";
+import { agentWakeupRequests, issueRelations, issues } from "@taskcore/db";
+import { logger } from "../middleware/logger.js";
 
 export const ISSUE_BLOCKERS_RESOLVED_WAKE_REASON = "issue_blockers_resolved";
+
+export const ISSUE_CHILDREN_COMPLETED_WAKE_REASON = "issue_children_completed";
+
+const DEPENDENCY_RESOLVED_WAKE_REASONS = [ISSUE_BLOCKERS_RESOLVED_WAKE_REASON, ISSUE_CHILDREN_COMPLETED_WAKE_REASON];
+
+export const dependencyResolvedWakePayloadSql =
+  sql`${agentWakeupRequests.payload}#>>'{_taskcoreWakeContext,wakeReason}' in (${sql.join(
+    DEPENDENCY_RESOLVED_WAKE_REASONS.map(reason => sql`${reason}`), sql`, `)})`;
+
+export function isDependencyResolvedWakePayload(payload: Record<string, unknown> | null | undefined): boolean {
+  const context = payload?._taskcoreWakeContext;
+  return context !== null && typeof context === "object" && !Array.isArray(context)
+    && DEPENDENCY_RESOLVED_WAKE_REASONS.includes(String((context as Record<string, unknown>).wakeReason));
+}
+
+/**
+ * Whether moving an issue into `blocked` should immediately wake its assignee
+ * because every recorded blocker is already resolved ("blockers restored").
+ *
+ * The assignee agent blocking its own issue is declaring a wait on something
+ * outside the blocker graph (a pending confirmation, a human action). Waking it
+ * straight back made it re-block in a loop: every re-block stamps a new
+ * `blockedTransitionAt`, so the ready-state dedup key never matched and the
+ * agent was woken again on each run (five wakes in four minutes observed).
+ * Board or other-actor transitions and assignee changes still wake, and the
+ * dependency backstop still covers a genuinely stranded issue.
+ */
+export function shouldWakeOnRestoredBlockedDependency(input: {
+  previousStatus: string;
+  nextStatus: string;
+  previousAssigneeAgentId: string | null;
+  nextAssigneeAgentId: string | null;
+  blockerSetEdited: boolean;
+  actorType: string;
+  actorAgentId: string | null;
+}): boolean {
+  if (input.nextStatus !== "blocked" || !input.nextAssigneeAgentId) return false;
+  const assigneeChanged = input.previousAssigneeAgentId !== input.nextAssigneeAgentId;
+  if (input.previousStatus === "blocked" && !input.blockerSetEdited && !assigneeChanged) return false;
+  const selfBlockedByAssignee =
+    input.actorType === "agent" &&
+    input.actorAgentId !== null &&
+    input.actorAgentId === input.nextAssigneeAgentId &&
+    !assigneeChanged;
+  return !selfBlockedByAssignee;
+}
 
 // A wake counts as "already delivered or in flight for the current ready state"
 // for these statuses. The level-triggered state key uses this full set so that
@@ -27,15 +74,10 @@ const IN_FLIGHT_DEPENDENCY_WAKE_STATUSES = [
   "claimed",
 ] as const;
 
-const IDEMPOTENT_DEPENDENCY_WAKE_STATUS_SET = new Set<string>(
-  IDEMPOTENT_DEPENDENCY_WAKE_STATUSES,
-);
-const IN_FLIGHT_DEPENDENCY_WAKE_STATUS_SET = new Set<string>(
-  IN_FLIGHT_DEPENDENCY_WAKE_STATUSES,
-);
+const IDEMPOTENT_DEPENDENCY_WAKE_STATUS_SET = new Set<string>(IDEMPOTENT_DEPENDENCY_WAKE_STATUSES);
+const IN_FLIGHT_DEPENDENCY_WAKE_STATUS_SET = new Set<string>(IN_FLIGHT_DEPENDENCY_WAKE_STATUSES);
 
-export type IssueBlockersResolvedWakeCycleInput =
-  Date | string | null | undefined;
+export type IssueBlockersResolvedWakeCycleInput = Date | string | null | undefined;
 
 export type IssueBlockersResolvedReadyStateInput = {
   dependentIssueId: string;
@@ -52,10 +94,9 @@ export function formatIssueBlockersResolvedWakeCycle(
   blockedTransitionAt: IssueBlockersResolvedWakeCycleInput,
 ): string {
   if (blockedTransitionAt == null || blockedTransitionAt === "") return "none";
-  const parsed =
-    blockedTransitionAt instanceof Date
-      ? blockedTransitionAt
-      : new Date(blockedTransitionAt);
+  const parsed = blockedTransitionAt instanceof Date
+    ? blockedTransitionAt
+    : new Date(blockedTransitionAt);
   if (Number.isNaN(parsed.getTime())) return "none";
   return parsed.toISOString();
 }
@@ -64,22 +105,14 @@ function uniqueSortedBlockerIssueIds(blockerIssueIds: string[]): string[] {
   return [...new Set(blockerIssueIds.filter(Boolean))].sort();
 }
 
-function hashBlockerReadyStateDigest(
-  sortedBlockerIssueIds: string[],
-  cycle: string | null,
-): string {
-  const payload =
-    cycle == null
-      ? sortedBlockerIssueIds.join(",")
-      : `${sortedBlockerIssueIds.join(",")}\n${cycle}`;
+function hashBlockerReadyStateDigest(sortedBlockerIssueIds: string[], cycle: string | null): string {
+  const payload = cycle == null
+    ? sortedBlockerIssueIds.join(",")
+    : `${sortedBlockerIssueIds.join(",")}\n${cycle}`;
   return createHash("sha256").update(payload).digest("hex").slice(0, 32);
 }
 
-function buildStateKey(
-  dependentIssueId: string,
-  digest: string,
-  blockerCount: number,
-): string {
+function buildStateKey(dependentIssueId: string, digest: string, blockerCount: number): string {
   return [
     ISSUE_BLOCKERS_RESOLVED_WAKE_REASON,
     "state",
@@ -115,9 +148,7 @@ export function buildIssueBlockersResolvedWakeStateKeyWithoutCycle(input: {
   dependentIssueId: string;
   blockerIssueIds: string[];
 }) {
-  const sortedBlockerIssueIds = uniqueSortedBlockerIssueIds(
-    input.blockerIssueIds,
-  );
+  const sortedBlockerIssueIds = uniqueSortedBlockerIssueIds(input.blockerIssueIds);
   return buildStateKey(
     input.dependentIssueId,
     hashBlockerReadyStateDigest(sortedBlockerIssueIds, null),
@@ -134,12 +165,8 @@ export function buildIssueBlockersResolvedWakeStateKeyWithoutCycle(input: {
  * wake. All three emit paths (route-time, finalize-time, periodic backstop) use
  * this key so they share one idempotency rule.
  */
-export function buildIssueBlockersResolvedWakeStateKey(
-  input: IssueBlockersResolvedReadyStateInput,
-) {
-  const sortedBlockerIssueIds = uniqueSortedBlockerIssueIds(
-    input.blockerIssueIds,
-  );
+export function buildIssueBlockersResolvedWakeStateKey(input: IssueBlockersResolvedReadyStateInput) {
+  const sortedBlockerIssueIds = uniqueSortedBlockerIssueIds(input.blockerIssueIds);
   const cycle = formatIssueBlockersResolvedWakeCycle(input.blockedTransitionAt);
   return buildStateKey(
     input.dependentIssueId,
@@ -148,14 +175,11 @@ export function buildIssueBlockersResolvedWakeStateKey(
   );
 }
 
-function parseWakeCycleDate(
-  blockedTransitionAt: IssueBlockersResolvedWakeCycleInput,
-): Date | null {
+function parseWakeCycleDate(blockedTransitionAt: IssueBlockersResolvedWakeCycleInput): Date | null {
   if (blockedTransitionAt == null || blockedTransitionAt === "") return null;
-  const parsed =
-    blockedTransitionAt instanceof Date
-      ? blockedTransitionAt
-      : new Date(blockedTransitionAt);
+  const parsed = blockedTransitionAt instanceof Date
+    ? blockedTransitionAt
+    : new Date(blockedTransitionAt);
   if (Number.isNaN(parsed.getTime())) return null;
   return parsed;
 }
@@ -222,12 +246,14 @@ export async function findExistingIssueBlockersResolvedWakeForReadyState(
   const oldStateKey = buildIssueBlockersResolvedWakeStateKeyWithoutCycle(input);
   const legacyKeyList = [
     ...new Set(
-      input.blockerIssueIds.filter(Boolean).map((resolvedBlockerIssueId) =>
-        buildIssueBlockersResolvedWakeIdempotencyKey({
-          dependentIssueId: input.dependentIssueId,
-          resolvedBlockerIssueId,
-        }),
-      ),
+      input.blockerIssueIds
+        .filter(Boolean)
+        .map((resolvedBlockerIssueId) =>
+          buildIssueBlockersResolvedWakeIdempotencyKey({
+            dependentIssueId: input.dependentIssueId,
+            resolvedBlockerIssueId,
+          }),
+        ),
     ),
   ];
   const lookupKeys = [...new Set([cycleKey, oldStateKey, ...legacyKeyList])];
@@ -257,4 +283,25 @@ export async function findExistingIssueBlockersResolvedWakeForReadyState(
     }),
   );
   return covering ?? null;
+}
+
+type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+export async function hasUnfinishedBlockers(dbOrTx: Db | DbTransaction, task: { companyId: string; id: string }): Promise<boolean> {
+  try {
+    return await dbOrTx.transaction(async (read) => (await read
+      .select({ blockerId: issueRelations.issueId })
+      .from(issueRelations)
+      .innerJoin(issues, eq(issueRelations.issueId, issues.id))
+      .where(and(
+        eq(issueRelations.companyId, task.companyId),
+        eq(issueRelations.relatedIssueId, task.id),
+        eq(issueRelations.type, "blocks"),
+        ne(issues.status, "done"),
+      ))
+      .limit(1)).length > 0);
+  } catch (err) {
+    logger.warn({ err, issueId: task.id }, "failed to read task blockers");
+    return false;
+  }
 }
