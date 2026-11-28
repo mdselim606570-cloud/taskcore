@@ -1,13 +1,13 @@
 import express from "express";
+import { createHash } from "node:crypto";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hoistModuleGraph } from "./helpers/hoist-module-graph.js";
+import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 
-const mockSkillSourceService = vi.hoisted(() => ({
-  sourceForSkill: vi.fn(),
-  importFromUrl: vi.fn(),
-  discover: vi.fn(),
-}));
+const mockCaptureRunIdentity = vi.hoisted(() => vi.fn());
+
+const mockSkillSourceService = vi.hoisted(() => ({ sourceForSkill: vi.fn(), importFromUrl: vi.fn(), discover: vi.fn(), branches: vi.fn() }));
 
 const mockAgentService = vi.hoisted(() => ({
   getById: vi.fn(),
@@ -45,6 +45,7 @@ const mockCompanySkillService = vi.hoisted(() => ({
   deleteSkill: vi.fn(),
   auditSkill: vi.fn(),
   getById: vi.fn(),
+  getByRouteRef: vi.fn(),
   installUpdate: vi.fn(),
   resetSkill: vi.fn(),
   listTestInputs: vi.fn(),
@@ -78,6 +79,7 @@ const mockHeartbeatService = vi.hoisted(() => ({
   wakeup: vi.fn(),
   cancelRun: vi.fn(),
 }));
+const mockHeartbeatFactory = vi.hoisted(() => vi.fn());
 
 const mockCatalogService = vi.hoisted(() => ({
   listCatalogSkillsOrEmpty: vi.fn(),
@@ -101,19 +103,13 @@ function allowSkillChangeDecision(reason = "allow_direct_change") {
     grant: {
       principalType: "agent",
       principalId: "agent-1",
-      permissionKey:
-        reason === "allow_consented_change"
-          ? "skills:suggest-changes"
-          : "skills:create",
+      permissionKey: reason === "allow_consented_change" ? "skills:suggest-changes" : "skills:create",
       scope: null,
     },
   };
 }
 
-function denySkillChangeDecision(
-  reason = "deny_no_grant",
-  explanation = "Missing permission: skills:create or skills:suggest-changes.",
-) {
+function denySkillChangeDecision(reason = "deny_no_grant", explanation = "Missing permission: skills:create or skills:suggest-changes.") {
   return {
     allowed: false,
     action: "skill_config:update",
@@ -122,10 +118,7 @@ function denySkillChangeDecision(
   };
 }
 
-function denyTaskAssignDecision(
-  reason = "deny_missing_grant",
-  explanation = "Missing permission: tasks:assign",
-) {
+function denyTaskAssignDecision(reason = "deny_missing_grant", explanation = "Missing permission: tasks:assign") {
   return {
     allowed: false,
     action: "tasks:assign",
@@ -146,12 +139,12 @@ function denySkillPolicy(action = "skills.import") {
 }
 
 function registerModuleMocks() {
-  vi.doMock("../services/skill-sources.js", () => ({
-    skillSourceService: () => mockSkillSourceService,
+  vi.doMock("../services/run-identity.js", async () => ({
+    ...await vi.importActual<typeof import("../services/run-identity.js")>("../services/run-identity.js"),
+    captureRunIdentity: mockCaptureRunIdentity,
   }));
-  vi.doMock("../routes/authz.js", async () =>
-    vi.importActual("../routes/authz.js"),
-  );
+  vi.doMock("../services/skill-sources.js", () => ({ skillSourceService: () => mockSkillSourceService }));
+  vi.doMock("../routes/authz.js", async () => vi.importActual("../routes/authz.js"));
 
   vi.doMock("@taskcore/shared/telemetry", () => ({
     trackSkillImported: mockTrackSkillImported,
@@ -176,10 +169,19 @@ function registerModuleMocks() {
     agentService: () => mockAgentService,
   }));
 
+  // This route-contract harness supplies no database. Private-source decisions
+  // are exercised with the real database in project-skill-sources.test.ts.
+  vi.doMock("../services/skill-access.js", async () => {
+    const actual = await vi.importActual<typeof import("../services/skill-access.js")>("../services/skill-access.js");
+    return { ...actual, skillAccessService: (db: Parameters<typeof actual.skillAccessService>[0]) => ({
+      ...actual.skillAccessService(db), assertSource: async () => {},
+    }) };
+  });
+
   vi.doMock("../services/company-skills.js", async () => {
-    const actual = await vi.importActual<
-      typeof import("../services/company-skills.js")
-    >("../services/company-skills.js");
+    const actual = await vi.importActual<typeof import("../services/company-skills.js")>(
+      "../services/company-skills.js",
+    );
     return {
       ...actual,
       companySkillService: () => mockCompanySkillService,
@@ -187,9 +189,9 @@ function registerModuleMocks() {
   });
 
   vi.doMock("../services/company-skill-policy.js", async () => {
-    const actual = await vi.importActual<
-      typeof import("../services/company-skill-policy.js")
-    >("../services/company-skill-policy.js");
+    const actual = await vi.importActual<typeof import("../services/company-skill-policy.js")>(
+      "../services/company-skill-policy.js",
+    );
     return {
       ...actual,
       companySkillPolicyService: () => mockCompanySkillPolicyService,
@@ -199,9 +201,9 @@ function registerModuleMocks() {
   vi.doMock("../services/skills-catalog.js", () => mockCatalogService);
 
   vi.doMock("../services/change-consent-gate.js", async () => {
-    const actual = await vi.importActual<
-      typeof import("../services/change-consent-gate.js")
-    >("../services/change-consent-gate.js");
+    const actual = await vi.importActual<typeof import("../services/change-consent-gate.js")>(
+      "../services/change-consent-gate.js",
+    );
     return {
       ...actual,
       changeConsentGateService: () => mockReflectionCoachMutationGate,
@@ -213,28 +215,91 @@ function registerModuleMocks() {
     agentService: () => mockAgentService,
     companySkillService: () => mockCompanySkillService,
     issueService: () => mockIssueService,
-    heartbeatService: () => mockHeartbeatService,
+    heartbeatService: mockHeartbeatFactory,
     logActivity: mockLogActivity,
   }));
+}
+
+function boardActor(userId = "local-board", source = "local_implicit") {
+  return {
+    type: "board",
+    userId: userId,
+    companyIds: ["company-1"],
+    source: source,
+    isInstanceAdmin: false,
+  };
+}
+
+function assignedAgentActor() {
+  return {
+    type: "agent",
+    agentId: "55555555-5555-4555-8555-555555555555",
+    companyId: "company-1",
+    runId: "run-1",
+  };
+}
+
+function createCatalogSkill() {
+  return {
+    id: "khulnasoft:bundled:software-development:review",
+    key: "khulnasoft/bundled/software-development/review",
+    kind: "bundled",
+    category: "software-development",
+    slug: "review",
+    name: "review",
+    description: "Review code",
+    path: "catalog/bundled/software-development/review",
+    entrypoint: "SKILL.md",
+    trustLevel: "markdown_only",
+    compatibility: "compatible",
+    defaultInstall: false,
+    recommendedForRoles: ["engineer"],
+    requires: [],
+    tags: ["review"],
+    files: [{ path: "SKILL.md", kind: "skill", sizeBytes: 8, sha256: "abc" }],
+    contentHash: "sha256:abc",
+  };
+}
+
+function createSkillTestRunDetails(overrides: Record<string, unknown> = {}) {
+  return {
+  id: "22222222-2222-4222-8222-222222222222",
+  companyId: "company-1",
+  skillId: "skill-1",
+  inputId: "11111111-1111-4111-8111-111111111111",
+  inputSnapshot: "Try the skill",
+  skillVersionId: "33333333-3333-4333-8333-333333333333",
+  agentId: "55555555-5555-4555-8555-555555555555",
+  agentConfigSnapshot: { adapterType: "codex_local" },
+  issueId: "44444444-4444-4444-8444-444444444444",
+  templateId: "built-in:default-test-template",
+  templateName: "Default test template",
+  templateBody: "Default {{skillName}}",
+  renderedTemplateBody: "Default Review",
+  harnessIssueDescription: "Try the skill\n\n---\n\nDefault Review",
+  status: "queued",
+  outputDocumentKey: "output",
+  outputSnapshot: "",
+  error: null,
+  deletedAt: null,
+  supersededAt: null,
+  harnessIssueExpiresAt: null,
+  harnessIssueDeletedAt: null,
+    ...overrides,
+  };
 }
 
 describe("company skill mutation permissions", () => {
   const routeModules = hoistModuleGraph(registerModuleMocks, async () => {
     const [{ companySkillRoutes }, { errorHandler }] = await Promise.all([
-      vi.importActual<typeof import("../routes/company-skills.js")>(
-        "../routes/company-skills.js",
-      ),
-      vi.importActual<typeof import("../middleware/index.js")>(
-        "../middleware/index.js",
-      ),
+      vi.importActual<typeof import("../routes/company-skills.js")>("../routes/company-skills.js"),
+      vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
     ]);
     return { companySkillRoutes, errorHandler };
   });
 
-  function createApp(
-    actor: Record<string, unknown>,
-    onResponse?: (res: express.Response) => void,
-  ) {
+  function createApp(actor: Record<string, unknown>, onResponse?: (res: express.Response) => void, database: any = {},
+    options: { pluginWorkerManager?: PluginWorkerManager } = {}) {
     const { companySkillRoutes, errorHandler } = routeModules.value;
     const app = express();
     app.use(express.json());
@@ -243,18 +308,21 @@ describe("company skill mutation permissions", () => {
       onResponse?.(res);
       next();
     });
-    app.use("/api", companySkillRoutes({} as any));
+    app.use("/api", companySkillRoutes(database, options));
     app.use(errorHandler);
     return app;
   }
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCompanySkillService.getByRouteRef.mockImplementation(async (companyId: string, ref: string) => {
+      const skill = await mockCompanySkillService.getById(companyId, ref);
+      return skill ? { ...skill, id: ref } : skill;
+    });
+    mockHeartbeatFactory.mockReturnValue(mockHeartbeatService);
+    mockCaptureRunIdentity.mockResolvedValue({ run: { responsibleUserId: "validated-owner" } });
     mockSkillSourceService.sourceForSkill.mockResolvedValue(null);
-    mockSkillSourceService.importFromUrl.mockImplementation(
-      (companyId, source) =>
-        mockCompanySkillService.importFromSource(companyId, source),
-    );
+    mockSkillSourceService.importFromUrl.mockImplementation((companyId, source) => mockCompanySkillService.importFromSource(companyId, source));
     mockGetTelemetryClient.mockReturnValue({ track: vi.fn() });
     mockCompanySkillService.importFromSource.mockResolvedValue({
       imported: [],
@@ -343,22 +411,12 @@ describe("company skill mutation permissions", () => {
       reassignments: [],
     });
     mockCompanySkillService.renameSkill.mockResolvedValue({
-      skill: {
-        ...forkedSkill,
-        id: "skill-1",
-        name: "Ship PR",
-        slug: "ship-pr",
-        key: "company/company-1/ship-pr",
-      },
+      skill: { ...forkedSkill, id: "skill-1", name: "Ship PR", slug: "ship-pr", key: "company/company-1/ship-pr" },
       previousName: "Review",
       previousSlug: "review",
       previousKey: "company/company-1/review",
       reassignments: [
-        {
-          agentId: "11111111-1111-4111-8111-111111111111",
-          previousSkillKey: "company/company-1/review",
-          nextSkillKey: "company/company-1/ship-pr",
-        },
+        { agentId: "11111111-1111-4111-8111-111111111111", previousSkillKey: "company/company-1/review", nextSkillKey: "company/company-1/ship-pr" },
       ],
     });
     mockCompanySkillService.forkPrecheck.mockResolvedValue({
@@ -417,7 +475,7 @@ describe("company skill mutation permissions", () => {
       skill: {
         id: "skill-1",
         companyId: "company-1",
-        key: "taskcore/bundled/software-development/review",
+        key: "khulnasoft/bundled/software-development/review",
         slug: "review",
         name: "review",
         description: "Review code",
@@ -430,33 +488,13 @@ describe("company skill mutation permissions", () => {
         fileInventory: [{ path: "SKILL.md", kind: "skill" }],
         metadata: {
           sourceKind: "catalog",
-          catalogId: "taskcore:bundled:software-development:review",
+          catalogId: "khulnasoft:bundled:software-development:review",
           originHash: "sha256:abc",
         },
         createdAt: new Date("2026-05-26T00:00:00.000Z"),
         updatedAt: new Date("2026-05-26T00:00:00.000Z"),
       },
-      catalogSkill: {
-        id: "taskcore:bundled:software-development:review",
-        key: "taskcore/bundled/software-development/review",
-        kind: "bundled",
-        category: "software-development",
-        slug: "review",
-        name: "review",
-        description: "Review code",
-        path: "catalog/bundled/software-development/review",
-        entrypoint: "SKILL.md",
-        trustLevel: "markdown_only",
-        compatibility: "compatible",
-        defaultInstall: false,
-        recommendedForRoles: ["engineer"],
-        requires: [],
-        tags: ["review"],
-        files: [
-          { path: "SKILL.md", kind: "skill", sizeBytes: 8, sha256: "abc" },
-        ],
-        contentHash: "sha256:abc",
-      },
+      catalogSkill: createCatalogSkill(),
       warnings: [],
     });
     mockCompanySkillService.createLocalSkill.mockResolvedValue({
@@ -555,9 +593,7 @@ describe("company skill mutation permissions", () => {
       sourceRef: "sha256:def",
       metadata: { originHash: "sha256:def" },
     });
-    mockCompanySkillService.pruneExpiredTestHarnessIssues.mockResolvedValue({
-      pruned: 0,
-    });
+    mockCompanySkillService.pruneExpiredTestHarnessIssues.mockResolvedValue({ pruned: 0 });
     mockCompanySkillService.listTestInputs.mockResolvedValue([]);
     mockCompanySkillService.createTestInput.mockResolvedValue({
       id: "11111111-1111-4111-8111-111111111111",
@@ -607,22 +643,17 @@ describe("company skill mutation permissions", () => {
       createdAt: new Date("2026-05-26T00:00:00.000Z"),
       updatedAt: new Date("2026-05-26T00:00:00.000Z"),
     };
-    mockCompanySkillService.listTestRunTemplates.mockResolvedValue([
-      {
-        ...templateResponse,
-        id: "built-in:default-test-template",
-        name: "Default test template",
-        description: "Taskcore default",
-        body: "Default {{skillName}}",
-        builtIn: true,
-        createdByUserId: null,
-        updatedByUserId: null,
-      },
-      templateResponse,
-    ]);
-    mockCompanySkillService.createTestRunTemplate.mockResolvedValue(
-      templateResponse,
-    );
+    mockCompanySkillService.listTestRunTemplates.mockResolvedValue([{
+      ...templateResponse,
+      id: "built-in:default-test-template",
+      name: "Default test template",
+      description: "Taskcore default",
+      body: "Default {{skillName}}",
+      builtIn: true,
+      createdByUserId: null,
+      updatedByUserId: null,
+    }, templateResponse]);
+    mockCompanySkillService.createTestRunTemplate.mockResolvedValue(templateResponse);
     mockCompanySkillService.updateTestRunTemplate.mockResolvedValue({
       ...templateResponse,
       name: "Renamed template",
@@ -636,69 +667,17 @@ describe("company skill mutation permissions", () => {
     mockCompanySkillService.listTestRuns.mockResolvedValue([]);
     mockCompanySkillService.getTestRunDetail.mockResolvedValue(null);
     mockCompanySkillService.createTestRun.mockResolvedValue({
-      id: "22222222-2222-4222-8222-222222222222",
-      companyId: "company-1",
-      skillId: "skill-1",
-      inputId: "11111111-1111-4111-8111-111111111111",
-      inputSnapshot: "Try the skill",
-      skillVersionId: "33333333-3333-4333-8333-333333333333",
-      agentId: "55555555-5555-4555-8555-555555555555",
-      agentConfigSnapshot: { adapterType: "codex_local" },
-      issueId: "44444444-4444-4444-8444-444444444444",
-      templateId: "built-in:default-test-template",
-      templateName: "Default test template",
-      templateBody: "Default {{skillName}}",
-      renderedTemplateBody: "Default Review",
-      harnessIssueDescription: "Try the skill\n\n---\n\nDefault Review",
-      status: "queued",
-      outputDocumentKey: "output",
-      outputSnapshot: "",
-      error: null,
-      deletedAt: null,
-      supersededAt: null,
-      harnessIssueExpiresAt: null,
-      harnessIssueDeletedAt: null,
+      ...createSkillTestRunDetails(),
       createdAt: new Date("2026-05-26T00:00:00.000Z"),
       updatedAt: new Date("2026-05-26T00:00:00.000Z"),
-      cost: {
-        costCents: 0,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-      },
+      cost: { costCents: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
       taskExpired: false,
     });
     mockCompanySkillService.cancelTestRun.mockResolvedValue({
-      id: "22222222-2222-4222-8222-222222222222",
-      companyId: "company-1",
-      skillId: "skill-1",
-      inputId: "11111111-1111-4111-8111-111111111111",
-      inputSnapshot: "Try the skill",
-      skillVersionId: "33333333-3333-4333-8333-333333333333",
-      agentId: "55555555-5555-4555-8555-555555555555",
-      agentConfigSnapshot: { adapterType: "codex_local" },
-      issueId: "44444444-4444-4444-8444-444444444444",
-      templateId: "built-in:default-test-template",
-      templateName: "Default test template",
-      templateBody: "Default {{skillName}}",
-      renderedTemplateBody: "Default Review",
-      harnessIssueDescription: "Try the skill\n\n---\n\nDefault Review",
-      status: "cancelled",
-      outputDocumentKey: "output",
-      outputSnapshot: "",
-      error: "Cancelled by operator",
-      deletedAt: null,
-      supersededAt: null,
-      harnessIssueExpiresAt: null,
-      harnessIssueDeletedAt: null,
+      ...createSkillTestRunDetails({ status: "cancelled", error: "Cancelled by operator" }),
       createdAt: new Date("2026-05-26T00:00:00.000Z"),
       updatedAt: new Date("2026-05-26T00:01:00.000Z"),
-      cost: {
-        costCents: 0,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-      },
+      cost: { costCents: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
       taskExpired: false,
     });
     mockIssueService.create.mockResolvedValue({
@@ -717,27 +696,9 @@ describe("company skill mutation permissions", () => {
     mockHeartbeatService.wakeup.mockResolvedValue({});
     mockHeartbeatService.cancelRun.mockResolvedValue({});
     mockCatalogService.listCatalogSkillsOrEmpty.mockReturnValue([]);
-    mockCatalogService.getCatalogSkillOrThrow.mockReturnValue({
-      id: "taskcore:bundled:software-development:review",
-      key: "taskcore/bundled/software-development/review",
-      kind: "bundled",
-      category: "software-development",
-      slug: "review",
-      name: "review",
-      description: "Review code",
-      path: "catalog/bundled/software-development/review",
-      entrypoint: "SKILL.md",
-      trustLevel: "markdown_only",
-      compatibility: "compatible",
-      defaultInstall: false,
-      recommendedForRoles: ["engineer"],
-      requires: [],
-      tags: ["review"],
-      files: [{ path: "SKILL.md", kind: "skill", sizeBytes: 8, sha256: "abc" }],
-      contentHash: "sha256:abc",
-    });
+    mockCatalogService.getCatalogSkillOrThrow.mockReturnValue(createCatalogSkill());
     mockCatalogService.readCatalogSkillFile.mockResolvedValue({
-      catalogSkillId: "taskcore:bundled:software-development:review",
+      catalogSkillId: "khulnasoft:bundled:software-development:review",
       path: "SKILL.md",
       kind: "skill",
       content: "# Review",
@@ -748,38 +709,43 @@ describe("company skill mutation permissions", () => {
     mockAccessService.canUser.mockResolvedValue(true);
     mockAccessService.decide.mockResolvedValue(allowSkillChangeDecision());
     mockAccessService.hasPermission.mockResolvedValue(false);
-    mockCompanySkillPolicyService.resolveAgentPrincipal.mockImplementation(
-      async (_companyId, agentId) => ({
-        type: "agent",
-        id: agentId,
-        role: "engineer",
-      }),
-    );
-    mockCompanySkillPolicyService.evaluate.mockImplementation(
-      async (input) => ({
-        allowed: true,
-        action: input.action,
-        reason: "no_policy_default",
-        policyRevision: 0,
-        matchedRuleId: null,
-        remediation: null,
-      }),
-    );
-    mockReflectionCoachMutationGate.assertConsented.mockResolvedValue(
-      undefined,
-    );
+    mockCompanySkillPolicyService.resolveAgentPrincipal.mockImplementation(async (_companyId, agentId) => ({
+      type: "agent",
+      id: agentId,
+      role: "engineer",
+    }));
+    mockCompanySkillPolicyService.evaluate.mockImplementation(async (input) => ({
+      allowed: true,
+      action: input.action,
+      reason: "no_policy_default",
+      policyRevision: 0,
+      matchedRuleId: null,
+      remediation: null,
+    }));
+    mockReflectionCoachMutationGate.assertConsented.mockResolvedValue(undefined);
+  });
+
+  it("replays a concurrent identical save committed after the first receipt lookup", async () => {
+    const expectedVersionId = "11111111-1111-4111-8111-111111111111";
+    const input = { path: "SKILL.md", content: "# Saved", expectedVersionId };
+    const receipt = { skillId: "skill-1", path: "SKILL.md", versionId: "22222222-2222-4222-8222-222222222222", studioPath: "/skills/studio/skill-1" };
+    const where = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ details: {
+      fingerprint: createHash("sha256").update(JSON.stringify(input)).digest("hex"), receipt,
+    } }]);
+    const database = { select: () => ({ from: () => ({ where }) }), execute: vi.fn(), transaction: vi.fn() };
+    database.transaction.mockImplementation(callback => callback(database));
+    mockCompanySkillService.getById.mockResolvedValue({ id: "skill-1", sourceType: "managed" });
+    mockCompanySkillService.updateFile.mockRejectedValueOnce(Object.assign(new Error("Skill version changed"), { status: 409 }));
+    const app = createApp(boardActor(), undefined, database);
+    const response = await request(app).patch("/api/companies/company-1/skills/skill-1/files")
+      .send({ ...input, idempotencyKey: "same-save" }).expect(200);
+    expect(response.body).toEqual(receipt);
+    expect(database.execute).toHaveBeenCalledOnce();
+    expect(where).toHaveBeenCalledTimes(2);
   });
 
   it("allows local board operators to mutate company skills", async () => {
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
@@ -800,115 +766,99 @@ describe("company skill mutation permissions", () => {
       updated: [],
       skipped: [],
       conflicts: [],
-      candidates: [
-        {
-          slug: "review",
-          name: "Review",
-          description: null,
-          workspaceId,
-          workspaceName: "Primary",
-          projectId: "22222222-2222-4222-8222-222222222222",
-          projectName: "Taskcore",
-          directoryRoot: ".codex/skills",
-          relativePath: ".codex/skills/review",
-          status: "new",
-        },
-      ],
+      candidates: [{
+        slug: "review",
+        name: "Review",
+        description: null,
+        workspaceId,
+        workspaceName: "Primary",
+        projectId: "22222222-2222-4222-8222-222222222222",
+        projectName: "Taskcore",
+        directoryRoot: ".codex/skills",
+        relativePath: ".codex/skills/review",
+        status: "new",
+      }],
       warnings: [],
     });
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
-    });
+    const app = await createApp(boardActor());
 
     const preview = await request(app)
       .post("/api/companies/company-1/skills/scan-projects")
       .send({ mode: "preview", workspaceIds: [workspaceId] });
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
     expect(preview.body.candidates).toHaveLength(1);
-    expect(mockCompanySkillService.scanProjectWorkspaces).toHaveBeenCalledWith(
-      "company-1",
-      {
-        mode: "preview",
-        workspaceIds: [workspaceId],
-      },
-    );
+    expect(mockCompanySkillService.scanProjectWorkspaces).toHaveBeenCalledWith("company-1", {
+      mode: "preview",
+      workspaceIds: [workspaceId],
+    });
 
     const selective = await request(app)
       .post("/api/companies/company-1/skills/scan-projects")
       .send({
         mode: "import",
         workspaceIds: [workspaceId],
-        selection: [
-          { workspaceId, path: ".codex/skills/review", slug: "review-project" },
-        ],
+        selection: [{ workspaceId, path: ".codex/skills/review", slug: "review-project" }],
       });
     expect(selective.status, JSON.stringify(selective.body)).toBe(200);
-    expect(
-      mockCompanySkillService.scanProjectWorkspaces,
-    ).toHaveBeenLastCalledWith("company-1", {
+    expect(mockCompanySkillService.scanProjectWorkspaces).toHaveBeenLastCalledWith("company-1", {
       mode: "import",
       workspaceIds: [workspaceId],
-      selection: [
-        { workspaceId, path: ".codex/skills/review", slug: "review-project" },
-      ],
+      selection: [{ workspaceId, path: ".codex/skills/review", slug: "review-project" }],
     });
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
-    expect(mockLogActivity).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skills_scanned",
-        details: expect.objectContaining({ mode: "import", candidateCount: 1 }),
-      }),
-    );
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
+    expect(mockLogActivity).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skills_scanned",
+      details: expect.objectContaining({ mode: "import", candidateCount: 1 }),
+    }));
   });
 
   it("blocks unauthorized preview scan-projects requests before candidate data is returned", async () => {
     const workspaceId = "11111111-1111-4111-8111-111111111111";
-    mockAccessService.decide.mockResolvedValue(
-      denySkillChangeDecision(
-        "deny_actor_restricted",
-        "Actor is restricted from changing skill configuration.",
-      ),
-    );
+    mockAccessService.decide.mockResolvedValue(denySkillChangeDecision(
+      "deny_actor_restricted",
+      "Actor is restricted from changing skill configuration.",
+    ));
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "board-user",
-        companyIds: ["company-1"],
-        source: "session",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor("board-user", "session")))
       .post("/api/companies/company-1/skills/scan-projects")
       .send({ mode: "preview", workspaceIds: [workspaceId] });
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
-    expect(res.body.error).toBe(
-      "Actor is restricted from changing skill configuration.",
-    );
-    expect(
-      mockCompanySkillService.scanProjectWorkspaces,
-    ).not.toHaveBeenCalled();
+    expect(res.body.error).toBe("Actor is restricted from changing skill configuration.");
+    expect(mockCompanySkillService.scanProjectWorkspaces).not.toHaveBeenCalled();
+  });
+
+  it("resolves skill slugs in the skillId param to the canonical skill id", async () => {
+    const skillId = "22222222-2222-4222-8222-222222222222";
+    mockCompanySkillService.getByRouteRef.mockResolvedValue({ id: skillId, slug: "inbox-triage" });
+    const app = await createApp(boardActor("board-user", "session"));
+
+    await request(app)
+      .post("/api/companies/company-1/skills/inbox-triage/audit")
+      .send({})
+      .expect(200);
+
+    expect(mockCompanySkillService.getByRouteRef).toHaveBeenCalledWith("company-1", "inbox-triage");
+    expect(mockCompanySkillService.auditSkill).toHaveBeenCalledWith("company-1", skillId);
+  });
+
+  it("returns 404 when the skillId param does not match any skill", async () => {
+    mockCompanySkillService.getByRouteRef.mockResolvedValue(null);
+    const app = await createApp(boardActor("board-user", "session"));
+
+    await request(app)
+      .post("/api/companies/company-1/skills/missing-skill/audit")
+      .send({})
+      .expect(404);
+
+    expect(mockCompanySkillService.auditSkill).not.toHaveBeenCalled();
   });
 
   it("allows board users with skills:create to create, import, install, update, delete, audit, and reset company skills", async () => {
-    const app = await createApp({
-      type: "board",
-      userId: "board-user",
-      companyIds: ["company-1"],
-      source: "session",
-      isInstanceAdmin: false,
-    });
+    const app = await createApp(boardActor("board-user", "session"));
 
     await request(app)
       .post("/api/companies/company-1/skills")
@@ -920,7 +870,7 @@ describe("company skill mutation permissions", () => {
       .expect(201);
     await request(app)
       .post("/api/companies/company-1/skills/install-catalog")
-      .send({ catalogSkillId: "taskcore:bundled:software-development:review" })
+      .send({ catalogSkillId: "khulnasoft:bundled:software-development:review" })
       .expect(201);
     await request(app)
       .patch("/api/companies/company-1/skills/skill-1")
@@ -938,17 +888,11 @@ describe("company skill mutation permissions", () => {
       .send({})
       .expect(200);
 
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
-    expect(mockAccessService.canUser).not.toHaveBeenCalledWith(
-      "company-1",
-      "board-user",
-      "agents:create",
-    );
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
+    expect(mockAccessService.canUser).not.toHaveBeenCalledWith("company-1", "board-user", "agents:create");
     expect(mockCompanySkillService.createLocalSkill).toHaveBeenCalled();
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalled();
     expect(mockCompanySkillService.installFromCatalog).toHaveBeenCalled();
@@ -961,30 +905,16 @@ describe("company skill mutation permissions", () => {
   it("allows board users without skills:create when no explicit skill policy exists", async () => {
     mockAccessService.decide.mockResolvedValue(denySkillChangeDecision());
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "board-user",
-        companyIds: ["company-1"],
-        source: "session",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor("board-user", "session")))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
-    expect(mockAccessService.canUser).not.toHaveBeenCalledWith(
-      "company-1",
-      "board-user",
-      "agents:create",
-    );
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
+    expect(mockAccessService.canUser).not.toHaveBeenCalledWith("company-1", "board-user", "agents:create");
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalled();
   });
 
@@ -996,18 +926,10 @@ describe("company skill mutation permissions", () => {
       reason: "explicit_rule",
       policyRevision: 4,
       matchedRuleId: "deny-external",
-      remediation:
-        "Contact a company administrator to change the skill policy.",
+      remediation: "Contact a company administrator to change the skill policy.",
     });
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://packages.example.com/skill.tgz" });
 
@@ -1016,8 +938,7 @@ describe("company skill mutation permissions", () => {
       error: "Skill action denied by company policy",
       code: "skill_policy_denied",
       reason: "explicit_rule",
-      remediation:
-        "Contact a company administrator to change the skill policy.",
+      remediation: "Contact a company administrator to change the skill policy.",
     });
     expect(JSON.stringify(res.body)).not.toContain("deny-external");
     expect(JSON.stringify(res.body)).not.toContain("policyRevision");
@@ -1025,25 +946,15 @@ describe("company skill mutation permissions", () => {
   });
 
   it("rejects secret-bearing remote import URLs without echoing the secret", async () => {
-    const source =
-      "https://github.com/acme/private-skill?token=secret#token=secret";
+    const source = "https://github.com/acme/private-skill?token=secret#token=secret";
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source });
 
     expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(res.body).toEqual({
-      error:
-        "Remote skill source URLs cannot include credentials, query parameters, or fragments.",
+      error: "Remote skill source URLs cannot include credentials, query parameters, or fragments.",
     });
     expect(JSON.stringify(res.body)).not.toContain("secret");
     expect(mockCompanySkillPolicyService.evaluate).not.toHaveBeenCalled();
@@ -1051,15 +962,7 @@ describe("company skill mutation permissions", () => {
   });
 
   it("rejects malformed remote import URLs before policy evaluation", async () => {
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://" });
 
@@ -1072,21 +975,12 @@ describe("company skill mutation permissions", () => {
   });
 
   it("keeps platform actor restrictions separate from optional policy denials", async () => {
-    mockAccessService.decide.mockResolvedValue(
-      denySkillChangeDecision(
-        "deny_low_trust_boundary",
-        "Low-trust agents cannot use company-wide skill APIs.",
-      ),
-    );
+    mockAccessService.decide.mockResolvedValue(denySkillChangeDecision(
+      "deny_low_trust_boundary",
+      "Low-trust agents cannot use company-wide skill APIs.",
+    ));
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
@@ -1100,50 +994,34 @@ describe("company skill mutation permissions", () => {
 
   it("blocks shorthand GitHub imports when policy denies the canonical git source locator", async () => {
     mockAccessService.decide.mockResolvedValue(denySkillChangeDecision());
-    mockCompanySkillPolicyService.evaluate.mockImplementation(
-      async (input: {
-        resource?: { sourceType?: string; sourceLocator?: string };
-      }) => {
-        const resource = input.resource ?? {};
-        return resource.sourceType === "git" &&
-          resource.sourceLocator ===
-            "https://github.com/vercel-labs/agent-browser"
-          ? denySkillPolicy("skills.import")
-          : {
-              allowed: true,
-              action: "skills.import",
-              reason: "policy_default",
-              policyRevision: 1,
-              matchedRuleId: null,
-              remediation: null,
-            };
-      },
-    );
+    mockCompanySkillPolicyService.evaluate.mockImplementation(async (input: { resource?: { sourceType?: string; sourceLocator?: string } }) => {
+      const resource = input.resource ?? {};
+      return resource.sourceType === "git" && resource.sourceLocator === "https://github.com/vercel-labs/agent-browser"
+        ? denySkillPolicy("skills.import")
+        : {
+          allowed: true,
+          action: "skills.import",
+          reason: "policy_default",
+          policyRevision: 1,
+          matchedRuleId: null,
+          remediation: null,
+        };
+    });
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "board-user",
-        companyIds: ["company-1"],
-        source: "session",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor("board-user", "session")))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
     expect(res.body.error).toBe("Skill action denied by company policy");
-    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        companyId: "company-1",
-        action: "skills.import",
-        resource: expect.objectContaining({
-          sourceType: "git",
-          sourceLocator: "https://github.com/vercel-labs/agent-browser",
-        }),
+    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      companyId: "company-1",
+      action: "skills.import",
+      resource: expect.objectContaining({
+        sourceType: "git",
+        sourceLocator: "https://github.com/vercel-labs/agent-browser",
       }),
-    );
+    }));
     expect(mockCompanySkillService.importFromSource).not.toHaveBeenCalled();
   });
 
@@ -1155,42 +1033,31 @@ describe("company skill mutation permissions", () => {
       sourceType: "github",
       sourceLocator: "https://WWW.GitHub.com/Acme/Review.git",
     });
-    mockCompanySkillPolicyService.evaluate.mockImplementation(
-      async (input: { resource?: { sourceLocator?: string } }) =>
-        input.resource?.sourceLocator === "https://github.com/acme/review"
-          ? denySkillPolicy("skills.edit")
-          : {
-              allowed: true,
-              action: "skills.edit",
-              reason: "policy_default",
-              policyRevision: 1,
-              matchedRuleId: null,
-              remediation: null,
-            },
-    );
+    mockCompanySkillPolicyService.evaluate.mockImplementation(async (input: { resource?: { sourceLocator?: string } }) => (
+      input.resource?.sourceLocator === "https://github.com/acme/review"
+        ? denySkillPolicy("skills.edit")
+        : {
+          allowed: true,
+          action: "skills.edit",
+          reason: "policy_default",
+          policyRevision: 1,
+          matchedRuleId: null,
+          remediation: null,
+        }
+    ));
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "board-user",
-        companyIds: ["company-1"],
-        source: "session",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor("board-user", "session")))
       .patch("/api/companies/company-1/skills/skill-1")
       .send({ name: "Updated review" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
-    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skills.edit",
-        resource: expect.objectContaining({
-          sourceType: "git",
-          sourceLocator: "https://github.com/acme/review",
-        }),
+    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skills.edit",
+      resource: expect.objectContaining({
+        sourceType: "git",
+        sourceLocator: "https://github.com/acme/review",
       }),
-    );
+    }));
     expect(mockCompanySkillService.updateSkill).not.toHaveBeenCalled();
   });
 
@@ -1202,193 +1069,110 @@ describe("company skill mutation permissions", () => {
       sourceType: "github",
       sourceLocator: "https://github.com/acme/review",
     });
-    mockCompanySkillPolicyService.evaluate.mockResolvedValue(
-      denySkillPolicy("skills.create"),
-    );
+    mockCompanySkillPolicyService.evaluate.mockResolvedValue(denySkillPolicy("skills.create"));
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "board-user",
-        companyIds: ["company-1"],
-        source: "session",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor("board-user", "session")))
       .post("/api/companies/company-1/skills/skill-1/versions")
       .send({ label: "v1" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
-    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skills.create",
-        companyId: "company-1",
-        resource: expect.objectContaining({
-          skillId: "skill-1",
-        }),
+    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skills.create",
+      companyId: "company-1",
+      resource: expect.objectContaining({
+        skillId: "skill-1",
       }),
-    );
+    }));
     expect(mockCompanySkillService.createVersion).not.toHaveBeenCalled();
   });
 
   it("blocks npx skills add imports when policy denies the canonical git source locator", async () => {
     mockAccessService.decide.mockResolvedValue(denySkillChangeDecision());
-    mockCompanySkillPolicyService.evaluate.mockImplementation(
-      async (input: {
-        resource?: { sourceType?: string; sourceLocator?: string };
-      }) => {
-        const resource = input.resource ?? {};
-        return resource.sourceType === "git" &&
-          resource.sourceLocator ===
-            "https://github.com/vercel-labs/agent-browser"
-          ? denySkillPolicy("skills.import")
-          : {
-              allowed: true,
-              action: "skills.import",
-              reason: "policy_default",
-              policyRevision: 1,
-              matchedRuleId: null,
-              remediation: null,
-            };
-      },
-    );
+    mockCompanySkillPolicyService.evaluate.mockImplementation(async (input: { resource?: { sourceType?: string; sourceLocator?: string } }) => {
+      const resource = input.resource ?? {};
+      return resource.sourceType === "git" && resource.sourceLocator === "https://github.com/vercel-labs/agent-browser"
+        ? denySkillPolicy("skills.import")
+        : {
+          allowed: true,
+          action: "skills.import",
+          reason: "policy_default",
+          policyRevision: 1,
+          matchedRuleId: null,
+          remediation: null,
+        };
+    });
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "board-user",
-        companyIds: ["company-1"],
-        source: "session",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor("board-user", "session")))
       .post("/api/companies/company-1/skills/import")
-      .send({
-        source:
-          "npx skills add Vercel-Labs/Agent-Browser --skill agent-browser -g",
-      });
+      .send({ source: "npx skills add Vercel-Labs/Agent-Browser --skill agent-browser -g" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
     expect(res.body.error).toBe("Skill action denied by company policy");
-    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        companyId: "company-1",
-        action: "skills.import",
-        resource: expect.objectContaining({
-          sourceType: "git",
-          sourceLocator: "https://github.com/vercel-labs/agent-browser",
-        }),
+    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      companyId: "company-1",
+      action: "skills.import",
+      resource: expect.objectContaining({
+        sourceType: "git",
+        sourceLocator: "https://github.com/vercel-labs/agent-browser",
       }),
-    );
+    }));
     expect(mockCompanySkillService.importFromSource).not.toHaveBeenCalled();
   });
 
   it.each([
     {
       label: "tree directory",
-      source:
-        "https://github.com/Vercel-Labs/Agent-Browser/tree/main/skills/Upper.MD",
-      sourceLocator:
-        "https://github.com/vercel-labs/agent-browser/tree/main/skills/Upper.MD",
+      source: "https://github.com/Vercel-Labs/Agent-Browser/tree/main/skills/Upper.MD",
+      sourceLocator: "https://github.com/vercel-labs/agent-browser/tree/main/skills/Upper.MD",
     },
     {
       label: "blob file",
-      source:
-        "https://github.com/Vercel-Labs/Agent-Browser/blob/main/skills/Upper/SKILL.MD",
-      sourceLocator:
-        "https://github.com/vercel-labs/agent-browser/blob/main/skills/Upper/SKILL.MD",
+      source: "https://github.com/Vercel-Labs/Agent-Browser/blob/main/skills/Upper/SKILL.MD",
+      sourceLocator: "https://github.com/vercel-labs/agent-browser/blob/main/skills/Upper/SKILL.MD",
     },
-  ])(
-    "blocks uppercase .MD GitHub $label imports when policy denies the canonical git source locator",
-    async ({ source, sourceLocator }) => {
-      mockAccessService.decide.mockResolvedValue(denySkillChangeDecision());
-      mockCompanySkillPolicyService.evaluate.mockImplementation(
-        async (input: {
-          resource?: { sourceType?: string; sourceLocator?: string };
-        }) => {
-          const resource = input.resource ?? {};
-          return resource.sourceType === "git" &&
-            resource.sourceLocator === sourceLocator
-            ? denySkillPolicy("skills.import")
-            : {
-                allowed: true,
-                action: "skills.import",
-                reason: "policy_default",
-                policyRevision: 1,
-                matchedRuleId: null,
-                remediation: null,
-              };
-        },
-      );
-
-      const res = await request(
-        await createApp({
-          type: "board",
-          userId: "board-user",
-          companyIds: ["company-1"],
-          source: "session",
-          isInstanceAdmin: false,
-        }),
-      )
-        .post("/api/companies/company-1/skills/import")
-        .send({ source });
-
-      expect(res.status, JSON.stringify(res.body)).toBe(403);
-      expect(res.body.error).toBe("Skill action denied by company policy");
-      expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          companyId: "company-1",
+  ])("blocks uppercase .MD GitHub $label imports when policy denies the canonical git source locator", async ({ source, sourceLocator }) => {
+    mockAccessService.decide.mockResolvedValue(denySkillChangeDecision());
+    mockCompanySkillPolicyService.evaluate.mockImplementation(async (input: { resource?: { sourceType?: string; sourceLocator?: string } }) => {
+      const resource = input.resource ?? {};
+      return resource.sourceType === "git" && resource.sourceLocator === sourceLocator
+        ? denySkillPolicy("skills.import")
+        : {
+          allowed: true,
           action: "skills.import",
-          resource: expect.objectContaining({
-            sourceType: "git",
-            sourceLocator,
-          }),
-        }),
-      );
-      expect(mockCompanySkillService.importFromSource).not.toHaveBeenCalled();
-    },
-  );
+          reason: "policy_default",
+          policyRevision: 1,
+          matchedRuleId: null,
+          remediation: null,
+        };
+    });
+
+    const res = await request(await createApp(boardActor("board-user", "session")))
+      .post("/api/companies/company-1/skills/import")
+      .send({ source });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(403);
+    expect(res.body.error).toBe("Skill action denied by company policy");
+    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      companyId: "company-1",
+      action: "skills.import",
+      resource: expect.objectContaining({
+        sourceType: "git",
+        sourceLocator,
+      }),
+    }));
+    expect(mockCompanySkillService.importFromSource).not.toHaveBeenCalled();
+  });
 
   it("serves catalog listing without mutating company skills", async () => {
     mockCatalogService.listCatalogSkillsOrEmpty.mockReturnValue([
-      {
-        id: "taskcore:bundled:software-development:review",
-        key: "taskcore/bundled/software-development/review",
-        kind: "bundled",
-        category: "software-development",
-        slug: "review",
-        name: "review",
-        description: "Review code",
-        path: "catalog/bundled/software-development/review",
-        entrypoint: "SKILL.md",
-        trustLevel: "markdown_only",
-        compatibility: "compatible",
-        defaultInstall: false,
-        recommendedForRoles: ["engineer"],
-        requires: [],
-        tags: ["review"],
-        files: [
-          { path: "SKILL.md", kind: "skill", sizeBytes: 8, sha256: "abc" },
-        ],
-        contentHash: "sha256:abc",
-      },
+      createCatalogSkill(),
     ]);
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    ).get("/api/skills/catalog?kind=bundled&q=review");
+    const res = await request(await createApp(boardActor()))
+      .get("/api/skills/catalog?kind=bundled&q=review");
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(mockCatalogService.listCatalogSkillsOrEmpty).toHaveBeenCalledWith({
-      kind: "bundled",
-      q: "review",
-    });
+    expect(mockCatalogService.listCatalogSkillsOrEmpty).toHaveBeenCalledWith({ kind: "bundled", q: "review" });
     expect(mockCompanySkillService.importFromSource).not.toHaveBeenCalled();
     expect(mockCompanySkillService.installFromCatalog).not.toHaveBeenCalled();
     expect(mockLogActivity).not.toHaveBeenCalled();
@@ -1399,9 +1183,7 @@ describe("company skill mutation permissions", () => {
 
     const list = await request(app).get("/api/skills/catalog");
     const detail = await request(app).get("/api/skills/catalog/review");
-    const file = await request(app).get(
-      "/api/skills/catalog/review/files?path=SKILL.md",
-    );
+    const file = await request(app).get("/api/skills/catalog/review/files?path=SKILL.md");
 
     expect(list.status, JSON.stringify(list.body)).toBe(401);
     expect(detail.status, JSON.stringify(detail.body)).toBe(401);
@@ -1416,10 +1198,7 @@ describe("company skill mutation permissions", () => {
 
     const res = await request(app)
       .post("/api/companies/company-1/skills/import")
-      .send({
-        source:
-          "https://github.com/acme/private-skill?token=secret#token=secret",
-      });
+      .send({ source: "https://github.com/acme/private-skill?token=secret#token=secret" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(401);
     expect(res.body).toEqual({ error: "Authentication required" });
@@ -1444,69 +1223,44 @@ describe("company skill mutation permissions", () => {
   });
 
   it("serves catalog detail and files by catalog reference", async () => {
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
-    });
+    const app = await createApp(boardActor());
 
-    const detail = await request(app).get("/api/skills/catalog/review");
-    const file = await request(app).get(
-      "/api/skills/catalog/review/files?path=SKILL.md",
-    );
+    const detail = await request(app)
+      .get("/api/skills/catalog/review");
+    const file = await request(app)
+      .get("/api/skills/catalog/review/files?path=SKILL.md");
 
     expect(detail.status, JSON.stringify(detail.body)).toBe(200);
     expect(file.status, JSON.stringify(file.body)).toBe(200);
-    expect(mockCatalogService.getCatalogSkillOrThrow).toHaveBeenCalledWith(
-      "review",
-    );
-    expect(mockCatalogService.readCatalogSkillFile).toHaveBeenCalledWith(
-      "review",
-      "SKILL.md",
-    );
+    expect(mockCatalogService.getCatalogSkillOrThrow).toHaveBeenCalledWith("review");
+    expect(mockCatalogService.readCatalogSkillFile).toHaveBeenCalledWith("review", "SKILL.md");
     expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
   it("installs catalog skills with mutation permissions and logs provenance", async () => {
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/install-catalog")
       .send({
-        catalogSkillId: "taskcore:bundled:software-development:review",
+        catalogSkillId: "khulnasoft:bundled:software-development:review",
         slug: "review",
       });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockCompanySkillService.installFromCatalog).toHaveBeenCalledWith(
-      "company-1",
-      {
-        catalogSkillId: "taskcore:bundled:software-development:review",
-        slug: "review",
-      },
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        companyId: "company-1",
-        action: "company.skill_catalog_installed",
-        entityType: "company_skill",
-        entityId: "skill-1",
-        details: expect.objectContaining({
-          catalogId: "taskcore:bundled:software-development:review",
-          catalogKey: "taskcore/bundled/software-development/review",
-          originHash: "sha256:abc",
-        }),
+    expect(mockCompanySkillService.installFromCatalog).toHaveBeenCalledWith("company-1", {
+      catalogSkillId: "khulnasoft:bundled:software-development:review",
+      slug: "review",
+    }, expect.any(Function));
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      companyId: "company-1",
+      action: "company.skill_catalog_installed",
+      entityType: "company_skill",
+      entityId: "skill-1",
+      details: expect.objectContaining({
+        catalogId: "khulnasoft:bundled:software-development:review",
+        catalogKey: "khulnasoft/bundled/software-development/review",
+        originHash: "sha256:abc",
       }),
-    );
+    }));
   });
 
   it("tracks public GitHub skill imports with an explicit skill reference", async () => {
@@ -1538,15 +1292,7 @@ describe("company skill mutation permissions", () => {
       warnings: [],
     });
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
@@ -1557,124 +1303,87 @@ describe("company skill mutation permissions", () => {
     });
   });
 
-  it("streams discovery updates and a final result while retaining JSON compatibility", async () => {
-    const result = { candidates: [], commitSha: "a".repeat(40) };
-    mockSkillSourceService.discover.mockImplementation(
-      async (_input, _context, options) => {
-        await options?.onProgress({
-          type: "progress",
-          phase: "listing",
-          totalSkills: null,
-          checkedSkills: 0,
-          currentPath: null,
-          checkedFiles: 0,
-          totalFiles: null,
-        });
-        return result;
-      },
-    );
-    const app = createApp({
-      type: "board",
-      userId: "board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
+  it.each(["responsible-person", "local-board"])("does not persist API-key refresh authority from %s", async (onBehalfOfUserId) => {
+    const agent = { ...assignedAgentActor(), source: "agent_key", runId: undefined, onBehalfOfUserId,
+      onBehalfOfMemberships: [{ companyId: "company-1", membershipRole: "member", status: "active" }] };
+    const response = await request(createApp(agent)).post("/api/companies/company-1/skills/import")
+      .send({ source: "https://github.com/acme/public-skills" });
+    expect(response.status, JSON.stringify(response.body)).toBe(201);
+    expect(mockSkillSourceService.importFromUrl).toHaveBeenCalledWith("company-1", expect.anything(),
+      expect.objectContaining({ setup: { userId: null, agentId: agent.agentId, localTrusted: false } }));
+  });
+
+  it("derives refresh authority from the authenticated run instead of caller responsibility", async () => {
+    const agent = { ...assignedAgentActor(), source: "agent_jwt", onBehalfOfUserId: "unverified-person",
+      onBehalfOfMemberships: [{ companyId: "company-1", membershipRole: "member", status: "active" }] };
+    const response = await request(createApp(agent)).post("/api/companies/company-1/skills/import")
+      .send({ source: "https://github.com/acme/public-skills" });
+    expect(response.status, JSON.stringify(response.body)).toBe(201);
+    expect(mockCaptureRunIdentity).toHaveBeenCalledWith(expect.anything(), { companyId: "company-1", agentId: agent.agentId, runId: "run-1" }, { readScope: "identity" });
+    expect(mockSkillSourceService.importFromUrl).toHaveBeenCalledWith("company-1", expect.anything(),
+      expect.objectContaining({ setup: { userId: "validated-owner", agentId: agent.agentId, localTrusted: false } }));
+  });
+
+  it("rejects a run-authenticated import without a run identity", async () => {
+    await request(createApp({ ...assignedAgentActor(), source: "agent_jwt", runId: undefined }))
+      .post("/api/companies/company-1/skills/import").send({ source: "https://github.com/acme/public-skills" }).expect(403);
+    expect(mockSkillSourceService.importFromUrl).not.toHaveBeenCalled();
+  });
+
+  it('streams discovery updates and a final result while retaining JSON compatibility', async () => {
+    const result = { candidates: [], commitSha: 'a'.repeat(40) };
+    mockSkillSourceService.discover.mockImplementation(async (_input, _context, options) => {
+      await options?.onProgress({ type: 'progress', phase: 'listing', totalSkills: null, checkedSkills: 0, currentPath: null, checkedFiles: 0, totalFiles: null });
+      return result;
     });
-    const base = "/api/companies/company-1/skill-sources/discover";
-    const stream = await request(app)
-      .post(base)
-      .set("Accept", "application/x-ndjson")
-      .send({ repositoryUrl: "https://github.com/acme/skills" })
-      .expect(200);
-    expect(stream.headers["content-type"]).toContain("application/x-ndjson");
-    expect(stream.headers["cache-control"]).toBe("no-cache, no-transform");
-    expect(
-      stream.text
-        .trim()
-        .split("\n")
-        .map((line: string) => JSON.parse(line)),
-    ).toEqual([
-      expect.objectContaining({ type: "progress", phase: "listing" }),
-      { type: "complete", discovery: result },
+    const app = createApp({ type: 'board', userId: 'board', companyIds: ['company-1'], source: 'local_implicit' });
+    const base = '/api/companies/company-1/skill-sources/discover';
+    const stream = await request(app).post(base).set('Accept', 'application/x-ndjson').send({ repositoryUrl: 'https://github.com/acme/skills' }).expect(200);
+    expect(stream.headers['content-type']).toContain('application/x-ndjson');
+    expect(stream.headers['cache-control']).toBe('no-cache, no-transform');
+    expect(stream.text.trim().split('\n').map((line: string) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ type: 'progress', phase: 'listing' }), { type: 'complete', discovery: result },
     ]);
-    const json = await request(app)
-      .post(base)
-      .send({ repositoryUrl: "https://github.com/acme/skills" })
-      .expect(200);
+    const json = await request(app).post(base).send({ repositoryUrl: 'https://github.com/acme/skills' }).expect(200);
     expect(json.body).toEqual(result);
   });
-  it("terminates failed streams with an error instead of a complete or partial discovery", async () => {
-    mockSkillSourceService.discover.mockImplementation(
-      async (_input, _context, options) => {
-        await options.onProgress({ type: "progress", phase: "listing" });
-        throw new Error("Internal credential detail must not leak");
-      },
-    );
-    const res = await request(
-      createApp({
-        type: "board",
-        userId: "board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-      }),
-    )
-      .post("/api/companies/company-1/skill-sources/discover")
-      .set("Accept", "application/x-ndjson")
-      .send({ repositoryUrl: "https://github.com/acme/skills" })
-      .expect(200);
-    const events = res.text
-      .trim()
-      .split("\n")
-      .map((line: string) => JSON.parse(line));
-    expect(events.at(-1)).toEqual({
-      type: "error",
-      error: "Repository scan interrupted. Try again.",
-      status: 500,
+  it('terminates failed streams with an error instead of a complete or partial discovery', async () => {
+    mockSkillSourceService.discover.mockImplementation(async (_input, _context, options) => {
+      await options.onProgress({ type: 'progress', phase: 'listing' });
+      throw new Error('Internal credential detail must not leak');
     });
-    expect(
-      events.some((event: { type: string }) => event.type === "complete"),
-    ).toBe(false);
-    expect(res.text).not.toContain("credential detail");
+    const res = await request(createApp({ type: 'board', userId: 'board', companyIds: ['company-1'], source: 'local_implicit' }))
+      .post('/api/companies/company-1/skill-sources/discover').set('Accept', 'application/x-ndjson').send({ repositoryUrl: 'https://github.com/acme/skills' }).expect(200);
+    const events = res.text.trim().split('\n').map((line: string) => JSON.parse(line));
+    expect(events.at(-1)).toEqual({ type: 'error', error: 'Repository scan interrupted. Try again.', status: 500 });
+    expect(events.some((event: { type: string }) => event.type === 'complete')).toBe(false);
+    expect(res.text).not.toContain('credential detail');
   });
-  it("aborts discovery and closes a connected client whose progress stream never drains", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it('aborts discovery and closes a connected client whose progress stream never drains', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let response: express.Response | undefined;
     let signal: AbortSignal | undefined;
     const write = vi.fn(() => false);
-    mockSkillSourceService.discover.mockImplementation(
-      async (_input, _context, options) => {
-        signal = options.signal;
-        await options.onProgress({ type: "progress", phase: "downloading" });
-        throw new Error("A stalled scan must abort before continuing");
-      },
-    );
+    mockSkillSourceService.discover.mockImplementation(async (_input, _context, options) => {
+      signal = options.signal;
+      await options.onProgress({ type: 'progress', phase: 'downloading' });
+      throw new Error('A stalled scan must abort before continuing');
+    });
     try {
-      const app = createApp(
-        {
-          type: "board",
-          userId: "board",
-          companyIds: ["company-1"],
-          source: "local_implicit",
-        },
-        (res) => {
-          response = res;
-          res.write = write;
-        },
-      );
-      const pending = request(app)
-        .post("/api/companies/company-1/skill-sources/discover")
-        .set("Accept", "application/x-ndjson")
-        .send({ repositoryUrl: "https://github.com/acme/skills" })
-        .then(
-          () => null,
-          (error) => error,
-        );
+      const app = createApp({ type: 'board', userId: 'board', companyIds: ['company-1'], source: 'local_implicit' }, res => {
+        response = res;
+        res.write = write;
+      });
+      const pending = request(app).post('/api/companies/company-1/skill-sources/discover')
+        .set('Accept', 'application/x-ndjson').send({ repositoryUrl: 'https://github.com/acme/skills' })
+        .then(() => null, error => error);
       await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
       expect(signal?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(30_000);
       expect(await pending).toBeTruthy();
       expect(signal?.aborted).toBe(true);
       expect(response?.destroyed).toBe(true);
-      expect(response?.listenerCount("drain")).toBe(0);
+      expect(response?.listenerCount('drain')).toBe(0);
       expect(write).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -1682,50 +1391,40 @@ describe("company skill mutation permissions", () => {
     }
   });
 
+  it("requires an explicit skill disposition and revision when removing a source", async () => {
+    const app = createApp({ type: "board", userId: "member", companyIds: ["company-1"], source: "session" });
+    const path = "/api/companies/company-1/skill-sources/source-id";
+    for (const body of [{}, { revision: 0 }, { skills: "delete" }, { revision: 0, skills: "ignore" }]) {
+      await request(app).delete(path).send(body).expect(400);
+    }
+  });
+
+  it('lists authorized source branches with a validated connection override', async () => {
+    const app = createApp({ type: 'board', userId: 'member', companyIds: ['company-1'], source: 'session' });
+    const connectionId = '00000000-0000-4000-8000-000000000042';
+    const data = { defaultBranch: 'master', branches: [{ name: 'master', isDefault: true }], truncated: false };
+    mockSkillSourceService.branches.mockResolvedValue(data);
+    const path = '/api/companies/company-1/skill-sources/source-id/branches';
+    expect((await request(app).get(path).query({ connectionId }).expect(200)).body).toEqual(data);
+    expect(mockSkillSourceService.branches).toHaveBeenCalledWith('company-1', 'source-id', { connectionId }, expect.objectContaining({ read: expect.any(Function) }), expect.any(AbortSignal));
+    await request(app).get(path).query({ connectionId: 'invalid' }).expect(400);
+  });
+
   it("rejects cross-company source reads and mutations for board users and agents", async () => {
     for (const actor of [
-      {
-        type: "board",
-        userId: "member",
-        companyIds: ["company-1"],
-        isInstanceAdmin: true,
-        source: "session",
-      },
+      { type: "board", userId: "member", companyIds: ["company-1"], isInstanceAdmin: true, source: "session" },
       { type: "agent", agentId: "agent-1", companyId: "company-1" },
     ]) {
       const app = createApp(actor);
       const base = "/api/companies/company-2/skill-sources";
       const responses = await Promise.all([
-        request(app).get(base),
-        request(app).get(`${base}/repositories`),
-        request(app).get(`${base}/source-id`),
-        request(app)
-          .post(`${base}/discover`)
-          .send({ repositoryUrl: "https://github.com/acme/skills" }),
-        request(app)
-          .post(`${base}/discover`)
-          .set("Accept", "application/x-ndjson")
-          .send({ repositoryUrl: "https://github.com/acme/skills" }),
-        request(app)
-          .post(`${base}/preview`)
-          .send({
-            repositoryUrl: "https://github.com/acme/skills",
-            commitSha: "a".repeat(40),
-            skillPath: "SKILL.md",
-            filePath: "SKILL.md",
-          }),
-        request(app)
-          .post(base)
-          .send({
-            repositoryUrl: "https://github.com/acme/skills",
-            commitSha: "a".repeat(40),
-            selectedPaths: [],
-          }),
-        request(app)
-          .patch(`${base}/source-id`)
-          .send({ revision: 0, selectedPaths: [], excludedFolders: [] }),
-        request(app).post(`${base}/source-id/refresh`),
-        request(app).delete(`${base}/source-id`),
+        request(app).get(base), request(app).get(`${base}/repositories`), request(app).get(`${base}/source-id`), request(app).get(`${base}/source-id/branches`),
+        request(app).post(`${base}/discover`).send({ repositoryUrl: "https://github.com/acme/skills" }),
+        request(app).post(`${base}/discover`).set('Accept', 'application/x-ndjson').send({ repositoryUrl: "https://github.com/acme/skills" }),
+        request(app).post(`${base}/preview`).send({ repositoryUrl: "https://github.com/acme/skills", commitSha: "a".repeat(40), skillPath: "SKILL.md", filePath: "SKILL.md" }),
+        request(app).post(base).send({ repositoryUrl: "https://github.com/acme/skills", commitSha: "a".repeat(40), selectedPaths: [] }),
+        request(app).patch(`${base}/source-id`).send({ revision: 0, selectedPaths: [], excludedFolders: [] }),
+        request(app).post(`${base}/source-id/refresh`), request(app).delete(`${base}/source-id`),
       ]);
       for (const response of responses) expect(response.status).toBe(403);
     }
@@ -1733,32 +1432,13 @@ describe("company skill mutation permissions", () => {
   });
 
   it("omits source-managed repository identities from import telemetry", async () => {
-    mockCompanySkillService.importFromSource.mockResolvedValue({
-      imported: [
-        {
-          sourceType: "github",
-          key: "github/private-repo/private-skill-name",
-          slug: "private-skill-name",
-          metadata: { hostname: "github.com", skillSourceId: "source-1" },
-        },
-      ],
-      warnings: [],
-    });
-    await request(
-      createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-      }),
-    )
-      .post("/api/companies/company-1/skills/import")
-      .send({ source: "https://github.com/acme/private" })
-      .expect(201);
-    expect(mockTrackSkillImported).toHaveBeenCalledWith(expect.anything(), {
-      sourceType: "github",
-      skillRef: null,
-    });
+    mockCompanySkillService.importFromSource.mockResolvedValue({ imported: [{
+      sourceType: "github", key: "github/private-repo/private-skill-name", slug: "private-skill-name",
+      metadata: { hostname: "github.com", skillSourceId: "source-1" },
+    }], warnings: [] });
+    await request(createApp({ type: "board", userId: "local-board", companyIds: ["company-1"], source: "local_implicit" }))
+      .post("/api/companies/company-1/skills/import").send({ source: "https://github.com/acme/private" }).expect(201);
+    expect(mockTrackSkillImported).toHaveBeenCalledWith(expect.anything(), { sourceType: "github", skillRef: null });
   });
 
   it("does not expose a skill reference for non-public skill imports", async () => {
@@ -1790,15 +1470,7 @@ describe("company skill mutation permissions", () => {
       warnings: [],
     });
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://ghe.example.com/acme/private-skill" });
 
@@ -1834,15 +1506,7 @@ describe("company skill mutation permissions", () => {
       warnings: [],
     });
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    )
+    const res = await request(await createApp(boardActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/acme/private-skill" });
 
@@ -1861,30 +1525,16 @@ describe("company skill mutation permissions", () => {
       permissions: { canCreateSkills: false },
     });
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
-    expect(mockAccessService.hasPermission).not.toHaveBeenCalledWith(
-      "company-1",
-      "agent",
-      "55555555-5555-4555-8555-555555555555",
-      "agents:create",
-    );
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
+    expect(mockAccessService.hasPermission).not.toHaveBeenCalledWith("company-1", "agent", "55555555-5555-4555-8555-555555555555", "agents:create");
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalled();
   });
 
@@ -1895,16 +1545,9 @@ describe("company skill mutation permissions", () => {
       permissions: { canCreateSkills: true },
     });
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-2/skills/install-catalog")
-      .send({ catalogSkillId: "taskcore:bundled:software-development:review" });
+      .send({ catalogSkillId: "khulnasoft:bundled:software-development:review" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
     expect(mockCompanySkillService.installFromCatalog).not.toHaveBeenCalled();
@@ -1914,9 +1557,7 @@ describe("company skill mutation permissions", () => {
     const app = await createApp({ type: "board", source: "local_implicit" });
 
     await request(app)
-      .get(
-        "/api/companies/company-1/skills?sort=stars&categories[]=memory&category=git&scope=company&q=review&include=lastEditor",
-      )
+      .get("/api/companies/company-1/skills?sort=stars&categories[]=memory&category=git&scope=company&q=review&include=lastEditor")
       .expect(200);
     expect(mockCompanySkillService.list).toHaveBeenCalledWith("company-1", {
       q: "review",
@@ -1926,20 +1567,12 @@ describe("company skill mutation permissions", () => {
       include: ["lastEditor"],
     });
 
-    await request(app)
-      .get("/api/companies/company-1/skills/categories")
-      .expect(200);
-    expect(mockCompanySkillService.categoryCounts).toHaveBeenCalledWith(
-      "company-1",
-    );
+    await request(app).get("/api/companies/company-1/skills/categories").expect(200);
+    expect(mockCompanySkillService.categoryCounts).toHaveBeenCalledWith("company-1");
   });
 
   it("accepts category updates and logs the skill mutation", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     const res = await request(app)
       .patch("/api/companies/company-1/skills/skill-1")
@@ -1951,69 +1584,46 @@ describe("company skill mutation permissions", () => {
       categories: ["memory", "review"],
       sharingScope: "company",
     });
-    expect(mockCompanySkillService.updateSkill).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      {
+    expect(mockCompanySkillService.updateSkill).toHaveBeenCalledWith("company-1", "skill-1", {
+      categories: ["memory", "review"],
+      sharingScope: "company",
+    });
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      companyId: "company-1",
+      actorType: "user",
+      actorId: "user-1",
+      action: "company.skill_updated",
+      entityType: "company_skill",
+      entityId: "skill-1",
+      details: {
+        slug: "review",
         categories: ["memory", "review"],
         sharingScope: "company",
       },
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        companyId: "company-1",
-        actorType: "user",
-        actorId: "user-1",
-        action: "company.skill_updated",
-        entityType: "company_skill",
-        entityId: "skill-1",
-        details: {
-          slug: "review",
-          categories: ["memory", "review"],
-          sharingScope: "company",
-        },
-      }),
-    );
+    }));
   });
 
   it("creates skill versions and logs the mutation", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     await request(app)
       .post("/api/companies/company-1/skills/skill-1/versions")
       .send({ label: "v1" })
       .expect(201);
 
-    expect(mockCompanySkillService.createVersion).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      { label: "v1" },
-      {
-        type: "user",
-        userId: "user-1",
-      },
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_version_created",
-        entityType: "company_skill_version",
-        entityId: "version-1",
-      }),
-    );
+    expect(mockCompanySkillService.createVersion).toHaveBeenCalledWith("company-1", "skill-1", { label: "v1" }, {
+      type: "user",
+      userId: "user-1",
+   }, { publication: expect.objectContaining({ validate: expect.any(Function), afterPublish: expect.any(Function) }) });
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_version_created",
+      entityType: "company_skill_version",
+      entityId: "version-1",
+    }));
   });
 
   it("deletes skill files and logs the mutation", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     const res = await request(app)
       .delete("/api/companies/company-1/skills/skill-1/files")
@@ -2021,59 +1631,37 @@ describe("company skill mutation permissions", () => {
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
 
-    expect(mockCompanySkillService.deleteFile).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      {
+    expect(mockCompanySkillService.deleteFile).toHaveBeenCalledWith("company-1", "skill-1", {
+      path: "references",
+      target: "folder",
+    }, {
+      type: "user",
+      userId: "user-1",
+   }, expect.objectContaining({ validate: expect.any(Function), afterPublish: expect.any(Function) }));
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_file_deleted",
+      entityType: "company_skill",
+      entityId: "skill-1",
+      details: {
         path: "references",
         target: "folder",
+        deletedPaths: ["references/example.md"],
       },
-      {
-        type: "user",
-        userId: "user-1",
-      },
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_file_deleted",
-        entityType: "company_skill",
-        entityId: "skill-1",
-        details: {
-          path: "references",
-          target: "folder",
-          deletedPaths: ["references/example.md"],
-        },
-      }),
-    );
+    }));
   });
 
   it("stars, forks, and comments on skills through company-scoped endpoints", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
+
+    await request(app).post("/api/companies/company-1/skills/skill-1/star").send({}).expect(200);
+    expect(mockCompanySkillService.starSkill).toHaveBeenCalledWith("company-1", "skill-1", {
+      type: "user",
       userId: "user-1",
     });
 
-    await request(app)
-      .post("/api/companies/company-1/skills/skill-1/star")
-      .send({})
-      .expect(200);
-    expect(mockCompanySkillService.starSkill).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      {
-        type: "user",
-        userId: "user-1",
-      },
-    );
-
     const forkRes = await request(app)
       .post("/api/companies/company-1/skills/skill-1/fork")
-      .send({
-        slug: "review-fork",
-        reassignAgentIds: ["11111111-1111-4111-8111-111111111111"],
-      })
+      .send({ slug: "review-fork", reassignAgentIds: ["11111111-1111-4111-8111-111111111111"] })
       .expect(201);
     expect(forkRes.body).toMatchObject({
       skill: { id: "skill-fork", slug: "review-fork" },
@@ -2083,71 +1671,42 @@ describe("company skill mutation permissions", () => {
     expect(mockCompanySkillService.forkSkill).toHaveBeenCalledWith(
       "company-1",
       "skill-1",
-      {
-        slug: "review-fork",
-        reassignAgentIds: ["11111111-1111-4111-8111-111111111111"],
-      },
+      { slug: "review-fork", reassignAgentIds: ["11111111-1111-4111-8111-111111111111"] },
       {
         type: "user",
         userId: "user-1",
       },
+      expect.objectContaining({ validate: expect.any(Function), afterPublish: expect.any(Function) }),
     );
 
-    await request(app)
-      .get("/api/companies/company-1/skills/skill-1/fork-precheck")
-      .expect(200);
-    expect(mockCompanySkillService.forkPrecheck).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      {
-        type: "user",
-        userId: "user-1",
-      },
-    );
+    await request(app).get("/api/companies/company-1/skills/skill-1/fork-precheck").expect(200);
+    expect(mockCompanySkillService.forkPrecheck).toHaveBeenCalledWith("company-1", "skill-1", {
+      type: "user",
+      userId: "user-1",
+    });
 
-    await request(app)
-      .post("/api/companies/company-1/skills/skill-1/comments")
-      .send({ body: "Looks good" })
-      .expect(201);
-    expect(mockCompanySkillService.createComment).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      { body: "Looks good" },
-      {
-        type: "user",
-        userId: "user-1",
-      },
-    );
+    await request(app).post("/api/companies/company-1/skills/skill-1/comments").send({ body: "Looks good" }).expect(201);
+    expect(mockCompanySkillService.createComment).toHaveBeenCalledWith("company-1", "skill-1", { body: "Looks good" }, {
+      type: "user",
+      userId: "user-1",
+    });
 
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_starred",
-        entityId: "skill-1",
-      }),
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_forked",
-        entityId: "skill-fork",
-      }),
-    );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_comment_created",
-        entityId: "comment-1",
-      }),
-    );
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_starred",
+      entityId: "skill-1",
+    }));
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_forked",
+      entityId: "skill-fork",
+    }));
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_comment_created",
+      entityId: "comment-1",
+    }));
   });
 
   it("renames a skill and logs the rename activity", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     const res = await request(app)
       .post("/api/companies/company-1/skills/skill-1/rename")
@@ -2155,12 +1714,7 @@ describe("company skill mutation permissions", () => {
       .expect(200);
 
     expect(res.body).toMatchObject({
-      skill: {
-        id: "skill-1",
-        name: "Ship PR",
-        slug: "ship-pr",
-        key: "company/company-1/ship-pr",
-      },
+      skill: { id: "skill-1", name: "Ship PR", slug: "ship-pr", key: "company/company-1/ship-pr" },
       previousName: "Review",
       previousSlug: "review",
       previousKey: "company/company-1/review",
@@ -2169,20 +1723,18 @@ describe("company skill mutation permissions", () => {
       "company-1",
       "skill-1",
       { name: "Ship PR", slug: "ship-pr" },
+      expect.objectContaining({ validate: expect.any(Function), afterPublish: expect.any(Function) }),
     );
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_renamed",
-        entityType: "company_skill",
-        entityId: "skill-1",
-        details: expect.objectContaining({
-          previousSlug: "review",
-          slug: "ship-pr",
-          reassignedAgentIds: ["11111111-1111-4111-8111-111111111111"],
-        }),
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_renamed",
+      entityType: "company_skill",
+      entityId: "skill-1",
+      details: expect.objectContaining({
+        previousSlug: "review",
+        slug: "ship-pr",
+        reassignedAgentIds: ["11111111-1111-4111-8111-111111111111"],
       }),
-    );
+    }));
   });
 
   it("does not log rename activity for a normalized no-op", async () => {
@@ -2198,23 +1750,16 @@ describe("company skill mutation permissions", () => {
       previousKey: "company/company-1/review",
       reassignments: [],
     });
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     await request(app)
       .post("/api/companies/company-1/skills/skill-1/rename")
       .send({ name: "Review", slug: "review" })
       .expect(200);
 
-    expect(mockLogActivity).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_renamed",
-      }),
-    );
+    expect(mockLogActivity).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_renamed",
+    }));
   });
 
   it("attributes rename activity to the calling agent API key", async () => {
@@ -2232,24 +1777,17 @@ describe("company skill mutation permissions", () => {
       .send({ name: "Ship PR", slug: "ship-pr" })
       .expect(200);
 
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        action: "company.skill_renamed",
-        actorType: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        runId: "run-1",
-        agentApiKeyId: "agent-key-1",
-      }),
-    );
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: "company.skill_renamed",
+      actorType: "agent",
+      agentId: "55555555-5555-4555-8555-555555555555",
+      runId: "run-1",
+      agentApiKeyId: "agent-key-1",
+    }));
   });
 
   it("rejects a rename request with a missing name", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     await request(app)
       .post("/api/companies/company-1/skills/skill-1/rename")
@@ -2259,11 +1797,7 @@ describe("company skill mutation permissions", () => {
   });
 
   it("rejects a rename request with a multiline name", async () => {
-    const app = await createApp({
-      type: "board",
-      source: "local_implicit",
-      userId: "user-1",
-    });
+    const app = await createApp({ type: "board", source: "local_implicit", userId: "user-1" });
 
     await request(app)
       .post("/api/companies/company-1/skills/skill-1/rename")
@@ -2275,52 +1809,32 @@ describe("company skill mutation permissions", () => {
   it("does not synthesize a shared board user id for board actors without user ids", async () => {
     const app = await createApp({ type: "board", source: "local_implicit" });
 
-    await request(app)
-      .post("/api/companies/company-1/skills/skill-1/star")
-      .send({})
-      .expect(200);
+    await request(app).post("/api/companies/company-1/skills/skill-1/star").send({}).expect(200);
 
-    expect(mockCompanySkillService.starSkill).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      {
-        type: "user",
-        userId: null,
-      },
-    );
+    expect(mockCompanySkillService.starSkill).toHaveBeenCalledWith("company-1", "skill-1", {
+      type: "user",
+      userId: null,
+    });
   });
 
   it("allows agents with direct skills:create grants to mutate company skills", async () => {
-    mockAccessService.decide.mockResolvedValue(
-      allowSkillChangeDecision("allow_direct_change"),
-    );
+    mockAccessService.decide.mockResolvedValue(allowSkillChangeDecision("allow_direct_change"));
     mockAgentService.getById.mockResolvedValue({
       id: "55555555-5555-4555-8555-555555555555",
       companyId: "company-1",
       permissions: { canCreateSkills: false },
     });
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
-    expect(
-      mockReflectionCoachMutationGate.assertConsented,
-    ).not.toHaveBeenCalled();
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
+    expect(mockReflectionCoachMutationGate.assertConsented).not.toHaveBeenCalled();
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalledWith(
       "company-1",
       "https://github.com/vercel-labs/agent-browser",
@@ -2329,105 +1843,49 @@ describe("company skill mutation permissions", () => {
 
   it("does not require consent for suggest-tier skill mutations under the open default", async () => {
     const { forbidden } = await import("../errors.js");
-    mockAccessService.decide.mockResolvedValue(
-      denySkillChangeDecision(
-        "deny_missing_consent",
-        "Permission skills:suggest-changes requires accepted change consent before applying this mutation.",
-      ),
-    );
-    mockReflectionCoachMutationGate.assertConsented.mockRejectedValue(
-      forbidden("gate required", {
-        code: "reflection_coach_mutation_gate_required",
-      }),
-    );
+    mockAccessService.decide.mockResolvedValue(denySkillChangeDecision(
+      "deny_missing_consent",
+      "Permission skills:suggest-changes requires accepted change consent before applying this mutation.",
+    ));
+    mockReflectionCoachMutationGate.assertConsented.mockRejectedValue(forbidden("gate required", {
+      code: "reflection_coach_mutation_gate_required",
+    }));
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "reflection-coach",
-        companyId: "company-1",
-        runId: "run-apply",
-      }),
-    )
+    const res = await request(await createApp({
+      type: "agent",
+      agentId: "reflection-coach",
+      companyId: "company-1",
+      runId: "run-apply",
+    }))
       .post("/api/companies/company-1/skills")
-      .send({
-        name: "Reflection Draft",
-        slug: "reflection-draft",
-        markdown: "# Draft",
-      });
+      .send({ name: "Reflection Draft", slug: "reflection-draft", markdown: "# Draft" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(
-      mockReflectionCoachMutationGate.assertConsented,
-    ).not.toHaveBeenCalled();
+    expect(mockReflectionCoachMutationGate.assertConsented).not.toHaveBeenCalled();
     expect(mockCompanySkillService.createLocalSkill).toHaveBeenCalled();
   });
 
-  it("does not invoke the legacy consent gate under the open default", async () => {
-    mockAccessService.decide.mockResolvedValue(
-      denySkillChangeDecision(
-        "deny_missing_consent",
-        "Permission skills:suggest-changes requires accepted change consent before applying this mutation.",
-      ),
-    );
-    mockReflectionCoachMutationGate.assertConsented.mockRejectedValue(
-      new Error("database unavailable"),
-    );
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "reflection-coach",
-        companyId: "company-1",
-        runId: "run-apply",
-      }),
-    )
-      .post("/api/companies/company-1/skills")
-      .send({
-        name: "Reflection Draft",
-        slug: "reflection-draft",
-        markdown: "# Draft",
-      });
-
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(
-      mockReflectionCoachMutationGate.assertConsented,
-    ).not.toHaveBeenCalled();
-    expect(mockCompanySkillService.createLocalSkill).toHaveBeenCalled();
-  });
 
   it("allows suggest-tier skill mutations without a second consent decision", async () => {
     mockAccessService.decide
-      .mockResolvedValueOnce(
-        denySkillChangeDecision(
-          "deny_missing_consent",
-          "Permission skills:suggest-changes requires accepted change consent before applying this mutation.",
-        ),
-      )
-      .mockResolvedValueOnce(
-        allowSkillChangeDecision("allow_consented_change"),
-      );
+      .mockResolvedValueOnce(denySkillChangeDecision(
+        "deny_missing_consent",
+        "Permission skills:suggest-changes requires accepted change consent before applying this mutation.",
+      ))
+      .mockResolvedValueOnce(allowSkillChangeDecision("allow_consented_change"));
     mockAgentService.getById.mockResolvedValue({
       id: "55555555-5555-4555-8555-555555555555",
       companyId: "company-1",
       permissions: {},
     });
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(
-      mockReflectionCoachMutationGate.assertConsented,
-    ).not.toHaveBeenCalled();
+    expect(mockReflectionCoachMutationGate.assertConsented).not.toHaveBeenCalled();
     expect(mockAccessService.decide).toHaveBeenCalledTimes(1);
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalledWith(
       "company-1",
@@ -2443,24 +1901,15 @@ describe("company skill mutation permissions", () => {
       permissions: {},
     });
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "55555555-5555-4555-8555-555555555555",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp(assignedAgentActor()))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalled();
   });
 
@@ -2471,50 +1920,33 @@ describe("company skill mutation permissions", () => {
       companyId: "company-1",
       permissions: { canCreateSkills: false },
     });
-    mockAccessService.hasPermission.mockImplementation(
-      async (
-        _companyId: string,
-        _principalType: string,
-        _principalId: string,
-        key: string,
-      ) => key === "agents:create",
-    );
+    mockAccessService.hasPermission.mockImplementation(async (
+      _companyId: string,
+      _principalType: string,
+      _principalId: string,
+      key: string,
+    ) => key === "agents:create");
 
-    const res = await request(
-      await createApp({
-        type: "agent",
-        agentId: "agent-1",
-        companyId: "company-1",
-        runId: "run-1",
-      }),
-    )
+    const res = await request(await createApp({
+      type: "agent",
+      agentId: "agent-1",
+      companyId: "company-1",
+      runId: "run-1",
+    }))
       .post("/api/companies/company-1/skills/import")
       .send({ source: "https://github.com/vercel-labs/agent-browser" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockAccessService.decide).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "skill_config:update",
-        resource: { type: "company", companyId: "company-1" },
-      }),
-    );
-    expect(mockAccessService.hasPermission).not.toHaveBeenCalledWith(
-      "company-1",
-      "agent",
-      "agent-1",
-      "agents:create",
-    );
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skill_config:update",
+      resource: { type: "company", companyId: "company-1" },
+    }));
+    expect(mockAccessService.hasPermission).not.toHaveBeenCalledWith("company-1", "agent", "agent-1", "agents:create");
     expect(mockCompanySkillService.importFromSource).toHaveBeenCalled();
   });
 
   it("routes skill test input CRUD through skills mutation permissions", async () => {
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
-    });
+    const app = await createApp(boardActor());
 
     const created = await request(app)
       .post("/api/companies/company-1/skills/skill-1/test-inputs")
@@ -2528,9 +1960,7 @@ describe("company skill mutation permissions", () => {
     );
 
     const updated = await request(app)
-      .patch(
-        "/api/companies/company-1/skills/skill-1/test-inputs/11111111-1111-4111-8111-111111111111",
-      )
+      .patch("/api/companies/company-1/skills/skill-1/test-inputs/11111111-1111-4111-8111-111111111111")
       .send({ name: "smoke/renamed", content: "Try the skill again" });
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     expect(mockCompanySkillService.updateTestInput).toHaveBeenCalledWith(
@@ -2540,9 +1970,8 @@ describe("company skill mutation permissions", () => {
       { name: "smoke/renamed", content: "Try the skill again" },
     );
 
-    const removed = await request(app).delete(
-      "/api/companies/company-1/skills/skill-1/test-inputs/11111111-1111-4111-8111-111111111111",
-    );
+    const removed = await request(app)
+      .delete("/api/companies/company-1/skills/skill-1/test-inputs/11111111-1111-4111-8111-111111111111");
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     expect(mockCompanySkillService.deleteTestInput).toHaveBeenCalledWith(
       "company-1",
@@ -2552,44 +1981,24 @@ describe("company skill mutation permissions", () => {
   });
 
   it("routes skill test run template CRUD through skills mutation permissions", async () => {
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
-    });
+    const app = await createApp(boardActor());
 
-    const listed = await request(app).get(
-      "/api/companies/company-1/skill-test-run-templates",
-    );
+    const listed = await request(app).get("/api/companies/company-1/skill-test-run-templates");
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
-    expect(mockCompanySkillService.listTestRunTemplates).toHaveBeenCalledWith(
-      "company-1",
-    );
+    expect(mockCompanySkillService.listTestRunTemplates).toHaveBeenCalledWith("company-1");
 
     const created = await request(app)
       .post("/api/companies/company-1/skill-test-run-templates")
-      .send({
-        name: "Custom template",
-        description: "Custom run guidance",
-        body: "Run {{skillName}}.",
-      });
+      .send({ name: "Custom template", description: "Custom run guidance", body: "Run {{skillName}}." });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(mockCompanySkillService.createTestRunTemplate).toHaveBeenCalledWith(
       "company-1",
-      {
-        name: "Custom template",
-        description: "Custom run guidance",
-        body: "Run {{skillName}}.",
-      },
+      { name: "Custom template", description: "Custom run guidance", body: "Run {{skillName}}." },
       { type: "user", userId: "local-board" },
     );
 
     const updated = await request(app)
-      .patch(
-        "/api/companies/company-1/skill-test-run-templates/66666666-6666-4666-8666-666666666666",
-      )
+      .patch("/api/companies/company-1/skill-test-run-templates/66666666-6666-4666-8666-666666666666")
       .send({ name: "Renamed template" });
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     expect(mockCompanySkillService.updateTestRunTemplate).toHaveBeenCalledWith(
@@ -2599,9 +2008,8 @@ describe("company skill mutation permissions", () => {
       { type: "user", userId: "local-board" },
     );
 
-    const removed = await request(app).delete(
-      "/api/companies/company-1/skill-test-run-templates/66666666-6666-4666-8666-666666666666",
-    );
+    const removed = await request(app)
+      .delete("/api/companies/company-1/skill-test-run-templates/66666666-6666-4666-8666-666666666666");
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     expect(mockCompanySkillService.deleteTestRunTemplate).toHaveBeenCalledWith(
       "company-1",
@@ -2610,237 +2018,131 @@ describe("company skill mutation permissions", () => {
   });
 
   it("creates and cancels skill test runs through hidden issue orchestration", async () => {
-    mockCompanySkillService.createTestRun.mockImplementationOnce(
-      async (
-        _companyId: string,
-        _skillId: string,
-        _body: unknown,
-        _actor: unknown,
-        deps: {
-          createHarnessIssue: (
-            input: Record<string, unknown>,
-          ) => Promise<unknown>;
-          wakeHarnessIssue: (
-            issueId: string,
-            agentId: string,
-          ) => Promise<unknown>;
-        },
-      ) => {
-        await deps.createHarnessIssue({
-          id: "44444444-4444-4444-8444-444444444444",
-          title: "Skill test: Review",
-          description: "Try the skill",
-          assigneeAgentId: "55555555-5555-4555-8555-555555555555",
-          harnessKind: "skill_test",
-          workMode: "skill_test",
-          status: "todo",
-          originKind: "skill_test",
-          originId: "22222222-2222-4222-8222-222222222222",
-          originFingerprint: "skill_test:22222222-2222-4222-8222-222222222222",
-        });
-        await deps.wakeHarnessIssue(
-          "44444444-4444-4444-8444-444444444444",
-          "55555555-5555-4555-8555-555555555555",
-        );
-        return {
-          id: "22222222-2222-4222-8222-222222222222",
-          companyId: "company-1",
-          skillId: "skill-1",
-          inputId: "11111111-1111-4111-8111-111111111111",
-          inputSnapshot: "Try the skill",
-          skillVersionId: "33333333-3333-4333-8333-333333333333",
-          agentId: "55555555-5555-4555-8555-555555555555",
-          agentConfigSnapshot: { adapterType: "codex_local" },
-          issueId: "44444444-4444-4444-8444-444444444444",
-          templateId: "built-in:default-test-template",
-          templateName: "Default test template",
-          templateBody: "Default {{skillName}}",
-          renderedTemplateBody: "Default Review",
-          harnessIssueDescription: "Try the skill\n\n---\n\nDefault Review",
-          status: "queued",
-          outputDocumentKey: "output",
-          outputSnapshot: "",
-          error: null,
-          deletedAt: null,
-          supersededAt: null,
-          harnessIssueExpiresAt: null,
-          harnessIssueDeletedAt: null,
-          createdAt: new Date("2026-05-26T00:00:00.000Z"),
-          updatedAt: new Date("2026-05-26T00:00:00.000Z"),
-          cost: {
-            costCents: 0,
-            inputTokens: 0,
-            cachedInputTokens: 0,
-            outputTokens: 0,
-          },
-          taskExpired: false,
-        };
+    const pluginWorkerManager = {} as PluginWorkerManager;
+    mockCompanySkillService.createTestRun.mockImplementationOnce(async (
+      _companyId: string,
+      _skillId: string,
+      _body: unknown,
+      _actor: unknown,
+      deps: {
+        createHarnessIssue: (input: Record<string, unknown>) => Promise<unknown>;
+        wakeHarnessIssue: (issueId: string, agentId: string) => Promise<unknown>;
       },
-    );
-    mockCompanySkillService.cancelTestRun.mockImplementationOnce(
-      async (
-        _companyId: string,
-        _skillId: string,
-        _runId: string,
-        deps: { cancelHarnessIssue: (issueId: string) => Promise<unknown> },
-      ) => {
-        await deps.cancelHarnessIssue("44444444-4444-4444-8444-444444444444");
-        return {
-          id: "22222222-2222-4222-8222-222222222222",
-          companyId: "company-1",
-          skillId: "skill-1",
-          inputId: "11111111-1111-4111-8111-111111111111",
-          inputSnapshot: "Try the skill",
-          skillVersionId: "33333333-3333-4333-8333-333333333333",
-          agentId: "55555555-5555-4555-8555-555555555555",
-          agentConfigSnapshot: { adapterType: "codex_local" },
-          issueId: "44444444-4444-4444-8444-444444444444",
-          templateId: "built-in:default-test-template",
-          templateName: "Default test template",
-          templateBody: "Default {{skillName}}",
-          renderedTemplateBody: "Default Review",
-          harnessIssueDescription: "Try the skill\n\n---\n\nDefault Review",
-          status: "cancelled",
-          outputDocumentKey: "output",
-          outputSnapshot: "",
-          error: "Cancelled by operator",
-          deletedAt: null,
-          supersededAt: null,
-          harnessIssueExpiresAt: null,
-          harnessIssueDeletedAt: null,
-          createdAt: new Date("2026-05-26T00:00:00.000Z"),
-          updatedAt: new Date("2026-05-26T00:01:00.000Z"),
-          cost: {
-            costCents: 0,
-            inputTokens: 0,
-            cachedInputTokens: 0,
-            outputTokens: 0,
-          },
-          taskExpired: false,
-        };
-      },
-    );
-
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
+    ) => {
+      await deps.createHarnessIssue({
+        id: "44444444-4444-4444-8444-444444444444",
+        title: "Skill test: Review",
+        description: "Try the skill",
+        assigneeAgentId: "55555555-5555-4555-8555-555555555555",
+        harnessKind: "skill_test",
+        workMode: "skill_test",
+        status: "todo",
+        originKind: "skill_test",
+        originId: "22222222-2222-4222-8222-222222222222",
+        originFingerprint: "skill_test:22222222-2222-4222-8222-222222222222",
+      });
+      await deps.wakeHarnessIssue("44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555");
+      return {
+        ...createSkillTestRunDetails(),
+        createdAt: new Date("2026-05-26T00:00:00.000Z"),
+        updatedAt: new Date("2026-05-26T00:00:00.000Z"),
+        cost: { costCents: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+        taskExpired: false,
+      };
     });
+    mockCompanySkillService.cancelTestRun.mockImplementationOnce(async (
+      _companyId: string,
+      _skillId: string,
+      _runId: string,
+      deps: { cancelHarnessIssue: (issueId: string) => Promise<unknown> },
+    ) => {
+      await deps.cancelHarnessIssue("44444444-4444-4444-8444-444444444444");
+      return {
+        ...createSkillTestRunDetails({ status: "cancelled", error: "Cancelled by operator" }),
+        createdAt: new Date("2026-05-26T00:00:00.000Z"),
+        updatedAt: new Date("2026-05-26T00:01:00.000Z"),
+        cost: { costCents: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+        taskExpired: false,
+      };
+    });
+
+    const app = await createApp(boardActor(), undefined, {}, { pluginWorkerManager });
+    expect(mockHeartbeatFactory).toHaveBeenCalledWith(expect.anything(), { pluginWorkerManager });
 
     const created = await request(app)
       .post("/api/companies/company-1/skills/skill-1/test-runs")
-      .send({
-        inputId: "11111111-1111-4111-8111-111111111111",
-        agentId: "55555555-5555-4555-8555-555555555555",
-      });
+      .send({ inputId: "11111111-1111-4111-8111-111111111111", agentId: "55555555-5555-4555-8555-555555555555" });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    expect(mockIssueService.create).toHaveBeenCalledWith(
-      "company-1",
-      expect.objectContaining({
-        harnessKind: "skill_test",
-        workMode: "skill_test",
-        assigneeAgentId: "55555555-5555-4555-8555-555555555555",
-        description: "Try the skill",
-      }),
-    );
-    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-      "55555555-5555-4555-8555-555555555555",
-      expect.objectContaining({
-        reason: "skill_test_run_created",
-        payload: expect.objectContaining({
-          issueId: "44444444-4444-4444-8444-444444444444",
-          skillId: "skill-1",
-        }),
-      }),
-    );
+    expect(mockIssueService.create).toHaveBeenCalledWith("company-1", expect.objectContaining({
+      harnessKind: "skill_test",
+      workMode: "skill_test",
+      assigneeAgentId: "55555555-5555-4555-8555-555555555555",
+      description: "Try the skill",
+    }));
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith("55555555-5555-4555-8555-555555555555", expect.objectContaining({
+      reason: "skill_test_run_created",
+      payload: expect.objectContaining({ issueId: "44444444-4444-4444-8444-444444444444", skillId: "skill-1" }),
+    }));
 
     const cancelled = await request(app)
-      .post(
-        "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222/cancel",
-      )
+      .post("/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222/cancel")
       .send({});
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
-    expect(mockHeartbeatService.cancelRun).toHaveBeenCalledWith(
-      "run-1",
-      "Cancelled by skill test run request",
-    );
-    expect(mockIssueService.update).toHaveBeenCalledWith(
-      "44444444-4444-4444-8444-444444444444",
-      expect.objectContaining({
-        status: "cancelled",
-        actorUserId: "local-board",
-      }),
-    );
+    expect(mockHeartbeatService.cancelRun).toHaveBeenCalledWith("run-1", "Cancelled by skill test run request");
+    expect(mockIssueService.update).toHaveBeenCalledWith("44444444-4444-4444-8444-444444444444", expect.objectContaining({
+      status: "cancelled",
+      actorUserId: "local-board",
+    }));
   });
 
   it.each([
     ["create", "post", "/api/companies/company-1/skills/skill-1/test-runs"],
-    [
-      "cancel",
-      "post",
-      "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222/cancel",
-    ],
-    [
-      "delete",
-      "delete",
-      "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222",
-    ],
-  ] as const)(
-    "denies agents without tasks:assign permission from %s test runs",
-    async (_operation, method, path) => {
-      mockAccessService.decide.mockImplementation(
-        async (input: { action: string }) => {
-          if (input.action === "tasks:assign") return denyTaskAssignDecision();
-          return allowSkillChangeDecision();
-        },
-      );
-      mockCompanySkillService.getTestRunDetail.mockResolvedValue({
-        id: "22222222-2222-4222-8222-222222222222",
-        companyId: "company-1",
-        skillId: "skill-1",
-        issueId: "44444444-4444-4444-8444-444444444444",
+    ["cancel", "post", "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222/cancel"],
+    ["delete", "delete", "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222"],
+  ] as const)("denies agents without tasks:assign permission from %s test runs", async (_operation, method, path) => {
+    mockAccessService.decide.mockImplementation(async (input: { action: string }) => {
+      if (input.action === "tasks:assign") return denyTaskAssignDecision();
+      return allowSkillChangeDecision();
+    });
+    mockCompanySkillService.getTestRunDetail.mockResolvedValue({
+      id: "22222222-2222-4222-8222-222222222222",
+      companyId: "company-1",
+      skillId: "skill-1",
+      issueId: "44444444-4444-4444-8444-444444444444",
+      agentId: "55555555-5555-4555-8555-555555555555",
+      status: "queued",
+    });
+
+    const app = await createApp({
+      type: "agent",
+      agentId: "agent-1",
+      companyId: "company-1",
+      keyScope: null,
+      runId: "run-1",
+    });
+    const response = method === "post"
+      ? await request(app)[method](path).send({
+        inputId: "11111111-1111-4111-8111-111111111111",
         agentId: "55555555-5555-4555-8555-555555555555",
-        status: "queued",
-      });
+      })
+      : await request(app)[method](path);
 
-      const app = await createApp({
-        type: "agent",
-        agentId: "agent-1",
+    expect(response.status, JSON.stringify(response.body)).toBe(403);
+    expect(response.body.error).toBe("Missing permission: tasks:assign");
+    expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      action: "skills.test",
+    }));
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "tasks:assign",
+      resource: expect.objectContaining({
+        type: "issue",
         companyId: "company-1",
-        keyScope: null,
-        runId: "run-1",
-      });
-      const response =
-        method === "post"
-          ? await request(app)[method](path).send({
-              inputId: "11111111-1111-4111-8111-111111111111",
-              agentId: "55555555-5555-4555-8555-555555555555",
-            })
-          : await request(app)[method](path);
-
-      expect(response.status, JSON.stringify(response.body)).toBe(403);
-      expect(response.body.error).toBe("Missing permission: tasks:assign");
-      expect(mockCompanySkillPolicyService.evaluate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "skills.test",
-        }),
-      );
-      expect(mockAccessService.decide).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "tasks:assign",
-          resource: expect.objectContaining({
-            type: "issue",
-            companyId: "company-1",
-          }),
-        }),
-      );
-      expect(mockCompanySkillService.createTestRun).not.toHaveBeenCalled();
-      expect(mockCompanySkillService.cancelTestRun).not.toHaveBeenCalled();
-      expect(mockCompanySkillService.deleteTestRun).not.toHaveBeenCalled();
-    },
-  );
+      }),
+    }));
+    expect(mockCompanySkillService.createTestRun).not.toHaveBeenCalled();
+    expect(mockCompanySkillService.cancelTestRun).not.toHaveBeenCalled();
+    expect(mockCompanySkillService.deleteTestRun).not.toHaveBeenCalled();
+  });
 
   it("does not prune expired harness issues from test run reads", async () => {
     mockCompanySkillService.listTestRuns.mockResolvedValueOnce([]);
@@ -2849,46 +2151,26 @@ describe("company skill mutation permissions", () => {
       companyId: "company-1",
       skillId: "skill-1",
       status: "succeeded",
-      harnessContent: {
-        available: false,
-        unavailableReason: "expired",
-        documents: [],
-        attachments: [],
-        workProducts: [],
-      },
+      harnessContent: { available: false, unavailableReason: "expired", documents: [], attachments: [], workProducts: [] },
     });
 
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
-    });
+    const app = await createApp(boardActor());
 
-    const listed = await request(app).get(
-      "/api/companies/company-1/skills/skill-1/test-runs",
-    );
+    const listed = await request(app)
+      .get("/api/companies/company-1/skills/skill-1/test-runs");
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
 
-    const detail = await request(app).get(
-      "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222",
-    );
+    const detail = await request(app)
+      .get("/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222");
     expect(detail.status, JSON.stringify(detail.body)).toBe(200);
 
-    expect(mockCompanySkillService.listTestRuns).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-      {},
-    );
+    expect(mockCompanySkillService.listTestRuns).toHaveBeenCalledWith("company-1", "skill-1", {});
     expect(mockCompanySkillService.getTestRunDetail).toHaveBeenCalledWith(
       "company-1",
       "skill-1",
       "22222222-2222-4222-8222-222222222222",
     );
-    expect(
-      mockCompanySkillService.pruneExpiredTestHarnessIssues,
-    ).not.toHaveBeenCalled();
+    expect(mockCompanySkillService.pruneExpiredTestHarnessIssues).not.toHaveBeenCalled();
   });
 
   it("deletes a terminal test run and hides its harness task", async () => {
@@ -2898,61 +2180,26 @@ describe("company skill mutation permissions", () => {
       status: "done",
       executionRunId: null,
     });
-    mockCompanySkillService.deleteTestRun.mockImplementationOnce(
-      async (
-        _companyId: string,
-        _skillId: string,
-        _runId: string,
-        deps: { hideHarnessIssue: (issueId: string) => Promise<unknown> },
-      ) => {
-        await deps.hideHarnessIssue("44444444-4444-4444-8444-444444444444");
-        return {
-          id: "22222222-2222-4222-8222-222222222222",
-          companyId: "company-1",
-          skillId: "skill-1",
-          inputId: null,
-          inputSnapshot: "Try the skill",
-          skillVersionId: "33333333-3333-4333-8333-333333333333",
-          agentId: "55555555-5555-4555-8555-555555555555",
-          agentConfigSnapshot: { adapterType: "codex_local" },
-          issueId: "44444444-4444-4444-8444-444444444444",
-          templateId: "built-in:default-test-template",
-          templateName: "Default test template",
-          templateBody: "Default {{skillName}}",
-          renderedTemplateBody: "Default Review",
-          harnessIssueDescription: "Try the skill\n\n---\n\nDefault Review",
-          status: "succeeded",
-          outputDocumentKey: "output",
-          outputSnapshot: "",
-          error: null,
-          deletedAt: new Date("2026-05-26T00:02:00.000Z"),
-          supersededAt: null,
-          harnessIssueExpiresAt: null,
-          harnessIssueDeletedAt: null,
-          createdAt: new Date("2026-05-26T00:00:00.000Z"),
-          updatedAt: new Date("2026-05-26T00:02:00.000Z"),
-          cost: {
-            costCents: 0,
-            inputTokens: 0,
-            cachedInputTokens: 0,
-            outputTokens: 0,
-          },
-          taskExpired: false,
-        };
-      },
-    );
-
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
+    mockCompanySkillService.deleteTestRun.mockImplementationOnce(async (
+      _companyId: string,
+      _skillId: string,
+      _runId: string,
+      deps: { hideHarnessIssue: (issueId: string) => Promise<unknown> },
+    ) => {
+      await deps.hideHarnessIssue("44444444-4444-4444-8444-444444444444");
+      return {
+        ...createSkillTestRunDetails({ inputId: null, status: "succeeded", deletedAt: new Date("2026-05-26T00:02:00.000Z") }),
+        createdAt: new Date("2026-05-26T00:00:00.000Z"),
+        updatedAt: new Date("2026-05-26T00:02:00.000Z"),
+        cost: { costCents: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+        taskExpired: false,
+      };
     });
 
-    const deleted = await request(app).delete(
-      "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222",
-    );
+    const app = await createApp(boardActor());
+
+    const deleted = await request(app)
+      .delete("/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222");
     expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
     expect(mockCompanySkillService.deleteTestRun).toHaveBeenCalled();
     expect(mockIssueService.update).toHaveBeenCalledWith(
@@ -2963,16 +2210,9 @@ describe("company skill mutation permissions", () => {
 
   it("returns 404 when deleting a missing test run", async () => {
     mockCompanySkillService.deleteTestRun.mockResolvedValueOnce(null);
-    const app = await createApp({
-      type: "board",
-      userId: "local-board",
-      companyIds: ["company-1"],
-      source: "local_implicit",
-      isInstanceAdmin: false,
-    });
-    const res = await request(app).delete(
-      "/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222",
-    );
+    const app = await createApp(boardActor());
+    const res = await request(app)
+      .delete("/api/companies/company-1/skills/skill-1/test-runs/22222222-2222-4222-8222-222222222222");
     expect(res.status).toBe(404);
   });
 
@@ -2984,25 +2224,14 @@ describe("company skill mutation permissions", () => {
       );
     });
 
-    const res = await request(
-      await createApp({
-        type: "board",
-        userId: "local-board",
-        companyIds: ["company-1"],
-        source: "local_implicit",
-        isInstanceAdmin: false,
-      }),
-    ).delete("/api/companies/company-1/skills/skill-1");
+    const res = await request(await createApp(boardActor()))
+      .delete("/api/companies/company-1/skills/skill-1");
 
     expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(res.body).toEqual({
-      error:
-        'Cannot delete skill "Find Skills" while it is still used by Builder, Reviewer. Detach it from those agents first.',
+      error: 'Cannot delete skill "Find Skills" while it is still used by Builder, Reviewer. Detach it from those agents first.',
     });
-    expect(mockCompanySkillService.deleteSkill).toHaveBeenCalledWith(
-      "company-1",
-      "skill-1",
-    );
+    expect(mockCompanySkillService.deleteSkill).toHaveBeenCalledWith("company-1", "skill-1", expect.any(Function), expect.any(Function));
     expect(mockLogActivity).not.toHaveBeenCalled();
   });
 });
