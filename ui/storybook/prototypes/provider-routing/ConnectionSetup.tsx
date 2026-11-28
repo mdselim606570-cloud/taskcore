@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { Network } from "lucide-react";
 import { ConnectionChoiceList } from "@/features/connections/ConnectionChoiceList";
-import {
-  StepHeader,
-  ConnectionAccessDefaults,
-  connectionDefaultSummarySentence,
-} from "@/features/connections/ConnectionSetupFlow";
+import { StepHeader, ConnectionAccessDefaults, connectionDefaultSummarySentence } from "@/features/connections/ConnectionSetupFlow";
 import { ProviderApiKeyCard } from "@/components/AdapterLoginChrome";
 import { AppLogo } from "@/pages/apps/AppLogo";
 import { Button } from "@/components/ui/button";
@@ -49,9 +45,7 @@ export function ConnectionSetup({
   onComplete,
   onCancel,
 }: SetupProps) {
-  const [step, setStep] = useState<string>(
-    initialStep === "access" ? "connect" : initialStep,
-  );
+  const [step, setStep] = useState<string>(initialStep === "access" ? "connect" : initialStep);
   const [provider, setProvider] = useState(initialProvider);
   const [method, setMethod] = useState(initialMethod);
   const [protocol, setProtocol] = useState<Protocol>(initialProtocol);
@@ -239,201 +233,192 @@ export function ConnectionSetup({
         labels={["Connect"]}
       />
       <>
-        {isAws && (
-          <Choice
-            label="AWS region"
-            value={region}
-            onChange={setRegion}
-            options={[
-              { value: "us-east-1", label: "US East · N. Virginia" },
-              { value: "us-west-2", label: "US West · Oregon" },
-              { value: "eu-west-1", label: "Europe · Ireland" },
-            ]}
-          />
-        )}
-        {provider === "custom" && (
-          <>
+          {isAws && (
             <Choice
-              label="API format"
-              value={protocol}
-              onChange={(value) => setProtocol(value as Protocol)}
-              options={Object.entries(formatLabels).map(([value, label]) => ({
-                value,
-                label,
-              }))}
-            />
-            <TextField
-              label="Base URL"
-              placeholder="https://models.example.com/v1"
-              value={endpoint}
-              onChange={(event) => {
-                setEndpoint(event.target.value);
-                setError(undefined);
-              }}
-              hint="Use the base URL supplied by your provider, including any API prefix. Model IDs are configured separately."
-            />
-          </>
-        )}
-        <Choice
-          label="Authentication"
-          value={method}
-          onChange={(value) => {
-            setMethod(value);
-            setApiKey("");
-            setSecret("");
-            setError(undefined);
-          }}
-          options={[
-            { value: "key", label: isAws ? "Bedrock API key" : "API key" },
-            ...(isDirect
-              ? [{ value: "subscription", label: "Subscription" }]
-              : []),
-            ...(isAws || provider === "google"
-              ? [
-                  {
-                    value: "identity",
-                    label: isAws
-                      ? "Use environment’s AWS identity"
-                      : "Vertex AI · environment identity",
-                  },
-                ]
-              : []),
-            ...(provider === "custom"
-              ? [
-                  { value: "header", label: "Custom authentication header" },
-                  { value: "none", label: "No authentication" },
-                ]
-              : []),
-          ]}
-        />
-        {method === "identity" && (
-          <>
-            <Choice
-              label="Credential environment"
-              value="cloud"
-              onChange={() => {}}
+              label="AWS region"
+              value={region}
+              onChange={setRegion}
               options={[
-                {
-                  value: "cloud",
-                  label: isAws
-                    ? "Company AWS workspace"
-                    : "Company Google Cloud workspace",
-                },
+                { value: "us-east-1", label: "US East · N. Virginia" },
+                { value: "us-west-2", label: "US West · Oregon" },
+                { value: "eu-west-1", label: "Europe · Ireland" },
               ]}
             />
-            <p className="text-xs text-muted-foreground">
-              Uses the identity available inside the selected execution
-              environment. Agents running elsewhere need an identity there too.
-            </p>
-          </>
-        )}
-        {isVertex && (
-          <>
-            <TextField
-              label="Google Cloud project"
-              value={project}
-              onChange={(event) => setProject(event.target.value)}
-            />
-            <TextField
-              label="Location"
-              value={region}
-              onChange={(event) => setRegion(event.target.value)}
-            />
-          </>
-        )}
-        {method === "header" && (
-          <TextField
-            label="Header name"
-            value={header}
-            onChange={(event) => setHeader(event.target.value)}
-          />
-        )}
-        {method === "key" ? (
-          <ProviderApiKeyCard
-            providerName={providerLabel}
-            value={apiKey}
+          )}
+          {provider === "custom" && (
+            <>
+              <Choice
+                label="API format"
+                value={protocol}
+                onChange={(value) => setProtocol(value as Protocol)}
+                options={Object.entries(formatLabels).map(([value, label]) => ({
+                  value,
+                  label,
+                }))}
+              />
+              <TextField
+                label="Base URL"
+                placeholder="https://models.example.com/v1"
+                value={endpoint}
+                onChange={(event) => {
+                  setEndpoint(event.target.value);
+                  setError(undefined);
+                }}
+                hint="Use the base URL supplied by your provider, including any API prefix. Model IDs are configured separately."
+              />
+            </>
+          )}
+          <Choice
+            label="Authentication"
+            value={method}
             onChange={(value) => {
-              setApiKey(value);
+              setMethod(value);
+              setApiKey("");
+              setSecret("");
               setError(undefined);
             }}
-            onSubmit={() => {
-              if (canConnect) connect();
-            }}
+            options={[
+              { value: "key", label: isAws ? "Bedrock API key" : "API key" },
+              ...(isDirect
+                ? [{ value: "subscription", label: "Subscription" }]
+                : []),
+              ...(isAws || provider === "google"
+                ? [
+                    {
+                      value: "identity",
+                      label: isAws
+                        ? "Use environment’s AWS identity"
+                        : "Vertex AI · environment identity",
+                    },
+                  ]
+                : []),
+              ...(provider === "custom"
+                ? [
+                    { value: "header", label: "Custom authentication header" },
+                    { value: "none", label: "No authentication" },
+                  ]
+                : []),
+            ]}
           />
-        ) : (
-          needsKey && (
+          {method === "identity" && (
+            <>
+              <Choice
+                label="Credential environment"
+                value="cloud"
+                onChange={() => {}}
+                options={[
+                  {
+                    value: "cloud",
+                    label: isAws
+                      ? "Company AWS workspace"
+                      : "Company Google Cloud workspace",
+                  },
+                ]}
+              />
+              <p className="text-xs text-muted-foreground">
+                Uses the identity available inside the selected execution
+                environment. Agents running elsewhere need an identity there
+                too.
+              </p>
+            </>
+          )}
+          {isVertex && (
+            <>
+              <TextField
+                label="Google Cloud project"
+                value={project}
+                onChange={(event) => setProject(event.target.value)}
+              />
+              <TextField
+                label="Location"
+                value={region}
+                onChange={(event) => setRegion(event.target.value)}
+              />
+            </>
+          )}
+          {method === "header" && (
             <TextField
-              label={
-                method === "aws-keys"
-                  ? "Access key ID"
-                  : method === "header"
-                    ? "Header value"
-                    : "API key"
-              }
-              type="password"
-              autoComplete="off"
+              label="Header name"
+              value={header}
+              onChange={(event) => setHeader(event.target.value)}
+            />
+          )}
+          {method === "key" ? (
+            <ProviderApiKeyCard
+              providerName={providerLabel}
               value={apiKey}
-              onChange={(event) => {
-                setApiKey(event.target.value);
+              onChange={(value) => {
+                setApiKey(value);
                 setError(undefined);
               }}
-              placeholder="Enter credential"
-              hint="Stored securely with this connection."
+              onSubmit={() => {
+                if (canConnect) connect();
+              }}
             />
-          )
-        )}
-        {method === "aws-keys" && (
-          <>
-            <TextField
-              label="Secret access key"
-              type="password"
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
-            />
-            <TextField
-              label="Session token (optional)"
-              type="password"
-              value={sessionToken}
-              onChange={(event) => setSessionToken(event.target.value)}
-            />
-          </>
-        )}
-        {error && (
-          <Notice error>
-            {error === "credential"
-              ? "The provider rejected this credential. Enter a replacement and try again."
-              : "Enter a valid HTTP or HTTPS base URL without embedded credentials."}
-          </Notice>
-        )}
-        <ConnectionAccessDefaults
-          companyId="company-storybook"
-          agents={[
-            { id: "nova", name: "Nova" },
-            { id: "atlas", name: "Atlas" },
-          ]}
-          sentence={connectionDefaultSummarySentence({
-            grantKind: ownership === "shared" ? "organization" : "user",
-            authKind: method === "none" ? "none" : "api_key",
-            installChoice: allAgents ? "all" : "specific",
-            installCount: agentIds.size,
-          })}
-          authKind={method === "none" ? "none" : "api_key"}
-          grantKinds={["user", "organization"]}
-          grantKind={ownership === "shared" ? "organization" : "user"}
-          setGrantKind={(kind) =>
-            setOwnership(kind === "organization" ? "shared" : "personal")
-          }
-          installChoice={allAgents ? "all" : "specific"}
-          setInstallChoice={(choice) => setAllAgents(choice === "all")}
-          installAgentIds={agentIds}
-          setInstallAgentIds={setAgentIds}
-        />
-        <Footer
-          onBack={cancel}
-          next={method === "subscription" ? "Sign in" : "Connect"}
-          onNext={connect}
-          disabled={!canConnect}
-        />
+          ) : (
+            needsKey && (
+              <TextField
+                label={
+                  method === "aws-keys"
+                    ? "Access key ID"
+                    : method === "header"
+                      ? "Header value"
+                      : "API key"
+                }
+                type="password"
+                autoComplete="off"
+                value={apiKey}
+                onChange={(event) => {
+                  setApiKey(event.target.value);
+                  setError(undefined);
+                }}
+                placeholder="Enter credential"
+                hint="Stored securely with this connection."
+              />
+            )
+          )}
+          {method === "aws-keys" && (
+            <>
+              <TextField
+                label="Secret access key"
+                type="password"
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+              <TextField
+                label="Session token (optional)"
+                type="password"
+                value={sessionToken}
+                onChange={(event) => setSessionToken(event.target.value)}
+              />
+            </>
+          )}
+          {error && (
+            <Notice error>
+              {error === "credential"
+                ? "The provider rejected this credential. Enter a replacement and try again."
+                : "Enter a valid HTTP or HTTPS base URL without embedded credentials."}
+            </Notice>
+          )}
+          <ConnectionAccessDefaults
+            companyId="company-storybook"
+            agents={[{ id: "nova", name: "Nova" }, { id: "atlas", name: "Atlas" }]}
+            sentence={connectionDefaultSummarySentence({ grantKind: ownership === "shared" ? "organization" : "user", authKind: method === "none" ? "none" : "api_key", installChoice: allAgents ? "all" : "specific", installCount: agentIds.size })}
+            authKind={method === "none" ? "none" : "api_key"}
+            grantKinds={["user", "organization"]}
+            grantKind={ownership === "shared" ? "organization" : "user"}
+            setGrantKind={kind => setOwnership(kind === "organization" ? "shared" : "personal")}
+            installChoice={allAgents ? "all" : "specific"}
+            setInstallChoice={choice => setAllAgents(choice === "all")}
+            installAgentIds={agentIds}
+            setInstallAgentIds={setAgentIds}
+          />
+          <Footer
+            onBack={cancel}
+            next={method === "subscription" ? "Sign in" : "Connect"}
+            onNext={connect}
+            disabled={!canConnect}
+          />
       </>
     </div>
   );
