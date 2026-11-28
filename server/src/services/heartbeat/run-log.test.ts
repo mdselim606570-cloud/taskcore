@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { createAgentIdentityRedactor } from "../agent-identity-redaction.js";
 import {
   appendExcerpt,
   boundHeartbeatRunEventPayloadForStorage,
+  canonicalNativeRunLogRedactionForms,
   compactRunLogChunk,
+  redactCanonicalNativeRunLogChunk,
 } from "./run-log.js";
 
 describe("heartbeat run-log excerpts", () => {
@@ -11,9 +14,7 @@ describe("heartbeat run-log excerpts", () => {
     expect(appendExcerpt("ready", "\nnext")).toBe("ready\nnext");
     const full = appendExcerpt(prefix, "tail");
     expect(full).toBe(`${"x".repeat(32 * 1024 - 4)}tail`);
-    expect(appendExcerpt(full, "next")).toBe(
-      `${"x".repeat(32 * 1024 - 8)}tailnext`,
-    );
+    expect(appendExcerpt(full, "next")).toBe(`${"x".repeat(32 * 1024 - 8)}tailnext`);
   });
 
   it("respects the byte limit without splitting a multibyte character", () => {
@@ -26,19 +27,17 @@ describe("heartbeat run-log excerpts", () => {
 
 describe("heartbeat run-log payload formatting", () => {
   it("preserves ordinary values, serializes dates, and replaces unsupported values", () => {
-    expect(
-      boundHeartbeatRunEventPayloadForStorage({
-        text: "ready",
-        count: 2,
-        flag: false,
-        empty: null,
-        at: new Date("2026-10-08T12:00:00Z"),
-        missing: undefined,
-        callback: () => "unused",
-        symbol: Symbol("unused"),
-        bigint: 1n,
-      }),
-    ).toEqual({
+    expect(boundHeartbeatRunEventPayloadForStorage({
+      text: "ready",
+      count: 2,
+      flag: false,
+      empty: null,
+      at: new Date("2026-10-08T12:00:00Z"),
+      missing: undefined,
+      callback: () => "unused",
+      symbol: Symbol("unused"),
+      bigint: 1n,
+    })).toEqual({
       text: "ready",
       count: 2,
       flag: false,
@@ -53,12 +52,10 @@ describe("heartbeat run-log payload formatting", () => {
 
   it("keeps strings at the limit and reports the exact number of omitted characters", () => {
     const limit = "x".repeat(16 * 1024);
-    expect(
-      boundHeartbeatRunEventPayloadForStorage({
-        exact: limit,
-        oversized: `${limit}end`,
-      }),
-    ).toEqual({
+    expect(boundHeartbeatRunEventPayloadForStorage({
+      exact: limit,
+      oversized: `${limit}end`,
+    })).toEqual({
       exact: limit,
       oversized: `${limit}\n[truncated 3 chars]`,
     });
@@ -66,78 +63,41 @@ describe("heartbeat run-log payload formatting", () => {
 
   it("keeps the first 50 array entries and reports omitted items", () => {
     const exact = Array.from({ length: 50 }, (_, index) => index);
-    expect(
-      boundHeartbeatRunEventPayloadForStorage({
-        exact,
-        oversized: [...exact, 50, 51],
-      }),
-    ).toEqual({
-      exact,
-      oversized: [...exact, { _truncated: true, omittedItems: 2 }],
-    });
+    expect(boundHeartbeatRunEventPayloadForStorage({ exact, oversized: [...exact, 50, 51] }))
+      .toEqual({ exact, oversized: [...exact, { _truncated: true, omittedItems: 2 }] });
   });
 
   it("keeps the first 100 object keys and reports omitted keys", () => {
-    const exact = Object.fromEntries(
-      Array.from({ length: 100 }, (_, index) => [`key${index}`, index]),
-    );
-    expect(
-      boundHeartbeatRunEventPayloadForStorage({
-        exact,
-        oversized: { ...exact, extra1: 1, extra2: 2 },
-      }),
-    ).toEqual({
+    const exact = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`key${index}`, index]));
+    expect(boundHeartbeatRunEventPayloadForStorage({
+      exact,
+      oversized: { ...exact, extra1: 1, extra2: 2 },
+    })).toEqual({
       exact,
       oversized: { ...exact, _truncated: true, _omittedKeys: 2 },
     });
   });
 
   it("replaces objects at the depth limit with at most 20 key names", () => {
-    const leaf = Object.fromEntries(
-      Array.from({ length: 25 }, (_, index) => [`key${index}`, "hidden"]),
-    );
-    const payload = {
-      one: { two: { three: { four: { five: { six: leaf } } } } },
-    };
+    const leaf = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`key${index}`, "hidden"]));
+    const payload = { one: { two: { three: { four: { five: { six: leaf } } } } } };
     expect(boundHeartbeatRunEventPayloadForStorage(payload)).toEqual({
-      one: {
-        two: {
-          three: {
-            four: {
-              five: {
-                six: {
-                  _truncated: true,
-                  type: "object",
-                  keys: Object.keys(leaf).slice(0, 20),
-                },
-              },
-            },
-          },
-        },
-      },
+      one: { two: { three: { four: { five: { six: {
+        _truncated: true,
+        type: "object",
+        keys: Object.keys(leaf).slice(0, 20),
+      } } } } } },
     });
   });
 
   it("replaces arrays at the depth limit with their original length", () => {
-    const payload = {
-      one: { two: { three: { four: { five: { six: [1, 2, 3] } } } } },
-    };
+    const payload = { one: { two: { three: { four: { five: { six: [1, 2, 3] } } } } } };
     expect(boundHeartbeatRunEventPayloadForStorage(payload)).toEqual({
-      one: {
-        two: {
-          three: {
-            four: {
-              five: {
-                six: {
-                  _truncated: true,
-                  type: "array",
-                  originalLength: 3,
-                },
-              },
-            },
-          },
-        },
-      },
+      one: { two: { three: { four: { five: { six: {
+        _truncated: true,
+        type: "array",
+        originalLength: 3,
+      } } } } } },
     });
   });
 
@@ -156,9 +116,7 @@ describe("heartbeat run-log payload formatting", () => {
     const entries: unknown[] = [];
     entries.push(entries);
     const result = boundHeartbeatRunEventPayloadForStorage({ entries });
-    expect(JSON.stringify(result)).toBe(
-      '{"entries":[[[[[{"_truncated":true,"type":"array","originalLength":1}]]]]]}',
-    );
+    expect(JSON.stringify(result)).toBe('{"entries":[[[[[{"_truncated":true,"type":"array","originalLength":1}]]]]]}');
     expect(entries[0]).toBe(entries);
   });
 
@@ -190,32 +148,21 @@ describe("heartbeat run-log chunk formatting", () => {
     );
   });
 
-  it.each([1023, 1024])(
-    "preserves the image omission threshold at %i characters",
-    (length) => {
-      const data = "A".repeat(length);
-      const chunk = `{"type":"image","source":{"type":"base64","data":"${data}"}}`;
-      expect(compactRunLogChunk(chunk)).toBe(
-        length < 1024
-          ? chunk
-          : chunk.replace(data, `[omitted base64 image data: ${length} chars]`),
-      );
-    },
-  );
+  it.each([1023, 1024])("preserves the image omission threshold at %i characters", (length) => {
+    const data = "A".repeat(length);
+    const chunk = `{"type":"image","source":{"type":"base64","data":"${data}"}}`;
+    expect(compactRunLogChunk(chunk)).toBe(length < 1024
+      ? chunk
+      : chunk.replace(data, `[omitted base64 image data: ${length} chars]`));
+  });
 
   it("omits every large image consistently across repeated calls", () => {
-    const chunk = [1024, 2048]
-      .map(
-        (length) =>
-          `{"type":"image","source":{"type":"base64","data":"${"A".repeat(length)}"}}`,
-      )
-      .join("\n");
-    const expected = [1024, 2048]
-      .map(
-        (length) =>
-          `{"type":"image","source":{"type":"base64","data":"[omitted base64 image data: ${length} chars]"}}`,
-      )
-      .join("\n");
+    const chunk = [1024, 2048].map((length) =>
+      `{"type":"image","source":{"type":"base64","data":"${"A".repeat(length)}"}}`,
+    ).join("\n");
+    const expected = [1024, 2048].map((length) =>
+      `{"type":"image","source":{"type":"base64","data":"[omitted base64 image data: ${length} chars]"}}`,
+    ).join("\n");
     expect(compactRunLogChunk(chunk)).toBe(expected);
     expect(compactRunLogChunk(chunk)).toBe(expected);
   });
@@ -227,5 +174,86 @@ describe("heartbeat run-log chunk formatting", () => {
     expect(compacted).not.toContain("fixture-secret-token");
     expect(compacted).toContain("[omitted base64 image data: 70000 chars]");
     expect(compacted).not.toContain("[taskcore truncated");
+  });
+});
+
+describe("complete canonical native log privacy", () => {
+  it.each([false, true])("keeps structured bytes and applies complete-value secrets, images, and username masking: %s", enabled => {
+    const identity = createAgentIdentityRedactor("fixture-configured-private-canary");
+    const envelope = { type: "taskcore.prp.event", event: {
+      schema: "taskcore.prp.event.v1", schemaVersion: 1, eventType: "item.delta",
+      payload: { header: 'Authorization: Bearer fixture-bearer-canary', api_key: "fixture-api-canary",
+        text: 'quoted "fixture-configured-private-canary" by fixture-operator',
+        image: { source: { data: "A".repeat(70000), type: "base64" }, type: "image" },
+        parts: Array.from({ length: 20 }, () => "full content ".repeat(400)),
+      },
+    } };
+    const chunk = redactCanonicalNativeRunLogChunk(JSON.stringify(envelope), {
+      redactIdentity: identity.redact, currentUser: { enabled, userNames: ["fixture-operator"], homeDirs: [] },
+    });
+    const result = JSON.parse(chunk).event;
+    expect(result.schema).toBe(envelope.event.schema);
+    expect(result.payload.header).toBe("Authorization: ***REDACTED***");
+    expect(result.payload.api_key).toBe("***REDACTED***");
+    expect(result.payload.text).toContain('quoted "***REDACTED***" by ');
+    expect(result.payload.text.includes("fixture-operator")).toBe(!enabled);
+    expect(result.payload.parts).toEqual(envelope.event.payload.parts);
+    expect(result.payload.image.source.data).toBe("[omitted base64 image data: 70000 chars]");
+    for (const secret of ["fixture-configured-private-canary", "fixture-bearer-canary", "fixture-api-canary"])
+      expect(chunk).not.toContain(secret);
+    expect(chunk).not.toContain("data:image");
+    expect(chunk.length).toBeGreaterThan(64 * 1024);
+    expect(chunk).not.toContain("[taskcore truncated");
+  });
+
+  it("rejects malformed owned envelopes instead of treating them as coverage-preserving diagnostics", () => {
+    const options = { redactIdentity: <T>(value: T) => value, currentUser: { enabled: false } };
+    for (const chunk of ['{"type":"taskcore.prp.event",', '{"type":"diagnostic","event":{}}',
+      '{"type":"taskcore.prp.event","event":[]}'])
+      expect(() => redactCanonicalNativeRunLogChunk(chunk, options)).toThrow();
+  });
+});
+
+describe("run-log invitation token privacy", () => {
+  // Run logs are a plain-file diagnostic copy that every local agent (same OS
+  // user) can read, so a live join link must not sit there. The chat reply the
+  // person reads is built from database run events, not from this file.
+  const token = "pcp_invite_FixtureInviteToken-0123456789_abcdefghijklmnopqrstu";
+  const reply = `Created the invite.\n\n**Invite link:** [Join Company](http://127.0.0.1:3100/invite/${token})`;
+  const toolResult = JSON.stringify({ id: "invite-1", token, inviteUrl: `/invite/${token}`,
+    acceptPath: `/api/invites/${token}/accept` });
+  const options = { redactIdentity: <T>(value: T) => value, currentUser: { enabled: false } };
+  const envelope = (text: string) => JSON.stringify({ type: "taskcore.prp.event", event: {
+    schema: "taskcore.prp.event.v1", schemaVersion: 1, eventType: "item.completed",
+    payload: { kind: "agentMessage", channel: "final", text },
+  } });
+
+  it("redacts join-link tokens and raw invite tokens from legacy text chunks", () => {
+    for (const chunk of [reply, toolResult, `${envelope(reply)}\n`]) {
+      const compacted = compactRunLogChunk(chunk);
+      expect(compacted).not.toContain(token);
+      expect(compacted).not.toContain("FixtureInviteToken");
+    }
+    expect(compactRunLogChunk(reply)).toBe(reply.replace(token, "***REDACTED***"));
+    expect(JSON.parse(compactRunLogChunk(toolResult))).toEqual({ id: "invite-1", token: "***REDACTED***",
+      inviteUrl: "/invite/***REDACTED***", acceptPath: "/api/invites/***REDACTED***/accept" });
+  });
+
+  it("redacts invite tokens from canonical native envelopes without breaking their JSON", () => {
+    const chunk = redactCanonicalNativeRunLogChunk(envelope(reply), options);
+    expect(chunk).not.toContain(token);
+    expect(JSON.parse(chunk).event.payload).toEqual({ kind: "agentMessage", channel: "final",
+      text: reply.replace(token, "***REDACTED***") });
+  });
+
+  it("still verifies a log prefix written before invite tokens were redacted", () => {
+    const forms = [...canonicalNativeRunLogRedactionForms(envelope(reply), options)];
+    expect(forms[0]).toBe(redactCanonicalNativeRunLogChunk(envelope(reply), options));
+    expect(forms.some(form => form.includes(token))).toBe(true);
+  });
+
+  it("leaves chunks without invitation tokens unchanged", () => {
+    const chunk = "GET /api/companies/c1/invites returned 2 invites; see /invite for help";
+    expect(compactRunLogChunk(chunk)).toBe(chunk);
   });
 });
