@@ -1,14 +1,16 @@
+import fs from "node:fs";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import type { TaskcoreConfig } from "./config/schema.js";
 import { openUrl } from "./client/board-auth.js";
-import { installCommand } from "./commands/install.js";
+import { installCommand, runCommandWithDiagnostics, smokePayload } from "./commands/install.js";
 import { resolveTaskcoreInstanceId } from "./config/home.js";
 import { readRuntimeInfo, type TaskcoreRuntimeInfo } from "./runtime-info.js";
 import {
   readInstallManifest,
   resolveInstallStorePaths,
+  writeManagedShim,
   type InstallManifest,
 } from "./install-store.js";
 import {
@@ -45,9 +47,7 @@ function envDisablesBrowser(value = process.env.TASKCORE_NO_BROWSER): boolean {
   return normalized === "1" || normalized === "true" || normalized === "yes";
 }
 
-async function waitUntilDashboardReady(
-  timeoutMs = 60_000,
-): Promise<TaskcoreRuntimeInfo | null> {
+async function waitUntilDashboardReady(timeoutMs = 60_000): Promise<TaskcoreRuntimeInfo | null> {
   const instanceId = resolveTaskcoreInstanceId();
   const detection = await detectServiceManager({ instanceId });
   if (!detection.supported) return null;
@@ -58,13 +58,10 @@ async function waitUntilDashboardReady(
       const status = await detection.manager.status().catch(() => null);
       if (status?.active && status.pid === info.pid) {
         try {
-          const response = await fetch(
-            buildLocalHealthUrl(info.host, info.port),
-            {
-              signal: AbortSignal.timeout(2_000),
-            },
-          );
-          const body = (await response.json()) as { status?: unknown };
+          const response = await fetch(buildLocalHealthUrl(info.host, info.port), {
+            signal: AbortSignal.timeout(2_000),
+          });
+          const body = await response.json() as { status?: unknown };
           if (response.ok && body.status === "ok") return info;
         } catch {}
       }
@@ -75,8 +72,7 @@ async function waitUntilDashboardReady(
 }
 
 const defaultDashboardDependencies: OnboardServiceDashboardDependencies = {
-  isInteractive: () =>
-    process.stdin.isTTY === true && process.stdout.isTTY === true,
+  isInteractive: () => process.stdin.isTTY === true && process.stdout.isTTY === true,
   waitUntilReady: waitUntilDashboardReady,
   openDashboard: openUrl,
   info: (message) => p.log.info(message),
@@ -88,12 +84,8 @@ export function resolveOnboardServiceDashboardUrl(
   config: OnboardServiceDashboardConfig,
   runtime?: Pick<TaskcoreRuntimeInfo, "dashboardUrl"> | null,
 ): string {
-  if (runtime?.dashboardUrl.trim())
-    return runtime.dashboardUrl.trim().replace(/\/+$/, "");
-  if (
-    config.auth.baseUrlMode === "explicit" &&
-    config.auth.publicBaseUrl?.trim()
-  ) {
+  if (runtime?.dashboardUrl.trim()) return runtime.dashboardUrl.trim().replace(/\/+$/, "");
+  if (config.auth.baseUrlMode === "explicit" && config.auth.publicBaseUrl?.trim()) {
     return config.auth.publicBaseUrl.trim().replace(/\/+$/, "");
   }
   return buildLocalAppUrl(config.server.host, config.server.port);
@@ -121,9 +113,7 @@ export async function handoffToOnboardedService(
   if (await deps.openDashboard(dashboardUrl)) {
     deps.success("Sent the Taskcore dashboard to your browser.");
   } else {
-    deps.warn(
-      `Could not open a browser automatically. Open ${dashboardUrl} manually.`,
-    );
+    deps.warn(`Could not open a browser automatically. Open ${dashboardUrl} manually.`);
   }
 }
 
@@ -145,66 +135,75 @@ type OnboardServiceDependencies = {
   warn: (message: string) => void;
 };
 
-const defaultDependencies: OnboardServiceDependencies = {
-  detect: (instanceId) => detectServiceManager({ instanceId }),
-  // The service definition targets the managed shim. An ephemeral run (npx)
-  // never lays it down, so installing the service without this step creates
-  // a definition that crash-loops on a missing binary.
-  ensureServiceShim: async () => {
-    const shimPath = resolveServiceShimPath();
-    if (await isExecutableFile(shimPath)) {
-      return { ok: true, installedNow: false };
-    }
-    const storeShimPath = resolveInstallStorePaths().shimPath;
-    if (path.resolve(shimPath) !== path.resolve(storeShimPath)) {
-      return {
-        ok: false,
-        installedNow: false,
-        reason: `no executable exists at ${shimPath} (TASKCORE_SHIM_PATH), and it is outside the managed install store`,
-      };
-    }
-    let manifest: InstallManifest | null = null;
-    try {
-      manifest = readInstallManifest();
-    } catch {}
-    try {
-      if (manifest?.source === "git" && manifest.repo) {
-        // A managed git payload must be preserved as-is: reinstall the
-        // exact revision the manifest records, not an npm release.
-        await installCommand({
-          repo: manifest.repo,
-          ref: manifest.sha ?? manifest.ref,
-          yes: true,
-        });
-      } else if (isInstallableReleaseVersion(packageVersion)) {
-        // packageVersion, not cliVersion: a managed executable's cliVersion
-        // carries provenance text that is not an installable npm spec.
-        await installCommand({ version: packageVersion, yes: true });
-      } else {
-        return {
-          ok: false,
-          installedNow: false,
-          reason:
-            `this build reports version ${packageVersion}, which is not an installable release; ` +
-            "run `taskcore install` (or `taskcore install --repo <repo> --ref <ref>` for source builds) first",
-        };
-      }
-    } catch (error) {
-      return {
-        ok: false,
-        installedNow: false,
-        reason: error instanceof Error ? error.message : String(error),
-      };
-    }
-    if (await isExecutableFile(shimPath)) {
-      return { ok: true, installedNow: true };
-    }
+// The service definition targets the managed shim. An ephemeral run (npx)
+// never lays it down, so installing the service without this step creates
+// a definition that crash-loops on a missing binary.
+export async function ensureServiceShim(options: { installIfMissing?: boolean } = {}): Promise<EnsureShimResult> {
+  const shimPath = resolveServiceShimPath();
+  if (await isExecutableFile(shimPath)) {
+    return { ok: true, installedNow: false };
+  }
+  if (options.installIfMissing === false) {
+    return { ok: false, installedNow: false, reason: `no executable exists at ${shimPath}` };
+  }
+  const storeShimPath = resolveInstallStorePaths().shimPath;
+  if (path.resolve(shimPath) !== path.resolve(storeShimPath)) {
     return {
       ok: false,
       installedNow: false,
-      reason: `the managed install completed but no executable shim appeared at ${shimPath}`,
+      reason: `no executable exists at ${shimPath} (TASKCORE_SHIM_PATH), and it is outside the managed install store`,
     };
-  },
+  }
+  let manifest: InstallManifest | null = null;
+  try {
+    manifest = readInstallManifest();
+  } catch {}
+  try {
+    if (
+      manifest &&
+      fs.existsSync(path.join(resolveInstallStorePaths().currentPath, "node_modules", "taskcore", "dist", "index.js"))
+    ) {
+      // Only the shim is missing: smoke-test and restore it for the recorded payload,
+      // keeping its version and update channel instead of reinstalling.
+      await smokePayload(resolveInstallStorePaths().currentPath, manifest.version, runCommandWithDiagnostics);
+      writeManagedShim();
+    } else if (manifest?.source === "git" && manifest.repo) {
+      // A managed git payload must be preserved as-is: reinstall the
+      // exact revision the manifest records, not an npm release.
+      await installCommand({ repo: manifest.repo, ref: manifest.sha ?? manifest.ref, yes: true });
+    } else if (isInstallableReleaseVersion(packageVersion)) {
+      // packageVersion, not cliVersion: a managed executable's cliVersion
+      // carries provenance text that is not an installable npm spec.
+      await installCommand({ version: packageVersion, yes: true });
+    } else {
+      return {
+        ok: false,
+        installedNow: false,
+        reason:
+          `this build reports version ${packageVersion}, which is not an installable release; ` +
+          "run `taskcore install` (or `taskcore install --repo <repo> --ref <ref>` for source builds) first",
+      };
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      installedNow: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if (await isExecutableFile(shimPath)) {
+    return { ok: true, installedNow: true };
+  }
+  return {
+    ok: false,
+    installedNow: false,
+    reason: `the managed install completed but no executable shim appeared at ${shimPath}`,
+  };
+}
+
+const defaultDependencies: OnboardServiceDependencies = {
+  detect: (instanceId) => detectServiceManager({ instanceId }),
+  ensureServiceShim: () => ensureServiceShim(),
   confirm: async () => {
     const answer = await p.confirm({
       message: "Install Taskcore as a background service?",
@@ -214,14 +213,12 @@ const defaultDependencies: OnboardServiceDependencies = {
   },
   confirmLinger: async () => {
     const answer = await p.confirm({
-      message:
-        "Allow Taskcore to keep running after logout? This may request system authorization.",
+      message: "Allow Taskcore to keep running after logout? This may request system authorization.",
       initialValue: false,
     });
     return !p.isCancel(answer) && answer === true;
   },
-  isInteractive: () =>
-    process.stdin.isTTY === true && process.stdout.isTTY === true,
+  isInteractive: () => process.stdin.isTTY === true && process.stdout.isTTY === true,
   info: (message) => p.log.message(pc.dim(message)),
   success: (message) => p.log.success(message),
   warn: (message) => p.log.warn(message),
@@ -265,17 +262,11 @@ export async function handleOnboardService(
     return false;
   }
   if (shim.installedNow) {
-    deps.success(
-      "Installed the managed taskcore payload and command shim for the service.",
-    );
+    deps.success("Installed the managed taskcore payload and command shim for the service.");
   }
 
   await detection.manager.install({ startNow: true, startOnLogin: true });
-  if (
-    !explicitlyRequested &&
-    detection.manager.enableLinger &&
-    (await deps.confirmLinger())
-  ) {
+  if (!explicitlyRequested && detection.manager.enableLinger && await deps.confirmLinger()) {
     await detection.manager.enableLinger();
   }
   deps.success(`Installed and started ${detection.manager.serviceName}.`);
