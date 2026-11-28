@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  installStandalonePackage,
+  RESOLVE_LOCKFILE_ARGS,
   resolveConcurrency,
   runWithConcurrency,
 } from "../build-standalone-public-packages.mjs";
@@ -18,11 +20,7 @@ function deferred() {
 
 test("runs every item and preserves result order", async () => {
   const items = [1, 2, 3, 4, 5];
-  const results = await runWithConcurrency(
-    items,
-    2,
-    async (value) => value * 10,
-  );
+  const results = await runWithConcurrency(items, 2, async (value) => value * 10);
   assert.deepEqual(results, [10, 20, 30, 40, 50]);
 });
 
@@ -75,10 +73,7 @@ test("aggregates failures and still runs remaining items", async () => {
   );
 
   // A single failure must not abort the rest of the queue.
-  assert.deepEqual(
-    processed.sort((a, b) => a - b),
-    [0, 1, 2, 3],
-  );
+  assert.deepEqual(processed.sort((a, b) => a - b), [0, 1, 2, 3]);
 });
 
 test("reports failures sorted by original index", async () => {
@@ -135,4 +130,37 @@ test("resolveConcurrency never returns more than the package count", () => {
       process.env.STANDALONE_BUILD_CONCURRENCY = previous;
     }
   }
+});
+
+test("a package with a current lockfile installs it frozen once", async () => {
+  const calls = [];
+  await installStandalonePackage({ hasLockfile: true, lockfile: "pkg/pnpm-lock.yaml", log: () => {}, run: async (args) => { calls.push(args); } });
+  assert.deepEqual(calls, [["install", "--ignore-workspace", "--frozen-lockfile"]]);
+});
+
+test("a stale committed lockfile is resolved in place, then installed frozen", async () => {
+  const calls = [];
+  const logs = [];
+  await installStandalonePackage({
+    hasLockfile: true,
+    lockfile: "pkg/pnpm-lock.yaml",
+    log: (line) => logs.push(line),
+    run: async (args) => {
+      calls.push(args);
+      if (calls.length === 1) throw new Error("ERR_PNPM_OUTDATED_LOCKFILE");
+    },
+  });
+  assert.deepEqual(calls, [
+    ["install", "--ignore-workspace", "--frozen-lockfile"],
+    RESOLVE_LOCKFILE_ARGS,
+    ["install", "--ignore-workspace", "--frozen-lockfile"],
+  ]);
+  assert.ok(RESOLVE_LOCKFILE_ARGS.includes("--resolution-only") && RESOLVE_LOCKFILE_ARGS.includes("--ignore-scripts"));
+  assert.match(logs[0], /pkg\/pnpm-lock\.yaml/);
+});
+
+test("a package without a lockfile installs without writing one", async () => {
+  const calls = [];
+  await installStandalonePackage({ hasLockfile: false, lockfile: "pkg/pnpm-lock.yaml", log: () => {}, run: async (args) => { calls.push(args); } });
+  assert.deepEqual(calls, [["install", "--ignore-workspace", "--no-lockfile"]]);
 });
