@@ -9,9 +9,7 @@
 const DARK_BG = { r: 24, g: 24, b: 27 }; // zinc-900 (#18181b)
 const LIGHT_BG = { r: 255, g: 255, b: 255 }; // white
 
-export function hexToRgb(
-  hex: string,
-): { r: number; g: number; b: number } | null {
+export function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
   const match = /^#?([0-9a-f]{3,6})$/i.exec(hex.trim());
   if (!match) return null;
   let value = match[1];
