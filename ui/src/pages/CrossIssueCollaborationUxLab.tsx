@@ -36,14 +36,10 @@ function LabSection({
         <div className="text-(length:--text-micro) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">
           {index}
         </div>
-        <h2 className="mt-1 text-base font-semibold text-foreground">
-          {title}
-        </h2>
+        <h2 className="mt-1 text-base font-semibold text-foreground">{title}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{description}</p>
       </div>
-      <div className={cn("grid gap-4", columns === 2 && "lg:grid-cols-2")}>
-        {children}
-      </div>
+      <div className={cn("grid gap-4", columns === 2 && "lg:grid-cols-2")}>{children}</div>
     </section>
   );
 }
@@ -79,14 +75,9 @@ function AgentCommentBubble({
             </AvatarFallback>
           </Avatar>
         </span>
-        <span className="text-sm font-medium text-foreground">
-          {authorName}
-        </span>
+        <span className="text-sm font-medium text-foreground">{authorName}</span>
         {onBehalfOf ? (
-          <CommentAttributionChip
-            agentName={authorName}
-            userName={onBehalfOf}
-          />
+          <CommentAttributionChip agentName={authorName} userName={onBehalfOf} />
         ) : null}
       </div>
       <div className="min-w-0 max-w-(--pct-85) break-words border border-border bg-card px-3 py-2 text-sm text-foreground [border-radius:14px_14px_14px_4px]">
@@ -125,8 +116,7 @@ const AGENT_NAMES = new Map([
 
 export function CrossIssueCollaborationUxLab() {
   const resolveAgentLabel = (id: string) => AGENT_NAMES.get(id) ?? null;
-  const resolveUserLabel = (id: string) =>
-    id === "user-dotta" ? "Dotta" : null;
+  const resolveUserLabel = (id: string) => (id === "user-dotta" ? "Dotta" : null);
 
   return (
     <div className="min-h-screen bg-muted/20 p-6">
@@ -139,10 +129,9 @@ export function CrossIssueCollaborationUxLab() {
             Open cross-task collaboration — attribution, audit, and denial copy
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Agents may now write to any task they can read. These are the three
-            surfaces that keep that legible: whose authority a comment rode,
-            what an edit changed, and — when a write is refused — which boundary
-            fired and what to do instead.
+            Agents may now write to any task they can read. These are the three surfaces that keep
+            that legible: whose authority a comment rode, what an edit changed, and — when a write
+            is refused — which boundary fired and what to do instead.
           </p>
         </header>
 
@@ -186,10 +175,7 @@ export function CrossIssueCollaborationUxLab() {
           description="Required for agent and board edits alike. Before/after per field, the responsible user behind the write, and the authorization reason that let it through."
         >
           <Frame label="Cross-task agent edit">
-            <ActivityRow
-              actorName="Fable"
-              verb="changed the status from todo to in progress"
-            >
+            <ActivityRow actorName="Fable" verb="changed the status from todo to in progress">
               <IssueFieldChangeReceipt
                 event={{
                   action: "issue.updated",
@@ -220,11 +206,7 @@ export function CrossIssueCollaborationUxLab() {
                         from: "3108ef8e-5ed0-41d9-b561-6b41c41b8545",
                         to: "6670e11b-91d3-4429-82e0-436b88b51808",
                       },
-                      description: {
-                        from: "Old brief…",
-                        to: "New brief…",
-                        updated: true,
-                      },
+                      description: { from: "Old brief…", to: "New brief…", updated: true },
                     },
                   },
                 }}
@@ -242,10 +224,7 @@ export function CrossIssueCollaborationUxLab() {
                   details: {
                     authorizationReason: "allow_visible_issue_write",
                     changes: {
-                      blockedByIssueIds: {
-                        from: [],
-                        to: ["TASK-491", "TASK-492"],
-                      },
+                      blockedByIssueIds: { from: [], to: ["TASK-491", "TASK-492"] },
                       workMode: { from: "planning", to: "standard" },
                       assigneeAgentId: {
                         from: null,
@@ -273,12 +252,11 @@ export function CrossIssueCollaborationUxLab() {
           <Frame label="Before — what the incident actually saw">
             <div className="text-xs">
               <span className="text-red-600 dark:text-red-400">
-                403 Forbidden: Issue is outside this actor&apos;s authorization
-                boundary
+                403 Forbidden: Issue is outside this actor&apos;s authorization boundary
               </span>
               <p className="mt-1 text-muted-foreground">
-                No boundary named, nobody named, no path forward. The workaround
-                (create a child issue) had to be discovered by trial and error.
+                No boundary named, nobody named, no path forward. The workaround (create a child
+                issue) had to be discovered by trial and error.
               </p>
             </div>
           </Frame>
