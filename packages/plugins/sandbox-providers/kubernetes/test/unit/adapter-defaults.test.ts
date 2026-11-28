@@ -11,7 +11,7 @@ import type { AdapterRegistryEntry } from "../../src/adapter-registry.js";
 describe("adapter-defaults (built-in)", () => {
   it("returns defaults for claude_local", () => {
     const d = getAdapterDefaults("claude_local");
-    expect(d.runtimeImage).toBe("ghcr.io/taskcore/agent-runtime-claude:v1");
+    expect(d.runtimeImage).toBe("ghcr.io/khulnasoft/agent-runtime-claude:v1");
     expect(d.envKeys).toContain("ANTHROPIC_API_KEY");
     expect(d.allowFqdns).toContain("api.anthropic.com");
     expect(d.probeCommand).toEqual(["claude", "--version"]);
@@ -19,15 +19,13 @@ describe("adapter-defaults (built-in)", () => {
 
   it("returns defaults for codex_local", () => {
     const d = getAdapterDefaults("codex_local");
-    expect(d.runtimeImage).toBe("ghcr.io/taskcore/agent-runtime-codex:v1");
+    expect(d.runtimeImage).toBe("ghcr.io/khulnasoft/agent-runtime-codex:v1");
     expect(d.envKeys).toContain("OPENAI_API_KEY");
     expect(d.probeCommand).toEqual(["codex", "--version"]);
   });
 
   it("throws on unknown adapter type", () => {
-    expect(() => getAdapterDefaults("nonexistent_local")).toThrow(
-      /unknown adapter type/i,
-    );
+    expect(() => getAdapterDefaults("nonexistent_local")).toThrow(/unknown adapter type/i);
   });
 
   it("KNOWN_ADAPTER_TYPES contains all 6 supported adapters", () => {
@@ -77,6 +75,7 @@ describe("getAdapterDefaults", () => {
     const registry: AdapterRegistryEntry[] = [
       {
         adapterType: "opencode_local",
+        enabled: true,
         runtimeImage: "x",
         envKeys: [],
         allowFqdns: [],
@@ -90,12 +89,7 @@ describe("getAdapterDefaults", () => {
 
   it("throws when a supplied registry entry is missing runtimeImage", () => {
     const registry: AdapterRegistryEntry[] = [
-      {
-        adapterType: "opencode_local",
-        envKeys: [],
-        allowFqdns: [],
-        probeCommand: ["x"],
-      },
+      { adapterType: "opencode_local", enabled: true, envKeys: [], allowFqdns: [], probeCommand: ["x"] },
     ];
     expect(() => getAdapterDefaults("opencode_local", registry)).toThrow(
       /missing required runtime field: runtimeImage/,
@@ -104,7 +98,7 @@ describe("getAdapterDefaults", () => {
 
   it("defaults the optional array fields to [] when the registry omits them", () => {
     const registry: AdapterRegistryEntry[] = [
-      { adapterType: "opencode_local", runtimeImage: "img" },
+      { adapterType: "opencode_local", enabled: true, runtimeImage: "img" },
     ];
     const d = getAdapterDefaults("opencode_local", registry);
     expect(d.envKeys).toEqual([]);
@@ -120,10 +114,7 @@ describe("buildAdapterEnv", () => {
       envKeys: ["ANTHROPIC_API_KEY"],
       allowFqdns: [],
       probeCommand: ["x"],
-      defaultEnv: {
-        ANTHROPIC_BASE_URL: "http://bifrost:8080",
-        ANTHROPIC_API_KEY: "should-be-overridden",
-      },
+      defaultEnv: { ANTHROPIC_BASE_URL: "http://bifrost:8080", ANTHROPIC_API_KEY: "should-be-overridden" },
     };
     const env = buildAdapterEnv(defaults, { ANTHROPIC_API_KEY: "sk-real" });
     expect(env).toEqual({
@@ -145,24 +136,14 @@ describe("buildAdapterEnv", () => {
 
 describe("resolveRunAdapterType", () => {
   it("prefers the run/agent adapter when provided (mixed-harness env)", () => {
-    expect(resolveRunAdapterType("pi_local", "opencode_local")).toBe(
-      "pi_local",
-    );
+    expect(resolveRunAdapterType("pi_local", "opencode_local")).toBe("pi_local");
   });
   it("falls back to the environment default when the run adapter is missing/blank", () => {
-    expect(resolveRunAdapterType(undefined, "opencode_local")).toBe(
-      "opencode_local",
-    );
-    expect(resolveRunAdapterType(null, "opencode_local")).toBe(
-      "opencode_local",
-    );
-    expect(resolveRunAdapterType("   ", "opencode_local")).toBe(
-      "opencode_local",
-    );
+    expect(resolveRunAdapterType(undefined, "opencode_local")).toBe("opencode_local");
+    expect(resolveRunAdapterType(null, "opencode_local")).toBe("opencode_local");
+    expect(resolveRunAdapterType("   ", "opencode_local")).toBe("opencode_local");
   });
   it("trims the run adapter", () => {
-    expect(resolveRunAdapterType("  pi_local  ", "opencode_local")).toBe(
-      "pi_local",
-    );
+    expect(resolveRunAdapterType("  pi_local  ", "opencode_local")).toBe("pi_local");
   });
 });
