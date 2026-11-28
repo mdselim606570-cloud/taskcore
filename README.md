@@ -4,22 +4,22 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
-  <a href="https://docs.taskcore.ing"><strong>Docs</strong></a> &middot;
+  <a href="https://docs.taskcore.khulnasoft.com"><strong>Docs</strong></a> &middot;
   <a href="https://github.com/khulnasoft/taskcore"><strong>GitHub</strong></a> &middot;
-  <a href="https://discord.gg/m4HZY7xNG3"><strong>Discord</strong></a> &middot;
-  <a href="https://x.com/taskcoreing"><strong>Twitter</strong></a> &middot;
-  <a href="https://taskcore.ing"><strong>Website</strong></a>
+  <a href="https://discord.gg/khulnasoft"><strong>Discord</strong></a> &middot;
+  <a href="https://x.com/khulnasoft"><strong>Twitter</strong></a> &middot;
+  <a href="https://taskcore.khulnasoft.com"><strong>Website</strong></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/khulnasoft/taskcore/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
   <a href="https://github.com/khulnasoft/taskcore/stargazers"><img src="https://img.shields.io/github/stars/khulnasoft/taskcore?style=flat" alt="Stars" /></a>
-  <a href="https://discord.gg/m4HZY7xNG3"><img src="https://img.shields.io/badge/discord-join-7289da" alt="Discord" /></a>
+  <a href="https://discord.gg/khulnasoft"><img src="https://img.shields.io/badge/discord-join-7289da" alt="Discord" /></a>
   <a href="https://superagent.sh"><picture><source media="(prefers-color-scheme: dark)" srcset="https://www.superagent.sh/api/badge/khulnasoft/taskcore/shield.svg?theme=dark&accent=teal&variant=scanned" /><img src="https://www.superagent.sh/api/badge/khulnasoft/taskcore/shield.svg?theme=light&accent=teal&variant=scanned" alt="Security posture verified by Superagent" /></picture></a>
 </p>
 
 <p align="center">
-  <a href="https://www.star-history.com/taskcore/taskcore"><img src="https://api.star-history.com/badge?repo=khulnasoft/taskcore" alt="Star History Rank" /></a>
+  <a href="https://www.star-history.com/khulnasoft/taskcore"><img src="https://api.star-history.com/badge?repo=khulnasoft/taskcore" alt="Star History Rank" /></a>
 </p>
 
 <br/>
@@ -29,12 +29,12 @@
 </div>
 
 <p align="center">
-  <a href="https://taskcore.ing/waitlist/"><strong>Sign up for the Taskcore Cloud waitlist →</strong></a>
+  <a href="https://taskcore.khulnasoft.com/waitlist/"><strong>Sign up for the Taskcore Cloud waitlist →</strong></a>
 </p>
 
 <br/>
 
-# TaskCore is the app people use to manage AI agents for work.
+# Taskcore is the app people use to manage AI agents for work.
 
 Open-source orchestration for teams of AI agents.
 
@@ -77,11 +77,11 @@ It looks like a task manager. Under the hood: org charts, budgets, governance, g
 
 </div>
 
-Custom processes, HTTP endpoints, and external adapter packages extend the roster. See the [adapter overview](https://docs.taskcore.ing/reference/adapters/overview/) for setup and capabilities.
+Custom processes, HTTP endpoints, and external adapter packages extend the roster. See the [adapter overview](https://docs.taskcore.khulnasoft.com/reference/adapters/overview/) for setup and capabilities.
 
 <br/>
 
-## TaskCore is right for you if
+## Taskcore is right for you if
 
 - ✅ You want to build **autonomous AI organizations**
 - ✅ You **coordinate many different agents** (OpenClaw, Codex, Claude, Cursor) toward a common goal
@@ -98,17 +98,17 @@ Custom processes, HTTP endpoints, and external adapter packages extend the roste
 Four things have to work for an organization of AI agents to actually produce: the tasks, the org, the training, and the infrastructure. Taskcore is built around exactly those four pillars.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/taskcore/taskcore/1ec33ffd8b597f7e36aac3e2fbb4665b8c42dc3c/doc/assets/four-pillars-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/taskcore/taskcore/1ec33ffd8b597f7e36aac3e2fbb4665b8c42dc3c/doc/assets/four-pillars-light.png">
-  <img src="https://raw.githubusercontent.com/taskcore/taskcore/1ec33ffd8b597f7e36aac3e2fbb4665b8c42dc3c/doc/assets/four-pillars-light.png" alt="The four pillars of Taskcore">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/khulnasoft/taskcore/1ec33ffd8b597f7e36aac3e2fbb4665b8c42dc3c/doc/assets/four-pillars-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/khulnasoft/taskcore/1ec33ffd8b597f7e36aac3e2fbb4665b8c42dc3c/doc/assets/four-pillars-light.png">
+  <img src="https://raw.githubusercontent.com/khulnasoft/taskcore/1ec33ffd8b597f7e36aac3e2fbb4665b8c42dc3c/doc/assets/four-pillars-light.png" alt="The four pillars of Taskcore">
 </picture>
 
-| Pillar                                                                            | Built for       | What it covers                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Agentic Task Manager** — Declare intent. Agents work. You verify the output.    | Everyone, daily | Tasks, approvals & review gates · proactive agent coworkers · auditable routines & workflows · verify from diffs, screenshots & tests                                                                                                                       |
-| **Org Chart for Agents** — Roles, permissions & boundaries for humans and agents. | Managers        | Mixed human + agent org chart · responsibilities, delegation, specialization · governance: who can do what · scoped secrets & company boundaries · connection permissions & responsible-user identities                                                     |
-| **Agent Employee Training** — Design, train & evaluate your AI employees.         | Enablers        | Skill Studio & shared org-wide skills · evals & saved test runs · active learning loops & quality metrics · performance reviews for agents · saved test inputs · skill version history & restore · reusable team templates                                  |
-| **Agentic OS** — The infrastructure that makes the work run.                      | IT & platform   | Cross-provider runtime: any model, any agent · sandboxing, integrations & MCP servers · SSO, GRC, RBAC & cost controls · data privacy, internal trace collection, compounding data value · personal & shared app connections · run history & opt-in tracing |
+| Pillar | Built for | What it covers |
+| --- | --- | --- |
+| **Agentic Task Manager** — Declare intent. Agents work. You verify the output. | Everyone, daily | Tasks, approvals & review gates · proactive agent coworkers · auditable routines & workflows · verify from diffs, screenshots & tests |
+| **Org Chart for Agents** — Roles, permissions & boundaries for humans and agents. | Managers | Mixed human + agent org chart · responsibilities, delegation, specialization · governance: who can do what · scoped secrets & company boundaries · connection permissions & responsible-user identities |
+| **Agent Employee Training** — Design, train & evaluate your AI employees. | Enablers | Skill Studio & shared org-wide skills · evals & saved test runs · active learning loops & quality metrics · performance reviews for agents · saved test inputs · skill version history & restore · reusable team templates |
+| **Agentic OS** — The infrastructure that makes the work run. | IT & platform | Cross-provider runtime: any model, any agent · sandboxing, integrations & MCP servers · SSO, GRC, RBAC & cost controls · data privacy, internal trace collection, compounding data value · personal & shared app connections · run history & opt-in tracing |
 
 <br/>
 
@@ -132,7 +132,7 @@ Agents wake for assigned work, follow-up messages, or configured schedules. Dele
 <tr>
 <td align="center">
 <h3>💰 Cost Control</h3>
-Company, agent, and project <a href="https://docs.taskcore.ing/guides/day-to-day/costs/">budgets</a>. Track reported spend, get threshold alerts, and pause work at configured limits.
+Company, agent, and project <a href="https://docs.taskcore.khulnasoft.com/guides/day-to-day/costs/">budgets</a>. Track reported spend, get threshold alerts, and pause work at configured limits.
 </td>
 <td align="center">
 <h3>🏢 Multi-Organization</h3>
@@ -146,7 +146,7 @@ Keep conversations, plans, blockers, files, and run history attached to the work
 <tr>
 <td align="center">
 <h3>🛡️ Governance</h3>
-Configure <a href="https://docs.taskcore.ing/guides/day-to-day/approvals/">review and approval stages</a>, approve hires, and pause, reassign, or stop work when needed.
+Configure <a href="https://docs.taskcore.khulnasoft.com/guides/day-to-day/approvals/">review and approval stages</a>, approve hires, and pause, reassign, or stop work when needed.
 </td>
 <td align="center">
 <h3>📊 Org Chart</h3>
@@ -160,29 +160,29 @@ Monitor and manage your autonomous businesses from anywhere.
 <tr>
 <td align="center">
 <h3>🔗 Apps & Connections</h3>
-<a href="https://docs.taskcore.ing/connectors/">Connect services</a> such as GitHub, Notion, and Railway, or your own MCP server. Set gateway actions to Allowed, Ask first, or Off.
+<a href="https://docs.taskcore.khulnasoft.com/connectors/">Connect services</a> such as GitHub, Notion, and Railway, or your own MCP server. Set gateway actions to Allowed, Ask first, or Off.
 </td>
 <td align="center">
 <h3>👥 Shared Agents, Personal Accounts</h3>
-Choose <a href="https://docs.taskcore.ing/connectors/access-model/">who can use a connection and which agents can access it</a>. Managed GitHub operations can use the account of the person directing the work.
+Choose <a href="https://docs.taskcore.khulnasoft.com/connectors/access-model/">who can use a connection and which agents can access it</a>. Managed GitHub operations can use the account of the person directing the work.
 </td>
 <td align="center">
 <h3>🧠 Skills & Skill Studio</h3>
-Install or write <a href="https://docs.taskcore.ing/guides/org/skills/">shared skills</a>, test them with saved inputs, inspect results, and restore earlier versions.
+Install or write <a href="https://docs.taskcore.khulnasoft.com/guides/org/skills/">shared skills</a>, test them with saved inputs, inspect results, and restore earlier versions.
 </td>
 </tr>
 <tr>
 <td align="center">
 <h3>📅 Scheduled Routines</h3>
-Run <a href="https://docs.taskcore.ing/guides/projects-workflow/routines/">recurring work</a> on a schedule or trigger it through an API or webhook. Each run has a task, an owner, and a history.
+Run <a href="https://docs.taskcore.khulnasoft.com/guides/projects-workflow/routines/">recurring work</a> on a schedule or trigger it through an API or webhook. Each run has a task, an owner, and a history.
 </td>
 <td align="center">
 <h3>📎 Artifacts & Feedback</h3>
-Find the <a href="https://docs.taskcore.ing/guides/day-to-day/artifacts/">files and documents agents produce</a>. Preview supported formats and leave comments on specific passages in documents.
+Find the <a href="https://docs.taskcore.khulnasoft.com/guides/day-to-day/artifacts/">files and documents agents produce</a>. Preview supported formats and leave comments on specific passages in documents.
 </td>
 <td align="center">
 <h3>📦 Ready-Made Teams</h3>
-Preview and install <a href="https://docs.taskcore.ing/guides/org/team-catalog/">teams</a> with roles, skills, projects, and routines. Choose their runtimes and make the setup your own.
+Preview and install <a href="https://docs.taskcore.khulnasoft.com/guides/org/team-catalog/">teams</a> with roles, skills, projects, and routines. Choose their runtimes and make the setup your own.
 </td>
 </tr>
 </table>
@@ -193,13 +193,13 @@ Experimental **Agent Chat** and **chat/email connectors** add conversations with
 
 ## Problems Taskcore solves
 
-| Without Taskcore                                                                                                                      | With Taskcore                                                                                                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| ❌ You have 20 Claude Code tabs open and can't track which one does what. On reboot you lose everything.                              | ✅ Tasks are ticket-based, conversations are threaded, sessions persist across reboots.                                               |
-| ❌ You manually gather context from several places to remind your bot what you're actually doing.                                     | ✅ Context flows from the task up through the project and company goals — your agent always knows what to do and why.                 |
+| Without Taskcore                                                                                                                     | With Taskcore                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| ❌ You have 20 Claude Code tabs open and can't track which one does what. On reboot you lose everything.                              | ✅ Tasks are ticket-based, conversations are threaded, sessions persist across reboots.                                                |
+| ❌ You manually gather context from several places to remind your bot what you're actually doing.                                     | ✅ Context flows from the task up through the project and company goals — your agent always knows what to do and why.                  |
 | ❌ Folders of agent configs are disorganized and you're re-inventing task management, communication, and coordination between agents. | ✅ Taskcore gives you org charts, ticketing, delegation, and governance out of the box — so you run a company, not a pile of scripts. |
-| ❌ Runaway loops waste hundreds of dollars of tokens and max your quota before you even know what happened.                           | ✅ Spend tracking, budget alerts, and automatic pauses help you control the cost of ongoing work.                                     |
-| ❌ You have recurring jobs (customer support, social, reports) and have to remember to manually kick them off.                        | ✅ Routines create assigned tasks on a schedule, with outputs and run history you can inspect.                                        |
+| ❌ Runaway loops waste hundreds of dollars of tokens and max your quota before you even know what happened.                           | ✅ Spend tracking, budget alerts, and automatic pauses help you control the cost of ongoing work.                                       |
+| ❌ You have recurring jobs (customer support, social, reports) and have to remember to manually kick them off.                        | ✅ Routines create assigned tasks on a schedule, with outputs and run history you can inspect.                                         |
 | ❌ You have an idea, you have to find your repo, fire up Claude Code, keep a tab open, and babysit it.                                | ✅ Add a task in Taskcore. Your coding agent works on it until it's done. Management reviews their work.                              |
 
 <br/>
@@ -208,16 +208,16 @@ Experimental **Agent Chat** and **chat/email connectors** add conversations with
 
 Taskcore handles the hard orchestration details correctly.
 
-|                                 |                                                                                                                                      |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **Atomic task checkout.**       | A single assignee and execution locks prevent competing runs from claiming the same task.                                            |
-| **Persistent work context.**    | Tasks, comments, and documents stay in Taskcore. Supporting adapters resume saved sessions across runs.                              |
-| **Runtime skill injection.**    | Agents can learn Taskcore workflows and project context at runtime, without retraining.                                              |
-| **Governance with rollback.**   | Approval gates are enforced, config changes are revisioned, and bad changes can be rolled back safely.                               |
-| **Accountable connections.**    | Human access, agent eligibility, and gateway action permissions are separate controls. Approve a call once or save a revocable rule. |
-| **Goal-aware execution.**       | Linked tasks and projects carry goal ancestry so agents see the "why," not just a title.                                             |
-| **Portable company templates.** | Export/import orgs, agents, and skills with secret scrubbing and collision handling.                                                 |
-| **Organization boundaries.**    | Company-scoped access checks keep each organization's work, agents, and activity separate within one deployment.                     |
+|                                   |                                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Atomic task checkout.**         | A single assignee and execution locks prevent competing runs from claiming the same task.                    |
+| **Persistent work context.**      | Tasks, comments, and documents stay in Taskcore. Supporting adapters resume saved sessions across runs.       |
+| **Runtime skill injection.**      | Agents can learn Taskcore workflows and project context at runtime, without retraining.                      |
+| **Governance with rollback.**     | Approval gates are enforced, config changes are revisioned, and bad changes can be rolled back safely.        |
+| **Accountable connections.**      | Human access, agent eligibility, and gateway action permissions are separate controls. Approve a call once or save a revocable rule. |
+| **Goal-aware execution.**         | Linked tasks and projects carry goal ancestry so agents see the "why," not just a title.                      |
+| **Portable company templates.**   | Export/import orgs, agents, and skills with secret scrubbing and collision handling.                          |
+| **Organization boundaries.**      | Company-scoped access checks keep each organization's work, agents, and activity separate within one deployment. |
 
 <br/>
 
@@ -305,7 +305,7 @@ Taskcore is a full control plane, not a wrapper. Before you build any of this yo
 <tr>
 <td>
 
-**[Plugins](https://docs.taskcore.ing/administration/plugins/)** — Instance-wide plugin system with out-of-process workers, capability-gated host services, job scheduling, tool exposure, and UI contributions. Extend Taskcore without forking it.
+**[Plugins](https://docs.taskcore.khulnasoft.com/administration/plugins/)** — Instance-wide plugin system with out-of-process workers, capability-gated host services, job scheduling, tool exposure, and UI contributions. Extend Taskcore without forking it.
 
 </td>
 <td>
@@ -322,7 +322,7 @@ Taskcore is a full control plane, not a wrapper. Before you build any of this yo
 </td>
 <td>
 
-**[Company Portability](https://docs.taskcore.ing/guides/power/export-import/)** — Preview, export, and import organization packages with agents, skills, and optional projects, routines, tasks, and attachments. Referenced secret values are omitted; review packages before sharing because plain environment values and local paths can remain. Packages share an operating setup; full-instance recovery uses backups.
+**[Company Portability](https://docs.taskcore.khulnasoft.com/guides/power/export-import/)** — Preview, export, and import organization packages with agents, skills, and optional projects, routines, tasks, and attachments. Referenced secret values are omitted; review packages before sharing because plain environment values and local paths can remain. Packages share an operating setup; full-instance recovery uses backups.
 
 </td>
 </tr>
@@ -332,45 +332,45 @@ Taskcore is a full control plane, not a wrapper. Before you build any of this yo
 
 ## What Taskcore is not
 
-|                                  |                                                                                                                                   |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Not just a chatbot.**          | Conversations stay attached to tasks, plans, decisions, and outputs. Experimental Agent Chat can hand work off to assigned tasks. |
-| **Not an agent framework.**      | We don't tell you how to build agents. We tell you how to run a company made of them.                                             |
-| **Not just a workflow builder.** | Routines and experimental pipelines operate within an organization, with roles, goals, budgets, and governance.                   |
-| **Not a prompt manager.**        | Agents bring their own prompts, models, and runtimes. Taskcore manages the organization they work in.                             |
-| **Not limited to one agent.**    | Start with one agent and grow into a team with shared skills, delegation, and review.                                             |
-| **Not only for code review.**    | Coding and PR review fit alongside research, operations, content, and other work.                                                 |
+|                              |                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Not just a chatbot.**      | Conversations stay attached to tasks, plans, decisions, and outputs. Experimental Agent Chat can hand work off to assigned tasks.    |
+| **Not an agent framework.**  | We don't tell you how to build agents. We tell you how to run a company made of them.                                |
+| **Not just a workflow builder.** | Routines operate within an organization, with roles, goals, budgets, and governance.                  |
+| **Not a prompt manager.**    | Agents bring their own prompts, models, and runtimes. Taskcore manages the organization they work in.               |
+| **Not limited to one agent.** | Start with one agent and grow into a team with shared skills, delegation, and review.                                              |
+| **Not only for code review.** | Coding and PR review fit alongside research, operations, content, and other work.                                                  |
 
 <br/>
 
 ## Quickstart
 
-Open source. Self-hosted. No Taskcore account required. Follow the [guided quickstart](https://docs.taskcore.ing/guides/getting-started/five-minute-path/) to set up your first agent.
+Open source. Self-hosted. No Taskcore account required. Follow the [guided quickstart](https://docs.taskcore.khulnasoft.com/guides/getting-started/five-minute-path/) to set up your first agent.
 
 ### Just ask your agent to install Taskcore
 
-Share the [installation guide](https://docs.taskcore.ing/reference/cli/installation/) with your agent.
+Share the [installation guide](https://docs.taskcore.khulnasoft.com/reference/cli/installation/) with your agent.
 
 ### Or install it yourself
 
 With **Node.js 24.11 or newer** installed:
 
 ```bash
-npx taskcore@latest onboard --yes
+npx khulnasoft@latest onboard --yes
 ```
 
 The CLI runs from npm's cache; your instance configuration and data persist locally.
 
-See the [installation guide](https://docs.taskcore.ing/reference/cli/installation/) for managed installs, pinned versions, canary and git-ref installs, updates, rollback, service management, and uninstalling.
+See the [installation guide](https://docs.taskcore.khulnasoft.com/reference/cli/installation/) for managed installs, pinned versions, canary and git-ref installs, updates, rollback, service management, and uninstalling.
 
 For an isolated manual test instance that is already initialized with a CEO
 agent, use `test-drive`. It stays in the foreground, never installs a service
 or creates a first task, and opens the browser only after setup succeeds:
 
 ```bash
-ANTHROPIC_API_KEY=... npx taskcore test-drive
-OPENAI_API_KEY=... npx taskcore test-drive --harness codex
-OPENROUTER_API_KEY=... npx taskcore test-drive \
+ANTHROPIC_API_KEY=... npx khulnasoft test-drive
+OPENAI_API_KEY=... npx khulnasoft test-drive --harness codex
+OPENROUTER_API_KEY=... npx khulnasoft test-drive \
   --harness opencode \
   --model openrouter/anthropic/claude-sonnet-4.5
 ```
@@ -379,12 +379,12 @@ Each run without `--data-dir` gets a unique, retained temporary directory; its
 absolute path is printed at startup. Pass `--data-dir` to reuse one, or
 `--no-browser` to leave the initialized instance unopened. When invoked from a
 linked Git worktree, `test-drive` also enables task execution in that worktree.
-See the [test-drive guide](https://docs.taskcore.ing/reference/cli/test-drive/) for credential and
+See the [test-drive guide](https://docs.taskcore.khulnasoft.com/reference/cli/test-drive/) for credential and
 reuse behavior.
 
 > **Troubleshooting: private npm registry `.npmrc`**
 >
-> If this fails with an `E404` for `taskcore` (or similar) and you use a private npm registry (for example GitHub Packages) via a global `~/.npmrc`, `npx` may be resolving `taskcore` against that private registry instead of the public npm registry.
+> If this fails with an `E404` for `khulnasoft` (or similar) and you use a private npm registry (for example GitHub Packages) via a global `~/.npmrc`, `npx` may be resolving `khulnasoft` against that private registry instead of the public npm registry.
 >
 > Diagnostic:
 >
@@ -395,18 +395,18 @@ reuse behavior.
 > Workaround (cross-platform; force the public npm registry for this command):
 >
 > ```bash
-> npx --registry https://registry.npmjs.org taskcore@latest onboard --yes
+> npx --registry https://registry.npmjs.org khulnasoft@latest onboard --yes
 > ```
 
 That quickstart path now defaults to trusted local loopback mode for the fastest first run. To start in authenticated/private mode instead, choose a bind preset explicitly:
 
 ```bash
-npx taskcore@latest onboard --yes --bind lan
+npx khulnasoft@latest onboard --yes --bind lan
 # or:
-npx taskcore@latest onboard --yes --bind tailnet
+npx khulnasoft@latest onboard --yes --bind tailnet
 ```
 
-If you already have Taskcore configured, rerunning `onboard` keeps the existing config in place. Use `npx taskcore configure` to edit settings.
+If you already have Taskcore configured, rerunning `onboard` keeps the existing config in place. Use `npx khulnasoft configure` to edit settings.
 
 Or manually:
 
@@ -424,7 +424,7 @@ This starts the UI and API at `http://localhost:3100`. An embedded PostgreSQL da
 Local Claude and Codex subscription sign-in also needs Python 3 and the
 corresponding provider CLI on the Taskcore host. The Docker image includes them.
 
-Source development also builds the native Taskcore Runner when enabled (the self-hosted default). Install a Rust toolchain, or set `TASKCORE_RUNNER_BINARY` to a compatible prebuilt runner. If neither is available, `pnpm dev` skips the native runner build with a warning and continues with the legacy adapters; set `TASKCORE_REQUIRE_CARGO=1` to turn that warning into a hard failure.
+Source development also builds the native Taskcore Runner when enabled (the self-hosted default). Install a Rust toolchain, or set `TASKCORE_RUNNER_BINARY` to a compatible prebuilt runner.
 
 <br/>
 
@@ -432,7 +432,7 @@ Source development also builds the native Taskcore Runner when enabled (the self
 
 **Q: Is this project maintained or just slop?**
 
-**A:** Taskcore is maintained by the [Taskcore team](https://taskcore.ing). We've merged [over 2,700 pull requests](https://github.com/khulnasoft/taskcore/pulls?q=is%3Apr+is%3Amerged).
+**A:** Taskcore is maintained by the [Taskcore team](https://taskcore.khulnasoft.com). We've merged [over 2,700 pull requests](https://github.com/khulnasoft/taskcore/pulls?q=is%3Apr+is%3Amerged).
 
 <br/>
 
@@ -440,7 +440,7 @@ Source development also builds the native Taskcore Runner when enabled (the self
 
 **A:** Locally, a single Node.js process manages an embedded Postgres and local file storage. For production, point it at your own Postgres and deploy however you like. Configure projects, agents, and goals — the agents take care of the rest.
 
-For remote access, use authenticated mode with a private-network bind such as Tailscale, or deploy the persistent server with Docker. See [deployment modes](https://docs.taskcore.ing/reference/deploy/deployment-modes/) and the [Docker guide](https://docs.taskcore.ing/reference/deploy/docker/).
+For remote access, use authenticated mode with a private-network bind such as Tailscale, or deploy the persistent server with Docker. See [deployment modes](https://docs.taskcore.khulnasoft.com/reference/deploy/deployment-modes/) and the [Docker guide](https://docs.taskcore.khulnasoft.com/reference/deploy/docker/).
 
 <br/>
 
@@ -504,7 +504,7 @@ See [doc/DEVELOPING.md](doc/DEVELOPING.md) for the full development guide.
 - ✅ Better Budgeting
 - ✅ Agent Reviews and Approvals
 - ✅ Multiple Human Users
-- ✅ Cloud / Sandbox agents (e2b, Cloudflare, Daytona, Modal, Novita, self-hosted Kubernetes)
+- ✅ Cloud / Sandbox agents (e2b, Cloudflare, Daytona, Modal, Novita, boxd, self-hosted Kubernetes)
 - ✅ Artifacts & Work Products
 - ✅ Deep Planning (planning mode, revisioned plans, plan approvals)
 - ✅ Enforced Outcomes (watchdogs, recovery actions, review gates)
@@ -553,25 +553,25 @@ For proposed first-party events that are not in the generated contract yet, foll
 
 Telemetry is **enabled by default** and can be disabled with any of the following:
 
-| Method               | How                                                    |
-| -------------------- | ------------------------------------------------------ |
+| Method               | How                                                     |
+| -------------------- | ------------------------------------------------------- |
 | Environment variable | `TASKCORE_TELEMETRY_DISABLED=1`                        |
-| Standard convention  | `DO_NOT_TRACK=1`                                       |
-| CI environments      | Automatically disabled when `CI=true`                  |
+| Standard convention  | `DO_NOT_TRACK=1`                                        |
+| CI environments      | Automatically disabled when `CI=true`                   |
 | Config file          | Set `telemetry.enabled: false` in your Taskcore config |
 
 ## Contributing
 
 We welcome contributions. See the [contributing guide](CONTRIBUTING.md) for details.
 
-**[We're hiring](https://taskcore.ing/about/#careers)**
+**[We're hiring](https://taskcore.khulnasoft.com/about/#careers)**
 
 <br/>
 
 ## Community
 
-- [Discord](https://discord.gg/m4HZY7xNG3) — Join the community
-- [Twitter / X](https://x.com/taskcoreing) — Follow updates and announcements
+- [Discord](https://discord.gg/khulnasoft) — Join the community
+- [Twitter / X](https://x.com/khulnasoft) — Follow updates and announcements
 - [GitHub Issues](https://github.com/khulnasoft/taskcore/issues) — bugs and feature requests
 - [GitHub Discussions](https://github.com/khulnasoft/taskcore/discussions) — ideas and RFC
 
@@ -579,11 +579,11 @@ We welcome contributions. See the [contributing guide](CONTRIBUTING.md) for deta
 
 ## License
 
-MIT &copy; 2026 [Taskcore Labs, Inc](https://taskcore.ing)
+MIT &copy; 2026 [Taskcore Labs, Inc](https://taskcore.khulnasoft.com)
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=taskcore%2Ftaskcore&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=khulnasoft%2Ftaskcore&type=date&legend=top-left">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=khulnasoft/taskcore&type=date&theme=dark&legend=top-left&sealed_token=hFjuwFq41bQD5cevvXVv5cTru2swWRZujwJYKlHhtBh6n0H5-VvJZW2SAlcQKB8u4KxhyEB9JqFg1yccJ8WLv9wPBcoWpWcak4gx0MYTWu_pOs2jKOaDluH7KsLeTKt6DHGkHiN3LsqV9s--MTDQcC6Xl7zV51W0-YezQXo-pVPgoFDFAGf2CY5fiP5Q" />
     <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=khulnasoft/taskcore&type=date&legend=top-left&sealed_token=hFjuwFq41bQD5cevvXVv5cTru2swWRZujwJYKlHhtBh6n0H5-VvJZW2SAlcQKB8u4KxhyEB9JqFg1yccJ8WLv9wPBcoWpWcak4gx0MYTWu_pOs2jKOaDluH7KsLeTKt6DHGkHiN3LsqV9s--MTDQcC6Xl7zV51W0-YezQXo-pVPgoFDFAGf2CY5fiP5Q" />
