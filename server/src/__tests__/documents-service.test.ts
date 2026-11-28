@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  agents,
   companies,
   createDb,
   documentRevisions,
   documents,
+  heartbeatRuns,
   issueDocuments,
   issues,
 } from "@taskcore/db";
@@ -16,9 +18,7 @@ import {
 import { documentService } from "../services/documents.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 if (!embeddedPostgresSupport.supported) {
   console.warn(
@@ -29,14 +29,10 @@ if (!embeddedPostgresSupport.supported) {
 describeEmbeddedPostgres("documentService system issue documents", () => {
   let db!: ReturnType<typeof createDb>;
   let svc!: ReturnType<typeof documentService>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-documents-service-",
-    );
+    tempDb = await startEmbeddedPostgresTestDatabase("taskcore-documents-service-");
     db = createDb(tempDb.connectionString);
     svc = documentService(db);
   }, 20_000);
@@ -46,6 +42,8 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
     await db.delete(issueDocuments);
     await db.delete(documents);
     await db.delete(issues);
+    await db.delete(heartbeatRuns);
+    await db.delete(agents);
     await db.delete(companies);
   });
 
@@ -80,6 +78,7 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       title: "Plan",
       format: "markdown",
       body: "# Plan",
+      createdByUserId: "board-user",
     });
     await svc.upsertIssueDocument({
       issueId,
@@ -89,7 +88,7 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       body: "# Handoff",
     });
 
-    return { issueId };
+    return { issueId, companyId };
   }
 
   it("filters continuation summaries from default document lists and issue payload summaries", async () => {
@@ -98,35 +97,61 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
     const defaultDocuments = await svc.listIssueDocuments(issueId);
     expect(defaultDocuments.map((doc) => doc.key)).toEqual(["plan"]);
 
-    const payload = await svc.getIssueDocumentPayload({
-      id: issueId,
-      description: null,
-    });
+    const payload = await svc.getIssueDocumentPayload({ id: issueId, description: null });
     expect(payload.planDocument?.key).toBe("plan");
     expect(payload.documentSummaries.map((doc) => doc.key)).toEqual(["plan"]);
+  });
+
+  it("reads one pinned revision and never substitutes a newer or unrelated document", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const original = await svc.getIssueDocumentByKey(issueId, "plan");
+    await svc.upsertIssueDocument({ issueId, key: "plan", format: "markdown", body: "# Newer plan", baseRevisionId: original!.latestRevisionId });
+    const pinned = await svc.getIssueDocumentRevision(issueId, "plan", original!.latestRevisionId!);
+    expect(pinned?.body).toBe("# Plan");
+    expect(pinned?.id).toBe(original!.latestRevisionId);
+    const current = await svc.getIssueDocumentByKey(issueId, "plan");
+    expect(pinned).toMatchObject({ isLatest: false, latestRevisionId: current!.latestRevisionId, latestRevisionNumber: 2 });
+    expect(await svc.getIssueDocumentRevision(issueId, "plan", current!.latestRevisionId!)).toMatchObject({ isLatest: true, revisionNumber: 2, body: "# Newer plan" });
+    expect(await svc.getIssueDocumentRevision(issueId, "other-document", original!.latestRevisionId!)).toBeNull();
+    expect(await svc.getIssueDocumentRevision(randomUUID(), "plan", original!.latestRevisionId!)).toBeNull();
+    expect(await svc.getIssueDocumentRevision(issueId, "plan", randomUUID())).toBeNull();
   });
 
   it("keeps system documents available for includeSystem and direct fetch callers", async () => {
     const { issueId } = await createIssueWithDocuments();
 
-    const debugDocuments = await svc.listIssueDocuments(issueId, {
-      includeSystem: true,
-    });
+    const debugDocuments = await svc.listIssueDocuments(issueId, { includeSystem: true });
     expect(debugDocuments.map((doc) => doc.key)).toEqual([
       ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
       "plan",
     ]);
 
-    const directHandoff = await svc.getIssueDocumentByKey(
-      issueId,
-      ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
-    );
-    expect(directHandoff).toEqual(
-      expect.objectContaining({
-        key: ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
-        body: "# Handoff",
-      }),
-    );
+    const directHandoff = await svc.getIssueDocumentByKey(issueId, ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY);
+    expect(directHandoff).toEqual(expect.objectContaining({
+      key: ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
+      body: "# Handoff",
+    }));
+  });
+
+  it("returns each actual writer run in revision history without attributing human revisions to a run", async () => {
+    const { issueId, companyId } = await createIssueWithDocuments();
+    const agentId = randomUUID(), firstRunId = randomUUID(), secondRunId = randomUUID();
+    await db.insert(agents).values({ id: agentId, companyId, name: "Receipt writer", role: "engineer", adapterType: "process" });
+    await db.insert(heartbeatRuns).values([firstRunId, secondRunId].map(id => ({ id, companyId, agentId,
+      status: "succeeded", invocationSource: "assignment", triggerDetail: "system", contextSnapshot: { issueId } })));
+    const first = await svc.upsertIssueDocument({ issueId, key: "receipt", title: "Receipt", format: "markdown",
+      body: '{"total":6}', createdByAgentId: agentId, createdByRunId: firstRunId });
+    const second = await svc.upsertIssueDocument({ issueId, key: "receipt", title: "Receipt", format: "markdown",
+      body: '{"total":6,"currency":"USD"}', createdByAgentId: agentId, createdByRunId: secondRunId,
+      baseRevisionId: first.document.latestRevisionId });
+    expect(await svc.listIssueDocumentRevisions(issueId, "receipt")).toMatchObject([
+      { id: second.document.latestRevisionId, revisionNumber: 2, createdByAgentId: agentId, createdByRunId: secondRunId,
+        body: '{"total":6,"currency":"USD"}' },
+      { id: first.document.latestRevisionId, revisionNumber: 1, createdByAgentId: agentId, createdByRunId: firstRunId,
+        body: '{"total":6}' },
+    ]);
+    expect(await svc.listIssueDocumentRevisions(issueId, "plan")).toMatchObject([{ createdByUserId: "board-user", createdByRunId: null }]);
+    expect(await svc.listIssueDocumentRevisions(randomUUID(), "receipt")).toEqual([]);
   });
 
   it("explains the revision guard and rejects missing or stale update revisions without changing the document", async () => {
@@ -142,9 +167,7 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
 
     await expect(svc.upsertIssueDocument(update)).rejects.toMatchObject({
       status: 409,
-      message: expect.stringContaining(
-        "set baseRevisionId to that latestRevisionId",
-      ),
+      message: expect.stringContaining("set baseRevisionId to that latestRevisionId"),
       details: { currentRevisionId: current.latestRevisionId },
     });
     expect(await svc.getIssueDocumentByKey(issueId, "plan")).toMatchObject({
@@ -152,28 +175,43 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       latestRevisionId: current.latestRevisionId,
     });
 
-    const saved = await svc.upsertIssueDocument({
-      ...update,
-      baseRevisionId: current.latestRevisionId,
-    });
+    const saved = await svc.upsertIssueDocument({ ...update, baseRevisionId: current.latestRevisionId });
     expect(saved.document.body).toBe(update.body);
-    expect(saved.document.latestRevisionNumber).toBe(
-      current.latestRevisionNumber + 1,
-    );
-    await expect(
-      svc.upsertIssueDocument({
-        ...update,
-        body: "# Stale replacement",
-        baseRevisionId: current.latestRevisionId,
-      }),
-    ).rejects.toMatchObject({
-      status: 409,
-      message: "Document was updated by someone else",
-    });
+    expect(saved.document.latestRevisionNumber).toBe(current.latestRevisionNumber + 1);
+    await expect(svc.upsertIssueDocument({
+      ...update,
+      body: "# Stale replacement",
+      baseRevisionId: current.latestRevisionId,
+    })).rejects.toMatchObject({ status: 409, message: "Document was updated by someone else" });
     expect(await svc.getIssueDocumentByKey(issueId, "plan")).toMatchObject({
       body: saved.document.body,
       latestRevisionId: saved.document.latestRevisionId,
     });
+  });
+
+  it("returns the saved document from update and restore exactly as a fresh read returns it", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const original = (await svc.getIssueDocumentByKey(issueId, "plan"))!;
+
+    const updated = await svc.upsertIssueDocument({
+      issueId,
+      key: "plan",
+      title: "Plan",
+      format: "markdown",
+      body: "# Second plan",
+      baseRevisionId: original.latestRevisionId,
+    });
+    expect(updated.document).toEqual(await svc.getIssueDocumentByKey(issueId, "plan"));
+    expect(updated.document).not.toHaveProperty("latestBody");
+
+    const restored = await svc.restoreIssueDocumentRevision({
+      issueId,
+      key: "plan",
+      revisionId: original.latestRevisionId!,
+    });
+    expect(restored.document.body).toBe(original.body);
+    expect(restored.document).toEqual(await svc.getIssueDocumentByKey(issueId, "plan"));
+    expect(restored.document).not.toHaveProperty("latestBody");
   });
 
   it("locks and unlocks issue documents", async () => {
@@ -189,17 +227,15 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
     expect(locked.document.lockedAt).toBeInstanceOf(Date);
     expect(locked.document.lockedByUserId).toBe("board-user");
 
-    await expect(
-      svc.upsertIssueDocument({
-        issueId,
-        key: "plan",
-        title: "Plan",
-        format: "markdown",
-        body: "# Updated plan",
-        baseRevisionId: locked.document.latestRevisionId,
-        createdByUserId: "board-user",
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.upsertIssueDocument({
+      issueId,
+      key: "plan",
+      title: "Plan",
+      format: "markdown",
+      body: "# Updated plan",
+      baseRevisionId: locked.document.latestRevisionId,
+      createdByUserId: "board-user",
+    })).rejects.toMatchObject({
       status: 409,
       message: "Document is locked",
     });
@@ -243,26 +279,19 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
     expect(fallback.created).toBe(true);
     expect(fallback.document.key).toBe("plan-2");
     expect(fallback.document.body).toBe("# Agent replacement plan");
-    expect(
-      "redirectedFromLockedDocument" in fallback
-        ? fallback.redirectedFromLockedDocument
-        : null,
-    ).toEqual({ id: locked.document.id, key: "plan" });
+    expect("redirectedFromLockedDocument" in fallback ? fallback.redirectedFromLockedDocument : null)
+      .toEqual({ id: locked.document.id, key: "plan" });
 
     const originalPlan = await svc.getIssueDocumentByKey(issueId, "plan");
-    expect(originalPlan).toEqual(
-      expect.objectContaining({
-        body: "# Plan",
-        lockedAt: expect.any(Date),
-      }),
-    );
+    expect(originalPlan).toEqual(expect.objectContaining({
+      body: "# Plan",
+      lockedAt: expect.any(Date),
+    }));
 
     const newPlan = await svc.getIssueDocumentByKey(issueId, "plan-2");
-    expect(newPlan).toEqual(
-      expect.objectContaining({
-        body: "# Agent replacement plan",
-        lockedAt: null,
-      }),
-    );
+    expect(newPlan).toEqual(expect.objectContaining({
+      body: "# Agent replacement plan",
+      lockedAt: null,
+    }));
   });
 });
