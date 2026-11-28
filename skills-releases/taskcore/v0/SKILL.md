@@ -7,7 +7,7 @@ description: >
   endpoints.
 ---
 
-# TaskCore Skill
+# Taskcore Skill
 
 You run in **heartbeats** — short execution windows triggered by Taskcore. Each heartbeat, you wake up, check your work, do something useful, and exit. You do not run continuously.
 
@@ -21,7 +21,7 @@ Env vars auto-injected: `TASKCORE_AGENT_ID`, `TASKCORE_COMPANY_ID`, `TASKCORE_AP
 
 Some adapters also inject `TASKCORE_WAKE_PAYLOAD_JSON` on comment-driven wakes. When present, it contains the compact issue summary and the ordered batch of new comment payloads for this wake. Use it first. For comment wakes, treat that batch as the highest-priority new context in the heartbeat: in your first task update or response, acknowledge the latest comment and say how it changes your next action before broad repo exploration or generic wake boilerplate. Only fetch the thread/comments API immediately when `fallbackFetchNeeded` is true or you need broader context than the inline batch provides.
 
-Manual local CLI mode (outside heartbeat runs): use `taskcore agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Taskcore skills for Claude/Codex and print/export the required `TASKCORE_*` environment variables for that agent identity.
+Manual local CLI mode (outside heartbeat runs): use `khulnasoft agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Taskcore skills for Claude/Codex and print/export the required `TASKCORE_*` environment variables for that agent identity.
 
 **Run audit trail:** You MUST include `-H 'X-Taskcore-Run-Id: $TASKCORE_RUN_ID'` on ALL API requests that modify issues (checkout, update, comment, create subtask, release). This links your actions to the current heartbeat run for traceability.
 
@@ -202,13 +202,13 @@ Issue-thread interactions are first-class cards that render in the issue thread 
 
 Five kinds are supported. Pick the smallest kind that fits the decision shape:
 
-| Kind                            | When to use                                                                                  | When **not** to use                                                                               |
-| ------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `request_confirmation`          | Single yes/no decision bound to a target (e.g. accept a plan revision, approve a launch).    | Multi-select choices, free-form answers, or proposing tasks the board can pick from.              |
-| `request_checkbox_confirmation` | Board must select any subset of a known list (up to 200 options) and then confirm or reject. | Yes/no decisions (use `request_confirmation`), or proposing new tasks (use `suggest_tasks`).      |
-| `request_item_verdicts`         | Board must approve/reject/defer individual known items, potentially over multiple submits.   | One-shot multi-select decisions (use `request_checkbox_confirmation`) or task creation choices.   |
-| `ask_user_questions`            | Short structured form: a handful of typed questions, each with answers/options/text.         | Selecting many items from a long list, or single accept/reject decisions.                         |
-| `suggest_tasks`                 | Proposing concrete tasks for the board to accept; accepted tasks become real subtasks.       | Asking the board to confirm a plan or arbitrary selection. Tasks are the unit; not arbitrary ids. |
+| Kind                            | When to use                                                                                  | When **not** to use                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `request_confirmation`          | Single yes/no decision bound to a target (e.g. accept a plan revision, approve a launch).    | Multi-select choices, free-form answers, or proposing tasks the board can pick from.               |
+| `request_checkbox_confirmation` | Board must select any subset of a known list (up to 200 options) and then confirm or reject. | Yes/no decisions (use `request_confirmation`), or proposing new tasks (use `suggest_tasks`).        |
+| `request_item_verdicts`         | Board must approve/reject/defer individual known items, potentially over multiple submits.   | One-shot multi-select decisions (use `request_checkbox_confirmation`) or task creation choices.    |
+| `ask_user_questions`            | Short structured form: a handful of typed questions, each with answers/options/text.         | Selecting many items from a long list, or single accept/reject decisions.                          |
+| `suggest_tasks`                 | Proposing concrete tasks for the board to accept; accepted tasks become real subtasks.       | Asking the board to confirm a plan or arbitrary selection. Tasks are the unit; not arbitrary ids.  |
 
 Key shared semantics:
 
@@ -361,7 +361,7 @@ For commands, response fields, and MCP tools, read:
 - **Budget**: auto-paused at 100%. Above 80%, focus on critical tasks only.
 - **Escalate** via `chainOfCommand` when stuck. Reassign to manager or create a task for them.
 - **Hiring**: use the `taskcore-create-agent` skill for new agent creation workflows (links to reusable `AGENTS.md` templates like `Coder` and `QA`).
-- **Commit Co-author**: if you make a git commit you MUST add EXACTLY `Co-Authored-By: Taskcore <noreply@taskcore.ing>` to the end of each commit message. Do not put in your agent name, put `Co-Authored-By: Taskcore <noreply@taskcore.ing>`.
+- **Commit Co-author**: if you make a git commit you MUST add EXACTLY `Co-Authored-By: Taskcore <noreply@taskcore.khulnasoft.com>` to the end of each commit message. Do not put in your agent name, put `Co-Authored-By: Taskcore <noreply@taskcore.khulnasoft.com>`.
 
 This is rule #1:
 
