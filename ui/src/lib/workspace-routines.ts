@@ -8,9 +8,7 @@ const WORKSPACE_SPECIFIC_ROUTINE_VARIABLES = new Set([
   WORKSPACE_BRANCH_ROUTINE_VARIABLE,
 ]);
 
-export function getWorkspaceSpecificRoutineVariableNames(
-  routine: RoutineListItem,
-): string[] {
+export function getWorkspaceSpecificRoutineVariableNames(routine: RoutineListItem): string[] {
   const names = new Set<string>();
 
   for (const variable of routine.variables) {
@@ -19,10 +17,7 @@ export function getWorkspaceSpecificRoutineVariableNames(
     }
   }
 
-  for (const name of extractRoutineVariableNames([
-    routine.title,
-    routine.description,
-  ])) {
+  for (const name of extractRoutineVariableNames([routine.title, routine.description])) {
     if (WORKSPACE_SPECIFIC_ROUTINE_VARIABLES.has(name)) {
       names.add(name);
     }
@@ -31,19 +26,13 @@ export function getWorkspaceSpecificRoutineVariableNames(
   return [...names];
 }
 
-export function routineHasWorkspaceSpecificVariables(
-  routine: RoutineListItem,
-): boolean {
+export function routineHasWorkspaceSpecificVariables(routine: RoutineListItem): boolean {
   return getWorkspaceSpecificRoutineVariableNames(routine).length > 0;
 }
 
-export function sortWorkspaceRoutinesByName(
-  routines: RoutineListItem[],
-): RoutineListItem[] {
+export function sortWorkspaceRoutinesByName(routines: RoutineListItem[]): RoutineListItem[] {
   return [...routines].sort((left, right) => {
-    const titleOrder = left.title.localeCompare(right.title, undefined, {
-      sensitivity: "base",
-    });
+    const titleOrder = left.title.localeCompare(right.title, undefined, { sensitivity: "base" });
     if (titleOrder !== 0) return titleOrder;
     return left.id.localeCompare(right.id);
   });
