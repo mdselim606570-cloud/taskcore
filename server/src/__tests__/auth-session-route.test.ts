@@ -1,12 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  activityLog,
-  companies,
-  companyMemberships,
-  instanceUserRoles,
-} from "@taskcore/db";
+import { activityLog, companies, companyMemberships, instanceUserRoles } from "@taskcore/db";
 import {
   actorMiddleware,
   humanizeCloudStackSlug,
@@ -15,14 +10,19 @@ import {
 import { errorHandler } from "../middleware/error-handler.js";
 import { assertCompanyAccess } from "../routes/authz.js";
 
-function createSelectChain(rows: unknown[]) {
+function queryResult<T>(rows: T) {
+  return Object.assign(Promise.resolve(rows), {
+    for: () => Promise.resolve(rows),
+    orderBy: () => ({ limit: () => Promise.resolve(rows) }),
+  });
+}
+
+function createSelectChain(rows: unknown[] | ((table: unknown) => unknown[])) {
   return {
-    from() {
-      return {
-        where() {
-          return Promise.resolve(rows);
-        },
-      };
+    from(table: unknown) {
+      const selected = typeof rows === "function" ? rows(table) : rows;
+      const where = () => queryResult(selected);
+      return { where, innerJoin: () => ({ where }) };
     },
   };
 }
@@ -37,14 +37,11 @@ function createDb() {
 }
 
 describe("actorMiddleware authenticated session profile", () => {
-  const originalCloudTenantToken =
-    process.env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN;
+  const originalCloudTenantToken = process.env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN;
 
   afterEach(() => {
-    if (originalCloudTenantToken === undefined)
-      delete process.env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN;
-    else
-      process.env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN = originalCloudTenantToken;
+    if (originalCloudTenantToken === undefined) delete process.env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN;
+    else process.env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN = originalCloudTenantToken;
   });
 
   it("preserves the signed-in user name and email on the board actor", async () => {
@@ -86,9 +83,11 @@ describe("actorMiddleware authenticated session profile", () => {
     const inserts: Array<{ values: Record<string, unknown> }> = [];
     const db = {
       insert: vi.fn(() => {
+        let own: { values: Record<string, unknown> } | undefined;
         const chain = {
           values(values: Record<string, unknown>) {
-            inserts.push({ values });
+            own = { values };
+            inserts.push(own);
             return chain;
           },
           onConflictDoUpdate() {
@@ -98,13 +97,11 @@ describe("actorMiddleware authenticated session profile", () => {
             return chain;
           },
           returning() {
-            return Promise.resolve([
-              {
-                companyId: inserts.at(-1)?.values.companyId,
-                membershipRole: inserts.at(-1)?.values.membershipRole,
-                status: inserts.at(-1)?.values.status,
-              },
-            ]);
+            return Promise.resolve([{
+              companyId: own?.values.companyId,
+              membershipRole: own?.values.membershipRole,
+              status: own?.values.status,
+            }]);
           },
         };
         return chain;
@@ -112,6 +109,7 @@ describe("actorMiddleware authenticated session profile", () => {
       delete: vi.fn(() => ({ where: () => Promise.resolve(undefined) })),
       select: vi.fn(() => createSelectChain([])),
     } as any;
+    db.transaction = vi.fn(async (run: (tx: typeof db) => Promise<unknown>) => run(db));
     const app = express();
     app.use(
       actorMiddleware(db, {
@@ -142,22 +140,23 @@ describe("actorMiddleware authenticated session profile", () => {
       userEmail: "owner@example.com",
       source: "cloud_tenant",
       isInstanceAdmin: false,
-      memberships: [
-        expect.objectContaining({ membershipRole: "owner", status: "active" }),
-      ],
+      memberships: [expect.objectContaining({ membershipRole: "owner", status: "active" })],
     });
     expect(res.body.companyIds[0]).toMatch(/^[0-9a-f-]{36}$/);
     // authUsers, companies, companyMemberships, the role-default
     // principalPermissionGrants, and the lazily initialized instance setting.
+    // The instance setting is read concurrently with the tenant sync, so
+    // match inserts by content rather than position.
     expect(inserts).toHaveLength(5);
-    expect(inserts[0]?.values).toMatchObject({
-      id: "global-user-1",
-      email: "owner@example.com",
-      emailVerified: true,
-    });
-    expect(inserts[1]?.values).toMatchObject({
-      name: "Purple Rain",
-    });
+    expect(inserts.map((insert) => insert.values)).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: "global-user-1",
+        email: "owner@example.com",
+        emailVerified: true,
+      }),
+      expect.objectContaining({ name: "Purple Rain" }),
+      expect.objectContaining({ singletonKey: "default" }),
+    ]));
   });
 
   it("lets the cloud tenant actor through assertCompanyAccess for a company it holds a membership row in", async () => {
@@ -178,13 +177,7 @@ describe("actorMiddleware authenticated session profile", () => {
         return insertChain;
       },
       returning() {
-        return Promise.resolve([
-          {
-            companyId: "company-1",
-            membershipRole: "member",
-            status: "active",
-          },
-        ]);
+        return Promise.resolve([{ companyId: "company-1", membershipRole: "member", status: "active" }]);
       },
       then(resolve: (value: unknown) => unknown) {
         return Promise.resolve(undefined).then(resolve);
@@ -194,15 +187,9 @@ describe("actorMiddleware authenticated session profile", () => {
       select: vi.fn(() => ({
         from: (table: unknown) => ({
           where: () =>
-            Promise.resolve(
+            queryResult(
               table === companyMemberships
-                ? [
-                    {
-                      companyId: importedCompanyId,
-                      membershipRole: "member",
-                      status: "active",
-                    },
-                  ]
+                ? [{ companyId: importedCompanyId, membershipRole: "member", status: "active" }]
                 : [],
             ),
         }),
@@ -210,6 +197,7 @@ describe("actorMiddleware authenticated session profile", () => {
       insert: vi.fn(() => insertChain),
       delete: vi.fn(() => ({ where: () => Promise.resolve(undefined) })),
     } as any;
+    db.transaction = vi.fn(async (run: (tx: typeof db) => Promise<unknown>) => run(db));
     const app = express();
     app.use(
       actorMiddleware(db, {
@@ -237,21 +225,15 @@ describe("actorMiddleware authenticated session profile", () => {
 
     // Reads and writes both reach the imported company through the real
     // membership row (write access also consults actor.memberships).
-    const read = await request(app)
-      .get(`/companies/${importedCompanyId}/resource`)
-      .set(cloudHeaders);
+    const read = await request(app).get(`/companies/${importedCompanyId}/resource`).set(cloudHeaders);
     expect(read.status).toBe(200);
     expect(read.body.companyIds).toContain(importedCompanyId);
 
-    const write = await request(app)
-      .post(`/companies/${importedCompanyId}/resource`)
-      .set(cloudHeaders);
+    const write = await request(app).post(`/companies/${importedCompanyId}/resource`).set(cloudHeaders);
     expect(write.status).toBe(200);
 
     // Companies the user holds no membership row in stay unreachable.
-    const denied = await request(app)
-      .get(`/companies/${unrelatedCompanyId}/resource`)
-      .set(cloudHeaders);
+    const denied = await request(app).get(`/companies/${unrelatedCompanyId}/resource`).set(cloudHeaders);
     expect(denied.status).toBe(403);
   });
 
@@ -279,16 +261,8 @@ describe("actorMiddleware authenticated session profile", () => {
       },
     };
     const db = {
-      select: vi.fn(() => ({
-        from: (table: unknown) => ({
-          where: () =>
-            Promise.resolve(
-              table === companies
-                ? [{ name: "taskcore-stack-purple-rain" }]
-                : [],
-            ),
-        }),
-      })),
+      select: vi.fn(() => createSelectChain(table => table === companies
+        ? [{ name: "taskcore-stack-purple-rain" }] : [])),
       insert: vi.fn((table: unknown) => {
         if (table !== activityLog) return insertChain;
         return {
@@ -310,9 +284,7 @@ describe("actorMiddleware authenticated session profile", () => {
       })),
       delete: vi.fn(() => ({ where: () => Promise.resolve(undefined) })),
     } as any;
-    db.transaction = vi.fn(async (run: (tx: typeof db) => Promise<void>) =>
-      run(db),
-    );
+    db.transaction = vi.fn(async (run: (tx: typeof db) => Promise<unknown>) => run(db));
     const app = express();
     app.use(
       actorMiddleware(db, {
@@ -328,7 +300,10 @@ describe("actorMiddleware authenticated session profile", () => {
       .set("x-taskcore-cloud-user-id", "global-user-1")
       .set("x-taskcore-cloud-user-email", "owner@example.com")
       .set("x-taskcore-cloud-stack-id", "stack-purple-rain")
-      .set("x-taskcore-cloud-taskcore-company-id", "taskcore-stack-purple-rain")
+      .set(
+        "x-taskcore-cloud-taskcore-company-id",
+        "taskcore-stack-purple-rain",
+      )
       .set("x-taskcore-cloud-taskcore-company-name", "Purple Rain")
       .set("x-taskcore-cloud-stack-role", "owner");
 
@@ -368,25 +343,15 @@ describe("actorMiddleware authenticated session profile", () => {
         return insertChain;
       },
       returning() {
-        return Promise.resolve([
-          { companyId: "company-1", membershipRole: "owner", status: "active" },
-        ]);
+        return Promise.resolve([{ companyId: "company-1", membershipRole: "owner", status: "active" }]);
       },
       then(resolve: (value: unknown) => unknown) {
         return Promise.resolve(undefined).then(resolve);
       },
     };
     const db = {
-      select: vi.fn(() => ({
-        from: (table: unknown) => ({
-          where: () =>
-            Promise.resolve(
-              table === instanceUserRoles && state.staleInstanceAdminRow
-                ? [{ id: "stale-role-row" }]
-                : [],
-            ),
-        }),
-      })),
+      select: vi.fn(() => createSelectChain(table =>
+        table === instanceUserRoles && state.staleInstanceAdminRow ? [{ id: "stale-role-row" }] : [])),
       insert: vi.fn(() => insertChain),
       delete: vi.fn((table: unknown) => ({
         where: () => {
@@ -395,17 +360,14 @@ describe("actorMiddleware authenticated session profile", () => {
         },
       })),
     } as any;
+    db.transaction = vi.fn(async (run: (tx: typeof db) => Promise<unknown>) => run(db));
     const app = express();
     app.use(
       actorMiddleware(db, {
         deploymentMode: "authenticated",
         resolveSession: async () => ({
           session: { id: "session-1", userId: "global-user-1" },
-          user: {
-            id: "global-user-1",
-            name: "Stack Owner",
-            email: "owner@example.com",
-          },
+          user: { id: "global-user-1", name: "Stack Owner", email: "owner@example.com" },
         }),
       }),
     );
@@ -415,10 +377,7 @@ describe("actorMiddleware authenticated session profile", () => {
 
     // Control: while the stale row exists, the session path still elevates.
     const before = await request(app).get("/actor");
-    expect(before.body).toMatchObject({
-      source: "session",
-      isInstanceAdmin: true,
-    });
+    expect(before.body).toMatchObject({ source: "session", isInstanceAdmin: true });
 
     // One trusted-header authentication purges the stale grant.
     const cloud = await request(app)
@@ -428,10 +387,7 @@ describe("actorMiddleware authenticated session profile", () => {
       .set("x-taskcore-cloud-user-email", "owner@example.com")
       .set("x-taskcore-cloud-stack-id", "stack-alpha")
       .set("x-taskcore-cloud-stack-role", "owner");
-    expect(cloud.body).toMatchObject({
-      source: "cloud_tenant",
-      isInstanceAdmin: false,
-    });
+    expect(cloud.body).toMatchObject({ source: "cloud_tenant", isInstanceAdmin: false });
     expect(state.staleInstanceAdminRow).toBe(false);
 
     // The same user no longer gets instance admin via the session path.
