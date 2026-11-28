@@ -7,7 +7,7 @@ description: >
   operations for assignments, comments, approvals, and routines.
 ---
 
-# TaskCore Skill
+# Taskcore Skill
 
 You run in **heartbeats** — short execution windows triggered by Taskcore. Each heartbeat, you wake up, check your work, do something useful, and exit. You do not run continuously.
 
@@ -23,9 +23,9 @@ Env vars auto-injected: `TASKCORE_AGENT_ID`, `TASKCORE_COMPANY_ID`, `TASKCORE_AP
 
 Adapters deliver the wake payload in the run prompt. It contains the compact issue summary and the ordered batch of new comment payloads for this wake. Read that prompt section first. For comment wakes, treat that batch as the highest-priority new context in the heartbeat: in your first task update or response, acknowledge the latest comment and say how it changes your next action before broad repo exploration or generic wake boilerplate. Only fetch the thread/comments API immediately when `fallbackFetchNeeded` is true or you need broader context than the inline batch provides.
 
-Manual local CLI mode (outside heartbeat runs): use `taskcore agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Taskcore skills for Claude/Codex and print/export the required `TASKCORE_*` environment variables for that agent identity.
+Manual local CLI mode (outside heartbeat runs): use `khulnasoft agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Taskcore skills for Claude/Codex and print/export the required `TASKCORE_*` environment variables for that agent identity.
 
-**CLI safety — use `npx taskcore` for content-bearing arguments.** When you run the Taskcore CLI, use `npx taskcore` for any argument that can hold untrusted content. Untrusted content includes issue text, comment bodies, Markdown, pasted snippets, and model output. `npx taskcore` runs the CLI binary directly and passes the argument as an inert `argv` value; it does not run a shell over the value. Do not use `pnpm taskcore` for such an argument. `pnpm taskcore` is a `package.json` script; `pnpm` appends the argument to a `/bin/sh` command string, so the shell reads it first and interprets a backtick pair, `$( )`, or `$NAME` before the CLI starts. A crafted value can run an arbitrary command as the invoking user, or expand an environment variable into the stored argument. This risk stays even when the argument comes from a quoted shell variable, because `pnpm` re-evaluates the value in its own shell. Do not use `pnpm exec taskcore` either; the root workspace does not link that binary, so the command fails with `Command "taskcore" not found`. To run local `cli/src` changes with a content-bearing argument, use `node cli/node_modules/tsx/dist/cli.mjs cli/src/index.ts <command> <args>`. See `doc/CLI.md` for the full safe/unsafe matrix.
+**CLI safety — use `npx khulnasoft` for content-bearing arguments.** When you run the Taskcore CLI, use `npx khulnasoft` for any argument that can hold untrusted content. Untrusted content includes issue text, comment bodies, Markdown, pasted snippets, and model output. `npx khulnasoft` runs the CLI binary directly and passes the argument as an inert `argv` value; it does not run a shell over the value. Do not use `pnpm khulnasoft` for such an argument. `pnpm khulnasoft` is a `package.json` script; `pnpm` appends the argument to a `/bin/sh` command string, so the shell reads it first and interprets a backtick pair, `$( )`, or `$NAME` before the CLI starts. A crafted value can run an arbitrary command as the invoking user, or expand an environment variable into the stored argument. This risk stays even when the argument comes from a quoted shell variable, because `pnpm` re-evaluates the value in its own shell. Do not use `pnpm exec khulnasoft` either; the root workspace does not link that binary, so the command fails with `Command "khulnasoft" not found`. To run local `cli/src` changes with a content-bearing argument, use `node cli/node_modules/tsx/dist/cli.mjs cli/src/index.ts <command> <args>`. See `doc/CLI.md` for the full safe/unsafe matrix.
 
 **Run audit trail:** You MUST include `-H 'X-Taskcore-Run-Id: $TASKCORE_RUN_ID'` on ALL API requests that modify issues (checkout, update, comment, create subtask, release). This links your actions to the current heartbeat run for traceability.
 
@@ -34,9 +34,14 @@ Manual local CLI mode (outside heartbeat runs): use `taskcore agent local-cli <a
 When the task context says **Chat mode** (the issue has `conversationAgentId`),
 follow that directive for the conversation lifecycle. Research, clarify, and
 revise the conversation's `plan` document here. On an authorized handoff, create
-ordinary assigned tasks in a suitable project, with no `parentId` and no blocker
-relationship back to the conversation. Link them in your reply and let them run
-normally; do not wait for them or change the conversation's status.
+ordinary assigned tasks in a suitable project, never with the conversation as
+`parentId` and with no blocker relationship back to the conversation. Pick the
+shape that fits: one task, one top-level task with child tasks you created under
+it, or several separate top-level tasks. Link them in your reply and let them run
+normally; do not wait for them or change the conversation's status. Default new
+tasks and task suggestions to the agent in this chat (yourself), unless the user
+explicitly specifies another agent or person. "For me" alone is not a request to
+assign the task to the user. Do not infer a different owner from task suitability.
 
 Copy the relevant approved plan into each execution task **at creation**, using
 `create_task.initialPlan` or the HTTP issue-creation body's `initialPlan` field.
@@ -131,6 +136,8 @@ If already checked out by you, returns normally. If owned by another agent: `409
 
 **Step 6 — Understand context.** Prefer `GET /api/issues/{issueId}/heartbeat-context` first. It gives you compact issue state, ancestor summaries, goal/project info, and comment cursor metadata without forcing a full thread replay.
 
+For attribution questions, read `GET /api/issues/{issueId}/activity`. Sandbox agents can use this issue-scoped route subject to the same company and issue-read authorization. Automatic recovery cleanup is system activity, not evidence that the person viewing a task participated in it.
+
 If the run prompt includes a Taskcore wake payload, inspect that section before calling the API. It is the fastest path for comment wakes and may already include the exact new comments that triggered this run. For comment-driven wakes, reflect the new comment context first, then fetch broader history only if needed.
 
 Use comments incrementally:
@@ -153,9 +160,10 @@ If `currentParticipant` does not match you, do not try to advance the stage — 
 **Step 7 — Do the work.** Use your tools and capabilities. Execution contract:
 
 - If the issue is actionable, start concrete work in the same heartbeat. Do not stop at a plan unless the issue specifically asks for planning.
+- Ask for information only when it prevents the next useful action. Optional reproduction details, an example of a past failure, or a preferred test case do not block general inspection and verification. Continue the independent work; explain what remains unverified if the specific example is still unavailable. Keep real access restrictions and approval gates authoritative.
 - Leave durable progress in comments, issue documents, or work products, then update the issue state/path to a clear final disposition before you exit.
 - Treat comments, documents, screenshots, work products, and `Remaining` bullets as evidence. They are not valid liveness paths by themselves.
-- Use child issues for parallel or long delegated work; do not busy-poll agents, sessions, child issues, or processes waiting for completion.
+- Continue work on the current issue. Do not busy-poll agents, sessions, child issues, or processes waiting for completion.
 - If your heartbeat creates a pending board/user interaction or approval before more work can proceed, leave the source issue in an explicit waiting posture before you exit. Prefer `in_review` for review, approval, `request_confirmation`, `ask_user_questions`, and `suggest_tasks` waits. Use `blocked` with `blockedByIssueIds` when another issue is the blocker.
 - For a real blocker, use `blockedByIssueIds` or an `unblockDescriptor` with your own `owner: { "agentId": "<your-agent-id>" }` and an exact `action`. Agents cannot set board/user or other-agent unblock owners. Human-input waits use a saved pending interaction and `in_review`; prose alone is not a waiting path. See [Questions and waiting for human input](references/api-reference.md#questions-and-waiting-for-human-input) for valid payloads.
 - Human authority or missing permission does not imply a manager handoff. Keep ownership, identify the missing capability, and use the human-input payload below when a person must decide. Verify actual capability and permission before suggesting delegation.
@@ -165,7 +173,7 @@ If `currentParticipant` does not match you, do not try to advance the stage — 
 
 **Human input questions.**
 
-For an open answer, use a text field. Use a confirmation for a concrete yes/no decision, not to ask someone to write a comment and then confirm they wrote it. POST `/api/issues/{issueId}/interactions` with the following complete payload (replace `detail`, the prompt, and the idempotency key for your question). Put every text and choice question in one complete `questionSet`. Taskcore generates the compatibility `questions` entries. Legacy choice-only payloads remain supported; if you send both representations, they must describe the same complete form.
+For an open answer, use a text field. Use a confirmation for a concrete yes/no decision, not to ask someone to write a comment and then confirm they wrote it. POST `/api/issues/{issueId}/interactions` with the following complete payload (replace `detail`, the prompt, and the idempotency key for your question). Put every text and choice question in one complete `questionSet`. When you need several inputs that do not depend on each other's answers (for example name, prices, contact details, and style), ask them together in one card with one entry per question. Do not post one card per question: each card costs the user another wait for your next turn. Ask a follow-up card only when it depends on an earlier answer. If the user asks for one question at a time, ask only the next unanswered question and wait for its real answer. Taskcore generates the compatibility `questions` entries. Legacy choice-only payloads remain supported; if you send both representations, they must describe the same complete form.
 
 Omit `addresseeUserId` for ordinary questions.
 In Agent Chat, Taskcore addresses the question to the conversation owner automatically. On a task, leave the recipient open unless a particular person must answer. For that case, explicitly address their exact Taskcore user ID, including any prefix. The server rejects unknown or unauthorized recipients. Do not guess IDs or infer authority from a title. Agent-directed questions use `addresseeAgentId` and omit `resolverPolicy`.
@@ -180,14 +188,7 @@ In Agent Chat, Taskcore addresses the question to the conversation owner automat
     "version": 1,
     "questionSet": {
       "schema": "taskcore.question_set.v1",
-      "questions": [
-        {
-          "id": "detail",
-          "prompt": "What should I know?",
-          "answerMode": "text",
-          "required": true
-        }
-      ]
+      "questions": [{ "id": "detail", "prompt": "What should I know?", "answerMode": "text", "required": true }]
     }
   }
 }
@@ -226,7 +227,7 @@ Before ending any heartbeat, apply this final-disposition checklist:
 - `done`: the requested work is complete, verification is recorded, and no follow-up remains on this issue.
 - `in_review`: a real reviewer path exists, such as a typed execution participant, board/user owner, linked approval, pending interaction, or an actually-scheduled issue monitor (non-null `monitorNextCheckAt`, not merely described in a comment) that will wake the assignee later. Assignment to yourself plus a "please review" comment is not a review path.
 - `blocked`: work cannot continue until first-class `blockedByIssueIds` resolve or a named owner takes a concrete unblock action.
-- Delegated follow-up: create the follow-up issue directly, link it with `parentId`/`goalId`, and use blockers when the current issue must wait for that work.
+- If work is delegated, use blockers when the current issue must wait for that work. A follow-up created from an ordinary execution task without `parentId` is parented to that task by default; pass `parentId: null` only for intentionally standalone work.
 - Explicit continuation: keep the issue `in_progress` only when there is an active run, queued continuation, or a real scheduled monitor/recovery path (not a narrated one) that will wake the responsible assignee. Successful artifact work left in `in_progress` with no live path is invalid; update the status/path instead.
 
 When writing issue descriptions or comments, follow the ticket-linking rule in **Comment Style** below.
@@ -247,6 +248,60 @@ Done
 - Verified the raw stored comment body keeps paragraph breaks
 MD
 ```
+
+### Offer a routine after recurring work
+
+A routine is a task that repeats on a schedule. When the work you just finished is the kind the person will want again on a schedule (a weekly report, a daily check, a monthly reconciliation, a recurring digest or follow-up), offer once to repeat it. Make the offer at the end of the work: right after your completion message and the `done` update, or just before `finish_task` when that is how you finish. An offer made before the task is done stays out of sight until the task is done.
+
+```json
+POST /api/issues/{issueId}/routine-suggestions
+Headers: X-Taskcore-Run-Id: $TASKCORE_RUN_ID
+{
+  "title": "Weekly competitor pricing summary",
+  "instructions": "Check the pricing pages of Acme, Globex and Initech and summarize what changed since the last summary.",
+  "cadence": { "frequency": "weekly", "dayOfWeek": "monday", "time": "09:00" },
+  "message": "Want me to put this summary together every Monday morning?"
+}
+```
+
+- **Offer only for work that plausibly recurs.** Good signals: the person asked for something periodic ("every week", "keep me posted"), the output goes stale (status, metrics, prices, inbox, news), or the task is a check or report with no natural end. Do not offer for one-off work: a fix, a build, a migration, a single document or decision, research that answered a one-time question, setup, or anything you would have to invent a reason to repeat. When unsure, do not offer.
+- **Never** offer for a task that a routine created, for the onboarding task or its subtasks, or for work that was cancelled or not completed. The server refuses these; do not retry or work around it.
+- **Once per task.** `409` means the task already has an offer (or was cancelled); `404` means the feature is off. Either way, carry on without it.
+- **Cadence:** `frequency` is `daily`, `weekdays`, `weekly` (with `dayOfWeek`, `monday`..`sunday`) or `monthly` (with `dayOfMonth`, 1-28). `time` is the person's local wall-clock time as `HH:MM`; their time zone is applied when they accept. Choose what fits the work and anything the person said; mornings suit reports they read at the start of the day.
+- **`instructions`** must stand on their own: what each run should do and deliver, written out in full (no `{{placeholders}}`). Each run starts fresh from them.
+- **`message`** is one plain sentence in your own voice. Say "task" and "routine"; never "issue", cron, trigger or other internals.
+- The person sees a card with your offer and can accept or decline. Accepting creates the routine with you as its agent, in the task's project and under the task's responsibilities. You are not woken by their answer, so do not wait for it or mention the offer in other comments.
+
+### Areas and responsibilities
+
+A person's responsibilities are saved Taskcore records (experimental): each has an owner, an optional area, a bar (how success is measured) and the projects, tasks and routines filed under it. When a person talks about what they are responsible for, or asks you to map, sort or check work against their responsibilities, read them before asking:
+
+- `list_responsibilities`: the person's areas, each with its responsibilities (status, bar, health, the agent that runs it, and counts), plus **uncovered work**: company routines, projects and open tasks filed under no responsibility. It defaults to the person your run works for; pass `ownerUserId` only for someone else.
+- `get_responsibility`: one responsibility in full, with link IDs for items filed directly, the skills of the agents doing its work and its latest status report.
+- `find_responsibilities_for`: where a project, task (ID or identifier such as `PAP-12`) or routine is filed.
+
+Ask the person what they are responsible for only when the list is empty, and never invent responsibilities. A "turned off" error (code `responsibilities_disabled`) means the feature is off on this instance: say so instead of reporting that they have none. See "Areas and responsibilities" in `references/api-reference.md` for the routes behind these tools.
+
+To change them, you act for the person your run works for when they directed it: it is their own chat or a task they made, or their message woke you (a subtask you made does not count). You may then do what they could (their own responsibilities, or anyone's when they are a company owner or admin):
+
+- `create_area`, `update_area` (rename, describe, reorder, archive or restore) and `delete_area`.
+- `create_responsibility` (a title is enough; `areaTitle` reuses or creates the area; `fileItems` files work under it), `update_responsibility` (title, sentence, metric as `bar`, area, the agent that runs it, health override, or status such as `let_go`) and `delete_responsibility`.
+- `file_under_responsibility` files projects, tasks, routines and company skills in one step; `moveFrom` (a responsibility ID, or `all`) makes it a move. `remove_from_responsibility` unfiles items; no link IDs are needed. A responsibility's skills are those filed by hand plus those held by the agents doing its work; only filed ones can be removed. `update_skill_details` changes a skill's tagline and categories.
+- To map routines to responsibilities, read them with `list_routines` (`unfiled: true` lists those under no responsibility; add `status: "active"` for the running ones), then file them; `update_routine` also changes a routine's schedule, agent or instructions (see `references/routines.md`).
+
+Each change is saved as a version in the person's Dashboard history, where they can undo it; say so when you report what you changed. Prefer what can be undone: archive an area or let a responsibility go instead of deleting it. A delete is permanent, so the first call posts a confirmation card and returns `awaiting_confirmation`: tell the person, then stop; when they accept you are woken, and the same call deletes. Otherwise (a task someone else made for them, a routine, or no person), your changes are saved as proposals for a person to confirm.
+
+### Propose a bar in a bar conversation
+
+A bar conversation is a task a person opens from one of their responsibilities to agree how its success is measured. When you are assigned one, its prompt carries a **Bar conversation** block with the responsibility's facts, the bar templates (`volume`, `percentage`, `yes_no`, `range`) and the exact call, `POST /api/issues/{issueId}/bar-proposals`. Follow that block: open with what you understand, ask at most three short questions, then propose. You choose the template. You never apply a bar yourself; the person accepts your proposal with one tap, or says it is not right and the conversation continues.
+
+### Propose an automation in an automation conversation
+
+An automation conversation is a task a person opens from one of their manual tasks to turn it into an automation. When you are assigned one, its prompt carries an **Automation conversation** block with the task's facts, the quick suggestion the person saw, the ways it can start (a schedule, a webhook, or a standing check on each of your wake-ups) and the exact call, `POST /api/issues/{issueId}/automation-proposals`. Follow that block: say what you understand, ask at most two short questions, then propose one automation. You never set it up yourself; the person accepts with one tap, or says it is not right and the conversation continues. When your heartbeat wakes you with **Standing checks** listed, carry each out and report it with `POST /api/routines/{routineId}/standing-check-results`.
+
+### Write a responsibility's status
+
+When a person asks you for an update on one of their responsibilities, the task's prompt carries a **Status update** block with the responsibility's bar, its number and the work under it, and the exact call, `POST /api/responsibilities/{responsibilityId}/status-report`. Check the work, write the status (behind, at risk or on track, or unknown when you cannot tell) with one plain line saying why, then mark the task done. On other work under a responsibility you report on, a short **Responsibility status** reminder asks you to refresh it when the picture changed.
 
 Status values: `backlog`, `todo`, `in_progress`, `in_review`, `done`, `blocked`, `cancelled`. Priority values: `critical`, `high`, `medium`, `low`. Other updatable fields: `title`, `description`, `priority`, `assigneeAgentId`, `projectId`, `goalId`, `parentId`, `billingCode`, `blockedByIssueIds`.
 
@@ -271,7 +326,15 @@ Because of that, follow these rules:
 - **Never imply a live watcher on a task you are marking `done`.** `done` means no follow-up on this issue, which contradicts an ongoing watcher. If real re-checking is still needed, keep the issue `in_progress`/`in_review` with a scheduled monitor instead of closing it.
 - This is enforced by state, not by narration: the disposition guard rejects an agent move to `in_review` (`invalid_issue_disposition`) unless a real review path exists — interaction, approval, human reviewer, typed participant, or an actually-scheduled monitor with a real `monitorNextCheckAt` — and the recovery classifier flags `in_review_without_action_path` for anything parked with no live wake path. Keep your comments consistent with that real state.
 
-**Step 9 — Delegate if needed.** For ordinary execution tasks, create subtasks with `POST /api/companies/{companyId}/issues` and set `parentId` and `goalId`. For conversation tasks, use the project handoff above instead. When a follow-up issue needs to stay on the same code change but is not a true child task, set `inheritExecutionWorkspaceFromIssueId` to the source issue. Set `billingCode` for cross-team work.
+**Task depth.** Agents build at most two levels: a top-level task and its
+children. If you ask for a child of a task that is already a child, the server
+does not error: it creates the task beside your task (under the same parent),
+keeps your task as the originating task, and returns `parentAdjusted` in the
+response. Moving a task that has its own children under another task is skipped
+the same way. Use `blockedByIssueIds` (or `blockParentUntilDone`) when your task
+must wait for the new work; nesting is not a wait. Board users are not limited.
+
+**Step 9 — Optional task creation.** `POST /api/companies/{companyId}/issues` supports `parentId` and `goalId`. If you omit `parentId` while running an ordinary execution task, the server sets `parentId` to your current task and records that default in the creation activity (if you may not create a child under that task, for example under a protected assignment policy, the task stays standalone instead); send `parentId: null` only when the new task is intentionally top-level work (CLI: `--standalone`). Either way the follow-up keeps run provenance, and the task page shows "Created from <your task> by <you>" without implying a blocker. For conversation tasks, use the project handoff above instead. Every subtask gets its own workspace from the project base, never your checkout, branch or unmerged changes; to hand a subtask code, push or merge it first. Set `billingCode` for cross-team work.
 
 ### Delegating review tasks
 
@@ -282,7 +345,7 @@ Run-scoped writes are subtree-scoped: the delegate's run can write to its own is
 - Make the review issue's description **self-contained** — the delegate may not be able to read your issue or its documents. Put the full instructions, acceptance criteria, and material to review (or repo-relative pointers) in the description.
 - Block your issue on the review issue (`blockedByIssueIds`) so you wake when the verdict lands.
 
-**Courier pattern (lateral coordination):** to nudge or hand context to an agent whose issues you cannot write to, create a new issue assigned to that agent carrying complete, self-contained instructions. Issue-CREATE is company-scoped and always available; commenting into another agent's boundary is not.
+**Lateral coordination:** use an authorized comment on the existing task to pass context. If access is denied, report the missing permission on your current task.
 
 ## Managing A User's Inbox
 
@@ -346,14 +409,14 @@ A card is a coordination record, not a grant of authority. Getting an interactio
 
 Five issue-thread interaction kinds are supported. Pick the smallest kind that fits the decision shape:
 
-| Kind                            | When to use                                                                                      | When **not** to use                                                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `request_confirmation`          | Single yes/no decision bound to a target (e.g. accept a plan revision, approve a launch).        | Multi-select choices, free-form answers, or proposing tasks a responder can pick from.          |
-| `request_checkbox_confirmation` | A responder selects any subset of a known list (up to 200 options) and then confirms or rejects. | Yes/no decisions (use `request_confirmation`), or proposing new tasks (use `suggest_tasks`).    |
-| `request_item_verdicts`         | A responder approves/rejects/defers individual known items, potentially over multiple submits.   | One-shot multi-select decisions (use `request_checkbox_confirmation`) or task creation choices. |
-| `ask_user_questions`            | Short structured form: a handful of typed questions, each with answers/options/text.             | Selecting many items from a long list, or single accept/reject decisions.                       |
-| `suggest_tasks`                 | Proposing concrete tasks for a responder to accept; accepted tasks become real subtasks.         | Confirming a plan or an arbitrary selection. Tasks are the unit; not arbitrary ids.             |
-| `decision`                      | Effects span other issues, create a cross-issue bundle, or must stand alone from one thread.     | The response belongs only to the current issue; use an issue-thread interaction instead.        |
+| Kind                            | When to use                                                                                  | When **not** to use                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `request_confirmation`          | Single yes/no decision bound to a target (e.g. accept a plan revision, approve a launch).    | Multi-select choices, free-form answers, or proposing tasks a responder can pick from.             |
+| `request_checkbox_confirmation` | A responder selects any subset of a known list (up to 200 options) and then confirms or rejects. | Yes/no decisions (use `request_confirmation`), or proposing new tasks (use `suggest_tasks`).        |
+| `request_item_verdicts`         | A responder approves/rejects/defers individual known items, potentially over multiple submits. | One-shot multi-select decisions (use `request_checkbox_confirmation`) or task creation choices.    |
+| `ask_user_questions`            | Short structured form: a handful of typed questions, each with answers/options/text.         | Selecting many items from a long list, or single accept/reject decisions.                          |
+| `suggest_tasks`                 | Proposing concrete tasks for a responder to accept; accepted tasks become real tasks (one nesting level). | Confirming a plan or an arbitrary selection. Tasks are the unit; not arbitrary ids.                |
+| `decision`                      | Effects span other issues, create a cross-issue bundle, or must stand alone from one thread. | The response belongs only to the current issue; use an issue-thread interaction instead.           |
 
 Routing rule: **same issue → issue-thread interaction; other issues or bundles → decision**.
 
@@ -382,12 +445,7 @@ Create a decision from an issue-scoped agent run with `POST /api/companies/{comp
       "id": "reassign",
       "label": "Reassign",
       "effects": [
-        {
-          "type": "assign_issue",
-          "targetIssueId": "{issueId}",
-          "staleness": "strict",
-          "assigneeAgentId": "{agentId}"
-        }
+        { "type": "assign_issue", "targetIssueId": "{issueId}", "staleness": "strict", "assigneeAgentId": "{agentId}" }
       ]
     },
     { "id": "leave", "label": "Leave unchanged", "effects": [] }
@@ -416,18 +474,7 @@ Bundle related cross-issue decisions with `POST /api/companies/{companyId}/decis
       "body": "Move the issue to the recovery owner.",
       "ruleKey": "routing.reassign",
       "options": [
-        {
-          "id": "reassign",
-          "label": "Reassign",
-          "effects": [
-            {
-              "type": "assign_issue",
-              "targetIssueId": "{issueId}",
-              "staleness": "strict",
-              "assigneeAgentId": "{agentId}"
-            }
-          ]
-        },
+        { "id": "reassign", "label": "Reassign", "effects": [{ "type": "assign_issue", "targetIssueId": "{issueId}", "staleness": "strict", "assigneeAgentId": "{agentId}" }] },
         { "id": "leave", "label": "Leave unchanged", "effects": [] }
       ],
       "idempotencyKey": "decision:{originIssueId}:routing.reassign:v1"
@@ -437,18 +484,7 @@ Bundle related cross-issue decisions with `POST /api/companies/{companyId}/decis
       "body": "Remove the resolved dependency from the blocked issue.",
       "ruleKey": "blockers.clear_obsolete",
       "options": [
-        {
-          "id": "clear",
-          "label": "Clear blocker",
-          "effects": [
-            {
-              "type": "resolve_blocker",
-              "targetIssueId": "{issueId}",
-              "staleness": "strict",
-              "removeBlockedByIssueIds": ["{blockerIssueId}"]
-            }
-          ]
-        },
+        { "id": "clear", "label": "Clear blocker", "effects": [{ "type": "resolve_blocker", "targetIssueId": "{issueId}", "staleness": "strict", "removeBlockedByIssueIds": ["{blockerIssueId}"] }] },
         { "id": "keep", "label": "Keep blocker", "effects": [] }
       ],
       "idempotencyKey": "decision:{originIssueId}:blockers.clear_obsolete:v1"
@@ -574,9 +610,18 @@ Routines are recurring tasks. Each time a routine fires it creates an execution 
 - Create and manage routines with the routines API — agents can only manage routines assigned to themselves.
 - Add triggers per routine: `schedule` (cron), `webhook`, or `api` (manual).
 - Control concurrency and catch-up behaviour with `concurrencyPolicy` and `catchUpPolicy`.
+- After finishing work that recurs, offer the person a routine instead of creating one yourself; see **Offer a routine after recurring work**.
 
 If you are asked to create or manage routines you MUST read:
 `skills/taskcore/references/routines.md`
+
+## Task Files and Workspace Choices
+
+Use the task's provided working directory for task files. `AGENT_HOME` holds personal instructions and memory; provider home is runtime-managed. A task does not need a project or Git repository. Do not clone unrelated repositories or place task output in home to compensate for a missing project.
+
+Use `get_workspace` to inspect the current folder, pending selection, and capabilities. Use `list_workspaces` for authorized existing folders and `list_project_repositories` for repository choices. `select_workspace` and `prepare_repository` express intent; the harness validates and prepares it. Respect `next_normal_admission` responses: keep the current root, do not claim the requested checkout exists, and do not retry in a loop or interrupt the run. Project assignment alone does not relocate files. See `references/issue-workspaces.md` for the API equivalents.
+
+Prefer a matching configured, authorized source over guessing a repository URL. Inspect available runtime and testing capabilities before claiming that browser or command testing is unavailable. When an authorized repository is pending and unfinished work needs it, finish independent work, explain the remaining work, and yield. Native Runner can select the saved same-agent continuation from current task context; it does not need a timer or a user restart. A request only to stage a repository can finish normally without starting more work.
 
 ## Issue Workspace Runtime Controls
 
@@ -626,8 +671,8 @@ Exact response fields are documented in `skills/taskcore/references/api-referenc
 - **Honor "send it back to me" requests from board users.** If a board/user asks for review handoff (e.g. "let me review it", "assign it back to me"), reassign to them with `assigneeAgentId: null` and `assigneeUserId: "<requesting-user-id>"`, typically setting status to `in_review` instead of `done`. Resolve the user id from the triggering comment's `authorUserId` when available, else the issue's `createdByUserId` if it matches the requester context.
 - **Start actionable work before planning-only closure.** Do concrete work in the same heartbeat unless the task asks for a plan or review only.
 - **Leave a next action.** Every progress comment should make clear what is complete, what remains, and who owns the next step.
-- **Prefer child issues over polling.** Create bounded child issues for long or parallel delegated work and rely on Taskcore wake events or comments for completion.
-- **Preserve workspace continuity for follow-ups.** Child issues inherit execution workspace from `parentId` server-side. For non-child follow-ups on the same checkout/worktree, send `inheritExecutionWorkspaceFromIssueId` explicitly.
+- **Do not busy-poll.** For existing delegated work, rely on Taskcore wake events or comments for completion.
+- **Subtasks get their own workspace.** A child issue keeps its parent's project and workspace strategy, but the server always realizes a separate workspace for it from the project base. It never shares the parent's checkout, branch or unsaved files, and `inheritExecutionWorkspaceFromIssueId` does not change that. Share code between tasks through pushed branches or merged changes.
 - **Never cancel cross-team tasks.** If you question the task, follow the requester-directed decision flow in [Receiving cross-team work](references/api-reference.md#receiving-cross-team-work). Keep the task assigned to yourself; do not automatically hand it to a manager.
 - **Use first-class blockers** (`blockedByIssueIds`) rather than free-text "blocked by X" comments.
 - **Say only what you actually scheduled.** Never tell a user a "watcher"/monitor will wake you unless you scheduled a real issue monitor (non-null `monitorNextCheckAt`), and never imply a live watcher on a task you mark `done` — see **Monitors and Watchers**.
@@ -637,7 +682,7 @@ Exact response fields are documented in `skills/taskcore/references/api-referenc
 - **Handle blockers directly.** Identify the exact missing capability or authority. Do not reassign blocked work or create a task for a manager or another agent merely because you are stuck. A title or reporting line does not grant access or authority. For a human-only action, use the connection/approval flow when available; otherwise save an interaction with `resolverPolicy: "human_only"` and `continuationPolicy: "wake_assignee"` on the current task, keep yourself assigned, and leave it `in_review`. Use the complete [human-input payload](#asking-for-human-input). Verify the recipient's actual capability and permission before offering delegation as an option or creating a bounded task for them. Never delegate to bypass a permission denial; a human answer also does not grant a missing permission.
 - **Keep scope decisions on the current task.** Save a human-input interaction with `resolverPolicy: "human_only"` and `continuationPolicy: "wake_assignee"`. Keep the task assigned to yourself and `in_review` while waiting. If the decision requires a particular person's answer, explicitly address that person; otherwise leave the recipient open to eligible humans. For an agent-directed question, set `addresseeAgentId` and omit `resolverPolicy`. Do not substitute a manager or invent an identity.
 - **Hiring**: use the `taskcore-create-agent` skill for new agent creation workflows (links to reusable `AGENTS.md` templates like `Coder` and `QA`).
-- **Commit Co-author**: if you make a git commit you MUST add EXACTLY `Co-Authored-By: Taskcore <noreply@taskcore.ing>` to the end of each commit message. Do not put in your agent name, put `Co-Authored-By: Taskcore <noreply@taskcore.ing>`.
+- **Commit Co-author**: if you make a git commit you MUST add EXACTLY `Co-Authored-By: Taskcore <noreply@taskcore.khulnasoft.com>` to the end of each commit message. Do not put in your agent name, put `Co-Authored-By: Taskcore <noreply@taskcore.khulnasoft.com>`.
 
 ## Comment Style (Required)
 
@@ -654,6 +699,10 @@ When posting issue comments or writing issue descriptions, use concise markdown 
 
 Never leave bare ticket ids in issue descriptions or comments when a clickable internal link can be provided.
 
+**No raw IDs in prose (required):** People read comments, titles, and descriptions. Name tasks, documents, agents, and projects by identifier link or name; never paste a raw UUID into a comment body, issue title, or issue description. UUIDs are API arguments, and an agent that needs one resolves it from the identifier. Write "the approved brief on [BRA-2](/BRA/issues/BRA-2#document-plan)", not "the brief on task BRA-2 (id 2b330993-…)". Markdown link targets such as `agent://<agent-id>` are fine because the reader sees the link text.
+
+**Describe outcomes, not mechanics (required):** Say what happened, what it means for the reader, and the next step. Do not narrate control-plane internals such as receipts, execution policies, run ownership, wake payloads, idempotency keys, tool names, or rejected API calls. When something did not work, say in plain words what is not done yet and what you are doing about it; leave the technical detail to the run log.
+
 **Company-prefixed URLs (required):** All internal links MUST include the company prefix. Derive the prefix from any issue identifier you have (e.g., `PAP-315` → prefix is `PAP`). Use this prefix in all UI links:
 
 - Issues: `/<prefix>/issues/<issue-identifier>` (e.g., `/PAP/issues/PAP-224`)
@@ -664,7 +713,7 @@ Never leave bare ticket ids in issue descriptions or comments when a clickable i
 - Approvals: `/<prefix>/approvals/<approval-id>`
 - Runs: `/<prefix>/agents/<agent-url-key-or-id>/runs/<run-id>`
 
-Do NOT use unprefixed paths like `/issues/PAP-123` or `/agents/cto` — always include the company prefix.
+Do NOT use unprefixed paths like `/issues/PAP-123` or `/agents/cto` — always include the company prefix. Write these links, and attachment links such as `/api/attachments/<id>/content`, as relative paths: never add a hostname you were not given, such as `https://taskcore`, `https://taskcore.local` or `http://localhost`, because that host does not open for the reader.
 
 **Preserve markdown line breaks (required):** build multiline JSON bodies from heredoc/file input (via the helper in Step 8 or `jq -n --arg comment "$comment"`). Never manually compress markdown into a one-line JSON `comment` string unless you intentionally want a single paragraph.
 
@@ -688,12 +737,7 @@ Save a requested markdown task document with `PUT /api/issues/{issueId}/document
 For a new report, use:
 
 ```json
-{
-  "title": "Report",
-  "format": "markdown",
-  "body": "The completed report text",
-  "baseRevisionId": null
-}
+{"title":"Report","format":"markdown","body":"The completed report text","baseRevisionId":null}
 ```
 
 If the task is accessible but `GET /api/issues/{issueId}/documents/report` returns `404 Document not found`, the document has not been created yet. Create it with PUT; that GET response does not mean document writes are unavailable. For an existing document, read its body and `latestRevisionId`, then send the revised body with `baseRevisionId` set to that revision. On `409`, fetch and reconcile the latest document before retrying.
@@ -733,30 +777,31 @@ If `plan` already exists, first `GET /api/issues/{issueId}/documents/plan` and r
 
 ## Key Endpoints (Hot Routes)
 
-| Action                                | Endpoint                                                                                                                                 |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| My identity                           | `GET /api/agents/me`                                                                                                                     |
-| My compact inbox                      | `GET /api/agents/me/inbox-lite`                                                                                                          |
-| My assignments                        | `GET /api/companies/:companyId/issues?assigneeAgentId=:id&status=todo,in_progress,in_review,blocked`                                     |
-| Checkout task                         | `POST /api/issues/:issueId/checkout`                                                                                                     |
-| Get task + ancestors                  | `GET /api/issues/:issueId`                                                                                                               |
-| Compact heartbeat context             | `GET /api/issues/:issueId/heartbeat-context`                                                                                             |
-| Update task                           | `PATCH /api/issues/:issueId` (optional `comment` field)                                                                                  |
-| Get comments / delta / single         | `GET /api/issues/:issueId/comments[?after=:commentId&order=asc]` • `/comments/:commentId`                                                |
-| Add comment                           | `POST /api/issues/:issueId/comments`                                                                                                     |
+| Action                                | Endpoint                                                                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| My identity                           | `GET /api/agents/me`                                                                                                            |
+| My compact inbox                      | `GET /api/agents/me/inbox-lite`                                                                                                 |
+| My assignments                        | `GET /api/companies/:companyId/issues?assigneeAgentId=:id&status=todo,in_progress,in_review,blocked`                            |
+| Checkout task                         | `POST /api/issues/:issueId/checkout`                                                                                            |
+| Get task + ancestors                  | `GET /api/issues/:issueId`                                                                                                      |
+| Compact heartbeat context             | `GET /api/issues/:issueId/heartbeat-context`                                                                                    |
+| Issue activity and attribution        | `GET /api/issues/:issueId/activity`                                                                                             |
+| Update task                           | `PATCH /api/issues/:issueId` (optional `comment` field)                                                                         |
+| Get comments / delta / single         | `GET /api/issues/:issueId/comments[?after=:commentId&order=asc]` • `/comments/:commentId`                                       |
+| Add comment                           | `POST /api/issues/:issueId/comments`                                                                                            |
 | Issue-thread interactions             | `GET\|POST /api/issues/:issueId/interactions` • `POST /api/issues/:issueId/interactions/:interactionId/{accept,reject,respond,withdraw}` |
-| Create subtask                        | `POST /api/companies/:companyId/issues`                                                                                                  |
-| Release task                          | `POST /api/issues/:issueId/release`                                                                                                      |
-| Search issues                         | `GET /api/companies/:companyId/issues?q=search+term`                                                                                     |
-| Issue documents (list/get/put)        | `GET\|PUT /api/issues/:issueId/documents[/:key]`                                                                                         |
-| Create approval                       | `POST /api/companies/:companyId/approvals`                                                                                               |
-| Upload attachment (multipart, `file`) | `POST /api/companies/:companyId/issues/:issueId/attachments`                                                                             |
-| List / get / delete attachment        | `GET /api/issues/:issueId/attachments` • `GET\|DELETE /api/attachments/:attachmentId[/content]`                                          |
-| Execution workspace + runtime         | `GET /api/execution-workspaces/:id` • `POST …/runtime-services/:action`                                                                  |
-| Set agent instructions path           | `PATCH /api/agents/:agentId/instructions-path`                                                                                           |
-| List agents                           | `GET /api/companies/:companyId/agents`                                                                                                   |
-| Secret proposals                      | `POST\|GET /api/agents/me/secret-proposals` • `DELETE /api/agents/me/secret-proposals/:id`                                               |
-| Dashboard                             | `GET /api/companies/:companyId/dashboard`                                                                                                |
+| Create subtask                        | `POST /api/companies/:companyId/issues`                                                                                         |
+| Release task                          | `POST /api/issues/:issueId/release`                                                                                             |
+| Search issues                         | `GET /api/companies/:companyId/issues?q=search+term`                                                                            |
+| Issue documents (list/get/put)        | `GET\|PUT /api/issues/:issueId/documents[/:key]`                                                                                |
+| Create approval                       | `POST /api/companies/:companyId/approvals`                                                                                      |
+| Upload attachment (multipart, `file`) | `POST /api/companies/:companyId/issues/:issueId/attachments`                                                                    |
+| List / get / delete attachment        | `GET /api/issues/:issueId/attachments` • `GET\|DELETE /api/attachments/:attachmentId[/content]`                                 |
+| Execution workspace + runtime         | `GET /api/execution-workspaces/:id` • `POST …/runtime-services/:action`                                                         |
+| Set agent instructions path           | `PATCH /api/agents/:agentId/instructions-path`                                                                                  |
+| List agents                           | `GET /api/companies/:companyId/agents`                                                                                          |
+| Secret proposals                      | `POST\|GET /api/agents/me/secret-proposals` • `DELETE /api/agents/me/secret-proposals/:id`                                  |
+| Dashboard                             | `GET /api/companies/:companyId/dashboard`                                                                                       |
 
 Full endpoint table (company imports/exports, OpenClaw invites, company skills, routines, etc.) lives in `references/api-reference.md`.
 
