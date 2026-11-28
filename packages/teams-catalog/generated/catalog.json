@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "packageName": "@taskcore/teams-catalog",
   "packageVersion": "0.1.0",
-  "generatedAt": "2026-10-09T00:19:32.755Z",
+  "generatedAt": "2026-11-09T20:56:53.242Z",
   "teams": [
     {
-      "id": "taskcore:bundled:company-defaults:core-exec-team",
-      "key": "taskcore/bundled/company-defaults/core-exec-team",
+      "id": "khulnasoft:bundled:company-defaults:core-exec-team",
+      "key": "khulnasoft/bundled/company-defaults/core-exec-team",
       "kind": "bundled",
       "category": "company-defaults",
       "slug": "core-exec-team",
@@ -55,8 +55,8 @@
             "cto"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:software-development:github-pr-workflow",
-          "catalogSkillKey": "taskcore/bundled/software-development/github-pr-workflow"
+          "catalogSkillId": "khulnasoft:bundled:software-development:github-pr-workflow",
+          "catalogSkillKey": "khulnasoft/bundled/software-development/github-pr-workflow"
         },
         {
           "type": "catalog",
@@ -65,8 +65,8 @@
             "ceo"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:taskcore-operations:issue-triage",
-          "catalogSkillKey": "taskcore/bundled/taskcore-operations/issue-triage"
+          "catalogSkillId": "khulnasoft:bundled:taskcore-operations:issue-triage",
+          "catalogSkillKey": "khulnasoft/bundled/taskcore-operations/issue-triage"
         },
         {
           "type": "catalog",
@@ -75,8 +75,8 @@
             "qa"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:quality:qa-acceptance",
-          "catalogSkillKey": "taskcore/bundled/quality/qa-acceptance"
+          "catalogSkillId": "khulnasoft:bundled:quality:qa-acceptance",
+          "catalogSkillKey": "khulnasoft/bundled/quality/qa-acceptance"
         },
         {
           "type": "catalog",
@@ -86,8 +86,8 @@
             "cto"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:taskcore-operations:task-planning",
-          "catalogSkillKey": "taskcore/bundled/taskcore-operations/task-planning"
+          "catalogSkillId": "khulnasoft:bundled:taskcore-operations:task-planning",
+          "catalogSkillKey": "khulnasoft/bundled/taskcore-operations/task-planning"
         }
       ],
       "envInputs": [],
@@ -96,14 +96,14 @@
         {
           "path": "TEAM.md",
           "kind": "team",
-          "sizeBytes": 1995,
-          "sha256": "1c2b188fb39cd4a80f3b6c9792dedcfdb93d1116e3d9add0c4dff7d4e40c0c2e"
+          "sizeBytes": 2014,
+          "sha256": "e0c38e9af1a5dd1888fb81a72feba75a9ab1be4c78d8ceb658e2e5cd621c5096"
         },
         {
           "path": "agents/ceo/AGENTS.md",
           "kind": "agent",
-          "sizeBytes": 262,
-          "sha256": "d6fa4c33d8212293343ac493b88561322607653404a5777b90250fc35ebf86f9"
+          "sizeBytes": 263,
+          "sha256": "75848c6f794646a93e23bc73b80d31ef0eb8b83c105423eb98ea29e7685d2fd0"
         },
         {
           "path": "agents/cto/AGENTS.md",
@@ -132,11 +132,11 @@
       ],
       "trustLevel": "markdown_only",
       "compatibility": "compatible",
-      "contentHash": "sha256:c6be522b92e0fbc86792c2620a15dce98c4ed4af6fc7b0a21dc3a472c46a78d2"
+      "contentHash": "sha256:9d0416ebc0a81585dc51b73efb25decba9e1e3f3741940fc9fca74f3238f344d"
     },
     {
-      "id": "taskcore:bundled:product:product-design",
-      "key": "taskcore/bundled/product/product-design",
+      "id": "khulnasoft:bundled:product:product-design",
+      "key": "khulnasoft/bundled/product/product-design",
       "kind": "bundled",
       "category": "product",
       "slug": "product-design",
@@ -182,8 +182,8 @@
             "ux-designer"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:optional:product:design-critique",
-          "catalogSkillKey": "taskcore/optional/product/design-critique"
+          "catalogSkillId": "khulnasoft:optional:product:design-critique",
+          "catalogSkillKey": "khulnasoft/optional/product/design-critique"
         },
         {
           "type": "catalog",
@@ -192,8 +192,8 @@
             "ux-designer"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:taskcore-operations:task-planning",
-          "catalogSkillKey": "taskcore/bundled/taskcore-operations/task-planning"
+          "catalogSkillId": "khulnasoft:bundled:taskcore-operations:task-planning",
+          "catalogSkillKey": "khulnasoft/bundled/taskcore-operations/task-planning"
         },
         {
           "type": "catalog",
@@ -202,8 +202,8 @@
             "ux-designer"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:product:wireframe",
-          "catalogSkillKey": "taskcore/bundled/product/wireframe"
+          "catalogSkillId": "khulnasoft:bundled:product:wireframe",
+          "catalogSkillKey": "khulnasoft/bundled/product/wireframe"
         }
       ],
       "envInputs": [],
@@ -212,8 +212,8 @@
         {
           "path": "TEAM.md",
           "kind": "team",
-          "sizeBytes": 2011,
-          "sha256": "326b4a41c1e774ec2abdab92fa0bd1e8a8ef362f7d726107f814f33f7d293be7"
+          "sizeBytes": 2024,
+          "sha256": "358e1039e2ced32e8b40ecdb91e8be922451eac1283a81546030fdae1f0ac22c"
         },
         {
           "path": "agents/ux-designer/AGENTS.md",
@@ -236,11 +236,11 @@
       ],
       "trustLevel": "markdown_only",
       "compatibility": "compatible",
-      "contentHash": "sha256:6d98f8f29f3545282f6084668c789a87335c05f85627c6f39c1a5be643ed11bf"
+      "contentHash": "sha256:ce0c76ace4fe19fca6a1b3b59e63ea6717366e90d1c437f3a7215d5c1da1bcf1"
     },
     {
-      "id": "taskcore:bundled:software-development:product-engineering",
-      "key": "taskcore/bundled/software-development/product-engineering",
+      "id": "khulnasoft:bundled:software-development:product-engineering",
+      "key": "khulnasoft/bundled/software-development/product-engineering",
       "kind": "bundled",
       "category": "software-development",
       "slug": "product-engineering",
@@ -290,8 +290,8 @@
             "senior-coder"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:docs:doc-maintenance",
-          "catalogSkillKey": "taskcore/bundled/docs/doc-maintenance"
+          "catalogSkillId": "khulnasoft:bundled:docs:doc-maintenance",
+          "catalogSkillKey": "khulnasoft/bundled/docs/doc-maintenance"
         },
         {
           "type": "catalog",
@@ -301,8 +301,8 @@
             "senior-coder"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:software-development:github-pr-workflow",
-          "catalogSkillKey": "taskcore/bundled/software-development/github-pr-workflow"
+          "catalogSkillId": "khulnasoft:bundled:software-development:github-pr-workflow",
+          "catalogSkillKey": "khulnasoft/bundled/software-development/github-pr-workflow"
         },
         {
           "type": "catalog",
@@ -311,8 +311,8 @@
             "qa"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:quality:qa-acceptance",
-          "catalogSkillKey": "taskcore/bundled/quality/qa-acceptance"
+          "catalogSkillId": "khulnasoft:bundled:quality:qa-acceptance",
+          "catalogSkillKey": "khulnasoft/bundled/quality/qa-acceptance"
         },
         {
           "type": "catalog",
@@ -321,8 +321,8 @@
             "cto"
           ],
           "resolved": true,
-          "catalogSkillId": "taskcore:bundled:taskcore-operations:task-planning",
-          "catalogSkillKey": "taskcore/bundled/taskcore-operations/task-planning"
+          "catalogSkillId": "khulnasoft:bundled:taskcore-operations:task-planning",
+          "catalogSkillKey": "khulnasoft/bundled/taskcore-operations/task-planning"
         }
       ],
       "envInputs": [],
@@ -331,14 +331,14 @@
         {
           "path": "TEAM.md",
           "kind": "team",
-          "sizeBytes": 2566,
-          "sha256": "77548d57688d6927a9b5138fbd7b58d33af7400a6483e18bf500c630e906017c"
+          "sizeBytes": 2570,
+          "sha256": "36da9b22db9087340a5cf30c5bdf5072ea68bf14fd4d2a2ddd0486b4725f78fe"
         },
         {
           "path": ".taskcore.yaml",
           "kind": "extension",
-          "sizeBytes": 80,
-          "sha256": "29403a2689503a152f90ca662503dade5a6c0be6179cc72edb9af153b80366be"
+          "sizeBytes": 81,
+          "sha256": "54babf05ba130ec54a143abf01581d99c0ac2936fd0d929bf0e0edd00e29d861"
         },
         {
           "path": "agents/cto/AGENTS.md",
@@ -361,8 +361,8 @@
         {
           "path": "projects/product-engineering/PROJECT.md",
           "kind": "project",
-          "sizeBytes": 358,
-          "sha256": "225d01c5b5b77f5d4dafedc083899c9368c9b079db1d3b7b67cfebd4677fc527"
+          "sizeBytes": 353,
+          "sha256": "2570ca611c78da876759458167706981777fa7b4e4efd8d0db57c7412976f376"
         },
         {
           "path": "projects/product-engineering/tasks/weekly-engineering-sync/TASK.md",
@@ -373,11 +373,83 @@
       ],
       "trustLevel": "assets",
       "compatibility": "compatible",
-      "contentHash": "sha256:629b933a4abd280b4237ed4c3652c889d1bf934aeddacb466fd421f372f60755"
+      "contentHash": "sha256:78aeac52e7052b74dd8a3770a0f3c8f3c19bf6e5201cf87e56428ad51d59af66"
     },
     {
-      "id": "taskcore:optional:content:content-machine",
-      "key": "taskcore/optional/content/content-machine",
+      "id": "khulnasoft:optional:communications:speko-company-phone-agent",
+      "key": "khulnasoft/optional/communications/speko-company-phone-agent",
+      "kind": "optional",
+      "category": "communications",
+      "slug": "speko-company-phone-agent",
+      "name": "Speko Company Phone Agent",
+      "description": "Optional company voice receptionist for greeting, intake, clarification, delegation, and concise task follow-up through Speko.",
+      "path": "catalog/optional/communications/speko-company-phone-agent",
+      "entrypoint": "TEAM.md",
+      "schema": "agentcompanies/v1",
+      "defaultInstall": false,
+      "recommendedForCompanyTypes": [
+        "agency",
+        "services",
+        "software"
+      ],
+      "tags": [
+        "speko",
+        "voice",
+        "phone",
+        "intake"
+      ],
+      "counts": {
+        "agents": 1,
+        "projects": 0,
+        "tasks": 0,
+        "routines": 0,
+        "localSkills": 0,
+        "catalogSkills": 0,
+        "externalSkillSources": 0
+      },
+      "rootAgentSlugs": [
+        "speko-company-phone-agent"
+      ],
+      "agentSlugs": [
+        "speko-company-phone-agent"
+      ],
+      "projectSlugs": [],
+      "requiredSkills": [],
+      "envInputs": [],
+      "sourceRefs": [],
+      "files": [
+        {
+          "path": "TEAM.md",
+          "kind": "team",
+          "sizeBytes": 1097,
+          "sha256": "04c89ffaf7d8d778b1e18bae7cbea3c5740c359a61c42a139759eaad443b7f76"
+        },
+        {
+          "path": "agents/speko-company-phone-agent/AGENTS.md",
+          "kind": "agent",
+          "sizeBytes": 3202,
+          "sha256": "76953ef1ab541a219d9835bd0a3461845e92a1861e90675a167734854f2647f2"
+        },
+        {
+          "path": "LICENSE",
+          "kind": "other",
+          "sizeBytes": 1069,
+          "sha256": "7f8a27f0979bded50e240caa8c8c29f3088ddf87032cb83e5a9732bff91d18b4"
+        },
+        {
+          "path": "README.md",
+          "kind": "readme",
+          "sizeBytes": 1417,
+          "sha256": "445c4b7ec5a201b73123aba1ce5dbb5a52352ed488364eed62a041c30656c7d7"
+        }
+      ],
+      "trustLevel": "assets",
+      "compatibility": "compatible",
+      "contentHash": "sha256:4a38efe38a407db87a6872880aa9c575f39b34dbb8c0c65dbac0d28aec69116c"
+    },
+    {
+      "id": "khulnasoft:optional:content:content-machine",
+      "key": "khulnasoft/optional/content/content-machine",
       "kind": "optional",
       "category": "content",
       "slug": "content-machine",
@@ -431,8 +503,8 @@
         {
           "path": "TEAM.md",
           "kind": "team",
-          "sizeBytes": 1029,
-          "sha256": "bc41d7a21093eb5a569cc23fdcece5146c06db3521f83822ca1e3a9531823af7"
+          "sizeBytes": 1032,
+          "sha256": "f7c272c8b0c183fc840d49eb4851b7cdd1a30a5aa8d6415d215110f3238f6f13"
         },
         {
           "path": "agents/content-lead/AGENTS.md",
@@ -461,7 +533,7 @@
       ],
       "trustLevel": "markdown_only",
       "compatibility": "compatible",
-      "contentHash": "sha256:5137a20abe42416144a3b4af09b7f5406ef946924988cc272f622e18c7565202"
+      "contentHash": "sha256:06822cec5f2b6910cb37ba0ebd5e04ed5c7e34f77225564ddddc2470779cdaa6"
     }
   ]
 }
