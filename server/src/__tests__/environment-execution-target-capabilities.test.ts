@@ -5,8 +5,7 @@ const { mockResolveEnvironmentDriverConfigForRuntime } = vi.hoisted(() => ({
 }));
 
 vi.mock("../services/environment-config.js", () => ({
-  resolveEnvironmentDriverConfigForRuntime:
-    mockResolveEnvironmentDriverConfigForRuntime,
+  resolveEnvironmentDriverConfigForRuntime: mockResolveEnvironmentDriverConfigForRuntime,
 }));
 
 import type { EffectiveExecutionCapabilities } from "@taskcore/adapter-utils/execution-target";
@@ -81,11 +80,7 @@ async function buildSandboxTarget(input: {
     db: {} as never,
     companyId: "company-1",
     adapterType: "codex_local",
-    environment: {
-      id: "env-1",
-      driver: "sandbox",
-      config: { provider: "daytona" },
-    },
+    environment: { id: "env-1", driver: "sandbox", config: { provider: "daytona" } },
     leaseId: "lease-1",
     leaseMetadata: { remoteCwd: "/work" },
     lease: { id: "lease-1", leasePolicy: "reuse_by_environment" } as never,
@@ -95,7 +90,7 @@ async function buildSandboxTarget(input: {
   if (target?.kind !== "remote" || target.transport !== "sandbox") {
     throw new Error("expected a sandbox target");
   }
-  return { target, execute };
+  return { target, execute, environmentRuntime };
 }
 
 describe("resolveEnvironmentExecutionTarget effective capability snapshot", () => {
@@ -109,9 +104,7 @@ describe("resolveEnvironmentExecutionTarget effective capability snapshot", () =
       config: { provider: "daytona", reuseLease: true, timeoutMs: 30_000 },
     });
 
-    const resolveCapabilities = vi.fn(async () =>
-      Object.freeze({ ...SNAPSHOT }),
-    );
+    const resolveCapabilities = vi.fn(async () => Object.freeze({ ...SNAPSHOT }));
     const environmentRuntime = {
       supportsSync: () => false,
       resolveCapabilities,
@@ -121,11 +114,7 @@ describe("resolveEnvironmentExecutionTarget effective capability snapshot", () =
       db: {} as never,
       companyId: "company-1",
       adapterType: "codex_local",
-      environment: {
-        id: "env-1",
-        driver: "sandbox",
-        config: { provider: "daytona" },
-      },
+      environment: { id: "env-1", driver: "sandbox", config: { provider: "daytona" } },
       leaseId: "lease-1",
       leaseMetadata: { remoteCwd: "/work" },
       lease: { id: "lease-1", leasePolicy: "reuse_by_environment" } as never,
@@ -141,8 +130,7 @@ describe("resolveEnvironmentExecutionTarget effective capability snapshot", () =
 
     // The snapshot is read-only: it is frozen, so a write does not change it.
     expect(Object.isFrozen(target.effectiveCapabilities)).toBe(true);
-    const snapshot =
-      target.effectiveCapabilities as EffectiveExecutionCapabilities;
+    const snapshot = target.effectiveCapabilities as EffectiveExecutionCapabilities;
     try {
       (snapshot as { reusableLeases: boolean }).reusableLeases = false;
     } catch {
@@ -161,11 +149,7 @@ describe("resolveEnvironmentExecutionTarget effective capability snapshot", () =
       db: {} as never,
       companyId: "company-1",
       adapterType: "codex_local",
-      environment: {
-        id: "env-1",
-        driver: "sandbox",
-        config: { provider: "daytona" },
-      },
+      environment: { id: "env-1", driver: "sandbox", config: { provider: "daytona" } },
       leaseId: "lease-1",
       leaseMetadata: {},
       lease: null,
@@ -234,6 +218,16 @@ describe("resolveEnvironmentExecutionTarget effective capability snapshot", () =
     expect(target.reusableLeaseConfigured).toBe(true);
   });
 
+  it("carries an inheriting environment's idle window for the remote warm default", async () => {
+    const { target } = await buildSandboxTarget({
+      snapshot: FULL_GRANT,
+      supportsSync: false,
+      config: { reuseLease: true, runnerIdleTimeoutMs: 900_000 },
+    });
+    expect(target.runnerLifecyclePolicy).toBeNull();
+    expect(target.runnerIdleTimeoutMs).toBe(900_000);
+  });
+
   it("carries host-owned sandbox acquisition provenance without persisting provider ids in metadata", async () => {
     mockResolveEnvironmentDriverConfigForRuntime.mockResolvedValue({
       driver: "sandbox",
@@ -246,11 +240,7 @@ describe("resolveEnvironmentExecutionTarget effective capability snapshot", () =
       // until the Rust WSS transport lands. A supported direct adapter exercises
       // the same host-owned acquisition contract without widening rollout here.
       adapterType: "codex_local",
-      environment: {
-        id: "env-1",
-        driver: "sandbox",
-        config: { provider: "daytona" },
-      },
+      environment: { id: "env-1", driver: "sandbox", config: { provider: "daytona" } },
       leaseId: "lease-row-1",
       leaseMetadata: {
         remoteCwd: "/work",
@@ -283,12 +273,20 @@ describe("effective snapshot gates the sync decision", () => {
   });
 
   it("exposes the native sync hooks when the snapshot grants both sync verbs", async () => {
-    const { target } = await buildSandboxTarget({
-      snapshot: FULL_GRANT,
-      supportsSync: true,
-    });
+    const { target } = await buildSandboxTarget({ snapshot: FULL_GRANT, supportsSync: true });
     expect(target.runner?.syncIn).toBeTypeOf("function");
     expect(target.runner?.syncOut).toBeTypeOf("function");
+  });
+
+  it.each(["syncIn", "syncOut"] as const)("carries a %s deadline only on the requested transfer", async method => {
+    const { target, environmentRuntime } = await buildSandboxTarget({ snapshot: FULL_GRANT, supportsSync: true });
+    const operations = [{ operationId: "archive-deadline", files: [] }];
+    await target.runner![method]!(operations, { minimumTimeoutMs: 900_000 });
+    await target.runner![method]!(operations);
+    const calls = vi.mocked(environmentRuntime[method]).mock.calls;
+    expect(calls[0]?.[0]).toMatchObject({ operations, minimumTimeoutMs: 900_000 });
+    expect(calls[1]?.[0]).toMatchObject({ operations });
+    expect(calls[1]?.[0]).not.toHaveProperty("minimumTimeoutMs");
   });
 
   it("omits the native sync hooks when the snapshot removes a sync verb", async () => {
@@ -303,10 +301,7 @@ describe("effective snapshot gates the sync decision", () => {
   });
 
   it("still requires supportsSync even when the snapshot grants native sync", async () => {
-    const { target } = await buildSandboxTarget({
-      snapshot: FULL_GRANT,
-      supportsSync: false,
-    });
+    const { target } = await buildSandboxTarget({ snapshot: FULL_GRANT, supportsSync: false });
     expect(target.runner?.syncIn).toBeUndefined();
     expect(target.runner?.syncOut).toBeUndefined();
   });
@@ -321,10 +316,7 @@ describe("effective snapshot carries the concurrent-sync capability", () => {
   });
 
   it("carries the concurrent-sync opt-in on the snapshot and the runner", async () => {
-    const { target } = await buildSandboxTarget({
-      snapshot: FULL_GRANT,
-      supportsSync: true,
-    });
+    const { target } = await buildSandboxTarget({ snapshot: FULL_GRANT, supportsSync: true });
     expect(target.effectiveCapabilities?.concurrentSyncOperations).toBe(true);
     expect(target.runner?.allowConcurrentSyncOperations).toBe(true);
   });
@@ -364,10 +356,7 @@ describe("effective snapshot carries the session-output-streaming capability", (
   });
 
   it("carries incremental session output when the snapshot grants it (stream on)", async () => {
-    const { target } = await buildSandboxTarget({
-      snapshot: FULL_GRANT,
-      supportsSync: false,
-    });
+    const { target } = await buildSandboxTarget({ snapshot: FULL_GRANT, supportsSync: false });
     expect(target.effectiveCapabilities?.incrementalSessionOutput).toBe(true);
   });
 
@@ -405,17 +394,11 @@ describe("effective snapshot gates the persistent-session execution decision", (
   });
 
   it("forces the persistent session when the snapshot grants persistent process sessions", async () => {
-    const { target, execute } = await buildSandboxTarget({
-      snapshot: FULL_GRANT,
-      supportsSync: false,
-    });
-    await target.runner?.execute({
-      command: "node",
-      args: ["agent.js"],
-      useSession: true,
-    });
+    const { target, execute } = await buildSandboxTarget({ snapshot: FULL_GRANT, supportsSync: false });
+    await target.runner?.execute({ command: "node", args: ["agent.js"], useSession: true, commandTimeoutMs: 12000 });
     const call = execute.mock.calls[0]![0] as { forceSession?: boolean };
     expect(call.forceSession).toBe(true);
+    expect(call).toHaveProperty("commandTimeoutMs", 12000);
   });
 
   it("never forces the persistent session when the snapshot removes persistent process sessions", async () => {
@@ -425,11 +408,7 @@ describe("effective snapshot gates the persistent-session execution decision", (
       snapshot: { ...FULL_GRANT, persistentProcessSessions: false },
       supportsSync: false,
     });
-    await target.runner?.execute({
-      command: "node",
-      args: ["agent.js"],
-      useSession: true,
-    });
+    await target.runner?.execute({ command: "node", args: ["agent.js"], useSession: true });
     const call = execute.mock.calls[0]![0] as { forceSession?: boolean };
     expect(call.forceSession).toBe(false);
   });
@@ -440,29 +419,6 @@ describe("a rejected capability resolution fails closed for persistent-session b
     mockResolveEnvironmentDriverConfigForRuntime.mockReset();
   });
 
-  it("omits the snapshot when the resolution rejects", async () => {
-    // A rejected resolution carries no snapshot; the target never publishes a
-    // guessed capability set.
-    const { target } = await buildSandboxTarget({
-      snapshot: null,
-      supportsSync: false,
-      rejectResolution: true,
-    });
-    expect(target.effectiveCapabilities).toBeUndefined();
-  });
-
-  it("carries no snapshot for session-output streaming when the resolution rejects", async () => {
-    // A rejected resolution must not read as an open grant that enables
-    // streaming. The target carries no snapshot, so the bridge keeps the host
-    // output-file poll path.
-    const { target } = await buildSandboxTarget({
-      snapshot: null,
-      supportsSync: false,
-      rejectResolution: true,
-    });
-    expect(target.effectiveCapabilities).toBeUndefined();
-  });
-
   it("never forces the persistent session when the resolution rejects", async () => {
     // The bridge asks for the session with `useSession`, but a rejected
     // resolution fails closed, so the seam runs the command one-shot instead.
@@ -471,11 +427,8 @@ describe("a rejected capability resolution fails closed for persistent-session b
       supportsSync: false,
       rejectResolution: true,
     });
-    await target.runner?.execute({
-      command: "node",
-      args: ["agent.js"],
-      useSession: true,
-    });
+    expect(target.effectiveCapabilities).toBeUndefined();
+    await target.runner?.execute({ command: "node", args: ["agent.js"], useSession: true });
     const call = execute.mock.calls[0]![0] as { forceSession?: boolean };
     expect(call.forceSession).toBe(false);
   });
