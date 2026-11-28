@@ -10,70 +10,25 @@ vi.mock("@taskcore/adapter-grok-local/server", () => ({
   grokHomeHasUsableAuth: async () => false,
 }));
 const roots: string[] = [];
-async function home() {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "grok-controller-test-")),
-  );
-  roots.push(root);
-  return root;
-}
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map((path) => rm(path, { recursive: true, force: true })),
-  );
-  vi.clearAllMocks();
-});
+async function home() { const root = await realpath(await mkdtemp(join(tmpdir(), "grok-controller-test-"))); roots.push(root); return root; }
+afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))); vi.clearAllMocks(); });
 
 describe("Grok runner company credentials", () => {
   it("requires the company login for remote runs and never borrows a configured host home", async () => {
     const root = await home();
     companyHome.mockReturnValue(join(root, "company-without-login"));
-    const host = join(root, "host");
-    await mkdir(host, { mode: 0o700 });
+    const host = join(root, "host"); await mkdir(host, { mode: 0o700 });
     await writeFile(join(host, "auth.json"), "host-secret", { mode: 0o600 });
-    await expect(
-      prepareGrokRunnerCredentials({
-        companyId: "test-company",
-        remote: true,
-        environment: {
-          GROK_HOME: host,
-          TASKCORE_HOME: host,
-          TASKCORE_INSTANCE_ID: "other",
-        },
-      }),
-    ).rejects.toThrow("subscription login is unavailable");
+    await expect(prepareGrokRunnerCredentials({ companyId: "test-company", remote: true, environment: { GROK_HOME: host, TASKCORE_HOME: host, TASKCORE_INSTANCE_ID: "other" } })).rejects.toThrow("subscription login is unavailable");
     expect(companyHome).toHaveBeenCalledWith(process.env, "test-company");
   });
   it("uses only an explicitly selected API key and strips subscription payloads and homes", async () => {
-    expect(
-      await prepareGrokRunnerCredentials({
-        companyId: "test-company",
-        remote: true,
-        environment: {
-          XAI_API_KEY: "selected",
-          GROK_HOME: "/host",
-          TASKCORE_ACPX_GROK_AUTH_JSON_SECRET: "stale",
-        },
-      }),
-    ).toEqual({ environment: { XAI_API_KEY: "selected" }, home: null });
+    expect(await prepareGrokRunnerCredentials({ companyId: "test-company", remote: true, environment: { XAI_API_KEY: "selected", GROK_HOME: "/host", TASKCORE_ACPX_GROK_AUTH_JSON_SECRET: "stale" } })).toEqual({ environment: { XAI_API_KEY: "selected" }, home: null });
   });
   it("reads the controller-selected managed connection privately", async () => {
-    const root = await home();
-    companyHome.mockReturnValue(join(root, "unused"));
-    await writeFile(join(root, "auth.json"), '{"private":"fixture"}', {
-      mode: 0o600,
-    });
-    const value = await prepareGrokRunnerCredentials({
-      companyId: "test-company",
-      remote: true,
-      managedHome: root,
-      environment: { GROK_HOME: "/untrusted", XAI_API_KEY: "" },
-    });
-    expect(value).toEqual({
-      home: root,
-      environment: {
-        TASKCORE_ACPX_GROK_AUTH_JSON_SECRET: '{"private":"fixture"}',
-      },
-    });
+    const root = await home(); companyHome.mockReturnValue(join(root, "unused"));
+    await writeFile(join(root, "auth.json"), '{"private":"fixture"}', { mode: 0o600 });
+    const value = await prepareGrokRunnerCredentials({ companyId: "test-company", remote: true, managedHome: root, environment: { GROK_HOME: "/untrusted", XAI_API_KEY: "" } });
+    expect(value).toEqual({ home: root, environment: { TASKCORE_ACPX_GROK_AUTH_JSON_SECRET: '{"private":"fixture"}' } });
   });
 });
