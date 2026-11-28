@@ -1,5 +1,5 @@
 [Unit]
-Description=KhulnaSoft Ltd Agent Orchestrator
+Description=Taskcore AI Agent Orchestrator
 Requires=taskcore-db.service
 After=taskcore-db.service
 
