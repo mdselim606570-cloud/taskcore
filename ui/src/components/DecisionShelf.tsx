@@ -58,6 +58,7 @@ export function AgingItemRow({
   onToggleExpand,
   onDismiss,
   onSnooze,
+  evidence,
 }: {
   item: AttentionItem;
   companyId: string;
@@ -69,27 +70,17 @@ export function AgingItemRow({
   onToggleExpand: (item: AttentionItem) => void;
   onDismiss: (item: AttentionItem) => void;
   onSnooze: (item: AttentionItem, snoozedUntil: string) => void;
+  /** The rest of this card's obligation (PAP-749 Rule 11). */
+  evidence?: readonly AttentionItem[];
 }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToastActions();
   const idleDays = attentionIdleDays(item, now);
   const keep = useMutation({
-    mutationFn: () =>
-      decisionQueuesApi.setKeep(
-        companyId,
-        item.sourceKind,
-        item.subject.id,
-        true,
-      ),
+    mutationFn: () => decisionQueuesApi.setKeep(companyId, item.sourceKind, item.subject.id, true),
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.attention(companyId),
-      });
-      pushToast({
-        title: "Kept on desk",
-        body: item.subject.title ?? undefined,
-        tone: "success",
-      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.attention(companyId) });
+      pushToast({ title: "Kept on desk", body: item.subject.title ?? undefined, tone: "success" });
     },
     onError: (error) =>
       pushToast({
@@ -129,6 +120,7 @@ export function AgingItemRow({
         agents={agents}
         showTriage
         currentUserId={currentUserId}
+        evidence={evidence}
       />
     </div>
   );
