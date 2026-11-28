@@ -1,26 +1,15 @@
-export function isRelativePathOrDescendant(
-  relative: string,
-  candidate: string,
-): boolean {
+export function isRelativePathOrDescendant(relative: string, candidate: string): boolean {
   return relative === candidate || relative.startsWith(`${candidate}/`);
 }
 
-function pathContainsSegmentOrDescendant(
-  relative: string,
-  segment: string,
-): boolean {
-  return (
-    relative === segment ||
+function pathContainsSegmentOrDescendant(relative: string, segment: string): boolean {
+  return relative === segment ||
     relative.startsWith(`${segment}/`) ||
     relative.endsWith(`/${segment}`) ||
-    relative.includes(`/${segment}/`)
-  );
+    relative.includes(`/${segment}/`);
 }
 
-export function excludePatternMatches(
-  relative: string,
-  pattern: string,
-): boolean {
+export function excludePatternMatches(relative: string, pattern: string): boolean {
   if (pattern.startsWith("*/") && pattern.endsWith("/*")) {
     return pathContainsSegmentOrDescendant(relative, pattern.slice(2, -2));
   }
@@ -34,9 +23,18 @@ export function excludePatternMatches(
   return isRelativePathOrDescendant(relative, pattern);
 }
 
-export function shouldExcludePath(
-  relative: string,
-  exclude: readonly string[],
-): boolean {
+/**
+ * Sandbox providers stage transfer scratch at the workspace root as
+ * `.taskcore-upload-<uuid>…` (see `buildWorkspaceTarExtractCommand` and the
+ * Daytona/Kubernetes `SCRATCH_PREFIX`). A control-plane kill during a transfer
+ * leaves it behind, and providers never export it. It is not workspace content.
+ * The literal stays inline: this function is serialized into the sandbox
+ * checkpoint helper.
+ */
+export function isSandboxTransferScratchPath(relative: string): boolean {
+  return !relative.includes("/") && relative.startsWith(".taskcore-upload-");
+}
+
+export function shouldExcludePath(relative: string, exclude: readonly string[]): boolean {
   return exclude.some((entry) => excludePatternMatches(relative, entry));
 }
