@@ -32,23 +32,14 @@ export function registerClientAuthCommands(auth: Command): void {
     auth
       .command("login")
       .description("Authenticate the CLI for board-user access")
-      .option(
-        "--instance-admin",
-        "Request instance-admin approval instead of plain board access",
-        false,
-      )
-      .option(
-        "--no-browser",
-        "Don't try to open a browser; just print the approval URL",
-      )
+      .option("--instance-admin", "Request instance-admin approval instead of plain board access", false)
+      .option("--no-browser", "Don't try to open a browser; just print the approval URL")
       .action(async (opts: AuthLoginOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
           const login = await loginBoardCli({
             apiBase: ctx.api.apiBase,
-            requestedAccess: opts.instanceAdmin
-              ? "instance_admin_required"
-              : "board",
+            requestedAccess: opts.instanceAdmin ? "instance_admin_required" : "board",
             requestedCompanyId: ctx.companyId ?? null,
             command: "taskcore auth login",
             openBrowser: opts.browser,
@@ -78,15 +69,7 @@ export function registerClientAuthCommands(auth: Command): void {
           const ctx = resolveCommandContext(opts);
           const credential = getStoredBoardCredential(ctx.api.apiBase);
           if (!credential) {
-            printOutput(
-              {
-                ok: true,
-                apiBase: ctx.api.apiBase,
-                revoked: false,
-                removedLocalCredential: false,
-              },
-              { json: ctx.json },
-            );
+            printOutput({ ok: true, apiBase: ctx.api.apiBase, revoked: false, removedLocalCredential: false }, { json: ctx.json });
             return;
           }
           let revoked = false;
@@ -99,9 +82,7 @@ export function registerClientAuthCommands(auth: Command): void {
           } catch {
             // Remove the local credential even if the server-side revoke fails.
           }
-          const removedLocalCredential = removeStoredBoardCredential(
-            ctx.api.apiBase,
-          );
+          const removedLocalCredential = removeStoredBoardCredential(ctx.api.apiBase);
           printOutput(
             {
               ok: true,
@@ -124,9 +105,7 @@ export function registerClientAuthCommands(auth: Command): void {
       .action(async (opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(await ctx.api.post("/api/cli-auth/revoke-current", {}), {
-            json: ctx.json,
-          });
+          printOutput(await ctx.api.post("/api/cli-auth/revoke-current", {}), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -155,27 +134,16 @@ export function registerClientAuthCommands(auth: Command): void {
       }),
   );
 
-  const challenge = auth
-    .command("challenge")
-    .description("CLI auth challenge operations");
+  const challenge = auth.command("challenge").description("CLI auth challenge operations");
   addCommonClientOptions(
     challenge
       .command("create")
       .description("Create a CLI auth challenge")
-      .requiredOption(
-        "--payload-json <json>",
-        "CreateCliAuthChallenge JSON payload",
-      )
+      .requiredOption("--payload-json <json>", "CreateCliAuthChallenge JSON payload")
       .action(async (opts: AuthChallengeOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          printOutput(
-            await ctx.api.post(
-              "/api/cli-auth/challenges",
-              parseJson(opts.payloadJson ?? "{}"),
-            ),
-            { json: ctx.json },
-          );
+          printOutput(await ctx.api.post("/api/cli-auth/challenges", parseJson(opts.payloadJson ?? "{}")), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -187,22 +155,12 @@ export function registerClientAuthCommands(auth: Command): void {
       .description("Get a CLI auth challenge")
       .argument("<id>", "Challenge ID")
       .option("--token <token>", "Challenge secret")
-      .option(
-        "--token-env <name>",
-        "Read the challenge secret from an environment variable",
-      )
+      .option("--token-env <name>", "Read the challenge secret from an environment variable")
       .action(async (id: string, opts: AuthChallengeOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
-          const query = new URLSearchParams({
-            token: resolveChallengeToken(opts),
-          });
-          printOutput(
-            await ctx.api.get(
-              `${apiPath`/api/cli-auth/challenges/${id}`}?${query.toString()}`,
-            ),
-            { json: ctx.json },
-          );
+          const query = new URLSearchParams({ token: resolveChallengeToken(opts) });
+          printOutput(await ctx.api.get(`${apiPath`/api/cli-auth/challenges/${id}`}?${query.toString()}`), { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
         }
@@ -215,20 +173,11 @@ export function registerClientAuthCommands(auth: Command): void {
         .description(`${action} a CLI auth challenge`)
         .argument("<id>", "Challenge ID")
         .option("--token <token>", "Challenge secret")
-        .option(
-          "--token-env <name>",
-          "Read the challenge secret from an environment variable",
-        )
+        .option("--token-env <name>", "Read the challenge secret from an environment variable")
         .action(async (id: string, opts: AuthChallengeOptions) => {
           try {
             const ctx = resolveCommandContext(opts);
-            printOutput(
-              await ctx.api.post(
-                `${apiPath`/api/cli-auth/challenges/${id}`}/${action}`,
-                { token: resolveChallengeToken(opts) },
-              ),
-              { json: ctx.json },
-            );
+            printOutput(await ctx.api.post(`${apiPath`/api/cli-auth/challenges/${id}`}/${action}`, { token: resolveChallengeToken(opts) }), { json: ctx.json });
           } catch (err) {
             handleCommandError(err);
           }
