@@ -1,30 +1,17 @@
 import { describe, expect, it } from "vitest";
-import {
-  createUiDevWatchOptions,
-  shouldIgnoreUiDevWatchPath,
-} from "./vite-watch";
+import { createUiDevWatchOptions, shouldIgnoreUiDevWatchPath } from "./vite-watch";
 
 describe("shouldIgnoreUiDevWatchPath", () => {
   it("ignores test-only files and folders", () => {
-    expect(
-      shouldIgnoreUiDevWatchPath("/repo/ui/src/components/IssuesList.test.tsx"),
-    ).toBe(true);
-    expect(
-      shouldIgnoreUiDevWatchPath("/repo/ui/src/lib/issue-tree.spec.ts"),
-    ).toBe(true);
-    expect(
-      shouldIgnoreUiDevWatchPath("/repo/ui/src/__tests__/helpers.ts"),
-    ).toBe(true);
+    expect(shouldIgnoreUiDevWatchPath("/repo/ui/src/components/IssuesList.test.tsx")).toBe(true);
+    expect(shouldIgnoreUiDevWatchPath("/repo/ui/src/lib/issue-tree.spec.ts")).toBe(true);
+    expect(shouldIgnoreUiDevWatchPath("/repo/ui/src/__tests__/helpers.ts")).toBe(true);
     expect(shouldIgnoreUiDevWatchPath("/repo/ui/tests/helpers.ts")).toBe(true);
   });
 
   it("keeps runtime source files watchable", () => {
-    expect(
-      shouldIgnoreUiDevWatchPath("/repo/ui/src/components/IssuesList.tsx"),
-    ).toBe(false);
-    expect(
-      shouldIgnoreUiDevWatchPath("/repo/ui/src/pages/IssueDetail.tsx"),
-    ).toBe(false);
+    expect(shouldIgnoreUiDevWatchPath("/repo/ui/src/components/IssuesList.tsx")).toBe(false);
+    expect(shouldIgnoreUiDevWatchPath("/repo/ui/src/pages/IssueDetail.tsx")).toBe(false);
   });
 });
 
@@ -37,8 +24,6 @@ describe("createUiDevWatchOptions", () => {
   });
 
   it("always includes the ignored-path predicate", () => {
-    expect(createUiDevWatchOptions("/Users/dotta/taskcore")).toHaveProperty(
-      "ignored",
-    );
+    expect(createUiDevWatchOptions("/Users/dotta/taskcore")).toHaveProperty("ignored");
   });
 });
