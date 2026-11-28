@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveRunForIssue } from "../api/heartbeats";
-import { collectLiveIssueIds, collectSubtreeLiveCounts } from "./liveIssueIds";
+import { collectLiveIssueIds, collectSubtreeLiveCounts, issueWaitingOf } from "./liveIssueIds";
 
 function liveRun(overrides: Partial<LiveRunForIssue>): LiveRunForIssue {
   return {
@@ -122,94 +122,40 @@ describe("collectLiveIssueIds", () => {
       },
     ];
 
-    expect([
-      ...collectLiveIssueIds(liveRuns, [
-        { id: "issue-done", status: "done" },
-        { id: "issue-open", status: "in_progress" },
-      ]),
-    ]).toEqual(["issue-open"]);
+    expect([...collectLiveIssueIds(liveRuns, [
+      { id: "issue-done", status: "done" },
+      { id: "issue-open", status: "in_progress" },
+    ])]).toEqual(["issue-open"]);
   });
 
   it("keeps newer terminal snapshots authoritative when stale non-terminal snapshots appear later", () => {
     const liveRuns: LiveRunForIssue[] = [
       liveRun({ id: "run-done", issueId: "issue-done", status: "running" }),
-      liveRun({
-        id: "run-cancelled",
-        issueId: "issue-cancelled",
-        status: "queued",
-      }),
+      liveRun({ id: "run-cancelled", issueId: "issue-cancelled", status: "queued" }),
       liveRun({ id: "run-open", issueId: "issue-open", status: "running" }),
     ];
 
-    expect([
-      ...collectLiveIssueIds(liveRuns, [
-        {
-          id: "issue-done",
-          status: "done",
-          updatedAt: "2026-04-20T10:02:00.000Z",
-        },
-        {
-          id: "issue-cancelled",
-          status: "cancelled",
-          updatedAt: "2026-04-20T10:02:00.000Z",
-        },
-        {
-          id: "issue-open",
-          status: "in_progress",
-          updatedAt: "2026-04-20T10:02:00.000Z",
-        },
-        {
-          id: "issue-done",
-          status: "in_progress",
-          updatedAt: "2026-04-20T10:01:00.000Z",
-        },
-        {
-          id: "issue-cancelled",
-          status: "todo",
-          updatedAt: "2026-04-20T10:01:00.000Z",
-        },
-      ]),
-    ]).toEqual(["issue-open"]);
+    expect([...collectLiveIssueIds(liveRuns, [
+      { id: "issue-done", status: "done", updatedAt: "2026-04-20T10:02:00.000Z" },
+      { id: "issue-cancelled", status: "cancelled", updatedAt: "2026-04-20T10:02:00.000Z" },
+      { id: "issue-open", status: "in_progress", updatedAt: "2026-04-20T10:02:00.000Z" },
+      { id: "issue-done", status: "in_progress", updatedAt: "2026-04-20T10:01:00.000Z" },
+      { id: "issue-cancelled", status: "todo", updatedAt: "2026-04-20T10:01:00.000Z" },
+    ])]).toEqual(["issue-open"]);
   });
 
   it("allows a newer non-terminal snapshot to reopen an issue with a stale terminal snapshot", () => {
     const liveRuns: LiveRunForIssue[] = [
-      liveRun({
-        id: "run-reopened",
-        issueId: "issue-reopened",
-        status: "running",
-      }),
-      liveRun({
-        id: "run-terminal",
-        issueId: "issue-terminal",
-        status: "queued",
-      }),
+      liveRun({ id: "run-reopened", issueId: "issue-reopened", status: "running" }),
+      liveRun({ id: "run-terminal", issueId: "issue-terminal", status: "queued" }),
     ];
 
-    expect([
-      ...collectLiveIssueIds(liveRuns, [
-        {
-          id: "issue-reopened",
-          status: "done",
-          updatedAt: "2026-04-20T10:01:00.000Z",
-        },
-        {
-          id: "issue-terminal",
-          status: "in_progress",
-          updatedAt: "2026-04-20T10:01:00.000Z",
-        },
-        {
-          id: "issue-reopened",
-          status: "in_progress",
-          updatedAt: "2026-04-20T10:02:00.000Z",
-        },
-        {
-          id: "issue-terminal",
-          status: "done",
-          updatedAt: "2026-04-20T10:02:00.000Z",
-        },
-      ]),
-    ]).toEqual(["issue-reopened"]);
+    expect([...collectLiveIssueIds(liveRuns, [
+      { id: "issue-reopened", status: "done", updatedAt: "2026-04-20T10:01:00.000Z" },
+      { id: "issue-terminal", status: "in_progress", updatedAt: "2026-04-20T10:01:00.000Z" },
+      { id: "issue-reopened", status: "in_progress", updatedAt: "2026-04-20T10:02:00.000Z" },
+      { id: "issue-terminal", status: "done", updatedAt: "2026-04-20T10:02:00.000Z" },
+    ])]).toEqual(["issue-reopened"]);
   });
 });
 
@@ -231,10 +177,7 @@ describe("collectSubtreeLiveCounts", () => {
   });
 
   it("counts multiple live descendants under a shared ancestor", () => {
-    const counts = collectSubtreeLiveCounts(
-      tree,
-      new Set(["child-b", "grandchild"]),
-    );
+    const counts = collectSubtreeLiveCounts(tree, new Set(["child-b", "grandchild"]));
     expect(counts.get("root")).toBe(2);
     expect(counts.get("child-a")).toBe(1);
     expect(counts.has("child-b")).toBe(false);
@@ -259,5 +202,32 @@ describe("collectSubtreeLiveCounts", () => {
     // a -> b counted once; the cycle back to a is guarded by the seen set.
     expect(counts.get("b")).toBe(1);
     expect(counts.has("a")).toBe(false);
+  });
+});
+
+describe("issueWaitingOf", () => {
+  const queue = { agentId: "agent", agentName: "Codie", maxConcurrentRuns: 20, runningCount: 20, position: 41, queuedCount: 295 };
+  const waiting = (overrides: Partial<LiveRunForIssue>) => liveRun({ status: "queued", startedAt: null, ...overrides });
+
+  it("marks a task whose live runs have not started as waiting, with the agent's line", () => {
+    const ids = collectLiveIssueIds([
+      waiting({ id: "plain", issueId: "a" }),
+      waiting({ id: "line", issueId: "a", execution: { cause: "agent_at_capacity", agentQueue: queue } as LiveRunForIssue["execution"] }),
+    ]);
+    expect(ids.has("a")).toBe(true);
+    expect(issueWaitingOf(ids, "a")).toEqual({ queue });
+  });
+
+  it("keeps a task with a started run live", () => {
+    const ids = collectLiveIssueIds([waiting({ id: "queued", issueId: "a" }), liveRun({ id: "running", issueId: "a" })]);
+    expect(issueWaitingOf(ids, "a")).toBeNull();
+    expect(issueWaitingOf(new Set(["a"]), "a")).toBeNull();
+  });
+
+  it("counts a waiting sub-task as live work, but not as running below", () => {
+    const ids = collectLiveIssueIds([waiting({ id: "queued", issueId: "child" })]);
+    const tree = [{ id: "parent", parentId: null }, { id: "child", parentId: "parent" }];
+    expect(collectSubtreeLiveCounts(tree, ids).get("parent")).toBe(1);
+    expect(collectSubtreeLiveCounts(tree, ids, { startedOnly: true }).size).toBe(0);
   });
 });
