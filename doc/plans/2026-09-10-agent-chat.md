@@ -66,6 +66,7 @@ The `create_project` runtime tool uses the normal project API with durable idemp
 
 Confirmed project creation appears as a durable card in the shared task transcript, including selected repository links. Tasks are linked inline. Failed creation never produces a success card. Tool evals cover planning/handoff, project/repository selection, retries, permission and mode denials, and ordinary delegation regressions using the production chat directive.
 
+
 ### Project handoff verification (September 11)
 
 The real-server tool tests cover concurrent project retries, task/plan atomic creation, ordinary child delegation, import/reparenting rejection under conversations, mode restrictions, cancellation, repository URL normalization, and committed project cards. The ordinary task review-path guard now exempts conversations; the server owns their waiting state after a successful reply. The chat directive explicitly tells agents to reply and end their turn without inventing a reviewer or changing status.
@@ -81,6 +82,7 @@ The full UI lane passed 5,626 tests and the CLI passed 484. The shared and skill
 Both serialized server shards are now verified: all 144 suites passed across their final runs/resumed segments. An outdated project-route mock and the new MCP transport's missing OpenAPI inventory entry were corrected; embedded-Postgres startup failures passed in isolated retries. The API catalog now includes the task-run-only MCP transport and points project discovery/creation to their dedicated tools; its focused suite passed 824 tests. The catalog census has 792 operations (555 authored REST contract cases).
 
 Repository-wide typecheck and build, Storybook build, and token gates passed. The final API metadata change also passed server typecheck/build. Two follow-up Codex live cases passed with the final directive, and all 11 retained deterministic/live artifacts passed the stronger persisted-state scoring, including detection of unintended tasks created through API fallback. These results do not turn the earlier failed monolithic test command into a clean run.
+
 
 ### 2026-09-11: E2E regression coverage
 
@@ -105,6 +107,7 @@ passed (46 tests). Repository typecheck, build, Storybook build, and token gates
 passed. Paid Codex and Claude smoke attempts failed credential preflight because
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` were unavailable; the 24-cell matrix is
 registered but has no claimed paid passing coverage from this run.
+
 
 ### 2026-09-11: Paid runner regression fixes
 
@@ -291,3 +294,28 @@ The published summary and normalized results were verified after publication:
 exactly 24 unique expected cells, all passed on attempt 1, all cleanup checks
 passed, all evidence valid with no evidence errors, and every result bound to
 `abacbdfd2f660709ec37312cdb758284c8399d04`. The public report returned HTTP 200.
+
+## Messages from other agents (2026-11-12)
+
+Agents can talk with each other in a person's chats. Another agent posts with
+the ordinary comment route (`comment_on_task` on native runners) in the person's
+chat with the receiving agent. The comment-write boundary accepts it only from
+the sender's own running, unrevoked run, in the same company, while that run's
+responsible user and the credential's responsible user are both the chat's person. The run must be bound to a task, and that
+source task must pass the same company-visible privacy check as proactive
+delivery: no private task, private project or private ancestor. Agent comment
+permissions and the per-run cross-task write limit apply. `resume` and `reopen`
+are ignored for chats.
+
+The comment keeps the sender as its author and wakes the chat's agent through the
+normal comment wake, which conversation admission accepts because it names the
+comment. The woken turn sees an agent author that is not itself, and
+fresh-session history labels that message `other_agent`, apart from the chat
+agent's own replies. The chat directive tells the agent that such a message is
+not the person's approval, decision or instruction authority.
+
+The chat transcript shows the sending agent's name and avatar on its bubble. The
+transcript matches settled turns to reply bubbles by agent ID, so a turn of the
+chat's agent does not attach to another agent's bubble. Session fences, `/new`,
+proactive delivery and owner-only controls stay with the chat's own agent and
+person.
