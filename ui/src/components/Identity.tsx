@@ -15,8 +15,7 @@ export interface IdentityProps {
 
 export function deriveInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2)
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   return name.slice(0, 2).toUpperCase();
 }
 
@@ -27,24 +26,12 @@ const textSize: Record<IdentitySize, string> = {
   lg: "text-sm",
 };
 
-export function Identity({
-  name,
-  avatarUrl,
-  initials,
-  size = "default",
-  shape = "circle",
-  className,
-}: IdentityProps) {
+export function Identity({ name, avatarUrl, initials, size = "default", shape = "circle", className }: IdentityProps) {
   const displayInitials = initials ?? deriveInitials(name);
 
   return (
     <span
-      className={cn(
-        "inline-flex min-w-0 gap-1.5 items-center",
-        size === "xs" && "gap-1",
-        size === "lg" && "gap-2",
-        className,
-      )}
+      className={cn("inline-flex min-w-0 gap-1.5 items-center", size === "xs" && "gap-1", size === "lg" && "gap-2", className)}
       title={name}
     >
       <Avatar size={size} shape={shape} aria-hidden="true">
