@@ -10,17 +10,17 @@ const HUMAN_COMPANY_MEMBERSHIP_ROLES: HumanCompanyMembershipRole[] = [
 
 export function normalizeHumanRole(
   value: unknown,
-  fallback: HumanCompanyMembershipRole = "operator",
+  fallback: HumanCompanyMembershipRole = "operator"
 ): HumanCompanyMembershipRole {
   if (value === "member") return "operator";
-  return HUMAN_COMPANY_MEMBERSHIP_ROLES.includes(
-    value as HumanCompanyMembershipRole,
-  )
+  return HUMAN_COMPANY_MEMBERSHIP_ROLES.includes(value as HumanCompanyMembershipRole)
     ? (value as HumanCompanyMembershipRole)
     : fallback;
 }
 
-export function grantsForHumanRole(role: HumanCompanyMembershipRole): Array<{
+export function grantsForHumanRole(
+  role: HumanCompanyMembershipRole
+): Array<{
   permissionKey: (typeof PERMISSION_KEYS)[number];
   scope: Record<string, unknown> | null;
 }> {
@@ -39,6 +39,7 @@ export function grantsForHumanRole(role: HumanCompanyMembershipRole): Array<{
         { permissionKey: "tools:manage_runtime", scope: null },
         { permissionKey: "tools:use", scope: null },
         { permissionKey: "tools:admin", scope: null },
+        { permissionKey: "commentary:view", scope: null },
       ];
     case "admin":
       return [
@@ -53,6 +54,7 @@ export function grantsForHumanRole(role: HumanCompanyMembershipRole): Array<{
         { permissionKey: "tools:manage_runtime", scope: null },
         { permissionKey: "tools:use", scope: null },
         { permissionKey: "tools:admin", scope: null },
+        { permissionKey: "commentary:view", scope: null },
       ];
     case "operator":
       return [
@@ -62,7 +64,6 @@ export function grantsForHumanRole(role: HumanCompanyMembershipRole): Array<{
         { permissionKey: "environments:manage", scope: null },
         { permissionKey: "users:invite", scope: null },
         { permissionKey: "tasks:assign", scope: null },
-        { permissionKey: "pipelines:write", scope: null },
         { permissionKey: "tools:manage_connections", scope: null },
         { permissionKey: "tools:manage_profiles", scope: null },
         { permissionKey: "tools:manage_runtime", scope: null },
@@ -70,23 +71,20 @@ export function grantsForHumanRole(role: HumanCompanyMembershipRole): Array<{
         { permissionKey: "tools:admin", scope: null },
         { permissionKey: "tools:view_audit", scope: null },
         { permissionKey: "audit:view_agent_actions", scope: null },
+        { permissionKey: "commentary:view", scope: null },
       ];
     case "viewer":
-      return [];
+      return [{ permissionKey: "commentary:view", scope: null }];
   }
 }
 
 export function resolveHumanInviteRole(
-  defaultsPayload: Record<string, unknown> | null | undefined,
+  defaultsPayload: Record<string, unknown> | null | undefined
 ): HumanCompanyMembershipRole {
-  if (!defaultsPayload || typeof defaultsPayload !== "object")
-    return "operator";
+  if (!defaultsPayload || typeof defaultsPayload !== "object") return "operator";
   const scoped = defaultsPayload.human;
   if (!scoped || typeof scoped !== "object" || Array.isArray(scoped)) {
     return "operator";
   }
-  return normalizeHumanRole(
-    (scoped as Record<string, unknown>).role,
-    "operator",
-  );
+  return normalizeHumanRole((scoped as Record<string, unknown>).role, "operator");
 }
