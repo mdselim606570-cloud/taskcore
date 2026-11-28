@@ -1,7 +1,7 @@
 ---
 name: taskcore-capsules
 description: Generate, implement, or review Taskcore capsule visuals. Use for capsule art, agent capsules, heartbeat status capsules, identicons, capsule banks, or brand-usage validation.
-key: taskcore/bundled/product/taskcore-capsules
+key: khulnasoft/bundled/product/taskcore-capsules
 recommendedForRoles:
   - designer
   - product
@@ -16,7 +16,7 @@ tags:
   - hyperframes
 ---
 
-# TaskCore Capsules
+# Taskcore Capsules
 
 Use this skill when creating or checking Taskcore capsule visuals. The central rule is simple: **the capsule is the agent**. A capsule is not generic chrome, a button shape, a random status pill, or background decoration.
 
