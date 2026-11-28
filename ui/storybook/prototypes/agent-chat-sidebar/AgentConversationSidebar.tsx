@@ -1,4 +1,1 @@
-export {
-  AgentConversationSidebar,
-  type AgentConversationSidebarProps,
-} from "@/components/AgentConversationSidebar";
+export { AgentConversationSidebar, type AgentConversationSidebarProps } from "@/components/AgentConversationSidebar";
