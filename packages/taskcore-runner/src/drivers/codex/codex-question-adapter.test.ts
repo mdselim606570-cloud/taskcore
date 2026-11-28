@@ -50,10 +50,7 @@ describe("Codex structured question adapter", () => {
           id: "regions",
           question: "Which regions?",
           multiSelect: true,
-          options: [
-            { id: "us", label: "US" },
-            { id: "eu", label: "EU" },
-          ],
+          options: [{ id: "us", label: "US" }, { id: "eu", label: "EU" }],
           required: true,
         },
         {
@@ -80,20 +77,16 @@ describe("Codex structured question adapter", () => {
       ],
     });
     expect(runtimeRequestKind("item/tool/requestUserInput")).toBe("user_input");
-    expect(
-      hasCodexQuestionForm("item/tool/requestUserInput", { questions: [] }),
-    ).toBe(true);
+    expect(hasCodexQuestionForm("item/tool/requestUserInput", { questions: [] })).toBe(true);
   });
 
   it("fails closed on a malformed native question form", () => {
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: [
-          { id: "duplicate", question: "First?" },
-          { id: "duplicate", question: "Second?" },
-        ],
-      }),
-    ).toThrow("must be unique");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: [
+        { id: "duplicate", question: "First?" },
+        { id: "duplicate", question: "Second?" },
+      ],
+    })).toThrow("must be unique");
   });
 
   it("keeps explicit question ids distinct from generated question ids", () => {
@@ -114,24 +107,18 @@ describe("Codex structured question adapter", () => {
 
   it("keeps explicit option ids distinct from generated option ids", () => {
     const responseContext = createCodexQuestionResponseContext();
-    const input = normalizeCodexQuestionSetWithContext(
-      "tool/requestUserInput",
-      {
-        questions: [
-          {
-            id: "target",
-            question: "Where?",
-            options: [
-              { id: "option-2", label: "First" },
-              { label: "Second" },
-              { id: "question-1", label: "Third" },
-              { id: "option-1", label: "Fourth" },
-            ],
-          },
+    const input = normalizeCodexQuestionSetWithContext("tool/requestUserInput", {
+      questions: [{
+        id: "target",
+        question: "Where?",
+        options: [
+          { id: "option-2", label: "First" },
+          { label: "Second" },
+          { id: "question-1", label: "Third" },
+          { id: "option-1", label: "Fourth" },
         ],
-      },
-      responseContext,
-    )!;
+      }],
+    }, responseContext)!;
     const request: HarnessRuntimeRequest = {
       requestId: "request-distinct-option-ids",
       requestKind: "user_input",
@@ -151,46 +138,30 @@ describe("Codex structured question adapter", () => {
       "question-1",
       "option-1",
     ]);
-    expect(
-      runtimeRequestResponseWithContext(
-        request,
-        {
-          action: "submit",
-          response: {
-            schema: "taskcore.question_response.v1",
-            answers: {
-              target: { selectedOptionIds: ["question-1", "option-1"] },
-            },
-          },
-        },
-        responseContext,
-      ),
-    ).toEqual({
+    expect(runtimeRequestResponseWithContext(request, {
+      action: "submit",
+      response: {
+        schema: "taskcore.question_response.v1",
+        answers: { target: { selectedOptionIds: ["question-1", "option-1"] } },
+      },
+    }, responseContext)).toEqual({
       answers: { target: { answers: ["Third", "Fourth"] } },
     });
   });
 
   it("returns native option values instead of their display labels", () => {
     const responseContext = createCodexQuestionResponseContext();
-    const input = normalizeCodexQuestionSetWithContext(
-      "tool/requestUserInput",
-      {
-        questions: [
-          {
-            id: "environment",
-            question: "Where?",
-            options: [
-              {
-                id: "production",
-                label: "Production (recommended)",
-                value: "prod-us-east-1",
-              },
-            ],
-          },
-        ],
-      },
-      responseContext,
-    )!;
+    const input = normalizeCodexQuestionSetWithContext("tool/requestUserInput", {
+      questions: [{
+        id: "environment",
+        question: "Where?",
+        options: [{
+          id: "production",
+          label: "Production (recommended)",
+          value: "prod-us-east-1",
+        }],
+      }],
+    }, responseContext)!;
     const request: HarnessRuntimeRequest = {
       requestId: "request-native-option-value",
       requestKind: "user_input",
@@ -207,49 +178,37 @@ describe("Codex structured question adapter", () => {
     expect(input.questions[0]?.options?.[0]?.label).toBe(
       "Production (recommended)",
     );
-    expect(
-      runtimeRequestResponseWithContext(
-        request,
-        {
-          action: "submit",
-          response: {
-            schema: "taskcore.question_response.v1",
-            answers: {
-              environment: { selectedOptionIds: ["production"] },
-            },
-          },
+    expect(runtimeRequestResponseWithContext(request, {
+      action: "submit",
+      response: {
+        schema: "taskcore.question_response.v1",
+        answers: {
+          environment: { selectedOptionIds: ["production"] },
         },
-        responseContext,
-      ),
-    ).toEqual({
+      },
+    }, responseContext)).toEqual({
       answers: { environment: { answers: ["prod-us-east-1"] } },
     });
   });
 
   it("serializes non-string native option values instead of discarding them", () => {
     const responseContext = createCodexQuestionResponseContext();
-    const input = normalizeCodexQuestionSetWithContext(
-      "tool/requestUserInput",
-      {
-        questions: [
+    const input = normalizeCodexQuestionSetWithContext("tool/requestUserInput", {
+      questions: [{
+        id: "settings",
+        question: "Which settings?",
+        multiSelect: true,
+        options: [
+          { id: "retries", label: "Three retries", value: 3 },
+          { id: "enabled", label: "Disabled", value: false },
           {
-            id: "settings",
-            question: "Which settings?",
-            multiSelect: true,
-            options: [
-              { id: "retries", label: "Three retries", value: 3 },
-              { id: "enabled", label: "Disabled", value: false },
-              {
-                id: "policy",
-                label: "Strict policy",
-                value: { mode: "strict", retries: 2 },
-              },
-            ],
+            id: "policy",
+            label: "Strict policy",
+            value: { mode: "strict", retries: 2 },
           },
         ],
-      },
-      responseContext,
-    )!;
+      }],
+    }, responseContext)!;
     const request: HarnessRuntimeRequest = {
       requestId: "request-non-string-option-values",
       requestKind: "user_input",
@@ -263,23 +222,17 @@ describe("Codex structured question adapter", () => {
       origin: { adapter: "codex", method: "tool/requestUserInput" },
     };
 
-    expect(
-      runtimeRequestResponseWithContext(
-        request,
-        {
-          action: "submit",
-          response: {
-            schema: "taskcore.question_response.v1",
-            answers: {
-              settings: {
-                selectedOptionIds: ["retries", "enabled", "policy"],
-              },
-            },
+    expect(runtimeRequestResponseWithContext(request, {
+      action: "submit",
+      response: {
+        schema: "taskcore.question_response.v1",
+        answers: {
+          settings: {
+            selectedOptionIds: ["retries", "enabled", "policy"],
           },
         },
-        responseContext,
-      ),
-    ).toEqual({
+      },
+    }, responseContext)).toEqual({
       answers: {
         settings: {
           answers: ["3", "false", '{"mode":"strict","retries":2}'],
@@ -289,83 +242,59 @@ describe("Codex structured question adapter", () => {
   });
 
   it("fails closed instead of truncating oversized native forms", () => {
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: Array.from({ length: 65 }, (_, index) => ({
-          id: `question-${index}`,
-          question: `Question ${index}`,
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: Array.from({ length: 65 }, (_, index) => ({
+        id: `question-${index}`,
+        question: `Question ${index}`,
+      })),
+    })).toThrow("Codex question form exceeds 64 questions");
+
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: [{
+        id: "oversized-options",
+        question: "Choose one",
+        options: Array.from({ length: 129 }, (_, index) => ({
+          id: `option-${index}`,
+          label: `Option ${index}`,
         })),
-      }),
-    ).toThrow("Codex question form exceeds 64 questions");
+      }],
+    })).toThrow("Codex question exceeds 128 options");
 
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: [
-          {
-            id: "oversized-options",
-            question: "Choose one",
-            options: Array.from({ length: 129 }, (_, index) => ({
-              id: `option-${index}`,
-              label: `Option ${index}`,
-            })),
-          },
-        ],
-      }),
-    ).toThrow("Codex question exceeds 128 options");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: [{
+        id: "q".repeat(161),
+        question: "Choose one",
+      }],
+    })).toThrow("Codex question identifier exceeds 160 characters");
 
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: [
-          {
-            id: "q".repeat(161),
-            question: "Choose one",
-          },
-        ],
-      }),
-    ).toThrow("Codex question identifier exceeds 160 characters");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: [{
+        id: "oversized-label",
+        question: "Choose one",
+        options: [{ id: "option-1", label: "x".repeat(1_001) }],
+      }],
+    })).toThrow("Codex option label exceeds 1000 characters");
 
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: [
-          {
-            id: "oversized-label",
-            question: "Choose one",
-            options: [{ id: "option-1", label: "x".repeat(1_001) }],
-          },
-        ],
-      }),
-    ).toThrow("Codex option label exceeds 1000 characters");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      description: "x".repeat(4_001),
+      questions: [{ id: "prompt", question: "Choose one" }],
+    })).toThrow("Codex form description exceeds 4000 characters");
 
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        description: "x".repeat(4_001),
-        questions: [{ id: "prompt", question: "Choose one" }],
-      }),
-    ).toThrow("Codex form description exceeds 4000 characters");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: [{ id: "prompt", question: "x".repeat(4_001) }],
+    })).toThrow("Codex question prompt exceeds 4000 characters");
 
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: [{ id: "prompt", question: "x".repeat(4_001) }],
-      }),
-    ).toThrow("Codex question prompt exceeds 4000 characters");
-
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        questions: [
-          {
-            id: "option-description",
-            question: "Choose one",
-            options: [
-              {
-                id: "option-1",
-                label: "One",
-                description: "x".repeat(4_001),
-              },
-            ],
-          },
-        ],
-      }),
-    ).toThrow("Codex option description exceeds 4000 characters");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      questions: [{
+        id: "option-description",
+        question: "Choose one",
+        options: [{
+          id: "option-1",
+          label: "One",
+          description: "x".repeat(4_001),
+        }],
+      }],
+    })).toThrow("Codex option description exceeds 4000 characters");
 
     const oversizedSecret = `Bearer ${"a".repeat(4_001)}`;
     for (const params of [
@@ -374,39 +303,30 @@ describe("Codex structured question adapter", () => {
         questions: [{ id: "form", question: "Choose one" }],
       },
       {
-        questions: [
-          {
-            id: "question",
-            question: "Choose one",
-            description: oversizedSecret,
-          },
-        ],
+        questions: [{
+          id: "question",
+          question: "Choose one",
+          description: oversizedSecret,
+        }],
       },
       {
-        questions: [
-          {
-            id: "option",
-            question: "Choose one",
-            options: [
-              { id: "option-1", label: "One", description: oversizedSecret },
-            ],
-          },
-        ],
+        questions: [{
+          id: "option",
+          question: "Choose one",
+          options: [{ id: "option-1", label: "One", description: oversizedSecret }],
+        }],
       },
     ]) {
-      expect(() =>
-        normalizeCodexQuestionSet("tool/requestUserInput", params),
-      ).toThrow("exceeds 4000 characters");
+      expect(() => normalizeCodexQuestionSet("tool/requestUserInput", params))
+        .toThrow("exceeds 4000 characters");
     }
 
     const boundaryPrefix = "Bearer a ";
     const boundaryDescription = `${boundaryPrefix}${"x".repeat(4_000 - boundaryPrefix.length)}`;
-    expect(() =>
-      normalizeCodexQuestionSet("tool/requestUserInput", {
-        description: boundaryDescription,
-        questions: [{ id: "form", question: "Choose one" }],
-      }),
-    ).toThrow("Codex form description exceeds 4000 characters after redaction");
+    expect(() => normalizeCodexQuestionSet("tool/requestUserInput", {
+      description: boundaryDescription,
+      questions: [{ id: "form", question: "Choose one" }],
+    })).toThrow("Codex form description exceeds 4000 characters after redaction");
 
     const preservedTail = "description-tail";
     const safeDescription = `${boundaryPrefix}${"x".repeat(3_900)}${preservedTail}`;
@@ -415,46 +335,38 @@ describe("Codex structured question adapter", () => {
       questions: [{ id: "form", question: "Choose one" }],
     });
     expect(safeForm?.description).toContain("Bearer [REDACTED]");
-    expect(safeForm?.description.endsWith(preservedTail)).toBe(true);
+    expect(safeForm?.description?.endsWith(preservedTail)).toBe(true);
 
-    expect(() =>
-      normalizeCodexQuestionSet("mcpServer/elicitation/request", {
-        requestedSchema: {
-          type: "object",
-          properties: {
-            choice: {
-              type: "string",
-              oneOf: [{ const: "one", title: "x".repeat(1_001) }],
-            },
+    expect(() => normalizeCodexQuestionSet("mcpServer/elicitation/request", {
+      requestedSchema: {
+        type: "object",
+        properties: {
+          choice: {
+            type: "string",
+            oneOf: [{ const: "one", title: "x".repeat(1_001) }],
           },
         },
-      }),
-    ).toThrow("Codex option label exceeds 1000 characters");
+      },
+    })).toThrow("Codex option label exceeds 1000 characters");
 
-    expect(() =>
-      normalizeCodexQuestionSet("mcpServer/elicitation/request", {
-        requestedSchema: {
-          type: "object",
-          properties: Object.fromEntries(
-            Array.from({ length: 65 }, (_, index) => [
-              `property-${index}`,
-              { type: "string" },
-            ]),
-          ),
-        },
-      }),
-    ).toThrow("Codex question form exceeds 64 questions");
+    expect(() => normalizeCodexQuestionSet("mcpServer/elicitation/request", {
+      requestedSchema: {
+        type: "object",
+        properties: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [
+          `property-${index}`,
+          { type: "string" },
+        ])),
+      },
+    })).toThrow("Codex question form exceeds 64 questions");
   });
 
   it("maps canonical answers back to Codex user-input and elicitation shapes", () => {
     const input = normalizeCodexQuestionSet("tool/requestUserInput", {
-      questions: [
-        {
-          id: "environment",
-          question: "Where?",
-          options: [{ id: "staging", label: "Staging" }],
-        },
-      ],
+      questions: [{
+        id: "environment",
+        question: "Where?",
+        options: [{ id: "staging", label: "Staging" }],
+      }],
     })!;
     const request: HarnessRuntimeRequest = {
       requestId: "request-1",
@@ -473,9 +385,7 @@ describe("Codex structured question adapter", () => {
       answers: { environment: { selectedOptionIds: ["staging"] } },
     };
 
-    expect(
-      runtimeRequestResponse(request, { action: "submit", response }),
-    ).toEqual({
+    expect(runtimeRequestResponse(request, { action: "submit", response })).toEqual({
       answers: { environment: { answers: ["Staging"] } },
     });
     expect(runtimeRequestProtocolPayload(request)).toMatchObject({
@@ -486,24 +396,16 @@ describe("Codex structured question adapter", () => {
       input,
     });
 
-    const elicitationInput = normalizeCodexQuestionSet(
-      "mcpServer/elicitation/request",
-      {
-        requestedSchema: {
-          type: "object",
-          properties: {
-            retries: {
-              type: "integer",
-              title: "Retries",
-              minimum: 0,
-              maximum: 5,
-            },
-            enabled: { type: "boolean", title: "Enabled" },
-          },
-          required: ["retries"],
+    const elicitationInput = normalizeCodexQuestionSet("mcpServer/elicitation/request", {
+      requestedSchema: {
+        type: "object",
+        properties: {
+          retries: { type: "integer", title: "Retries", minimum: 0, maximum: 5 },
+          enabled: { type: "boolean", title: "Enabled" },
         },
+        required: ["retries"],
       },
-    )!;
+    })!;
     const elicitationRequest: HarnessRuntimeRequest = {
       ...request,
       requestId: "request-2",
@@ -520,18 +422,16 @@ describe("Codex structured question adapter", () => {
       },
       input: elicitationInput,
     };
-    expect(
-      runtimeRequestResponse(elicitationRequest, {
-        action: "submit",
-        response: {
-          schema: "taskcore.question_response.v1",
-          answers: {
-            retries: { text: "3" },
-            enabled: { selectedOptionIds: ["true"] },
-          },
+    expect(runtimeRequestResponse(elicitationRequest, {
+      action: "submit",
+      response: {
+        schema: "taskcore.question_response.v1",
+        answers: {
+          retries: { text: "3" },
+          enabled: { selectedOptionIds: ["true"] },
         },
-      }),
-    ).toEqual({
+      },
+    })).toEqual({
       action: "accept",
       content: { retries: 3, enabled: true },
       _meta: null,
@@ -540,21 +440,13 @@ describe("Codex structured question adapter", () => {
 
   it("keeps native option answers private while redacting their display labels", () => {
     const responseContext = createCodexQuestionResponseContext();
-    const input = normalizeCodexQuestionSetWithContext(
-      "tool/requestUserInput",
-      {
-        questions: [
-          {
-            id: "credential",
-            question: "Choose the configured credential.",
-            options: [
-              { id: "configured", label: "token=native-option-secret" },
-            ],
-          },
-        ],
-      },
-      responseContext,
-    )!;
+    const input = normalizeCodexQuestionSetWithContext("tool/requestUserInput", {
+      questions: [{
+        id: "credential",
+        question: "Choose the configured credential.",
+        options: [{ id: "configured", label: "token=native-option-secret" }],
+      }],
+    }, responseContext)!;
     const request: HarnessRuntimeRequest = {
       requestId: "request-private-option",
       requestKind: "user_input",
@@ -571,67 +463,55 @@ describe("Codex structured question adapter", () => {
     expect(JSON.stringify(input)).not.toContain("native-option-secret");
     expect(input.questions[0]?.options?.[0]?.label).toContain("[REDACTED]");
     const rehydratedRequest = structuredClone(request);
-    expect(
-      runtimeRequestResponseWithContext(
-        rehydratedRequest,
-        {
-          action: "submit",
-          response: {
-            schema: "taskcore.question_response.v1",
-            answers: { credential: { selectedOptionIds: ["configured"] } },
-          },
-        },
-        responseContext,
-      ),
-    ).toEqual({
+    expect(runtimeRequestResponseWithContext(rehydratedRequest, {
+      action: "submit",
+      response: {
+        schema: "taskcore.question_response.v1",
+        answers: { credential: { selectedOptionIds: ["configured"] } },
+      },
+    }, responseContext)).toEqual({
       answers: { credential: { answers: ["token=native-option-secret"] } },
     });
   });
 
   it("redacts credential text from every MCP elicitation display field", () => {
     const responseContext = createCodexQuestionResponseContext();
-    const input = normalizeCodexQuestionSetWithContext(
-      "mcpServer/elicitation/request",
-      {
-        message: "Authorization: Bearer message-secret",
-        requestedSchema: {
-          type: "object",
-          properties: {
-            environment: {
-              type: "string",
-              title: "Authorization: Bearer property-title-secret",
-              description: "token=property-secret",
-              oneOf: [
-                {
-                  const: "staging",
-                  title: "token=option-title-secret",
-                  description: "password=option-secret",
-                },
-                { const: "password=option-value-secret" },
-              ],
-            },
+    const input = normalizeCodexQuestionSetWithContext("mcpServer/elicitation/request", {
+      message: "Authorization: Bearer message-secret",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          environment: {
+            type: "string",
+            title: "Authorization: Bearer property-title-secret",
+            description: "token=property-secret",
+            oneOf: [
+              {
+                const: "staging",
+                title: "token=option-title-secret",
+                description: "password=option-secret",
+              },
+              { const: "password=option-value-secret" },
+            ],
           },
         },
       },
-      responseContext,
-    );
+    }, responseContext);
 
     expect(input).toMatchObject({
       description: expect.stringContaining("[REDACTED]"),
-      questions: [
-        {
-          header: expect.stringContaining("[REDACTED]"),
-          prompt: expect.stringContaining("[REDACTED]"),
-          helpText: expect.stringContaining("[REDACTED]"),
-          options: [
-            {
-              label: expect.stringContaining("[REDACTED]"),
-              description: expect.stringContaining("[REDACTED]"),
-            },
-            { label: expect.stringContaining("[REDACTED]") },
-          ],
-        },
-      ],
+      questions: [{
+        header: expect.stringContaining("[REDACTED]"),
+        prompt: expect.stringContaining("[REDACTED]"),
+        helpText: expect.stringContaining("[REDACTED]"),
+        options: [
+          {
+            label: expect.stringContaining("[REDACTED]"),
+            description: expect.stringContaining("[REDACTED]"),
+          },
+          { label: expect.stringContaining("[REDACTED]") },
+        ],
+      }],
     });
     expect(JSON.stringify(input)).not.toMatch(
       /message-secret|property-title-secret|property-secret|option-title-secret|option-value-secret|option-secret/,
@@ -648,22 +528,36 @@ describe("Codex structured question adapter", () => {
       input: input!,
       origin: { adapter: "codex", method: "mcpServer/elicitation/request" },
     };
-    expect(
-      runtimeRequestResponseWithContext(
-        structuredClone(request),
-        {
-          action: "submit",
-          response: {
-            schema: "taskcore.question_response.v1",
-            answers: { environment: { selectedOptionIds: ["option-2"] } },
-          },
-        },
-        responseContext,
-      ),
-    ).toEqual({
+    expect(runtimeRequestResponseWithContext(structuredClone(request), {
+      action: "submit",
+      response: {
+        schema: "taskcore.question_response.v1",
+        answers: { environment: { selectedOptionIds: ["option-2"] } },
+      },
+    }, responseContext)).toEqual({
       action: "accept",
       content: { environment: "password=option-value-secret" },
       _meta: null,
     });
+  });
+});
+
+
+describe("Codex MCP tool approval", () => {
+  const params = { serverName: "assigned", mode: "form", message: "Allow the tool?", _meta: { codex_approval_kind: "mcp_tool_call" }, requestedSchema: { type: "object", properties: {} }, choices: [{ key: "accept", label: "Allow once" }, { key: "decline", label: "Deny" }] };
+  const request: HarnessRuntimeRequest = {
+    requestId: "scoped-request", requestKind: "permission_approval", method: "mcpServer/elicitation/request",
+    turnId: "turn", itemId: "item", status: "pending", prompt: params.message, details: params,
+    origin: { adapter: "codex-app-server", provider: "codex", method: "mcpServer/elicitation/request" },
+  };
+  it("keeps confirmations on the permission path and ordinary forms on the input path", () => {
+    expect(runtimeRequestKind(request.method, params)).toBe("permission_approval");
+    expect(runtimeRequestKind(request.method, { ...params, requestedSchema: { type: "object", properties: { password: { type: "string" } } } })).toBe("elicitation");
+    expect(runtimeRequestProtocolPayload(request)).toMatchObject({ schema: "taskcore.runtime_request.v2", type: "permission", choices: params.choices });
+    expect(runtimeRequestProtocolPayload(request)).not.toHaveProperty("method");
+  });
+  it("returns only explicit one-time decisions, without granting session authority", () => {
+    for (const action of ["accept", "decline", "cancel"] as const) expect(runtimeRequestResponse(request, { action })).toEqual({ action, content: null, _meta: null });
+    expect(() => runtimeRequestResponse(request, { action: "accept_for_session" })).toThrow(/one-time/);
   });
 });
