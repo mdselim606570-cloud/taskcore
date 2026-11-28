@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  loadLocalAppBrandAssets,
-  type LocalAppBrandAssets,
-} from "@/lib/app-brand-assets";
+import { loadLocalAppBrandAssets, type LocalAppBrandAssets } from "@/lib/app-brand-assets";
 import { cn } from "@/lib/utils";
 
 const TILE_COLORS = [
@@ -18,8 +15,7 @@ const TILE_COLORS = [
 
 function colorFor(seed: string): string {
   let hash = 0;
-  for (let i = 0; i < seed.length; i++)
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   return TILE_COLORS[hash % TILE_COLORS.length]!;
 }
 
@@ -49,9 +45,7 @@ export function AppLogo({
   compact = false,
   className,
 }: AppLogoProps) {
-  const [failedLogoUrls, setFailedLogoUrls] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [failedLogoUrls, setFailedLogoUrls] = useState<ReadonlySet<string>>(() => new Set());
   const lookupKey = brandKey?.trim() || name;
   const [localAssetResult, setLocalAssetResult] = useState<{
     lookupKey: string;
@@ -65,27 +59,21 @@ export function AppLogo({
   // chance to resolve this provider. Otherwise the browser requests the
   // remote asset during the first render even when a bundled mark exists.
   const resolvedLogoUrl = localLookupComplete
-    ? (localAssets?.light ?? (allowRemoteFallback ? logoUrl : null))
+    ? localAssets?.light ?? (allowRemoteFallback ? logoUrl : null)
     : null;
   const resolvedDarkLogoUrl = localLookupComplete
     ? localAssets
-      ? (localAssets.dark ?? localAssets.light)
-      : allowRemoteFallback
-        ? darkLogoUrl
-        : null
+      ? localAssets.dark ?? localAssets.light
+      : (allowRemoteFallback ? darkLogoUrl : null)
     : null;
-  const lightLogoUrlForRender =
-    resolvedLogoUrl && !failedLogoUrls.has(resolvedLogoUrl)
-      ? resolvedLogoUrl
-      : null;
-  const darkLogoUrlForRender =
-    resolvedDarkLogoUrl && !failedLogoUrls.has(resolvedDarkLogoUrl)
-      ? resolvedDarkLogoUrl
-      : null;
+  const lightLogoUrlForRender = resolvedLogoUrl && !failedLogoUrls.has(resolvedLogoUrl)
+    ? resolvedLogoUrl
+    : null;
+  const darkLogoUrlForRender = resolvedDarkLogoUrl && !failedLogoUrls.has(resolvedDarkLogoUrl)
+    ? resolvedDarkLogoUrl
+    : null;
   const hasDistinctThemeLogos = Boolean(
-    resolvedLogoUrl &&
-    resolvedDarkLogoUrl &&
-    resolvedLogoUrl !== resolvedDarkLogoUrl,
+    resolvedLogoUrl && resolvedDarkLogoUrl && resolvedLogoUrl !== resolvedDarkLogoUrl,
   );
   const fallbackLogoUrl = lightLogoUrlForRender ?? darkLogoUrlForRender;
 
@@ -114,10 +102,7 @@ export function AppLogo({
   if (fallbackLogoUrl) {
     return (
       <span
-        className={cn(
-          "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted",
-          className,
-        )}
+        className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted", className)}
         style={dimension}
       >
         {hasDistinctThemeLogos ? (
@@ -128,10 +113,7 @@ export function AppLogo({
                 alt=""
                 width={size}
                 height={size}
-                className={cn(
-                  "h-full w-full object-contain dark:hidden",
-                  compact ? "p-0.5" : "p-1.5",
-                )}
+                className={cn("h-full w-full object-contain dark:hidden", compact ? "p-0.5" : "p-1.5")}
                 onError={() => markLogoFailed(lightLogoUrlForRender)}
               />
             ) : (
@@ -151,10 +133,7 @@ export function AppLogo({
                 alt=""
                 width={size}
                 height={size}
-                className={cn(
-                  "hidden h-full w-full object-contain dark:block",
-                  compact ? "p-0.5" : "p-1.5",
-                )}
+                className={cn("hidden h-full w-full object-contain dark:block", compact ? "p-0.5" : "p-1.5")}
                 onError={() => markLogoFailed(darkLogoUrlForRender)}
               />
             ) : (
@@ -175,10 +154,7 @@ export function AppLogo({
             alt=""
             width={size}
             height={size}
-            className={cn(
-              "h-full w-full object-contain",
-              compact ? "p-0.5" : "p-1.5",
-            )}
+            className={cn("h-full w-full object-contain", compact ? "p-0.5" : "p-1.5")}
             onError={() => markLogoFailed(fallbackLogoUrl)}
           />
         )}
