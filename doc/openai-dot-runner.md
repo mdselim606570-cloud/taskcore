@@ -6,15 +6,15 @@ owns the assignment lifecycle and durable tool receipts. Dot uses Taskcore's
 existing agent permissions and task tools, including document writes and
 completion feedback.
 
-This first version supports a self-hosted instance with a local Runner
-controller and a stable public HTTPS origin. Hosted agent-broker and remote
-controller deployments are not qualified. The feature is off by default.
+Dot supports a self-hosted instance with a local Runner controller and a stable
+public HTTPS origin, or a Cloud instance with a managed sandbox Runner and the
+tenant Dot ingress. The feature is off by default. Cloud requires the native
+Runner setting in addition to Dot.
 
 ## Enable and pair
 
 1. Configure `TASKCORE_PUBLIC_URL` to the instance's stable HTTPS origin and
-   enable **Assistant connections (MCP)** and **OpenAI Dot**
-   in **Instance settings → Experimental**. The instance must use authenticated
+   enable **OpenAI Dot** in **Instance settings → Experimental**. The instance must use authenticated
    sign-in. These settings are saved and take effect without a restart; the old
    `TASKCORE_ENABLE_OPENAI_DOT` environment flag no longer enables the provider.
 2. In **Add agent**, choose the standalone **OpenAI Dot** option.
@@ -27,7 +27,7 @@ controller deployments are not qualified. The feature is off by default.
    expiry, and event instructions. Paste the prompt into your Dot so it can add
    or reuse the private plugin and finish OAuth in its own browser. Dot enters
    the one-use code on the Taskcore connection page and chooses
-   **Connect Dot with pairing code**. Entering a valid code first shows the
+   **Allow agent connection**. Entering a valid code first shows the
    exact company, agent, permissions, and ongoing revocable access duration;
    previewing consumes no code and creates no grant. No operator sign-in in Dot’s browser is
    needed. The personal `/mcp/taskcore` connection
@@ -168,7 +168,7 @@ tools; those narrow inbox reads leave its task cursor unchanged.
   not durably recorded; recovery does not execute that write again.
 - Keep the public origin stable. Subscriptions expire and must be renewed;
   reconnection drains current mailbox references rather than claiming event
-  replay. Disabling new Dot work does not grant old assignments new authority.
+replay. Disabling new Dot work does not grant old assignments new authority.
 
 Resubscribing verifies the Dot callback again and publishes a fresh mailbox
 reference for its existing outstanding assignment. It does not create another
@@ -271,17 +271,17 @@ passed. These checks do not replace the full repository CI and review gates.
 
 Local verification on 2026-10-03:
 
-| Check                                             | Result                                                                                                          |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `pnpm -r typecheck`, `pnpm build`, UI token gates | Passed                                                                                                          |
-| Rust workspace library tests                      | 312 passed                                                                                                      |
-| PRP schema tests and CI shard selection tests     | 13 and 24 passed                                                                                                |
-| Control-plane and Dot driver regression tests     | 97 passed, including late callback retirement                                                                   |
-| Real Rust / PostgreSQL Dot integration            | 2 passed                                                                                                        |
-| Agent configuration route tests                   | 36 passed, including unpaired create and conversion                                                             |
-| Stable shared package lane                        | 837 passed                                                                                                      |
-| Adapter utilities and Codex adapter source tests  | 1,883 passed, 12 skipped                                                                                        |
-| Root `pnpm test:run` attempt                      | Server group: 744 files passed, 2 failed, 4 skipped; 14,997 tests passed. Wrapper stopped at that failed group. |
+| Check | Result |
+| --- | --- |
+| `pnpm -r typecheck`, `pnpm build`, UI token gates | Passed |
+| Rust workspace library tests | 312 passed |
+| PRP schema tests and CI shard selection tests | 13 and 24 passed |
+| Control-plane and Dot driver regression tests | 97 passed, including late callback retirement |
+| Real Rust / PostgreSQL Dot integration | 2 passed |
+| Agent configuration route tests | 36 passed, including unpaired create and conversion |
+| Stable shared package lane | 837 passed |
+| Adapter utilities and Codex adapter source tests | 1,883 passed, 12 skipped |
+| Root `pnpm test:run` attempt | Server group: 744 files passed, 2 failed, 4 skipped; 14,997 tests passed. Wrapper stopped at that failed group. |
 
 The root run's failures were a Calendar socket reset and a Git scan load
 assertion (497 of 498 expected joined requests). Both failing cases passed in
@@ -325,6 +325,7 @@ responses. These screenshots show preview data, not a qualified Dot account:
 
 ![Synthetic connected preview](screenshots/openai-dot-runner/connected.jpg)
 
+
 ## Starting work from a Dot conversation
 
 Call `taskcore_dot_capabilities` to discover the bound agent, responsible person, permissions, prerequisites and active assignment. An idle Dot can call `taskcore_dot_request_turn` with a prompt and stable UUID. Taskcore creates one visible, agent-authored intake task and admits it through the ordinary heartbeat/Runner path. Retries reuse the task and wake receipt; the same UUID with a different prompt is rejected. Company and agent pause, grants, budgets, task assignment permissions and single-assignment ownership apply. The intake is work attributed to the Dot, not a fabricated operator message or an OAuth permission expansion.
@@ -338,6 +339,7 @@ The shared catalog adds `get_task`, `comment_on_task`, `list_task_documents`, `r
 Enable **Workspace files and commands** on the agent to expose `workspace_list`, `workspace_read`, `workspace_write`, and `workspace_run`. The server binds these to the admitted execution workspace. File paths reject absolute paths, traversal and symlinks. Taskcore instance state under `.taskcore` is excluded from file tools, uploads, and sandbox commands. Linux commands mask existing instance directories and the workspace root instance directory with read-only empty mounts. The command protection scan fails closed above 4,096 directories. macOS supports file tools and publishing; `workspace_run` is neither advertised nor executable there because its file sandbox cannot contain detached descendants. New writes require an absent file; overwrites require its observed SHA-256. Commands have bounded output/time and an OS sandbox, use a workspace-local home, and do not inherit credentials. Linux commands run in a private PID namespace. Command completion, timeout, or live authority loss terminates its supervisor and all descendants, including children that start a new session. Register requested files with `register_deliverable` before finishing. Workspace mutation attempts are reserved durably before effects; an interrupted attempt returns an unknown outcome instead of replaying a possible effect. Inspect state before deciding another mutation.
 
 Mailbox `follow_up` entries reference new comments on an accepted assignment. Read `get_task_history` and incorporate them at a safe boundary. This supplies new input without claiming OpenAI steering support. `taskcore_dot_tasks` pages by the last task ID. Each assignment allows up to 4,000 broker operations; lower domain-specific limits still apply. A fenced assignment's control acknowledgement remains available at that limit. `hire_agent` creates a distinct unpaired Taskcore Dot teammate; the operator still pairs a separate OpenAI Dot. No existing binding or workspace permission is inherited.
+
 
 ## Tool inventory
 
@@ -354,21 +356,21 @@ actual catalog. Availability depends on work mode, permissions, assigned apps,
 and workspace/attachment bindings. Advertising a tool does not bypass its
 server-side authorization.
 
-| Area                        | Runner tools                                                                                                                                                                                                                                  |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identity and people         | `get_identity`, `list_people`, `list_agents`, `get_agent`                                                                                                                                                                                     |
-| Task work                   | `get_task_context`, `get_task_history`, `search_tasks`, `get_task`, `report_progress`, `set_task_title`, `set_task_monitor`, `create_task`, `reassign_task`, `set_dependencies`, `comment_on_task`                                            |
-| Human input and approvals   | `request_human_input`, `list_approvals`, `get_approval`, `get_approval_context`                                                                                                                                                               |
-| Documents                   | `list_documents`, `read_document`, `list_document_revisions`, `write_document`, `list_task_documents`, `read_task_document`, `write_task_document`                                                                                            |
-| Agent instructions          | `read_agent_instructions`, `update_agent_instructions`, `get_agent_instruction_history`, `restore_agent_instructions`                                                                                                                         |
-| Skills                      | `create_skill`, `update_skill`, `list_assigned_skills`, `read_assigned_skill`                                                                                                                                                                 |
-| Projects                    | `create_project`, `list_projects`, `list_project_repositories`                                                                                                                                                                                |
+| Area | Runner tools |
+| --- | --- |
+| Identity and people | `get_identity`, `list_people`, `list_agents`, `get_agent` |
+| Task work | `get_task_context`, `get_task_history`, `search_tasks`, `get_task`, `report_progress`, `set_task_title`, `set_task_monitor`, `create_task`, `reassign_task`, `set_dependencies`, `comment_on_task` |
+| Human input and approvals | `request_human_input`, `list_approvals`, `get_approval`, `get_approval_context` |
+| Documents | `list_documents`, `read_document`, `list_document_revisions`, `write_document`, `list_task_documents`, `read_task_document`, `write_task_document` |
+| Agent instructions | `read_agent_instructions`, `update_agent_instructions`, `get_agent_instruction_history`, `restore_agent_instructions` |
+| Skills | `create_skill`, `update_skill`, `list_assigned_skills`, `read_assigned_skill` |
+| Projects | `create_project`, `list_projects`, `list_project_repositories` |
 | Apps and control-plane APIs | `connections_search`, `connection_request`, `search_api`, `call_api`, `hire_agent`; assigned gateway tools are discovered from the actual catalog, or via `taskcore_search_assigned_tools` / `taskcore_call_assigned_tool` for large catalogs |
-| Workspace and output        | `workspace_list`, `workspace_read`, `workspace_write`, `workspace_run`, `register_deliverable`                                                                                                                                                |
-| Task attachments            | `list_task_attachments`, `read_task_attachment` when **Read task attachments** is enabled                                                                                                                                                     |
-| Bound chat inputs           | `list_chat_attachments`, `reuse_chat_attachment`; `read_chat_attachment` and `read_current_wake_comments` require verified server bindings                                                                                                    |
-| Feedback                    | `submit_complaint`, `submit_suggestion`                                                                                                                                                                                                       |
-| Completion                  | `taskcore_finish`, `taskcore_block`; a separate review run offers its limited read catalog and `resolve_review`                                                                                                                               |
+| Workspace and output | `workspace_list`, `workspace_read`, `workspace_write`, `workspace_run`, `register_deliverable` |
+| Task attachments | `list_task_attachments`, `read_task_attachment` when **Read task attachments** is enabled |
+| Bound chat inputs | `list_chat_attachments`, `reuse_chat_attachment`; `read_chat_attachment` and `read_current_wake_comments` require verified server bindings |
+| Feedback | `submit_complaint`, `submit_suggestion` |
+| Completion | `taskcore_finish`, `taskcore_block`; a separate review run offers its limited read catalog and `resolve_review` |
 
 Enable **Read task attachments** on the Dot agent to expose `list_task_attachments`
 and `read_task_attachment` on new assignments. This setting is off by default,
@@ -392,6 +394,12 @@ read tools. Raw asset reads and uploads are limited to API captures and output
 artifacts from the current run. API uploads from workspace paths require the
 workspace grant and the same confined root as workspace tools.
 
+### Dot's own tools and task scope
+
+Dot should use its own available tools, apps, plugins, skills, and capabilities to complete each Taskcore assignment or message, then return the result to Taskcore. For example, Dot can use a Slack connection already available in ChatGPT even when Slack is absent from the Taskcore agent's assigned app catalog. The assignment catalog governs Taskcore calls through `taskcore_dot_tool`; it does not enumerate or disable Dot's native tools. Each tool retains its own permissions and approval requirements. Taskcore company, agent, task, and denial boundaries remain in force. Native tools cannot substitute another Taskcore identity or bypass a denied Taskcore operation.
+
+Setup and qualification restrictions are local to their stated scope. Test prompts should say, for example, "For this qualification task only, send Taskcore operations through this test connection. After this test, use your normal available tools and connections for later requests." Avoid "use only this plugin" without naming the task and duration. Do not carry a completed test's restriction into later comments or messages. The copy prompts, external-agent onboarding document, Dot event and capability instructions, and Runner assignment instructions all make this distinction.
+
 A plugin upgraded during a running Dot conversation can retain an old top-level
 tool catalog. Refresh its tools in ChatGPT plugin settings and reattach it.
 Inspect the real exposed actions before claiming new idle or lease actions
@@ -401,7 +409,7 @@ are available. The assignment catalog is read on each new assignment.
 
 The [2026-10-08 cloud Runner and invitation decision](plans/2026-10-08-cloud-dot-runner-and-external-invitations.md) keeps remote agents on the new Runner infrastructure. In addition to shared assignment lifecycle handling, this preserves a sandbox boundary for future tools that may access Taskcore workspaces. The first cloud version gives Dot no Taskcore workspace file or command tools; Dot works on its own computer.
 
-The self-hosted entry is **New Agent → Invite an external agent → Dot / Hermes / Other**. Dot receives a copyable setup prompt and live connection checks, with readiness requiring a confirmed event round trip. The same components have Storybook journeys with fixture data. Cloud execution remains disabled pending qualification. Hermes continues to use the existing external-agent invitation prompt.
+The entry is **New Agent → Invite an external agent → Dot / Hermes / Other**. Dot receives a copyable setup prompt and live connection checks, with readiness requiring a confirmed event round trip. The same components have Storybook journeys with fixture data. Cloud assignments use the selected managed sandbox Runner; idle MCP traffic does not allocate a sandbox. Hermes continues to use the existing external-agent invitation prompt.
 
 ## Agent avatar
 
@@ -413,10 +421,50 @@ The same capability is available to agents via `PUT /api/companies/:companyId/ag
 
 The setup prompt asks Dot to upload its own current image only if it can obtain it. We have not verified a supported OpenAI avatar-export API. Avatar availability must never block pairing; Dot may call the tool later. This capability does not add workspace access or change Runner assignment execution.
 
+
 ### Invite from the agent picker
 
-In a self-hosted instance, enable **OpenAI Dot** and **Assistant connections (MCP)**, then choose **New Agent → Invite an external agent → Dot**. Copy the setup prompt into your Dot. Taskcore creates a scoped Runner agent and watches connection, event subscription, and a harmless event round trip. If your company requires hire approval, approve the agent before copying its pairing prompt. The test event is sent automatically after the callback is verified; Retry test event remains available if confirmation times out.
+A new Dot remains in hire preparation until pairing and the event check finish.
+Setup can issue its prompt during preparation and verification; the compatibility
+status `paused` does not require an operator resume in these states. The live
+checks continue until the binding and agent lifecycle are both ready. A manual
+pause or pending hire approval still blocks setup.
+
+Enable **OpenAI Dot**, then choose **New Agent → Invite an external agent → Dot**. Copy the setup prompt into your Dot. Taskcore creates a scoped Runner agent and watches connection, event subscription, and a harmless event round trip. If your company requires hire approval, approve the agent before copying its pairing prompt. The test event is sent automatically after the callback is verified; Retry test event remains available if confirmation times out.
 
 Reopening setup resumes the operator's unfinished invitation. Pairing codes are not stored in browser persistence. After refreshing or when an open prompt expires, setup automatically prepares a fresh prompt to copy. It first checks current connection state and replaces only the pending capability, without revoking an established connection. A failed renewal offers a retry rather than looping. If another browser window replaces the prompt, the current window asks before replacing it again. Hermes and Other continue to use the ordinary external-agent invitation flow.
 
-Cloud Dot execution is still gated. The external launcher hooks do not yet enable managed cloud execution or qualify tenant MCP routing. See [the cloud Runner plan](plans/2026-10-08-cloud-dot-runner-and-external-invitations.md).
+Cloud instances require a managed sandbox environment and the current Runner artifact. Dot cannot fall back to a process on the control-plane host or to the legacy session backend. The control plane retains OAuth, signed events, mailbox state, and authorization. One sandbox owns an admitted assignment, including later messages and tool operations; completion and cancellation use the existing managed lease cleanup. Dot-initiated work creates a visible task and follows the same admission path.
+
+The first managed version does not expose Taskcore workspace tools, even when the Runner itself has a sandbox directory. Keep `dotWorkspaceAccess` off. Assigned app tools still execute through their existing control-plane gateway and scoped grants. The Runner receives no OpenAI credential.
+
+The Cloud front door must forward the dedicated `/mcp/runner` protocol endpoints, OAuth discovery/authorization/token routes, and `/dot-connect/:requestId` pairing page without requiring a browser stack session. The page uses `/api/dot-mcp/requests/:requestId` for read and one-use pairing preview/approval. These aliases reject personal assistant request IDs. Regular `/mcp-connect` consent and assistant connection management retain normal sign-in. Deploy the corresponding Cloud ingress change with the tenant app; upgrading only the UI is insufficient.
+
+Remote startup checks `externalProviderCapabilities` for `openai_dot_mcp`, verifies the artifact digest, and uses the existing authenticated Runner transport. Before dispatch, it also requires the sandbox process marker and Linux boot/start fingerprint; a connected transport alone is insufficient. A pre-Dot artifact is rejected before dispatch. Linux controllers use their packaged Linux artifact; a development controller on another platform must set `TASKCORE_RUNNER_REMOTE_BINARY_PATH` to a current binary built for the sandbox platform.
+
+Recovery reads the checkpoint from the owning execution target and validates run/session/turn authority before retaining a controller copy. Missing state after dispatch fails closed for reconciliation. It never creates a replacement OpenAI Dot thread. See [the cloud Runner plan](plans/2026-10-08-cloud-dot-runner-and-external-invitations.md).
+
+An active managed Dot bridge allows a five-minute controller reconnect gap. Recovery must still prove the same sandbox lease, Runner process generation, durable session, and assignment; it cannot substitute a new process or Dot conversation. A verified shutdown receipt is authoritative even when the remote process monitor has no exit code. Remote process birth comes from the sandbox, never a colliding PID on the controller.
+
+A normal task comment for an accepted Dot assignment is recorded once in its durable mailbox and its wake receipt points to the existing run. The receipt stays deferred until Dot receives a successful `get_task_history` result containing that exact comment ID. A webhook or inbox reference alone does not consume it. If the assignment finishes first, normal queued admission preserves the unread comment for the next turn, including after controller recovery. Comments already read during the assignment do not execute again. Explicit fresh-session requests, interactions, and idle task admission retain their existing wake policy.
+
+### Managed qualification
+
+`server/src/__tests__/dot-runner.test.ts` includes an opt-in private Daytona test using the actual Rust Runner and authenticated preview ingress. It covers signed readiness, no workspace catalog, assigned app tools, task-document writes, duplicate receipts, normal completion, and sandbox deletion. The ordinary suite also covers OAuth revocation, membership loss, budget and ownership fences, admission, and local Rust recovery.
+
+To run the live test, install/build the bundled Daytona plugin dependencies, supply `DAYTONA_API_KEY`, set `TASKCORE_DOT_DAYTONA_LIVE=1`, and set `TASKCORE_DOT_DAYTONA_IMAGE` to an immutable image digest. Optionally set `TASKCORE_DOT_DAYTONA_RUNNER_BINARY` to a current Linux Runner artifact and `TASKCORE_DOT_DAYTONA_EVIDENCE` to a local evidence output path. Then run:
+
+```sh
+pnpm exec vitest run server/src/__tests__/dot-runner.test.ts -t 'private Daytona Rust'
+```
+
+The fixture creates a private, bounded sandbox and deletes it in `finally`. Default tests do not contact Daytona. This test uses a scripted MCP client; a separate real OpenAI Dot walkthrough is required to qualify provider behavior.
+
+### Public Cloud consent
+
+The Dot consent page is intentionally accessible without a Taskcore board
+session. Background UI probes may receive `tenant_session_required` or
+`tenant_session_invalid` there; they must not reload the public consent document.
+The public request and pairing endpoints still enforce the OAuth request and
+one-use pairing code. Normal board routes retain Cloud session recovery, and
+archived stacks still redirect through a document reload.
