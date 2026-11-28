@@ -17,7 +17,7 @@ The default mode. Optimized for single-operator local use.
 
 ```sh
 # Set during onboard
-pnpm taskcore onboard
+pnpm khulnasoft onboard
 # Choose "local_trusted"
 ```
 
@@ -35,14 +35,14 @@ For private network access (Tailscale, VPN, LAN).
 - **Bind**: choose `loopback`, `lan`, `tailnet`, or `custom`
 
 ```sh
-pnpm taskcore onboard
+pnpm khulnasoft onboard
 # Choose "authenticated" -> "private"
 ```
 
 Allow custom Tailscale hostnames:
 
 ```sh
-npx taskcore allowed-hostname my-machine
+npx khulnasoft allowed-hostname my-machine
 ```
 
 ### `authenticated` + `public`
@@ -55,7 +55,7 @@ For internet-facing deployment.
 - **Bind**: usually `loopback` behind a reverse proxy; `lan/custom` is advanced
 
 ```sh
-pnpm taskcore onboard
+pnpm khulnasoft onboard
 # Choose "authenticated" -> "public"
 ```
 
@@ -78,11 +78,11 @@ A signed-in user visits this URL to claim board ownership. This:
 Update the deployment mode:
 
 ```sh
-pnpm taskcore configure --section server
+pnpm khulnasoft configure --section server
 ```
 
 Runtime override via environment variable:
 
 ```sh
-TASKCORE_DEPLOYMENT_MODE=authenticated TASKCORE_BIND=lan pnpm taskcore run
+TASKCORE_DEPLOYMENT_MODE=authenticated TASKCORE_BIND=lan pnpm khulnasoft run
 ```
