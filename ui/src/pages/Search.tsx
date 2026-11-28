@@ -1,12 +1,7 @@
+import { companyProjectsQuery } from "@/lib/company-projects-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Search as SearchIcon,
-  AlertTriangle,
-  FileQuestion,
-  Plus,
-  X,
-} from "lucide-react";
+import { Search as SearchIcon, AlertTriangle, FileQuestion, Plus, X } from "lucide-react";
 import {
   COMPANY_SEARCH_DEFAULT_LIMIT,
   COMPANY_SEARCH_SCOPES,
@@ -26,10 +21,11 @@ import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useDialogActions } from "../context/DialogContext";
 import { searchApi } from "../api/search";
+import { describeError } from "../api/errors";
+import { useQueryView } from "../components/QueryView";
 import { agentsApi } from "../api/agents";
 import { authApi } from "../api/auth";
 import { issuesApi } from "../api/issues";
-import { projectsApi } from "../api/projects";
 import { queryKeys } from "../lib/queryKeys";
 import { loadRecentSearches, pushRecentSearch } from "../lib/recent-searches";
 import { PageTabBar, type PageTabItem } from "../components/PageTabBar";
@@ -45,15 +41,9 @@ import {
   type SearchQueryParserContext,
 } from "../lib/search-query-parser";
 import { SearchResultRow } from "../components/search/SearchResultRow";
-import {
-  SearchFilterBar,
-  type SearchFilterDataProps,
-} from "../components/search/SearchFilterBar";
+import { SearchFilterBar, type SearchFilterDataProps } from "../components/search/SearchFilterBar";
 import { SearchFilterChips } from "../components/search/SearchFilterChips";
-import {
-  SearchFilterSheet,
-  SearchFilterSheetTrigger,
-} from "../components/search/SearchFilterSheet";
+import { SearchFilterSheet, SearchFilterSheetTrigger } from "../components/search/SearchFilterSheet";
 import { SearchSortMenu } from "../components/search/SearchSortMenu";
 import { ZeroResultsRecovery } from "../components/search/ZeroResultsRecovery";
 import { useSidebar } from "../context/SidebarContext";
@@ -79,13 +69,8 @@ const SCOPE_LABELS: Record<CompanySearchScope, string> = {
   projects: "Projects",
 };
 
-function isCompanySearchScope(
-  value: string | null,
-): value is CompanySearchScope {
-  return (
-    Boolean(value) &&
-    (COMPANY_SEARCH_SCOPES as readonly string[]).includes(value as string)
-  );
+function isCompanySearchScope(value: string | null): value is CompanySearchScope {
+  return Boolean(value) && (COMPANY_SEARCH_SCOPES as readonly string[]).includes(value as string);
 }
 
 function describeScope(scope: CompanySearchScope) {
@@ -93,16 +78,14 @@ function describeScope(scope: CompanySearchScope) {
   return SCOPE_LABELS[scope];
 }
 
-function totalMatchCount(
-  counts: Partial<Record<CompanySearchCountType, number>>,
-): number {
+function totalMatchCount(counts: Partial<Record<CompanySearchCountType, number>>): number {
   return (
-    (counts.issue ?? 0) +
-    (counts.comment ?? 0) +
-    (counts.document ?? 0) +
-    (counts.artifact ?? 0) +
-    (counts.agent ?? 0) +
-    (counts.project ?? 0)
+    (counts.issue ?? 0)
+    + (counts.comment ?? 0)
+    + (counts.document ?? 0)
+    + (counts.artifact ?? 0)
+    + (counts.agent ?? 0)
+    + (counts.project ?? 0)
   );
 }
 
@@ -142,14 +125,11 @@ export function buildSearchUrl(
 
 function shapeError(error: unknown): { message: string; status?: number } {
   if (!error) return { message: "Unknown error" };
-  if (error instanceof Error) {
-    const status = (error as Error & { status?: number }).status;
-    return {
-      message: error.message,
-      status: typeof status === "number" ? status : undefined,
-    };
-  }
-  return { message: String(error) };
+  const status = (error as { status?: number } | null)?.status;
+  return {
+    message: describeError(error, { action: "run that search" }).body,
+    status: typeof status === "number" ? status : undefined,
+  };
 }
 
 export function Search() {
@@ -162,9 +142,7 @@ export function Search() {
   const { isMobile } = useSidebar();
   const urlQuery = searchParams.get("q") ?? "";
   const urlScopeRaw = searchParams.get("scope");
-  const urlScope: CompanySearchScope = isCompanySearchScope(urlScopeRaw)
-    ? urlScopeRaw
-    : "all";
+  const urlScope: CompanySearchScope = isCompanySearchScope(urlScopeRaw) ? urlScopeRaw : "all";
   const urlSort = useMemo(() => parseSearchSort(searchParams), [searchParams]);
 
   const [draftQuery, setDraftQuery] = useState(urlQuery);
@@ -172,9 +150,7 @@ export function Search() {
   const [scope, setScope] = useState<CompanySearchScope>(urlScope);
   const [sort, setSort] = useState<CompanySearchSort>(urlSort);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [draftSheetFilters, setDraftSheetFilters] = useState<
-    ParsedSearchQuery["filters"]
-  >({});
+  const [draftSheetFilters, setDraftSheetFilters] = useState<ParsedSearchQuery["filters"]>({});
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [inputFocused, setInputFocused] = useState(false);
   const lastUrlSyncRef = useRef<string>("");
@@ -211,11 +187,7 @@ export function Search() {
   });
 
   const { data: projects = [] } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!, {
-      includeArchived: true,
-    }),
-    queryFn: () =>
-      projectsApi.list(selectedCompanyId!, { includeArchived: true }),
+    ...companyProjectsQuery(selectedCompanyId!, { includeArchived: true }),
     enabled: !!selectedCompanyId,
   });
 
@@ -231,32 +203,20 @@ export function Search() {
   });
 
   const currentUserId = session?.user?.id ?? session?.session?.userId ?? null;
-  const parserContext = useMemo<SearchQueryParserContext>(
-    () => ({
-      currentUserId,
-      agents: agents as Agent[],
-      projects: projects as Project[],
-      labels: labels as IssueLabel[],
-    }),
-    [agents, currentUserId, labels, projects],
-  );
-  const parsedUrlFilters = useMemo(
-    () => readSearchFiltersFromParams(searchParams),
-    [searchParams],
-  );
+  const parserContext = useMemo<SearchQueryParserContext>(() => ({
+    currentUserId,
+    agents: agents as Agent[],
+    projects: projects as Project[],
+    labels: labels as IssueLabel[],
+  }), [agents, currentUserId, labels, projects]);
+  const parsedUrlFilters = useMemo(() => readSearchFiltersFromParams(searchParams), [searchParams]);
   const [urlFilters, setUrlFilters] = useState(parsedUrlFilters);
 
   useEffect(() => {
     setUrlFilters(parsedUrlFilters);
   }, [parsedUrlFilters]);
-  const parsedDraftQuery = useMemo(
-    () => parseSearchQuery(draftQuery, parserContext),
-    [draftQuery, parserContext],
-  );
-  const parsedCommittedQuery = useMemo(
-    () => parseSearchQuery(committedQuery, parserContext),
-    [committedQuery, parserContext],
-  );
+  const parsedDraftQuery = useMemo(() => parseSearchQuery(draftQuery, parserContext), [draftQuery, parserContext]);
+  const parsedCommittedQuery = useMemo(() => parseSearchQuery(committedQuery, parserContext), [committedQuery, parserContext]);
   const committedOperatorFilters = parsedCommittedQuery.filters;
   const draftOperatorFilters = parsedDraftQuery.filters;
   const activeFilters = useMemo(
@@ -277,45 +237,22 @@ export function Search() {
         // Typed operators live only in the query text and are never folded into
         // urlFilters, so deleting a token drops its filter from the next request.
         // The URL still carries the merged view for reload/back-forward persistence.
-        const next = buildSearchUrl(
-          window.location.href,
-          parsedDraftQuery.query,
-          scope,
-          draftFilters,
-          sort,
-        );
-        if (
-          next !==
-            `${window.location.pathname}${window.location.search}${window.location.hash}` &&
-          next !== lastUrlSyncRef.current
-        ) {
+        const next = buildSearchUrl(window.location.href, parsedDraftQuery.query, scope, draftFilters, sort);
+        if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}` && next !== lastUrlSyncRef.current) {
           lastUrlSyncRef.current = next;
           window.history.replaceState(window.history.state, "", next);
         }
       }
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-  }, [
-    draftFilters,
-    draftQuery,
-    committedQuery,
-    parsedDraftQuery.query,
-    scope,
-    sort,
-  ]);
+  }, [draftFilters, draftQuery, committedQuery, parsedDraftQuery.query, scope, sort]);
 
   const handleScopeChange = useCallback(
     (next: string) => {
       if (!isCompanySearchScope(next) || next === scope) return;
       setScope(next);
       if (typeof window !== "undefined") {
-        const url = buildSearchUrl(
-          window.location.href,
-          parsedCommittedQuery.query,
-          next,
-          activeFilters,
-          sort,
-        );
+        const url = buildSearchUrl(window.location.href, parsedCommittedQuery.query, next, activeFilters, sort);
         window.history.pushState(window.history.state, "", url);
       }
     },
@@ -326,13 +263,7 @@ export function Search() {
     (next: CompanySearchSort) => {
       setSort(next);
       if (typeof window !== "undefined") {
-        const url = buildSearchUrl(
-          window.location.href,
-          parsedCommittedQuery.query,
-          scope,
-          activeFilters,
-          next,
-        );
+        const url = buildSearchUrl(window.location.href, parsedCommittedQuery.query, scope, activeFilters, next);
         window.history.pushState(window.history.state, "", url);
       }
     },
@@ -350,13 +281,7 @@ export function Search() {
       setCommittedQuery(plain);
       setUrlFilters(next);
       if (typeof window !== "undefined") {
-        const url = buildSearchUrl(
-          window.location.href,
-          plain,
-          scope,
-          next,
-          sort,
-        );
+        const url = buildSearchUrl(window.location.href, plain, scope, next, sort);
         window.history.pushState(window.history.state, "", url);
       }
     },
@@ -378,11 +303,9 @@ export function Search() {
 
   const trimmedQuery = parsedCommittedQuery.query.trim();
   const displayQuery = committedQuery.trim();
-  const queryEnabled =
-    !!selectedCompanyId &&
-    (trimmedQuery.length > 0 || hasSearchFilters(activeFilters));
+  const queryEnabled = !!selectedCompanyId && (trimmedQuery.length > 0 || hasSearchFilters(activeFilters));
 
-  const { data, isFetching, error, refetch } = useQuery<CompanySearchResponse>({
+  const searchQuery = useQuery<CompanySearchResponse>({
     queryKey: [
       ...queryKeys.companySearch.search(
         selectedCompanyId ?? "__no-company__",
@@ -405,23 +328,16 @@ export function Search() {
     enabled: queryEnabled,
     placeholderData: (previousData) => previousData,
   });
+  const { data, isFetching } = searchQuery;
 
-  const agentsById = useMemo<
-    ReadonlyMap<string, Pick<Agent, "id" | "name" | "appearance">>
-  >(() => {
+  const agentsById = useMemo<ReadonlyMap<string, Pick<Agent, "id" | "name" | "appearance">>>(() => {
     const map = new Map<string, Pick<Agent, "id" | "name" | "appearance">>();
     for (const agent of agents) map.set(agent.id, agent);
     return map;
   }, [agents]);
 
-  const projectsById = useMemo(
-    () => new Map((projects as Project[]).map((p) => [p.id, p])),
-    [projects],
-  );
-  const labelsById = useMemo(
-    () => new Map((labels as IssueLabel[]).map((l) => [l.id, l])),
-    [labels],
-  );
+  const projectsById = useMemo(() => new Map((projects as Project[]).map((p) => [p.id, p])), [projects]);
+  const labelsById = useMemo(() => new Map((labels as IssueLabel[]).map((l) => [l.id, l])), [labels]);
 
   const filterLookups = useMemo<FilterChipLookups>(
     () => ({
@@ -490,9 +406,7 @@ export function Search() {
     if (!IDENTIFIER_PATTERN.test(upper)) return;
     if (lastIdentifierRedirectRef.current === upper) return;
     const exact = data.results.find(
-      (result) =>
-        result.type === "issue" &&
-        result.issue?.identifier?.toUpperCase() === upper,
+      (result) => result.type === "issue" && result.issue?.identifier?.toUpperCase() === upper,
     );
     if (!exact?.issue) return;
     lastIdentifierRedirectRef.current = upper;
@@ -521,12 +435,10 @@ export function Search() {
   // Global "/" focus shortcut.
   useEffect(() => {
     function handler(event: KeyboardEvent) {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey)
-        return;
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (target?.isContentEditable || tag === "input" || tag === "textarea")
-        return;
+      if (target?.isContentEditable || tag === "input" || tag === "textarea") return;
       event.preventDefault();
       focusInput();
     }
@@ -534,28 +446,16 @@ export function Search() {
     return () => window.removeEventListener("keydown", handler);
   }, [focusInput]);
 
-  const counts = data?.countsByType ?? {
-    issue: 0,
-    comment: 0,
-    document: 0,
-    artifact: 0,
-    agent: 0,
-    project: 0,
-  };
+  const counts = data?.countsByType ?? { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 };
   const totalResults = data?.results.length ?? 0;
   const allMatchTotal = data ? totalMatchCount(counts) : 0;
-  const previewTotal = previewData
-    ? totalMatchCount(previewData.countsByType)
-    : null;
+  const previewTotal = previewData ? totalMatchCount(previewData.countsByType) : null;
 
   const tabItems = useMemo<PageTabItem[]>(() => {
     function pill(value: number) {
       if (!data) return null;
       return (
-        <Badge
-          variant="outline"
-          className="ml-1.5 px-1.5 py-0 text-(length:--text-nano) tabular-nums font-normal"
-        >
+        <Badge variant="outline" className="ml-1.5 px-1.5 py-0 text-(length:--text-nano) tabular-nums font-normal">
           {value}
         </Badge>
       );
@@ -564,13 +464,12 @@ export function Search() {
     return COMPANY_SEARCH_SCOPES.map((value) => {
       let count: number | null = null;
       if (value === "all") {
-        count =
-          (counts.issue ?? 0) +
-          (counts.comment ?? 0) +
-          (counts.document ?? 0) +
-          (counts.artifact ?? 0) +
-          (counts.agent ?? 0) +
-          (counts.project ?? 0);
+        count = (counts.issue ?? 0)
+          + (counts.comment ?? 0)
+          + (counts.document ?? 0)
+          + (counts.artifact ?? 0)
+          + (counts.agent ?? 0)
+          + (counts.project ?? 0);
       } else if (value === "issues") count = issuesTotal;
       else if (value === "comments") count = counts.comment ?? 0;
       else if (value === "documents") count = counts.document ?? 0;
@@ -579,17 +478,14 @@ export function Search() {
       else if (value === "projects") count = counts.project ?? 0;
       // Issue-only filters don't constrain agents/projects, so show a dash there
       // rather than an unfiltered count that would misrepresent the result set.
-      const dashOut =
-        filtersActive && (value === "agents" || value === "projects");
+      const dashOut = filtersActive && (value === "agents" || value === "projects");
       return {
         value,
         label: (
           <span className="flex items-center">
             {SCOPE_LABELS[value as CompanySearchScope]}
             {dashOut ? (
-              <span className="ml-1.5 text-(length:--text-nano) text-muted-foreground">
-                —
-              </span>
+              <span className="ml-1.5 text-(length:--text-nano) text-muted-foreground">—</span>
             ) : count !== null ? (
               pill(count)
             ) : null}
@@ -599,20 +495,20 @@ export function Search() {
     });
   }, [counts, data, filtersActive]);
 
-  const operatorPills = useMemo(
-    () => searchFilterPills(draftFilters, parserContext),
-    [draftFilters, parserContext],
-  );
+  const operatorPills = useMemo(() => searchFilterPills(draftFilters, parserContext), [draftFilters, parserContext]);
   const operatorSuggestions = useMemo(
     () => (inputFocused ? searchOperatorSuggestions(draftQuery, 4) : []),
     [draftQuery, inputFocused],
   );
   const showInitialState = !displayQuery && !hasSearchFilters(activeFilters);
-  const isLoading = queryEnabled && isFetching && !data;
+  const searchView = useQueryView(searchQuery);
+  // Loaded results stay on screen through a failed refetch (`stale`); an
+  // outage before the first result shows the search skeleton (`reconnecting`).
+  const isLoading = queryEnabled && (searchView.kind === "loading" || searchView.kind === "reconnecting");
   const hasResults = !!data && totalResults > 0;
   const isEmpty = !!data && !isFetching && totalResults === 0;
-  const hasError = !!error && !isLoading;
-  const apiError = hasError ? shapeError(error) : null;
+  const hasError = queryEnabled && searchView.kind === "error";
+  const apiError = hasError ? shapeError(searchView.error) : null;
   const apiMessage = data?.results === undefined && data ? null : null;
   void apiMessage;
 
@@ -631,11 +527,7 @@ export function Search() {
 
   function navigateIssuesFallback() {
     const fallbackQuery = trimmedQuery || displayQuery;
-    navigate(
-      fallbackQuery
-        ? `/issues?q=${encodeURIComponent(fallbackQuery)}`
-        : "/issues",
-    );
+    navigate(fallbackQuery ? `/issues?q=${encodeURIComponent(fallbackQuery)}` : "/issues");
   }
 
   function handleRecentClick(value: string) {
@@ -653,8 +545,7 @@ export function Search() {
     handleScopeChange("all");
   }
 
-  const searchDisplayLabel =
-    displayQuery || operatorPills.map((pill) => pill.label).join(" ");
+  const searchDisplayLabel = displayQuery || operatorPills.map((pill) => pill.label).join(" ");
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-page="search">
@@ -702,26 +593,16 @@ export function Search() {
         </div>
         <div className="mt-2 flex min-h-6 flex-wrap items-center gap-1.5 text-(length:--text-micro) text-muted-foreground">
           {operatorPills.length > 0 ? (
-            <div
-              className="flex flex-wrap items-center gap-1.5"
-              data-testid="search-operator-pills"
-            >
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="search-operator-pills">
               {operatorPills.map((pill) => (
-                <Badge
-                  key={`${pill.key}:${pill.value}`}
-                  variant="outline"
-                  className="px-1.5 py-0 text-(length:--text-micro) font-normal normal-case"
-                >
+                <Badge key={`${pill.key}:${pill.value}`} variant="outline" className="px-1.5 py-0 text-(length:--text-micro) font-normal normal-case">
                   {pill.label}
                 </Badge>
               ))}
             </div>
           ) : null}
           {operatorSuggestions.length > 0 ? (
-            <div
-              className="flex flex-wrap items-center gap-1.5"
-              data-testid="search-operator-suggestions"
-            >
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="search-operator-suggestions">
               {operatorSuggestions.map((suggestion) => (
                 <button
                   key={suggestion.token}
@@ -729,70 +610,36 @@ export function Search() {
                   aria-label={`Insert operator ${suggestion.token}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
-                    setDraftQuery(
-                      applySearchOperatorSuggestion(
-                        draftQuery,
-                        suggestion.token,
-                      ),
-                    );
+                    setDraftQuery(applySearchOperatorSuggestion(draftQuery, suggestion.token));
                     inputRef.current?.focus();
                   }}
                   className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 hover:bg-accent/60"
                 >
-                  <span className="font-mono text-(length:--text-micro)">
-                    {suggestion.token}
-                  </span>
-                  <span className="hidden text-(length:--text-micro) sm:inline">
-                    {suggestion.description}
-                  </span>
+                  <span className="font-mono text-(length:--text-micro)">{suggestion.token}</span>
+                  <span className="hidden text-(length:--text-micro) sm:inline">{suggestion.description}</span>
                 </button>
               ))}
             </div>
           ) : (
             <span className="truncate">
-              Try{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">
-                status:todo
-              </code>
-              ,{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">
-                assignee:me
-              </code>
-              , or{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">
-                updated:&gt;7d
-              </code>
-              .
+              Try <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">status:todo</code>,{" "}
+              <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">assignee:me</code>,{" "}
+              or <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">updated:&gt;7d</code>.
             </span>
           )}
         </div>
       </div>
 
-      <Tabs
-        value={scope}
-        onValueChange={handleScopeChange}
-        className="flex h-full min-h-0 flex-col"
-      >
+      <Tabs value={scope} onValueChange={handleScopeChange} className="flex h-full min-h-0 flex-col">
         <div className="border-b border-border px-2 sm:px-4">
-          <PageTabBar
-            items={tabItems}
-            value={scope}
-            onValueChange={handleScopeChange}
-            align="start"
-          />
+          <PageTabBar items={tabItems} value={scope} onValueChange={handleScopeChange} align="start" />
         </div>
 
         {!showInitialState ? (
-          <div
-            className="flex flex-col gap-2 border-b border-border px-2 py-2 sm:px-4"
-            data-testid="search-filters"
-          >
+          <div className="flex flex-col gap-2 border-b border-border px-2 py-2 sm:px-4" data-testid="search-filters">
             {isMobile ? (
               <div className="flex items-center gap-2">
-                <SearchFilterSheetTrigger
-                  activeCount={activeFilterCount}
-                  onClick={() => setSheetOpen(true)}
-                />
+                <SearchFilterSheetTrigger activeCount={activeFilterCount} onClick={() => setSheetOpen(true)} />
                 <div className="ml-auto">
                   <SearchSortMenu value={sort} onChange={handleSortChange} />
                 </div>
@@ -834,7 +681,7 @@ export function Search() {
                 showAllScope={showAllScope}
                 navigateIssuesFallback={navigateIssuesFallback}
                 openNewIssue={() => openNewIssue({ title: searchDisplayLabel })}
-                refetch={() => void refetch()}
+                refetch={searchView.retry}
                 recentSearches={recentSearches}
                 onRecentClick={handleRecentClick}
                 results={data?.results ?? []}
@@ -921,12 +768,9 @@ function SearchTabContent({
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-10 sm:px-6">
         <div>
-          <h2 className="text-lg font-semibold">
-            Type to search organization memory.
-          </h2>
+          <h2 className="text-lg font-semibold">Type to search organization memory.</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Tasks, comments, plan documents, artifacts, agents, projects — same
-            surface, ranked by relevance.
+            Tasks, comments, plan documents, artifacts, agents, projects — same surface, ranked by relevance.
           </p>
         </div>
         {recentSearches.length > 0 ? (
@@ -952,22 +796,16 @@ function SearchTabContent({
         ) : null}
         <ul className="space-y-1 text-xs text-muted-foreground">
           <li>
-            <span className="font-medium text-foreground">
-              Identifier lookup:
-            </span>{" "}
-            type{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">
-              PAP-123
-            </code>{" "}
-            to jump straight to a task.
+            <span className="font-medium text-foreground">Identifier lookup:</span> type{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-(length:--text-micro)">PAP-123</code> to jump straight to a task.
           </li>
           <li>
-            <span className="font-medium text-foreground">Quoted phrases:</span>{" "}
-            wrap a phrase in quotes to match the exact sequence.
+            <span className="font-medium text-foreground">Quoted phrases:</span> wrap a phrase in quotes to match the
+            exact sequence.
           </li>
           <li>
-            <span className="font-medium text-foreground">⌘K:</span> reopens the
-            command palette pre-seeded with your current query.
+            <span className="font-medium text-foreground">⌘K:</span> reopens the command palette pre-seeded with your
+            current query.
           </li>
         </ul>
       </div>
@@ -981,9 +819,8 @@ function SearchTabContent({
         <AlertTriangle className="h-10 w-10 text-destructive" aria-hidden />
         <div className="text-base font-semibold">Couldn’t run that search</div>
         <p className="text-sm text-muted-foreground">
-          {status ? `The server returned ${status}.` : "The request failed."}{" "}
-          Your input and filters are still here, so you can retry or fall back
-          to the Tasks filter.
+          {status ? `The server returned ${status}.` : "The request failed."} Your input and filters are still here, so
+          you can retry or fall back to the Tasks filter.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button onClick={refetch} variant="default" size="sm">
@@ -1000,10 +837,7 @@ function SearchTabContent({
   if (isLoading) {
     return (
       <div className="flex flex-col gap-2 px-2 py-3 sm:px-4">
-        <div
-          className="px-3 text-xs text-muted-foreground"
-          data-testid="search-loading"
-        >
+        <div className="px-3 text-xs text-muted-foreground" data-testid="search-loading">
           Searching for &ldquo;{trimmedQuery}&rdquo;…
         </div>
         <div className="flex flex-col">
@@ -1031,12 +865,10 @@ function SearchTabContent({
     return (
       <div className="mx-auto flex w-full max-w-xl flex-col items-center justify-center gap-3 px-4 py-12 text-center">
         <FileQuestion className="h-10 w-10 text-muted-foreground" aria-hidden />
-        <div className="text-base font-semibold">
-          No results for &ldquo;{trimmedQuery}&rdquo;
-        </div>
+        <div className="text-base font-semibold">No results for &ldquo;{trimmedQuery}&rdquo;</div>
         <p className="text-sm text-muted-foreground">
-          We couldn’t find a match in {describeScope(scope).toLowerCase()}. Try
-          widening the scope or rephrasing your query.
+          We couldn’t find a match in {describeScope(scope).toLowerCase()}. Try widening the scope or rephrasing your
+          query.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           {scope !== "all" ? (
@@ -1055,8 +887,7 @@ function SearchTabContent({
         <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
           <li>Try fewer tokens or a single distinctive term.</li>
           <li>
-            Use an identifier shortcut like{" "}
-            <code className="rounded bg-muted px-1 py-0.5">PAP-123</code>.
+            Use an identifier shortcut like <code className="rounded bg-muted px-1 py-0.5">PAP-123</code>.
           </li>
           <li>Wrap multi-word phrases in quotes.</li>
         </ul>
@@ -1067,10 +898,7 @@ function SearchTabContent({
   if (!hasResults) return null;
 
   return (
-    <div
-      className="flex w-full max-w-(--sz-960px) flex-col px-2 sm:px-4"
-      data-testid="search-results"
-    >
+    <div className="flex w-full max-w-(--sz-960px) flex-col px-2 sm:px-4" data-testid="search-results">
       <div className="flex items-center justify-between py-2 text-(length:--text-micro) uppercase tracking-wide text-muted-foreground">
         <span>
           {allMatchTotal > totalResults
@@ -1083,11 +911,7 @@ function SearchTabContent({
             ? ` · ${activeFilterCount} ${activeFilterCount === 1 ? "filter" : "filters"} active`
             : ""}
         </span>
-        {isFetching ? (
-          <span aria-live="polite" className="normal-case tracking-normal">
-            Updating…
-          </span>
-        ) : null}
+        {isFetching ? <span aria-live="polite" className="normal-case tracking-normal">Updating…</span> : null}
       </div>
       <div className="flex flex-col gap-y-1 pb-10">
         {results.map((result) => (
