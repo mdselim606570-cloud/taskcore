@@ -2,13 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isUuidLike, type ProjectWorkspace } from "@taskcore/shared";
-import {
-  ArrowLeft,
-  Check,
-  ExternalLink,
-  Loader2,
-  Sparkles,
-} from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Loader2, Sparkles } from "lucide-react";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -28,6 +23,7 @@ import { useCompany } from "../context/CompanyContext";
 import { useManagedSandboxOnly } from "../hooks/useManagedSandboxOnly";
 import { queryKeys } from "../lib/queryKeys";
 import { projectRouteRef, projectWorkspaceUrl } from "../lib/utils";
+import { safeExternalHttpUrl } from "@/lib/safe-url";
 
 type WorkspaceFormState = {
   name: string;
@@ -61,9 +57,7 @@ const PROJECT_WORKSPACE_BASE_TAB_ITEMS: OrderedProjectWorkspaceTabItem[] = [
   { value: "configuration", label: "Configuration", order: 30 },
 ];
 
-function isProjectWorkspacePluginTab(
-  value: string | null,
-): value is ProjectWorkspacePluginTab {
+function isProjectWorkspacePluginTab(value: string | null): value is ProjectWorkspacePluginTab {
   return typeof value === "string" && value.startsWith("plugin:");
 }
 
@@ -73,62 +67,24 @@ function projectWorkspaceTabFromSearch(search: string): ProjectWorkspaceTab {
   return "configuration";
 }
 
-function orderProjectWorkspaceTabItems(
-  items: OrderedProjectWorkspaceTabItem[],
-) {
+function orderProjectWorkspaceTabItems(items: OrderedProjectWorkspaceTabItem[]) {
   return items
     .map((item, index) => ({ item, index }))
-    .sort(
-      (left, right) =>
-        left.item.order - right.item.order || left.index - right.index,
-    )
+    .sort((left, right) => left.item.order - right.item.order || left.index - right.index)
     .map(({ item }) => item);
 }
 
-const SOURCE_TYPE_OPTIONS: Array<{
-  value: ProjectWorkspaceSourceType;
-  label: string;
-  description: string;
-}> = [
-  {
-    value: "local_path",
-    label: "Local git checkout",
-    description: "A local path Taskcore can use directly.",
-  },
-  {
-    value: "non_git_path",
-    label: "Local non-git path",
-    description: "A local folder without git semantics.",
-  },
-  {
-    value: "git_repo",
-    label: "Remote git repo",
-    description: "A repo URL with optional refs and local checkout.",
-  },
-  {
-    value: "remote_managed",
-    label: "Remote-managed workspace",
-    description: "A hosted workspace tracked by external reference.",
-  },
+const SOURCE_TYPE_OPTIONS: Array<{ value: ProjectWorkspaceSourceType; label: string; description: string }> = [
+  { value: "local_path", label: "Local git checkout", description: "A local path Taskcore can use directly." },
+  { value: "non_git_path", label: "Local non-git path", description: "A local folder without git semantics." },
+  { value: "git_repo", label: "Remote git repo", description: "A repo URL with optional refs and local checkout." },
+  { value: "remote_managed", label: "Remote-managed workspace", description: "A hosted workspace tracked by external reference." },
 ];
 
-const VISIBILITY_OPTIONS: Array<{
-  value: ProjectWorkspaceVisibility;
-  label: string;
-}> = [
+const VISIBILITY_OPTIONS: Array<{ value: ProjectWorkspaceVisibility; label: string }> = [
   { value: "default", label: "Default" },
   { value: "advanced", label: "Advanced" },
 ];
-
-function isSafeExternalUrl(value: string | null | undefined) {
-  if (!value) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function isAbsolutePath(value: string) {
   return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
@@ -143,9 +99,7 @@ function formatJson(value: Record<string, unknown> | null | undefined) {
   return JSON.stringify(value, null, 2);
 }
 
-function formStateFromWorkspace(
-  workspace: ProjectWorkspace,
-): WorkspaceFormState {
+function formStateFromWorkspace(workspace: ProjectWorkspace): WorkspaceFormState {
   return {
     name: workspace.name,
     sourceType: workspace.sourceType,
@@ -170,8 +124,7 @@ function normalizeText(value: string) {
 
 function parseRuntimeConfigJson(value: string) {
   const trimmed = value.trim();
-  if (!trimmed)
-    return { ok: true as const, value: null as Record<string, unknown> | null };
+  if (!trimmed) return { ok: true as const, value: null as Record<string, unknown> | null };
 
   try {
     const parsed = JSON.parse(trimmed);
@@ -190,15 +143,9 @@ function parseRuntimeConfigJson(value: string) {
   }
 }
 
-function buildWorkspacePatch(
-  initialState: WorkspaceFormState,
-  nextState: WorkspaceFormState,
-) {
+function buildWorkspacePatch(initialState: WorkspaceFormState, nextState: WorkspaceFormState) {
   const patch: Record<string, unknown> = {};
-  const maybeAssign = (
-    key: keyof WorkspaceFormState,
-    transform?: (value: string) => unknown,
-  ) => {
+  const maybeAssign = (key: keyof WorkspaceFormState, transform?: (value: string) => unknown) => {
     const initialValue = initialState[key];
     const nextValue = nextState[key];
     if (initialValue === nextValue) return;
@@ -241,11 +188,7 @@ function validateWorkspaceForm(form: WorkspaceFormState) {
     return "Workspace requires at least one local path or repo URL.";
   }
 
-  if (
-    cwd &&
-    (form.sourceType === "local_path" || form.sourceType === "non_git_path") &&
-    !isAbsolutePath(cwd)
-  ) {
+  if (cwd && (form.sourceType === "local_path" || form.sourceType === "non_git_path") && !isAbsolutePath(cwd)) {
     return "Local workspace path must be absolute.";
   }
 
@@ -277,32 +220,18 @@ function Field({
   return (
     <label className="space-y-1.5">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-        <span className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
-          {label}
-        </span>
-        {hint ? (
-          <span className="text-(length:--text-micro) leading-relaxed text-muted-foreground sm:text-right">
-            {hint}
-          </span>
-        ) : null}
+        <span className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">{label}</span>
+        {hint ? <span className="text-(length:--text-micro) leading-relaxed text-muted-foreground sm:text-right">{hint}</span> : null}
       </div>
       {children}
     </label>
   );
 }
 
-function DetailRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-start sm:gap-3">
-      <div className="shrink-0 text-xs text-muted-foreground sm:w-28">
-        {label}
-      </div>
+      <div className="shrink-0 text-xs text-muted-foreground sm:w-28">{label}</div>
       <div className="min-w-0 flex-1 text-sm">{children}</div>
     </div>
   );
@@ -322,57 +251,34 @@ export function ProjectWorkspaceDetail() {
   const { hideHostPaths } = useManagedSandboxOnly();
   const [form, setForm] = useState<WorkspaceFormState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [runtimeActionMessage, setRuntimeActionMessage] = useState<
-    string | null
-  >(null);
+  const [runtimeActionMessage, setRuntimeActionMessage] = useState<string | null>(null);
   const routeProjectRef = projectId ?? "";
   const routeWorkspaceId = workspaceId ?? "";
-  const activeTab = useMemo(
-    () => projectWorkspaceTabFromSearch(location.search),
-    [location.search],
-  );
+  const activeTab = useMemo(() => projectWorkspaceTabFromSearch(location.search), [location.search]);
 
   const routeCompanyId = useMemo(() => {
     if (!companyPrefix) return null;
     const requestedPrefix = companyPrefix.toUpperCase();
-    return (
-      companies.find(
-        (company) => company.issuePrefix.toUpperCase() === requestedPrefix,
-      )?.id ?? null
-    );
+    return companies.find((company) => company.issuePrefix.toUpperCase() === requestedPrefix)?.id ?? null;
   }, [companies, companyPrefix]);
 
   const lookupCompanyId = routeCompanyId ?? selectedCompanyId ?? undefined;
-  const canFetchProject =
-    routeProjectRef.length > 0 &&
-    (isUuidLike(routeProjectRef) || Boolean(lookupCompanyId));
+  const canFetchProject = routeProjectRef.length > 0 && (isUuidLike(routeProjectRef) || Boolean(lookupCompanyId));
   const projectQuery = useQuery({
-    queryKey: [
-      ...queryKeys.projects.detail(routeProjectRef),
-      lookupCompanyId ?? null,
-    ],
+    queryKey: [...queryKeys.projects.detail(routeProjectRef), lookupCompanyId ?? null],
     queryFn: () => projectsApi.get(routeProjectRef, lookupCompanyId),
     enabled: canFetchProject,
   });
+  const projectView = useQueryView(projectQuery);
 
   const project = projectQuery.data ?? null;
   const workspace = useMemo(
-    () =>
-      project?.workspaces.find((item) => item.id === routeWorkspaceId) ?? null,
+    () => project?.workspaces.find((item) => item.id === routeWorkspaceId) ?? null,
     [project, routeWorkspaceId],
   );
-  const canonicalProjectRef = project
-    ? projectRouteRef(project)
-    : routeProjectRef;
-  const initialState = useMemo(
-    () => (workspace ? formStateFromWorkspace(workspace) : null),
-    [workspace],
-  );
-  const isDirty = Boolean(
-    form &&
-    initialState &&
-    JSON.stringify(form) !== JSON.stringify(initialState),
-  );
+  const canonicalProjectRef = project ? projectRouteRef(project) : routeProjectRef;
+  const initialState = useMemo(() => (workspace ? formStateFromWorkspace(workspace) : null), [workspace]);
+  const isDirty = Boolean(form && initialState && JSON.stringify(form) !== JSON.stringify(initialState));
   const {
     slots: pluginDetailSlots,
     isLoading: pluginDetailSlotsLoading,
@@ -384,22 +290,16 @@ export function ProjectWorkspaceDetail() {
     enabled: Boolean(project?.companyId),
   });
   const pluginTabItems = useMemo(
-    () =>
-      pluginDetailSlots.map((slot) => ({
-        value:
-          `plugin:${slot.pluginKey}:${slot.id}` as ProjectWorkspacePluginTab,
-        label: slot.displayName,
-        order: slot.order ?? DEFAULT_PLUGIN_DETAIL_TAB_ORDER,
-        slot,
-      })),
+    () => pluginDetailSlots.map((slot) => ({
+      value: `plugin:${slot.pluginKey}:${slot.id}` as ProjectWorkspacePluginTab,
+      label: slot.displayName,
+      order: slot.order ?? DEFAULT_PLUGIN_DETAIL_TAB_ORDER,
+      slot,
+    })),
     [pluginDetailSlots],
   );
   const tabItems = useMemo(
-    () =>
-      orderProjectWorkspaceTabItems([
-        ...PROJECT_WORKSPACE_BASE_TAB_ITEMS,
-        ...pluginTabItems,
-      ]),
+    () => orderProjectWorkspaceTabItems([...PROJECT_WORKSPACE_BASE_TAB_ITEMS, ...pluginTabItems]),
     [pluginTabItems],
   );
 
@@ -419,98 +319,52 @@ export function ProjectWorkspaceDetail() {
     setBreadcrumbs([
       { label: "Projects", href: "/projects" },
       { label: project.name, href: `/projects/${canonicalProjectRef}` },
-      {
-        label: "Workspaces",
-        href: `/projects/${canonicalProjectRef}/workspaces`,
-      },
+      { label: "Workspaces", href: `/projects/${canonicalProjectRef}/workspaces` },
       { label: workspace?.name ?? routeWorkspaceId },
     ]);
-  }, [
-    setBreadcrumbs,
-    project,
-    canonicalProjectRef,
-    workspace?.name,
-    routeWorkspaceId,
-  ]);
+  }, [setBreadcrumbs, project, canonicalProjectRef, workspace?.name, routeWorkspaceId]);
 
   useEffect(() => {
     if (!project) return;
     if (routeProjectRef === canonicalProjectRef) return;
-    navigate(
-      `${projectWorkspaceUrl(project, routeWorkspaceId)}${location.search}`,
-      { replace: true },
-    );
-  }, [
-    project,
-    routeProjectRef,
-    canonicalProjectRef,
-    routeWorkspaceId,
-    location.search,
-    navigate,
-  ]);
+    navigate(`${projectWorkspaceUrl(project, routeWorkspaceId)}${location.search}`, { replace: true });
+  }, [project, routeProjectRef, canonicalProjectRef, routeWorkspaceId, location.search, navigate]);
 
   const invalidateProject = () => {
     if (!project) return;
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.projects.detail(project.id),
-    });
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.projects.detail(project.urlKey),
-    });
+    queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(project.id) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(project.urlKey) });
     if (lookupCompanyId) {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.projects.all(lookupCompanyId),
-      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all(lookupCompanyId) });
     }
   };
 
   const updateWorkspace = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
-      projectsApi.updateWorkspace(
-        project!.id,
-        routeWorkspaceId,
-        patch,
-        lookupCompanyId,
-      ),
+      projectsApi.updateWorkspace(project!.id, routeWorkspaceId, patch, lookupCompanyId),
     onSuccess: () => {
       invalidateProject();
       setErrorMessage(null);
     },
     onError: (error) => {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to save workspace.",
-      );
+      setErrorMessage(error instanceof Error ? error.message : "Failed to save workspace.");
     },
   });
 
   const setPrimaryWorkspace = useMutation({
-    mutationFn: () =>
-      projectsApi.updateWorkspace(
-        project!.id,
-        routeWorkspaceId,
-        { isPrimary: true },
-        lookupCompanyId,
-      ),
+    mutationFn: () => projectsApi.updateWorkspace(project!.id, routeWorkspaceId, { isPrimary: true }, lookupCompanyId),
     onSuccess: () => {
       invalidateProject();
       setErrorMessage(null);
     },
     onError: (error) => {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to update workspace.",
-      );
+      setErrorMessage(error instanceof Error ? error.message : "Failed to update workspace.");
     },
   });
 
   const controlRuntimeServices = useMutation({
     mutationFn: (request: WorkspaceRuntimeControlRequest) =>
-      projectsApi.controlWorkspaceCommands(
-        project!.id,
-        routeWorkspaceId,
-        request.action,
-        lookupCompanyId,
-        request,
-      ),
+      projectsApi.controlWorkspaceCommands(project!.id, routeWorkspaceId, request.action, lookupCompanyId, request),
     onSuccess: (result, request) => {
       invalidateProject();
       setErrorMessage(null);
@@ -526,46 +380,37 @@ export function ProjectWorkspaceDetail() {
     },
     onError: (error) => {
       setRuntimeActionMessage(null);
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Failed to control workspace commands.",
-      );
+      setErrorMessage(error instanceof Error ? error.message : "Failed to control workspace commands.");
     },
   });
 
-  if (projectQuery.isLoading)
+  if (projectQuery.isLoading || projectView.kind === "reconnecting") {
     return <p className="text-sm text-muted-foreground">Loading workspace…</p>;
-  if (projectQuery.error) {
+  }
+  if (projectView.kind === "error") {
     return (
-      <p className="text-sm text-destructive">
-        {projectQuery.error instanceof Error
-          ? projectQuery.error.message
-          : "Failed to load workspace"}
-      </p>
+      <QueryErrorState
+        size="page"
+        error={projectQuery.error}
+        action="load this workspace"
+        onRetry={projectView.retry}
+        retrying={projectView.isFetching}
+      />
     );
   }
   if (!project || !workspace || !form || !initialState) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Workspace not found for this project.
-      </p>
-    );
+    return <p className="text-sm text-muted-foreground">Workspace not found for this project.</p>;
   }
 
   const canRunWorkspaceCommands = Boolean(workspace.cwd);
-  const canStartRuntimeServices =
-    Boolean(workspace.runtimeConfig?.workspaceRuntime) &&
-    canRunWorkspaceCommands;
+  const canStartRuntimeServices = Boolean(workspace.runtimeConfig?.workspaceRuntime) && canRunWorkspaceCommands;
   const runtimeControlSections = buildWorkspaceRuntimeControlSections({
     runtimeConfig: workspace.runtimeConfig?.workspaceRuntime ?? null,
     runtimeServices: workspace.runtimeServices ?? [],
     canStartServices: canStartRuntimeServices,
     canRunJobs: canRunWorkspaceCommands,
   });
-  const pendingRuntimeAction = controlRuntimeServices.isPending
-    ? (controlRuntimeServices.variables ?? null)
-    : null;
+  const pendingRuntimeAction = controlRuntimeServices.isPending ? controlRuntimeServices.variables ?? null : null;
 
   const saveChanges = () => {
     const validationError = validateWorkspaceForm(form);
@@ -578,9 +423,7 @@ export function ProjectWorkspaceDetail() {
     updateWorkspace.mutate(patch);
   };
 
-  const sourceTypeDescription =
-    SOURCE_TYPE_OPTIONS.find((option) => option.value === form.sourceType)
-      ?.description ?? null;
+  const sourceTypeDescription = SOURCE_TYPE_OPTIONS.find((option) => option.value === form.sourceType)?.description ?? null;
   const handleTabChange = (tab: ProjectWorkspaceTab) => {
     const workspacePath = projectWorkspaceUrl(project, routeWorkspaceId);
     if (isProjectWorkspacePluginTab(tab)) {
@@ -589,8 +432,7 @@ export function ProjectWorkspaceDetail() {
     }
     navigate(workspacePath);
   };
-  const activePluginTab =
-    pluginTabItems.find((item) => item.value === activeTab) ?? null;
+  const activePluginTab = pluginTabItems.find((item) => item.value === activeTab) ?? null;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -608,9 +450,7 @@ export function ProjectWorkspaceDetail() {
           <div className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
             Project workspace
           </div>
-          <h1 className="truncate text-xl font-semibold sm:text-2xl">
-            {workspace.name}
-          </h1>
+          <h1 className="truncate text-xl font-semibold sm:text-2xl">{workspace.name}</h1>
         </div>
         {!workspace.isPrimary ? (
           <Button
@@ -619,11 +459,9 @@ export function ProjectWorkspaceDetail() {
             disabled={setPrimaryWorkspace.isPending}
             onClick={() => setPrimaryWorkspace.mutate()}
           >
-            {setPrimaryWorkspace.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <Check className="mr-2 h-4 w-4" />
-            )}
+            {setPrimaryWorkspace.isPending
+              ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              : <Check className="mr-2 h-4 w-4" />}
             Make primary
           </Button>
         ) : (
@@ -634,432 +472,265 @@ export function ProjectWorkspaceDetail() {
         )}
       </div>
 
-      <Tabs
-        value={activeTab}
-        onValueChange={(value) => handleTabChange(value as ProjectWorkspaceTab)}
-      >
+      <Tabs value={activeTab} onValueChange={(value) => handleTabChange(value as ProjectWorkspaceTab)}>
         <PageTabBar
-          items={tabItems.map((item) => ({
-            value: item.value,
-            label: item.label,
-          }))}
+          items={tabItems.map((item) => ({ value: item.value, label: item.label }))}
           align="start"
           value={activeTab}
-          onValueChange={(value) =>
-            handleTabChange(value as ProjectWorkspaceTab)
-          }
+          onValueChange={(value) => handleTabChange(value as ProjectWorkspaceTab)}
         />
       </Tabs>
 
       {activeTab === "configuration" ? (
-        <div className="grid gap-6 lg:grid-cols-(--gtc-53)">
-          <div className="space-y-6">
-            <Card className="block p-5">
-              <p className="max-w-2xl text-sm text-muted-foreground">
-                Configure the concrete workspace Taskcore attaches to this
-                project. These values drive per-workspace checkout behavior,
-                default runtime services for child execution workspaces, and let
-                you override setup or cleanup commands when one workspace needs
-                special handling.
-              </p>
+      <div className="grid gap-6 lg:grid-cols-(--gtc-53)">
+        <div className="space-y-6">
+          <Card className="block p-5">
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              Configure the concrete workspace Taskcore attaches to this project. These values drive per-workspace
+              checkout behavior, default runtime services for child execution workspaces, and let you override setup
+              or cleanup commands when one workspace needs special handling.
+            </p>
 
-              <Separator className="my-5" />
+            <Separator className="my-5" />
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label="Workspace name">
-                  <input
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={form.name}
-                    onChange={(event) =>
-                      setForm((current) =>
-                        current
-                          ? { ...current, name: event.target.value }
-                          : current,
-                      )
-                    }
-                    placeholder="Workspace name"
-                  />
-                </Field>
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label="Workspace name">
+                <input
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                  value={form.name}
+                  onChange={(event) => setForm((current) => current ? { ...current, name: event.target.value } : current)}
+                  placeholder="Workspace name"
+                />
+              </Field>
 
-                <Field label="Visibility">
-                  <select
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={form.visibility}
-                    onChange={(event) =>
-                      setForm((current) =>
-                        current
-                          ? {
-                              ...current,
-                              visibility: event.target
-                                .value as ProjectWorkspaceVisibility,
-                            }
-                          : current,
-                      )
-                    }
-                  >
-                    {VISIBILITY_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-
-              <div className="mt-4 grid gap-4">
-                <Field
-                  label="Source type"
-                  hint={sourceTypeDescription ?? undefined}
+              <Field label="Visibility">
+                <select
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                  value={form.visibility}
+                  onChange={(event) =>
+                    setForm((current) => current ? { ...current, visibility: event.target.value as ProjectWorkspaceVisibility } : current)
+                  }
                 >
-                  <select
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={form.sourceType}
-                    onChange={(event) =>
-                      setForm((current) =>
-                        current
-                          ? {
-                              ...current,
-                              sourceType: event.target
-                                .value as ProjectWorkspaceSourceType,
-                            }
-                          : current,
-                      )
-                    }
-                  >
-                    {SOURCE_TYPE_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                  {VISIBILITY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
 
-                {/*
+            <div className="mt-4 grid gap-4">
+              <Field label="Source type" hint={sourceTypeDescription ?? undefined}>
+                <select
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                  value={form.sourceType}
+                  onChange={(event) =>
+                    setForm((current) => current ? { ...current, sourceType: event.target.value as ProjectWorkspaceSourceType } : current)
+                  }
+                >
+                  {SOURCE_TYPE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </Field>
+
+              {/*
                 The local path is an absolute path on the execution host. Under
                 the managed-sandbox-only policy every agent runs in the
                 platform-managed environment, so neither the field nor the
                 folder picker renders; the server refuses a cwd write anyway.
               */}
-                {!hideHostPaths && (
-                  <div className="grid gap-4 md:grid-cols-(--gtc-13)">
-                    <Field label="Local path">
-                      <input
-                        className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                        value={form.cwd}
-                        onChange={(event) =>
-                          setForm((current) =>
-                            current
-                              ? { ...current, cwd: event.target.value }
-                              : current,
-                          )
-                        }
-                        placeholder="/absolute/path/to/workspace"
-                      />
-                    </Field>
-                    <div className="flex items-end">
-                      <ChoosePathButton />
-                    </div>
+              {!hideHostPaths && (
+                <div className="grid gap-4 md:grid-cols-(--gtc-13)">
+                  <Field label="Local path">
+                    <input
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                      value={form.cwd}
+                      onChange={(event) => setForm((current) => current ? { ...current, cwd: event.target.value } : current)}
+                      placeholder="/absolute/path/to/workspace"
+                    />
+                  </Field>
+                  <div className="flex items-end">
+                    <ChoosePathButton />
                   </div>
-                )}
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Repo URL">
-                    <input
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                      value={form.repoUrl}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? { ...current, repoUrl: event.target.value }
-                            : current,
-                        )
-                      }
-                      placeholder="https://github.com/org/repo"
-                    />
-                  </Field>
-                  <Field label="Repo ref">
-                    <input
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                      value={form.repoRef}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? { ...current, repoRef: event.target.value }
-                            : current,
-                        )
-                      }
-                      placeholder="origin/main"
-                    />
-                  </Field>
                 </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Default ref">
-                    <input
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                      value={form.defaultRef}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? { ...current, defaultRef: event.target.value }
-                            : current,
-                        )
-                      }
-                      placeholder="origin/main"
-                    />
-                  </Field>
-                  <Field label="Shared workspace key">
-                    <input
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                      value={form.sharedWorkspaceKey}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? {
-                                ...current,
-                                sharedWorkspaceKey: event.target.value,
-                              }
-                            : current,
-                        )
-                      }
-                      placeholder="frontend"
-                    />
-                  </Field>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Remote provider">
-                    <input
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                      value={form.remoteProvider}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? { ...current, remoteProvider: event.target.value }
-                            : current,
-                        )
-                      }
-                      placeholder="codespaces"
-                    />
-                  </Field>
-                  <Field label="Remote workspace ref">
-                    <input
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                      value={form.remoteWorkspaceRef}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? {
-                                ...current,
-                                remoteWorkspaceRef: event.target.value,
-                              }
-                            : current,
-                        )
-                      }
-                      placeholder="workspace-123"
-                    />
-                  </Field>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field
-                    label="Setup command"
-                    hint="Runs when this workspace needs custom bootstrap"
-                  >
-                    <textarea
-                      className="min-h-28 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                      value={form.setupCommand}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? { ...current, setupCommand: event.target.value }
-                            : current,
-                        )
-                      }
-                      placeholder="pnpm install && pnpm dev"
-                    />
-                  </Field>
-                  <Field
-                    label="Cleanup command"
-                    hint="Runs before project-level execution workspace teardown"
-                  >
-                    <textarea
-                      className="min-h-28 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                      value={form.cleanupCommand}
-                      onChange={(event) =>
-                        setForm((current) =>
-                          current
-                            ? { ...current, cleanupCommand: event.target.value }
-                            : current,
-                        )
-                      }
-                      placeholder="pkill -f vite || true"
-                    />
-                  </Field>
-                </div>
-
-                <details className="rounded-xl border border-dashed border-border/70 bg-background px-3 py-3">
-                  <summary className="cursor-pointer text-sm font-medium">
-                    Advanced runtime JSON
-                  </summary>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Taskcore derives Services and Jobs from this JSON. Prefer
-                    editing named commands first; use raw JSON for advanced
-                    lifecycle, port, readiness, or environment settings.
-                  </p>
-                  <div className="mt-3">
-                    <Field
-                      label="Workspace commands JSON"
-                      hint="Execution workspaces inherit this config unless they override it. Legacy `services` arrays still work, but `commands` supports both services and jobs."
-                    >
-                      <textarea
-                        className="min-h-96 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
-                        value={form.runtimeConfig}
-                        onChange={(event) =>
-                          setForm((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  runtimeConfig: event.target.value,
-                                }
-                              : current,
-                          )
-                        }
-                        placeholder={
-                          '{\n  "commands": [\n    {\n      "id": "web",\n      "name": "web",\n      "kind": "service",\n      "command": "pnpm dev",\n      "cwd": ".",\n      "port": { "type": "auto" },\n      "readiness": {\n        "type": "http",\n        "urlTemplate": "http://127.0.0.1:${port}"\n      },\n      "expose": {\n        "type": "url",\n        "urlTemplate": "http://127.0.0.1:${port}"\n      },\n      "lifecycle": "shared",\n      "reuseScope": "project_workspace"\n    },\n    {\n      "id": "db-migrate",\n      "name": "db:migrate",\n      "kind": "job",\n      "command": "pnpm db:migrate",\n      "cwd": "."\n    }\n  ]\n}'
-                        }
-                      />
-                    </Field>
-                  </div>
-                </details>
-              </div>
-
-              <div className="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-                <Button
-                  className="w-full sm:w-auto"
-                  disabled={!isDirty || updateWorkspace.isPending}
-                  onClick={saveChanges}
-                >
-                  {updateWorkspace.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : null}
-                  Save changes
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full sm:w-auto"
-                  disabled={!isDirty || updateWorkspace.isPending}
-                  onClick={() => {
-                    setForm(initialState);
-                    setErrorMessage(null);
-                  }}
-                >
-                  Reset
-                </Button>
-                {errorMessage ? (
-                  <p className="text-sm text-destructive">{errorMessage}</p>
-                ) : null}
-                {!errorMessage && runtimeActionMessage ? (
-                  <p className="text-sm text-muted-foreground">
-                    {runtimeActionMessage}
-                  </p>
-                ) : null}
-                {!errorMessage && !isDirty ? (
-                  <p className="text-sm text-muted-foreground">
-                    No unsaved changes.
-                  </p>
-                ) : null}
-              </div>
-            </Card>
-          </div>
-
-          <div className="space-y-6">
-            <Card className="block p-5">
-              <div className="space-y-1">
-                <div className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
-                  Workspace facts
-                </div>
-                <h2 className="text-lg font-semibold">Current state</h2>
-              </div>
-              <Separator className="my-4" />
-              <DetailRow label="Project">
-                <Link
-                  to={`/projects/${canonicalProjectRef}`}
-                  className="hover:underline"
-                >
-                  {project.name}
-                </Link>
-              </DetailRow>
-              <DetailRow label="Workspace ID">
-                <span className="break-all font-mono text-xs">
-                  {workspace.id}
-                </span>
-              </DetailRow>
-              {hideHostPaths ? null : (
-                <DetailRow label="Local path">
-                  <span className="break-all font-mono text-xs">
-                    {workspace.cwd ?? "None"}
-                  </span>
-                </DetailRow>
               )}
-              <DetailRow label="Repo">
-                {workspace.repoUrl && isSafeExternalUrl(workspace.repoUrl) ? (
-                  <a
-                    href={workspace.repoUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 hover:underline"
-                  >
-                    {workspace.repoUrl}
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                ) : workspace.repoUrl ? (
-                  <span className="break-all font-mono text-xs">
-                    {workspace.repoUrl}
-                  </span>
-                ) : (
-                  "None"
-                )}
-              </DetailRow>
-              <DetailRow label="Default ref">
-                {workspace.defaultRef ?? "None"}
-              </DetailRow>
-              <DetailRow label="Updated">
-                {new Date(workspace.updatedAt).toLocaleString()}
-              </DetailRow>
-            </Card>
 
-            <Card className="block p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-1">
-                  <div className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
-                    Workspace commands
-                  </div>
-                  <h2 className="text-lg font-semibold">Services and jobs</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Long-running services stay supervised here, while one-shot
-                    jobs run on demand against this workspace. Execution
-                    workspaces inherit this config unless they override it.
-                  </p>
-                </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Repo URL">
+                  <input
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                    value={form.repoUrl}
+                    onChange={(event) => setForm((current) => current ? { ...current, repoUrl: event.target.value } : current)}
+                    placeholder="https://github.com/org/repo"
+                  />
+                </Field>
+                <Field label="Repo ref">
+                  <input
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                    value={form.repoRef}
+                    onChange={(event) => setForm((current) => current ? { ...current, repoRef: event.target.value } : current)}
+                    placeholder="origin/main"
+                  />
+                </Field>
               </div>
-              <WorkspaceRuntimeControls
-                className="mt-4"
-                sections={runtimeControlSections}
-                isPending={controlRuntimeServices.isPending}
-                pendingRequest={pendingRuntimeAction}
-                serviceEmptyMessage={
-                  workspace.runtimeConfig?.workspaceRuntime
-                    ? "No services have been started for this workspace yet."
-                    : "No workspace command config is defined for this workspace yet."
-                }
-                jobEmptyMessage="No one-shot jobs are configured for this workspace yet."
-                disabledHint="Project workspaces need a working directory before local commands can run, and services also need runtime config."
-                onAction={(request) => controlRuntimeServices.mutate(request)}
-              />
-            </Card>
-          </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Default ref">
+                  <input
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                    value={form.defaultRef}
+                    onChange={(event) => setForm((current) => current ? { ...current, defaultRef: event.target.value } : current)}
+                    placeholder="origin/main"
+                  />
+                </Field>
+                <Field label="Shared workspace key">
+                  <input
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                    value={form.sharedWorkspaceKey}
+                    onChange={(event) => setForm((current) => current ? { ...current, sharedWorkspaceKey: event.target.value } : current)}
+                    placeholder="frontend"
+                  />
+                </Field>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Remote provider">
+                  <input
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                    value={form.remoteProvider}
+                    onChange={(event) => setForm((current) => current ? { ...current, remoteProvider: event.target.value } : current)}
+                    placeholder="codespaces"
+                  />
+                </Field>
+                <Field label="Remote workspace ref">
+                  <input
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                    value={form.remoteWorkspaceRef}
+                    onChange={(event) => setForm((current) => current ? { ...current, remoteWorkspaceRef: event.target.value } : current)}
+                    placeholder="workspace-123"
+                  />
+                </Field>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Setup command" hint="Runs when this workspace needs custom bootstrap">
+                  <textarea
+                    className="min-h-28 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                    value={form.setupCommand}
+                    onChange={(event) => setForm((current) => current ? { ...current, setupCommand: event.target.value } : current)}
+                    placeholder="pnpm install && pnpm dev"
+                  />
+                </Field>
+                <Field label="Cleanup command" hint="Runs before project-level execution workspace teardown">
+                  <textarea
+                    className="min-h-28 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                    value={form.cleanupCommand}
+                    onChange={(event) => setForm((current) => current ? { ...current, cleanupCommand: event.target.value } : current)}
+                    placeholder="pkill -f vite || true"
+                  />
+                </Field>
+              </div>
+
+              <details className="rounded-xl border border-dashed border-border/70 bg-background px-3 py-3">
+                <summary className="cursor-pointer text-sm font-medium">Advanced runtime JSON</summary>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Taskcore derives Services and Jobs from this JSON. Prefer editing named commands first; use raw JSON for advanced lifecycle, port, readiness, or environment settings.
+                </p>
+                <div className="mt-3">
+                  <Field label="Workspace commands JSON" hint="Execution workspaces inherit this config unless they override it. Legacy `services` arrays still work, but `commands` supports both services and jobs.">
+                    <textarea
+                      className="min-h-96 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm outline-none"
+                      value={form.runtimeConfig}
+                      onChange={(event) => setForm((current) => current ? { ...current, runtimeConfig: event.target.value } : current)}
+                      placeholder={"{\n  \"commands\": [\n    {\n      \"id\": \"web\",\n      \"name\": \"web\",\n      \"kind\": \"service\",\n      \"command\": \"pnpm dev\",\n      \"cwd\": \".\",\n      \"port\": { \"type\": \"auto\" },\n      \"readiness\": {\n        \"type\": \"http\",\n        \"urlTemplate\": \"http://127.0.0.1:${port}\"\n      },\n      \"expose\": {\n        \"type\": \"url\",\n        \"urlTemplate\": \"http://127.0.0.1:${port}\"\n      },\n      \"lifecycle\": \"shared\",\n      \"reuseScope\": \"project_workspace\"\n    },\n    {\n      \"id\": \"db-migrate\",\n      \"name\": \"db:migrate\",\n      \"kind\": \"job\",\n      \"command\": \"pnpm db:migrate\",\n      \"cwd\": \".\"\n    }\n  ]\n}"}
+                    />
+                  </Field>
+                </div>
+              </details>
+            </div>
+
+            <div className="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <Button className="w-full sm:w-auto" disabled={!isDirty || updateWorkspace.isPending} onClick={saveChanges}>
+                {updateWorkspace.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Save changes
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full sm:w-auto"
+                disabled={!isDirty || updateWorkspace.isPending}
+                onClick={() => {
+                  setForm(initialState);
+                  setErrorMessage(null);
+                }}
+              >
+                Reset
+              </Button>
+              {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
+              {!errorMessage && runtimeActionMessage ? <p className="text-sm text-muted-foreground">{runtimeActionMessage}</p> : null}
+              {!errorMessage && !isDirty ? <p className="text-sm text-muted-foreground">No unsaved changes.</p> : null}
+            </div>
+          </Card>
         </div>
+
+        <div className="space-y-6">
+          <Card className="block p-5">
+            <div className="space-y-1">
+              <div className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Workspace facts</div>
+              <h2 className="text-lg font-semibold">Current state</h2>
+            </div>
+            <Separator className="my-4" />
+            <DetailRow label="Project">
+              <Link to={`/projects/${canonicalProjectRef}`} className="hover:underline">{project.name}</Link>
+            </DetailRow>
+            <DetailRow label="Workspace ID">
+              <span className="break-all font-mono text-xs">{workspace.id}</span>
+            </DetailRow>
+            {hideHostPaths ? null : (
+              <DetailRow label="Local path">
+                <span className="break-all font-mono text-xs">{workspace.cwd ?? "None"}</span>
+              </DetailRow>
+            )}
+            <DetailRow label="Repo">
+              {workspace.repoUrl && safeExternalHttpUrl(workspace.repoUrl) ? (
+                <a href={workspace.repoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">
+                  {workspace.repoUrl}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ) : workspace.repoUrl ? (
+                <span className="break-all font-mono text-xs">{workspace.repoUrl}</span>
+              ) : "None"}
+            </DetailRow>
+            <DetailRow label="Default ref">{workspace.defaultRef ?? "None"}</DetailRow>
+            <DetailRow label="Updated">{new Date(workspace.updatedAt).toLocaleString()}</DetailRow>
+          </Card>
+
+          <Card className="block p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="space-y-1">
+                <div className="text-xs font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Workspace commands</div>
+                <h2 className="text-lg font-semibold">Services and jobs</h2>
+                <p className="text-sm text-muted-foreground">
+                  Long-running services stay supervised here, while one-shot jobs run on demand against this workspace. Execution workspaces inherit this config unless they override it.
+                </p>
+              </div>
+            </div>
+            <WorkspaceRuntimeControls
+              className="mt-4"
+              sections={runtimeControlSections}
+              isPending={controlRuntimeServices.isPending}
+              pendingRequest={pendingRuntimeAction}
+              serviceEmptyMessage={
+                workspace.runtimeConfig?.workspaceRuntime
+                  ? "No services have been started for this workspace yet."
+                  : "No workspace command config is defined for this workspace yet."
+              }
+              jobEmptyMessage="No one-shot jobs are configured for this workspace yet."
+              disabledHint="Project workspaces need a working directory before local commands can run, and services also need runtime config."
+              onAction={(request) => controlRuntimeServices.mutate(request)}
+            />
+          </Card>
+        </div>
+      </div>
       ) : null}
 
       {isProjectWorkspacePluginTab(activeTab) ? (
@@ -1077,9 +748,7 @@ export function ProjectWorkspaceDetail() {
           />
         ) : pluginDetailSlotsLoading || pluginDetailSlotsError ? (
           <div className="rounded-lg border border-dashed border-border bg-background px-4 py-8 text-sm text-muted-foreground">
-            {pluginDetailSlotsError
-              ? pluginDetailSlotsError
-              : "Loading workspace plugin..."}
+            {pluginDetailSlotsError ? pluginDetailSlotsError : "Loading workspace plugin..."}
           </div>
         ) : (
           <MissingPluginTabPlaceholder
