@@ -13,17 +13,15 @@ const classify = (method: string, params: Record<string, unknown>) =>
 describe("provider notification authority", () => {
   it.each([
     ["warning", { message: "buffered before replacement rejection" }, "root"],
-    [
-      "taskcore/canonicalProviderEvent",
-      { threadId: null, eventType: "provider.notice.recorded" },
-      "root",
-    ],
-    [
-      "taskcore/canonicalProviderEvent",
-      { threadId: null, eventType: "tool.execution.started" },
-      "invalid_authority",
-    ],
+    ["taskcore/canonicalProviderEvent", { threadId: null, eventType: "provider.notice.recorded" }, "root"],
+    ["taskcore/canonicalProviderEvent", { threadId: null, eventType: "auth.credentials.updated" }, "root"],
+    ["taskcore/canonicalProviderEvent", { threadId: "child", eventType: "auth.credentials.updated" }, "invalid_authority"],
+    ["taskcore/canonicalProviderEvent", { threadId: null, eventType: "tool.execution.started" }, "invalid_authority"],
     ["item/started", { threadId: "root", turnId: "active" }, "root"],
+    ["taskcore/runtimeRequestExpired", { threadId: "root", turnId: "active" }, "root"],
+    ["taskcore/runtimeRequestExpired", { threadId: "child", turnId: "active" }, "invalid_authority"],
+    ["taskcore/runtimeRequestExpired", { threadId: null, turnId: "active" }, "invalid_authority"],
+    ["taskcore/runtimeRequestExpired", { threadId: "root", turnId: "old" }, "stale_turn"],
     ["turn/completed", { threadId: "root", turnId: "old" }, "stale_turn"],
     [
       "turn/completed",
@@ -50,21 +48,9 @@ describe("provider notification authority", () => {
       { threadId: "unrelated" },
       "unrelated_information",
     ],
-    [
-      "mcpServer/startupStatus/updated",
-      { threadId: "not-yet-known-child", status: "starting" },
-      "unrelated_information",
-    ],
-    [
-      "mcpServer/startupStatus/updated",
-      { threadId: "child", status: "ready" },
-      "descendant",
-    ],
-    [
-      "mcpServer/startupStatus/updated",
-      { threadId: "child", thread: { id: "different" } },
-      "invalid_authority",
-    ],
+    ["mcpServer/startupStatus/updated", { threadId: "not-yet-known-child", status: "starting" }, "unrelated_information"],
+    ["mcpServer/startupStatus/updated", { threadId: "child", status: "ready" }, "descendant"],
+    ["mcpServer/startupStatus/updated", { threadId: "child", thread: { id: "different" } }, "invalid_authority"],
     ["taskcore/runResult", { threadId: "child" }, "invalid_authority"],
     ["turn/completed", { threadId: "unrelated" }, "invalid_authority"],
     ["item/started", { threadId: 5 }, "invalid_authority"],
