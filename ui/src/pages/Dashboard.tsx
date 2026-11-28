@@ -1,11 +1,10 @@
+import { companyProjectsQuery } from "@/lib/company-projects-query";
+import { useAccountIdentity } from "@/api/companies-query";
 import { AgentIdentity } from "../components/AgentIdentity";
+import { TaskSummaryList } from "../components/TaskSummaryList";
+import { useDesignSandbox } from "../context/DesignSandboxContext";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "@/lib/router";
-import {
-  onboardingStepForCompany,
-  shouldRouteAgentlessCompanyToOnboarding,
-} from "../lib/onboarding-route";
-import { claimOnboardingOffer } from "../lib/onboarding-auto-open";
+import { useAgentlessOnboardingAutoOpen } from "../hooks/useAgentlessOnboardingAutoOpen";
 import { Link } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardApi } from "../api/dashboard";
@@ -13,7 +12,6 @@ import { activityApi } from "../api/activity";
 import { accessApi } from "../api/access";
 import { issuesApi } from "../api/issues";
 import { agentsApi } from "../api/agents";
-import { projectsApi } from "../api/projects";
 import { buildCompanyUserProfileMap } from "../lib/company-members";
 import { useCompany } from "../context/CompanyContext";
 import { useDialogActions } from "../context/DialogContext";
@@ -22,46 +20,57 @@ import { queryKeys } from "../lib/queryKeys";
 import { MetricCard } from "../components/MetricCard";
 import { EmptyState } from "../components/EmptyState";
 import { StatusIcon } from "../components/StatusIcon";
-import {
-  usePublishSharedQueryData,
-  useSharedPollingQuery,
-} from "../hooks/useSharedPolling";
+import { usePublishSharedQueryData, useSharedPollingQuery } from "../hooks/useSharedPolling";
 
 import { ActivityRow } from "../components/ActivityRow";
+import { ActivityList } from "../components/ActivityList";
 import { timeAgo } from "../lib/timeAgo";
 import { cn, formatCents } from "../lib/utils";
 import { SHOW_TASK_PRIORITY_UI } from "../lib/ui-flags";
-import {
-  Bot,
-  CircleDot,
-  DollarSign,
-  ShieldCheck,
-  LayoutDashboard,
-  PauseCircle,
-} from "lucide-react";
+import { Bot, CircleDot, DollarSign, ShieldCheck, LayoutDashboard, PauseCircle } from "lucide-react";
 import { ActiveAgentsPanel } from "../components/ActiveAgentsPanel";
-import {
-  ChartCard,
-  RunActivityChart,
-  PriorityChart,
-  IssueStatusChart,
-  SuccessRateChart,
-} from "../components/ActivityCharts";
+import { ChartCard, RunActivityChart, PriorityChart, IssueStatusChart, SuccessRateChart } from "../components/ActivityCharts";
 import { PageSkeleton } from "../components/PageSkeleton";
+import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { InlineBanner } from "../components/InlineBanner";
-import type { Agent, Issue } from "@taskcore/shared";
+import type { Agent, CompactIssue, Issue, IssueSummary } from "@taskcore/shared";
 import { PluginSlotOutlet } from "@/plugins/slots";
 import { SmokeLabDashboardCard } from "../components/SmokeLabDashboardCard";
+import { taskStatusIconProps } from "@/lib/task-status-presentation";
 
 const DASHBOARD_ACTIVITY_LIMIT = 10;
+const DASHBOARD_RECENT_TASK_LIMIT = 10;
 
-function getRecentIssues(issues: Issue[]): Issue[] {
-  return [...issues].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-  );
+export function recentTaskIndexRows(issues: readonly CompactIssue[]): CompactIssue[] {
+  const recent: Array<{ issue: CompactIssue; at: number }> = [];
+  for (const issue of issues) {
+    const at = new Date(issue.updatedAt).getTime();
+    if (recent.length === DASHBOARD_RECENT_TASK_LIMIT && at <= recent[recent.length - 1]!.at) continue;
+    let index = recent.length;
+    while (index > 0 && recent[index - 1]!.at < at) index -= 1;
+    recent.splice(index, 0, { issue, at });
+    if (recent.length > DASHBOARD_RECENT_TASK_LIMIT) recent.pop();
+  }
+  return recent.map(entry => entry.issue);
 }
+
+export function withTaskSummaries(rows: readonly CompactIssue[], summaries: readonly IssueSummary[] | undefined): Issue[] {
+  const byId = new Map((summaries ?? []).map((summary) => [summary.id, summary]));
+  return rows.map((row) => {
+    const summary = byId.get(row.id);
+    return {
+      ...row,
+      ...(summary ? {
+        displayStatus: summary.displayStatus,
+        externalConversationState: summary.externalConversationState,
+        ...(summary.blockerAttention ? { blockerAttention: summary.blockerAttention } : {}),
+      } : {}),
+    } as Issue;
+  });
+}
+
 
 export type PausedAgentBanner =
   | { kind: "imported"; pausedImportedAgentIds: string[] }
@@ -75,32 +84,24 @@ export type PausedAgentBanner =
  * whose agents are ALL paused gets a generic explanation, because from the
  * outside it is indistinguishable from a broken company.
  */
-export function derivePausedAgentBanner(
-  agents: Agent[] | undefined,
-): PausedAgentBanner {
+export function derivePausedAgentBanner(agents: Agent[] | undefined): PausedAgentBanner {
   if (!agents || agents.length === 0) return null;
   const importedPaused = agents.filter(
     (agent) => agent.status === "paused" && agent.pauseReason === "import",
   );
   if (importedPaused.length > 0) {
-    return {
-      kind: "imported",
-      pausedImportedAgentIds: importedPaused.map((agent) => agent.id),
-    };
+    return { kind: "imported", pausedImportedAgentIds: importedPaused.map((agent) => agent.id) };
   }
-  if (agents.every((agent) => agent.status === "paused"))
-    return { kind: "all-paused" };
+  if (agents.every((agent) => agent.status === "paused")) return { kind: "all-paused" };
   return null;
 }
 
 export function Dashboard() {
+  const designSandbox = useDesignSandbox();
   const { selectedCompanyId, companies } = useCompany();
   const { openOnboarding } = useDialogActions();
-  const location = useLocation();
   const { setBreadcrumbs } = useBreadcrumbs();
-  const [animatedActivityIds, setAnimatedActivityIds] = useState<Set<string>>(
-    new Set(),
-  );
+  const [animatedActivityIds, setAnimatedActivityIds] = useState<Set<string>>(new Set());
   const seenActivityIdsRef = useRef<Set<string>>(new Set());
   const hydratedActivityRef = useRef(false);
   const activityAnimationTimersRef = useRef<number[]>([]);
@@ -133,55 +134,15 @@ export function Dashboard() {
     },
     onSettled: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.agents.list(selectedCompanyId!),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.dashboard(selectedCompanyId!),
-        }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId!) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(selectedCompanyId!) }),
       ]);
     },
   });
 
-  // A company with no agent cannot do anything — no runs, no tasks, nothing
-  // to show. The banner below already says so and offers a link; this takes
-  // the customer there instead of asking them to notice.
-  //
-  // It also closes the gap a Cloud-provisioned stack falls into. Cloud creates
-  // the company before the tenant boots, so the companyless redirect never
-  // fires and a seeded customer lands here, on an empty dashboard, straight
-  // out of signup.
-  //
-  // Opened as the dialog rather than navigated to: the wizard is already
-  // mounted globally, so there is no route to race and no redirect to loop.
-  // Placed with the other hooks — the early returns below mean anything
-  // further down would be called conditionally.
-  //
-  // The company and the step are both passed. Opening with empty options would
-  // start the wizard at the front door with no company, and the new-company
-  // path there would create a *second* company instead of giving this one an
-  // agent.
-  const shouldOpenOnboarding = shouldRouteAgentlessCompanyToOnboarding({
-    pathname: location.pathname,
-    agentsLoaded: agents !== undefined,
-    agentsRefreshing,
-    agentCount: agents?.length ?? 0,
-  });
-  // Auto-open once per company. Every input to the effect sits behind a query,
-  // so a refetch re-runs it, and the customer can also navigate away and come
-  // back — both would otherwise call `openOnboarding` again and reopen a
-  // wizard that was deliberately closed. `claimOnboardingOffer` holds the
-  // companies already offered; see it for why that outlives this component.
-  useEffect(() => {
-    if (!shouldOpenOnboarding || !selectedCompanyId) return;
-    if (!claimOnboardingOffer(selectedCompanyId)) return;
-    openOnboarding({
-      companyId: selectedCompanyId,
-      initialStep: onboardingStepForCompany(),
-    });
-    // No mission lookup to wait on any more: the step this opens is the same
-    // whatever the goals say, so waiting only delayed the open.
-  }, [shouldOpenOnboarding, selectedCompanyId, openOnboarding]);
+  // Opens onboarding once for a company with no agent (shared with the
+  // Responsibilities home page).
+  useAgentlessOnboardingAutoOpen();
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Dashboard" }]);
@@ -194,22 +155,16 @@ export function Dashboard() {
     queryKey: dashboardQueryKey,
     enabled: !!selectedCompanyId,
   });
-  const {
-    data,
-    isLoading,
-    error,
-    dataUpdatedAt: dashboardUpdatedAt,
-  } = useQuery({
+  const dashboardQuery = useQuery({
     queryKey: dashboardQueryKey,
     queryFn: () => dashboardApi.summary(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
+  const { data, isLoading, dataUpdatedAt: dashboardUpdatedAt } = dashboardQuery;
+  const dashboardView = useQueryView(dashboardQuery);
   usePublishSharedQueryData(sharedDashboard, data, dashboardUpdatedAt);
 
-  const activityQueryKey = [
-    ...queryKeys.activity(selectedCompanyId!),
-    { limit: DASHBOARD_ACTIVITY_LIMIT },
-  ] as const;
+  const activityQueryKey = [...queryKeys.activity(selectedCompanyId!), { limit: DASHBOARD_ACTIVITY_LIMIT }] as const;
   const sharedActivity = useSharedPollingQuery({
     companyId: selectedCompanyId,
     resourceKey: `activity:limit:${DASHBOARD_ACTIVITY_LIMIT}`,
@@ -218,24 +173,27 @@ export function Dashboard() {
   });
   const { data: activity, dataUpdatedAt: activityUpdatedAt } = useQuery({
     queryKey: activityQueryKey,
-    queryFn: () =>
-      activityApi.list(selectedCompanyId!, { limit: DASHBOARD_ACTIVITY_LIMIT }),
+    queryFn: () => activityApi.list(selectedCompanyId!, { limit: DASHBOARD_ACTIVITY_LIMIT }),
     enabled: !!selectedCompanyId,
   });
   usePublishSharedQueryData(sharedActivity, activity, activityUpdatedAt);
 
   const { data: issues } = useQuery({
-    queryKey: queryKeys.issues.list(selectedCompanyId!),
-    queryFn: () => issuesApi.list(selectedCompanyId!),
+    queryKey: queryKeys.issues.listIndex(selectedCompanyId!),
+    queryFn: ({ signal }) => issuesApi.listCompact(selectedCompanyId!, { projection: "index" }, { signal }),
     enabled: !!selectedCompanyId,
+  });
+  const { userId: accountUserId, settled: accountSettled } = useAccountIdentity();
+  const recentIndexRows = useMemo(() => recentTaskIndexRows(issues ?? []), [issues]);
+  const recentIds = useMemo(() => recentIndexRows.map((issue) => issue.id).sort(), [recentIndexRows]);
+  const { data: recentSummaries } = useQuery({
+    queryKey: queryKeys.issues.summaryBatch(selectedCompanyId!, accountUserId, recentIds),
+    queryFn: ({ signal }) => issuesApi.summaries(selectedCompanyId!, recentIds, { signal }),
+    enabled: !!selectedCompanyId && accountSettled && recentIds.length > 0,
   });
 
   const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!, {
-      includeArchived: true,
-    }),
-    queryFn: () =>
-      projectsApi.list(selectedCompanyId!, { includeArchived: true }),
+    ...companyProjectsQuery(selectedCompanyId!, { includeArchived: true }),
     enabled: !!selectedCompanyId,
   });
 
@@ -250,11 +208,11 @@ export function Dashboard() {
     [companyMembers?.users],
   );
 
-  const recentIssues = issues ? getRecentIssues(issues) : [];
-  const recentActivity = useMemo(
-    () => (activity ?? []).slice(0, 10),
-    [activity],
+  const recentIssues = useMemo(
+    () => withTaskSummaries(recentIndexRows, recentSummaries),
+    [recentIndexRows, recentSummaries],
   );
+  const recentActivity = useMemo(() => (activity ?? []).slice(0, 10), [activity]);
 
   useEffect(() => {
     for (const timer of activityAnimationTimersRef.current) {
@@ -298,8 +256,7 @@ export function Dashboard() {
         for (const id of newIds) next.delete(id);
         return next;
       });
-      activityAnimationTimersRef.current =
-        activityAnimationTimersRef.current.filter((t) => t !== timer);
+      activityAnimationTimersRef.current = activityAnimationTimersRef.current.filter((t) => t !== timer);
     }, 980);
     activityAnimationTimersRef.current.push(timer);
   }, [recentActivity]);
@@ -320,8 +277,7 @@ export function Dashboard() {
 
   const entityNameMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const i of issues ?? [])
-      map.set(`issue:${i.id}`, i.identifier ?? i.id.slice(0, 8));
+    for (const i of issues ?? []) map.set(`issue:${i.id}`, i.identifier ?? i.id.slice(0, 8));
     for (const a of agents ?? []) map.set(`agent:${a.id}`, a.name);
     for (const p of projects ?? []) map.set(`project:${p.id}`, p.name);
     return map;
@@ -350,32 +306,37 @@ export function Dashboard() {
       );
     }
     return (
-      <EmptyState
-        icon={LayoutDashboard}
-        message="Create or select an organization to view the dashboard."
-      />
+      <EmptyState icon={LayoutDashboard} message="Create or select an organization to view the dashboard." />
     );
   }
 
-  if (isLoading) {
+  // An outage before the first load shows the skeleton; loaded data stays on
+  // screen through a failed refetch, and only a real failure replaces it.
+  if (isLoading || dashboardView.kind === "reconnecting") {
     return <PageSkeleton variant="dashboard" />;
+  }
+  if (dashboardView.kind === "error") {
+    return (
+      <QueryErrorState
+        size="page"
+        error={dashboardView.error}
+        action="load the dashboard"
+        onRetry={dashboardView.retry}
+        retrying={dashboardView.isFetching}
+      />
+    );
   }
 
   // Same rule as the auto-offer above: a list still being refreshed may be the
   // empty one cached before the first hire, and the banner's "Create one here"
   // opens the same agent step the offer does.
-  const hasNoAgents =
-    agents !== undefined && !agentsRefreshing && agents.length === 0;
+  const hasNoAgents = agents !== undefined && !agentsRefreshing && agents.length === 0;
   const pausedBanner = derivePausedAgentBanner(agents);
   const pausedImportedCount =
-    pausedBanner?.kind === "imported"
-      ? pausedBanner.pausedImportedAgentIds.length
-      : 0;
+    pausedBanner?.kind === "imported" ? pausedBanner.pausedImportedAgentIds.length : 0;
 
   return (
     <div className="space-y-6">
-      {error && <p className="text-sm text-destructive">{error.message}</p>}
-
       {pausedBanner?.kind === "imported" ? (
         <InlineBanner
           tone="warning"
@@ -392,8 +353,7 @@ export function Dashboard() {
             </Button>
           }
         >
-          Agents from an organization import arrive paused as a safety default.
-          Resume them so assigned tasks can start.
+          Agents from an organization import arrive paused as a safety default. Resume them so assigned tasks can start.
         </InlineBanner>
       ) : pausedBanner?.kind === "all-paused" ? (
         <InlineBanner
@@ -419,9 +379,7 @@ export function Dashboard() {
             </p>
           </div>
           <button
-            onClick={() =>
-              openOnboarding({ initialStep: 3, companyId: selectedCompanyId! })
-            }
+            onClick={() => openOnboarding({ initialStep: 3, companyId: selectedCompanyId! })}
             className="text-sm font-medium text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100 underline underline-offset-2 shrink-0"
           >
             Create one here
@@ -439,34 +397,24 @@ export function Dashboard() {
                 <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700 dark:text-red-300" />
                 <div>
                   <p className="text-sm font-medium text-red-950 dark:text-red-50">
-                    {data.budgets.activeIncidents} active budget incident
-                    {data.budgets.activeIncidents === 1 ? "" : "s"}
+                    {data.budgets.activeIncidents} active budget incident{data.budgets.activeIncidents === 1 ? "" : "s"}
                   </p>
                   <p className="text-xs text-red-900/70 dark:text-red-100/70">
-                    {data.budgets.pausedAgents} agents paused ·{" "}
-                    {data.budgets.pausedProjects} projects paused ·{" "}
-                    {data.budgets.pendingApprovals} pending budget approvals
+                    {data.budgets.pausedAgents} agents paused · {data.budgets.pausedProjects} projects paused · {data.budgets.pendingApprovals} pending budget approvals
                   </p>
                 </div>
               </div>
-              <Link
-                to="/costs"
-                className="text-sm underline underline-offset-2 text-red-900 dark:text-red-100"
-              >
+              <Link to="/costs" className="text-sm underline underline-offset-2 text-red-900 dark:text-red-100">
                 Open budgets
               </Link>
             </div>
           ) : null}
 
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-1 sm:gap-2">
+          <div className={cn("grid auto-rows-fr grid-cols-2 items-stretch xl:grid-cols-4", designSandbox ? "gap-4" : "gap-1 sm:gap-2")}>
             <MetricCard
+              appearance={designSandbox ? "card" : "plain"}
               icon={Bot}
-              value={
-                data.agents.active +
-                data.agents.running +
-                data.agents.paused +
-                data.agents.error
-              }
+              value={data.agents.active + data.agents.running + data.agents.paused + data.agents.error}
               label="Agents Enabled"
               to="/agents"
               description={
@@ -478,6 +426,7 @@ export function Dashboard() {
               }
             />
             <MetricCard
+              appearance={designSandbox ? "card" : "plain"}
               icon={CircleDot}
               value={data.tasks.inProgress}
               label="Tasks In Progress"
@@ -490,6 +439,7 @@ export function Dashboard() {
               }
             />
             <MetricCard
+              appearance={designSandbox ? "card" : "plain"}
               icon={DollarSign}
               value={formatCents(data.costs.monthSpendCents)}
               label="Month Spend"
@@ -503,6 +453,7 @@ export function Dashboard() {
               }
             />
             <MetricCard
+              appearance={designSandbox ? "card" : "plain"}
               icon={ShieldCheck}
               value={data.pendingApprovals + data.budgets.pendingApprovals}
               label="Pending Approvals"
@@ -519,12 +470,7 @@ export function Dashboard() {
 
           <SmokeLabDashboardCard companyId={selectedCompanyId!} />
 
-          <div
-            className={cn(
-              "grid grid-cols-2 gap-4",
-              SHOW_TASK_PRIORITY_UI ? "lg:grid-cols-4" : "lg:grid-cols-3",
-            )}
-          >
+          <div className={cn("grid grid-cols-1 gap-4 sm:grid-cols-2", SHOW_TASK_PRIORITY_UI ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
             <ChartCard title="Run Activity" subtitle="Last 14 days">
               <RunActivityChart activity={data.runActivity} />
             </ChartCard>
@@ -558,7 +504,7 @@ export function Dashboard() {
                   Recent Activity
                 </h3>
                 <Card className="@container block py-0 divide-y divide-border overflow-hidden">
-                  {recentActivity.map((event) => (
+                  {designSandbox ? <ActivityList events={recentActivity} agentMap={agentMap} userProfileMap={userProfileMap} entityNameMap={entityNameMap} entityTitleMap={entityTitleMap} rowClassName={event => animatedActivityIds.has(event.id) ? "activity-row-enter" : undefined} /> : recentActivity.map((event) => (
                     <ActivityRow
                       key={event.id}
                       event={event}
@@ -566,11 +512,7 @@ export function Dashboard() {
                       userProfileMap={userProfileMap}
                       entityNameMap={entityNameMap}
                       entityTitleMap={entityTitleMap}
-                      className={
-                        animatedActivityIds.has(event.id)
-                          ? "activity-row-enter"
-                          : undefined
-                      }
+                      className={animatedActivityIds.has(event.id) ? "activity-row-enter" : undefined}
                     />
                   ))}
                 </Card>
@@ -587,7 +529,9 @@ export function Dashboard() {
                   <p className="text-sm text-muted-foreground">No tasks yet.</p>
                 </Card>
               ) : (
-                <Card className="@container block py-0 divide-y divide-border overflow-hidden">
+                designSandbox ? <Card className="block overflow-hidden py-0">
+                  <TaskSummaryList issues={recentIssues.slice(0, 10)} />
+                </Card> : <Card className="@container block py-0 divide-y divide-border overflow-hidden">
                   {recentIssues.slice(0, 10).map((issue) => (
                     <Link
                       key={issue.id}
@@ -596,20 +540,11 @@ export function Dashboard() {
                     >
                       <div className="flex items-start gap-2 @xl:grid @xl:grid-cols-(--dashboard-task-list-columns) @xl:items-baseline">
                         <span className="flex size-6 shrink-0 items-center justify-end @xl:self-center">
-                          <StatusIcon
-                            status={issue.status}
-                            externalConversationState={
-                              issue.externalConversationState
-                            }
-                            blockerAttention={issue.blockerAttention}
-                          />
+                          <StatusIcon {...taskStatusIconProps(issue)} />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col gap-1 @xl:contents">
                           <span className="flex min-w-0 items-baseline gap-2 @xl:contents">
-                            <span
-                              className="min-w-0 flex-1 truncate text-sm leading-6"
-                              title={issue.title}
-                            >
+                            <span className="min-w-0 flex-1 truncate text-sm leading-6" title={issue.title}>
                               {issue.title}
                             </span>
                             <span className="ml-auto shrink-0 truncate text-right font-mono text-(length:--text-micro) text-muted-foreground @xl:col-start-4 @xl:row-start-1 @xl:w-(--dashboard-list-id-width)">
@@ -618,26 +553,12 @@ export function Dashboard() {
                           </span>
                           <span className="flex min-h-6 min-w-0 items-center gap-2 @xl:contents">
                             <span className="flex min-w-0 flex-1 items-center @xl:col-start-3 @xl:row-start-1 @xl:self-center">
-                              {issue.assigneeAgentId &&
-                                (() => {
-                                  const name = agentName(issue.assigneeAgentId);
-                                  return name ? (
-                                    <AgentIdentity
-                                      agent={
-                                        agents?.find(
-                                          (agent) =>
-                                            agent.id === issue.assigneeAgentId,
-                                        ) ?? {
-                                          id:
-                                            issue.assigneeAgentId ?? undefined,
-                                          name,
-                                        }
-                                      }
-                                      size="sm"
-                                      className="max-w-32"
-                                    />
-                                  ) : null;
-                                })()}
+                              {issue.assigneeAgentId && (() => {
+                                const name = agentName(issue.assigneeAgentId);
+                                return name
+                                  ? <AgentIdentity agent={agents?.find(agent => agent.id === issue.assigneeAgentId) ?? { id: issue.assigneeAgentId ?? undefined, name }} size="sm" className="max-w-32" />
+                                  : null;
+                              })()}
                             </span>
                             <span className="ml-auto w-(--dashboard-list-time-width) shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground">
                               {timeAgo(issue.updatedAt)}
@@ -651,6 +572,7 @@ export function Dashboard() {
               )}
             </div>
           </div>
+
         </>
       )}
     </div>
