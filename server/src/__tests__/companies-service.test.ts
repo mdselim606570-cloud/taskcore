@@ -1,16 +1,9 @@
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
 import { randomUUID } from "node:crypto";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
+  applyPendingMigrations,
   activityLog,
   agentConfigRevisions,
   agents,
@@ -42,18 +35,17 @@ vi.mock("../services/cloud-lifecycle-sync.js", () => ({
   notifyCloudOfPrimaryCompanyLifecycleChange: notifyCloudSpy,
 }));
 
+import { startAgentLifecycle } from "../services/agent-lifecycle.js";
+import { createLifecycleDriver } from "../services/agent-lifecycle-driver.js";
+import { reserveRunBudget } from "../services/budget-reservations.js";
 import { companyService } from "../services/companies.js";
 import { deriveIssuePrefixBase } from "../services/issue-prefix.js";
-import { readBuiltInAgentMarker } from "../services/built-in-agent-metadata.js";
-import {
-  builtInAgentService,
-  reconcileBuiltInAgentsOnStartup,
-} from "../services/built-in-agents.js";
+import { readBuiltInAgentMarker } from "../lib/built-in-agent-metadata.js";
+import { builtInAgentService, reconcileBuiltInAgentsOnStartup } from "../services/built-in-agents.js";
 
-const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const externalUrl = resolveExternalTestDatabaseUrl("TASKCORE_COMPANIES_TEST_DATABASE_URL");
+const embeddedPostgresSupport = externalUrl ? { supported: true, reason: undefined } : await getEmbeddedPostgresTestSupport();
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 if (!embeddedPostgresSupport.supported) {
   console.warn(
@@ -63,18 +55,31 @@ if (!embeddedPostgresSupport.supported) {
 
 describeEmbeddedPostgres("companyService", () => {
   let db!: ReturnType<typeof createDb>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let lifecycleWorker: ReturnType<typeof startAgentLifecycle>;
+  beforeEach(() => {
+    lifecycleWorker = startAgentLifecycle(db, { ...createLifecycleDriver(db, {} as never),
+      requiredPluginIds: async () => [], runPlugin: async () => "complete" }, () => true);
+  });
+  const lifecycleStateFor = (status: typeof agents.$inferInsert["status"]): NonNullable<typeof agents.$inferInsert["lifecycleState"]> =>
+    status === "paused" || status === "pending_approval" || status === "terminated" ? status : "ready";
+  async function insertAgents(input: typeof agents.$inferInsert | Array<typeof agents.$inferInsert>) {
+    const rows = Array.isArray(input) ? input : [input];
+    await db.insert(agents).values(rows.map(row => ({ ...row,
+      lifecycleState: lifecycleStateFor(row.status),
+      lifecycleHolds: row.status === "paused" ? [row.pauseReason ?? "manual"] : [],
+    })));
+  }
+
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-company-service-",
-    );
-    db = createDb(tempDb.connectionString);
+    if (externalUrl) await applyPendingMigrations(externalUrl);
+    else tempDb = await startEmbeddedPostgresTestDatabase("taskcore-company-service-");
+    db = createDb(externalUrl ?? tempDb!.connectionString);
   }, 20_000);
 
   afterEach(async () => {
+    await lifecycleWorker.stop();
     await db.delete(routineTriggers);
     await db.delete(routines);
     await db.delete(builtInManagedResources);
@@ -94,6 +99,7 @@ describeEmbeddedPostgres("companyService", () => {
   });
 
   afterAll(async () => {
+    await db?.$client.end({ timeout: 1 });
     await tempDb?.cleanup();
   });
 
@@ -109,10 +115,19 @@ describeEmbeddedPostgres("companyService", () => {
 
     expect(created.issuePrefix).toBe("AROA");
 
-    const rows = await db
-      .select({ issuePrefix: companies.issuePrefix })
-      .from(companies);
+    const rows = await db.select({ issuePrefix: companies.issuePrefix }).from(companies);
     expect(rows.map((row) => row.issuePrefix).sort()).toEqual(["ARO", "AROA"]);
+  });
+
+  it("leaves unrelated company-hold projection out of name edits", async () => {
+    const [company] = await db.insert(companies).values({ name: "Rename only", issuePrefix: "REN" }).returning();
+    const [agent] = await db.insert(agents).values({ companyId: company.id, name: "Unrelated agent",
+      status: "paused", lifecycleState: "paused", lifecycleHolds: ["manual", "company_paused"], pauseReason: "manual" }).returning();
+    await companyService(db).update(company.id, { description: "Updated description" });
+    expect((await db.select().from(agents).where(eq(agents.id, agent.id)))[0].lifecycleHolds)
+      .toEqual(["manual", "company_paused"]);
+    await lifecycleWorker.sweep();
+    expect((await db.select().from(agents).where(eq(agents.id, agent.id)))[0].lifecycleHolds).toEqual(["manual"]);
   });
 
   it("does not auto-provision bundled built-in agents for a freshly created company", async () => {
@@ -122,30 +137,17 @@ describeEmbeddedPostgres("companyService", () => {
 
     // A new company starts clean: the Reflection Coach and Summarizer are
     // opt-in, not seeded by default for a new user.
-    const agentRows = await db
-      .select()
-      .from(agents)
-      .where(eq(agents.companyId, created.id));
-    expect(
-      agentRows.filter((row) => readBuiltInAgentMarker(row.metadata)),
-    ).toHaveLength(0);
+    const agentRows = await db.select().from(agents).where(eq(agents.companyId, created.id));
+    expect(agentRows.filter((row) => readBuiltInAgentMarker(row.metadata))).toHaveLength(0);
 
     // Startup reconcile leaves a fresh company untouched — nothing is created.
     await reconcileBuiltInAgentsOnStartup(db);
-    const afterReconcileRows = await db
-      .select()
-      .from(agents)
-      .where(eq(agents.companyId, created.id));
-    expect(
-      afterReconcileRows.filter((row) => readBuiltInAgentMarker(row.metadata)),
-    ).toHaveLength(0);
+    const afterReconcileRows = await db.select().from(agents).where(eq(agents.companyId, created.id));
+    expect(afterReconcileRows.filter((row) => readBuiltInAgentMarker(row.metadata))).toHaveLength(0);
 
     // The Reflection Coach remains available to enable on demand, and enabling
     // it materializes its bundled skill + paused routine.
-    const enabled = await builtInAgentService(db).ensure(
-      created.id,
-      "reflection-coach",
-    );
+    const enabled = await builtInAgentService(db).ensure(created.id, "reflection-coach");
     expect(enabled.agent).toMatchObject({
       name: "Reflection Coach",
       status: "paused",
@@ -155,15 +157,10 @@ describeEmbeddedPostgres("companyService", () => {
     const [skill] = await db
       .select()
       .from(companySkills)
-      .where(
-        and(
-          eq(companySkills.companyId, created.id),
-          eq(
-            companySkills.key,
-            "taskcore/bundled/taskcore-operations/reflection-coach",
-          ),
-        ),
-      );
+      .where(and(
+        eq(companySkills.companyId, created.id),
+        eq(companySkills.key, "khulnasoft/bundled/taskcore-operations/reflection-coach"),
+      ));
     expect(skill).toMatchObject({
       slug: "reflection-coach",
     });
@@ -171,22 +168,14 @@ describeEmbeddedPostgres("companyService", () => {
     const [routine] = await db
       .select()
       .from(routines)
-      .where(
-        and(
-          eq(routines.companyId, created.id),
-          eq(routines.assigneeAgentId, enabled.agentId!),
-        ),
-      );
+      .where(and(eq(routines.companyId, created.id), eq(routines.assigneeAgentId, enabled.agentId!)));
     expect(routine).toMatchObject({
       status: "paused",
       assigneeAgentId: enabled.agentId,
       originKind: "built_in_agent_bundle",
       originId: "reflection-coach:recent-agent-reflection",
     });
-    const [trigger] = await db
-      .select()
-      .from(routineTriggers)
-      .where(eq(routineTriggers.routineId, routine!.id));
+    const [trigger] = await db.select().from(routineTriggers).where(eq(routineTriggers.routineId, routine!.id));
     expect(trigger).toMatchObject({
       kind: "schedule",
       enabled: false,
@@ -211,7 +200,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values([
+    await insertAgents([
       {
         id: runningAgentId,
         companyId,
@@ -307,6 +296,10 @@ describeEmbeddedPostgres("companyService", () => {
     });
 
     expect(archived?.status).toBe("archived");
+    // The request commits the admission block; stopping providers is owed work.
+    expect((await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId)))[0].status).toBe("running");
+    expect(await lifecycleWorker.hasPending()).toBe(true);
+    await lifecycleWorker.sweep();
 
     const archiveActivity = await db
       .select({
@@ -315,17 +308,15 @@ describeEmbeddedPostgres("companyService", () => {
         details: activityLog.details,
       })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.archived"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.archived"),
+      ));
     expect(archiveActivity).toHaveLength(1);
     expect(archiveActivity[0]).toMatchObject({
       actorType: "user",
       actorId: "test-user",
-      details: { agentsPaused: 3, runsCancelled: 1 },
+      details: { agentsPauseRequested: 3, runsCancellationRequested: 1 },
     });
 
     const rows = await db
@@ -337,30 +328,12 @@ describeEmbeddedPostgres("companyService", () => {
       .from(agents);
 
     const byId = new Map(rows.map((row) => [row.id, row]));
-    expect(byId.get(runningAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "company_archived",
-    });
-    expect(byId.get(idleAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "company_archived",
-    });
-    expect(byId.get(errorAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "company_archived",
-    });
-    expect(byId.get(pausedAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "manual",
-    });
-    expect(byId.get(pendingAgentId)).toMatchObject({
-      status: "pending_approval",
-      pauseReason: null,
-    });
-    expect(byId.get(terminatedAgentId)).toMatchObject({
-      status: "terminated",
-      pauseReason: null,
-    });
+    expect(byId.get(runningAgentId)).toMatchObject({ status: "paused", pauseReason: "company_archived" });
+    expect(byId.get(idleAgentId)).toMatchObject({ status: "paused", pauseReason: "company_archived" });
+    expect(byId.get(errorAgentId)).toMatchObject({ status: "paused", pauseReason: "company_archived" });
+    expect(byId.get(pausedAgentId)).toMatchObject({ status: "paused", pauseReason: "manual" });
+    expect(byId.get(pendingAgentId)).toMatchObject({ status: "pending_approval", pauseReason: null });
+    expect(byId.get(terminatedAgentId)).toMatchObject({ status: "terminated", pauseReason: null });
 
     const run = await db
       .select({
@@ -387,6 +360,27 @@ describeEmbeddedPostgres("companyService", () => {
     });
   });
 
+  it.each(["archive", "pause"] as const)("preserves owed stops across immediate %s and reactivation", async action => {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Rapid lifecycle", issuePrefix: `R${companyId.slice(0, 6)}` });
+    await insertAgents({ id: agentId, companyId, name: "Running target", adapterType: "process", status: "running" });
+    const [original] = await db.insert(heartbeatRuns).values({ companyId, agentId, status: "running", invocationSource: "on_demand" }).returning();
+    const service = companyService(db);
+    if (action === "archive") await service.archive(companyId);
+    else await service.update(companyId, { status: "paused" });
+    expect((await db.select().from(agents).where(eq(agents.id, agentId)))[0]).toMatchObject({ lifecycleState: "pausing", status: "paused" });
+    expect((await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, original.id)))[0].status).toBe("running");
+    await service.update(companyId, { status: "active" });
+    const [waiting] = await db.insert(heartbeatRuns).values({ companyId, agentId, status: "queued", invocationSource: "on_demand" }).returning();
+    await expect(reserveRunBudget(db, companyId, waiting.id, null)).rejects.toThrow(/paused|not ready/);
+    await lifecycleWorker.sweep();
+    expect((await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, original.id)))[0].status).toBe("cancelled");
+    expect((await db.select().from(agents).where(eq(agents.id, agentId)))[0]).toMatchObject({ lifecycleState: "ready", status: "idle" });
+    const [fresh] = await db.insert(heartbeatRuns).values({ companyId, agentId, status: "queued", invocationSource: "on_demand" }).returning();
+    await expect(reserveRunBudget(db, companyId, fresh.id, null)).resolves.toMatchObject({ runId: fresh.id, reused: false });
+  });
+
   it("reactivates only agents paused because the company was archived", async () => {
     const companyId = randomUUID();
     const archivedPausedAgentId = randomUUID();
@@ -401,7 +395,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values([
+    await insertAgents([
       {
         id: archivedPausedAgentId,
         companyId,
@@ -448,6 +442,7 @@ describeEmbeddedPostgres("companyService", () => {
     );
 
     expect(reactivated?.status).toBe("active");
+    await lifecycleWorker.sweep();
 
     const reactivateActivity = await db
       .select({
@@ -456,12 +451,10 @@ describeEmbeddedPostgres("companyService", () => {
         details: activityLog.details,
       })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.reactivated"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.reactivated"),
+      ));
     expect(reactivateActivity).toHaveLength(1);
     expect(reactivateActivity[0]).toMatchObject({
       actorType: "user",
@@ -509,7 +502,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values([
+    await insertAgents([
       {
         id: runningAgentId,
         companyId,
@@ -569,27 +562,15 @@ describeEmbeddedPostgres("companyService", () => {
     );
 
     expect(archived?.status).toBe("archived");
+    await lifecycleWorker.sweep();
 
     const rows = await db
-      .select({
-        id: agents.id,
-        status: agents.status,
-        pauseReason: agents.pauseReason,
-      })
+      .select({ id: agents.id, status: agents.status, pauseReason: agents.pauseReason })
       .from(agents);
     const byId = new Map(rows.map((row) => [row.id, row]));
-    expect(byId.get(runningAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "company_archived",
-    });
-    expect(byId.get(idleAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "company_archived",
-    });
-    expect(byId.get(pendingAgentId)).toMatchObject({
-      status: "pending_approval",
-      pauseReason: null,
-    });
+    expect(byId.get(runningAgentId)).toMatchObject({ status: "paused", pauseReason: "company_archived" });
+    expect(byId.get(idleAgentId)).toMatchObject({ status: "paused", pauseReason: "company_archived" });
+    expect(byId.get(pendingAgentId)).toMatchObject({ status: "pending_approval", pauseReason: null });
 
     const run = await db
       .select({ status: heartbeatRuns.status, error: heartbeatRuns.error })
@@ -607,17 +588,15 @@ describeEmbeddedPostgres("companyService", () => {
         details: activityLog.details,
       })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.archived"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.archived"),
+      ));
     expect(archiveActivity).toHaveLength(1);
     expect(archiveActivity[0]).toMatchObject({
       actorType: "user",
       actorId: "test-user",
-      details: { agentsPaused: 2, runsCancelled: 1 },
+      details: { agentsPauseRequested: 2, runsCancellationRequested: 1 },
     });
   });
 
@@ -634,7 +613,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values([
+    await insertAgents([
       {
         id: archivedPausedAgentId,
         companyId,
@@ -670,37 +649,24 @@ describeEmbeddedPostgres("companyService", () => {
     );
 
     expect(reactivated?.status).toBe("active");
+    await lifecycleWorker.sweep();
 
     const rows = await db
-      .select({
-        id: agents.id,
-        status: agents.status,
-        pauseReason: agents.pauseReason,
-      })
+      .select({ id: agents.id, status: agents.status, pauseReason: agents.pauseReason })
       .from(agents);
     const byId = new Map(rows.map((row) => [row.id, row]));
-    expect(byId.get(archivedPausedAgentId)).toMatchObject({
-      status: "idle",
-      pauseReason: null,
-    });
-    expect(byId.get(manualPausedAgentId)).toMatchObject({
-      status: "paused",
-      pauseReason: "manual",
-    });
+    expect(byId.get(archivedPausedAgentId)).toMatchObject({ status: "idle", pauseReason: null });
+    expect(byId.get(manualPausedAgentId)).toMatchObject({ status: "paused", pauseReason: "manual" });
 
     const reactivateActivity = await db
       .select({ details: activityLog.details })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.reactivated"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.reactivated"),
+      ));
     expect(reactivateActivity).toHaveLength(1);
-    expect(reactivateActivity[0]).toMatchObject({
-      details: { agentsRestored: 1 },
-    });
+    expect(reactivateActivity[0]).toMatchObject({ details: { agentsRestored: 1 } });
   });
 
   it("emits company.reactivated for archived → active even when no agents need restoring", async () => {
@@ -715,7 +681,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values({
+    await insertAgents({
       id: terminatedAgentId,
       companyId,
       name: "Terminated Agent",
@@ -738,16 +704,12 @@ describeEmbeddedPostgres("companyService", () => {
     const reactivateActivity = await db
       .select({ details: activityLog.details })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.reactivated"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.reactivated"),
+      ));
     expect(reactivateActivity).toHaveLength(1);
-    expect(reactivateActivity[0]).toMatchObject({
-      details: { agentsRestored: 0 },
-    });
+    expect(reactivateActivity[0]).toMatchObject({ details: { agentsRestored: 0 } });
   });
 
   it("does not emit company.reactivated when paused → active restores no archive-paused agents", async () => {
@@ -762,7 +724,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values({
+    await insertAgents({
       id: manualPausedAgentId,
       companyId,
       name: "Manual Paused Agent",
@@ -787,12 +749,10 @@ describeEmbeddedPostgres("companyService", () => {
     const reactivateActivity = await db
       .select({ id: activityLog.id })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.reactivated"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.reactivated"),
+      ));
     expect(reactivateActivity).toHaveLength(0);
 
     const agent = await db
@@ -816,7 +776,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values({
+    await insertAgents({
       id: agentId,
       companyId,
       name: "Idle Agent",
@@ -861,6 +821,7 @@ describeEmbeddedPostgres("companyService", () => {
       runId: null,
     });
     expect(archived?.status).toBe("archived");
+    await lifecycleWorker.sweep();
 
     const wakeups = await db
       .select({
@@ -891,7 +852,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values({
+    await insertAgents({
       id: agentId,
       companyId,
       name: "Idle Agent",
@@ -903,12 +864,7 @@ describeEmbeddedPostgres("companyService", () => {
       permissions: {},
     });
 
-    const actor = {
-      actorType: "user" as const,
-      actorId: "test-user",
-      agentId: null,
-      runId: null,
-    };
+    const actor = { actorType: "user" as const, actorId: "test-user", agentId: null, runId: null };
     const first = await companyService(db).archive(companyId, actor);
     expect(first?.status).toBe("archived");
 
@@ -918,16 +874,12 @@ describeEmbeddedPostgres("companyService", () => {
     const archiveActivity = await db
       .select({ details: activityLog.details })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.archived"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.archived"),
+      ));
     expect(archiveActivity).toHaveLength(1);
-    expect(archiveActivity[0]).toMatchObject({
-      details: { agentsPaused: 1, runsCancelled: 0 },
-    });
+    expect(archiveActivity[0]).toMatchObject({ details: { agentsPauseRequested: 1, runsCancellationRequested: 0 } });
   });
 
   it("rings the Cloud lifecycle doorbell exactly on archived-boundary transitions", async () => {
@@ -940,12 +892,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
     const svc = companyService(db);
-    const actor = {
-      actorType: "user" as const,
-      actorId: "test-user",
-      agentId: null,
-      runId: null,
-    };
+    const actor = { actorType: "user" as const, actorId: "test-user", agentId: null, runId: null };
 
     // A plain edit never rings.
     await svc.update(companyId, { name: "Doorbell Test Co (renamed)" }, actor);
@@ -980,7 +927,7 @@ describeEmbeddedPostgres("companyService", () => {
       requireBoardApprovalForNewAgents: false,
     });
 
-    await db.insert(agents).values({
+    await insertAgents({
       id: idleAgentId,
       companyId,
       name: "Idle Agent",
@@ -1007,15 +954,13 @@ describeEmbeddedPostgres("companyService", () => {
     );
 
     expect(archived?.status).toBe("archived");
+    await lifecycleWorker.sweep();
 
     const agent = await db
       .select({ status: agents.status, pauseReason: agents.pauseReason })
       .from(agents)
       .then((rows) => rows[0] ?? null);
-    expect(agent).toMatchObject({
-      status: "paused",
-      pauseReason: "company_archived",
-    });
+    expect(agent).toMatchObject({ status: "paused", pauseReason: "company_archived" });
 
     const run = await db
       .select({ status: heartbeatRuns.status })
@@ -1026,15 +971,13 @@ describeEmbeddedPostgres("companyService", () => {
     const archiveActivity = await db
       .select({ details: activityLog.details })
       .from(activityLog)
-      .where(
-        and(
-          eq(activityLog.companyId, companyId),
-          eq(activityLog.action, "company.archived"),
-        ),
-      );
+      .where(and(
+        eq(activityLog.companyId, companyId),
+        eq(activityLog.action, "company.archived"),
+      ));
     expect(archiveActivity).toHaveLength(1);
     expect(archiveActivity[0]).toMatchObject({
-      details: { agentsPaused: 1, runsCancelled: 1 },
+      details: { agentsPauseRequested: 1, runsCancellationRequested: 1 },
     });
   });
 
@@ -1070,18 +1013,8 @@ describeEmbeddedPostgres("companyService", () => {
         .returning({ id: companies.id });
       const companyId = company!.id;
       await db.insert(issues).values([
-        {
-          companyId,
-          title: "First",
-          issueNumber: 1,
-          identifier: `${issuePrefix}-1`,
-        },
-        {
-          companyId,
-          title: "Second",
-          issueNumber: 12,
-          identifier: `${issuePrefix}-12`,
-        },
+        { companyId, title: "First", issueNumber: 1, identifier: `${issuePrefix}-1` },
+        { companyId, title: "Second", issueNumber: 12, identifier: `${issuePrefix}-12` },
         // A pre-identifier issue must survive the re-key untouched.
         { companyId, title: "Unnumbered", issueNumber: null, identifier: null },
       ]);
@@ -1129,10 +1062,7 @@ describeEmbeddedPostgres("companyService", () => {
         TEST_ACTOR,
       );
 
-      expect(updated).toMatchObject({
-        name: "Northwind Traders",
-        issuePrefix: "NOR",
-      });
+      expect(updated).toMatchObject({ name: "Northwind Traders", issuePrefix: "NOR" });
       await expect(readIdentifiers(companyId)).resolves.toEqual({
         issues: ["NOR-1", "NOR-12", null],
         cases: ["NOR-C3"],
@@ -1141,12 +1071,10 @@ describeEmbeddedPostgres("companyService", () => {
       const logged = await db
         .select({ details: activityLog.details })
         .from(activityLog)
-        .where(
-          and(
-            eq(activityLog.companyId, companyId),
-            eq(activityLog.action, "company.updated"),
-          ),
-        );
+        .where(and(
+          eq(activityLog.companyId, companyId),
+          eq(activityLog.action, "company.updated"),
+        ));
       expect(logged).toHaveLength(1);
       expect(logged[0]).toMatchObject({
         details: {
@@ -1161,9 +1089,7 @@ describeEmbeddedPostgres("companyService", () => {
     });
 
     it("suffixes the candidate when another company already holds the derived base", async () => {
-      await db
-        .insert(companies)
-        .values({ name: "Northwind Holdings", issuePrefix: "NOR" });
+      await db.insert(companies).values({ name: "Northwind Holdings", issuePrefix: "NOR" });
       const companyId = await seedCompanyWithWork("Acme Robotics", "ACM");
 
       const updated = await companyService(db).update(
@@ -1246,15 +1172,9 @@ describeEmbeddedPostgres("companyService", () => {
         .where(eq(companies.id, companyId));
       // Whichever update commits last, the prefix derives from the name that
       // survived, and the identifiers sit on that prefix.
-      expect(
-        company!.issuePrefix.startsWith(deriveIssuePrefixBase(company!.name)),
-      ).toBe(true);
+      expect(company!.issuePrefix.startsWith(deriveIssuePrefixBase(company!.name))).toBe(true);
       await expect(readIdentifiers(companyId)).resolves.toEqual({
-        issues: [
-          `${company!.issuePrefix}-1`,
-          `${company!.issuePrefix}-12`,
-          null,
-        ],
+        issues: [`${company!.issuePrefix}-1`, `${company!.issuePrefix}-12`, null],
         cases: [`${company!.issuePrefix}-C3`],
       });
     });
@@ -1285,14 +1205,12 @@ describeEmbeddedPostgres("companyService", () => {
         TEST_ACTOR,
       );
 
-      expect(updated).toMatchObject({
-        name: "Northwind Traders",
-        issuePrefix: "ACM",
-      });
+      expect(updated).toMatchObject({ name: "Northwind Traders", issuePrefix: "ACM" });
       await expect(readIdentifiers(companyId)).resolves.toEqual({
         issues: ["ACM-1", "ACM-12", null],
         cases: ["ACM-C3"],
       });
     });
   });
+
 });
