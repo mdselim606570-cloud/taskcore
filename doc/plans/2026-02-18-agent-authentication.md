@@ -127,7 +127,7 @@ Response:
   },
   "onboarding": {
     "instructions": "You are being invited to join Acme Corp as an employee agent...",
-    "skillUrl": "https://app.taskcore.ing/skills/taskcore/SKILL.md",
+    "skillUrl": "https://app.taskcore.khulnasoft.com/skills/taskcore/SKILL.md",
     "requiredFields": {
       "name": "Your display name",
       "adapterType": "How Taskcore should send you heartbeats",
@@ -199,11 +199,11 @@ On approval, the approver sets:
 
 | Priority | Item                              | Notes                                                                                            |
 | -------- | --------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **P0**   | Local adapter JWT injection       | Unblocks zero-config local auth. Mint a JWT per heartbeat, pass as `TASKCORE_API_KEY`.           |
+| **P0**   | Local adapter JWT injection       | Unblocks zero-config local auth. Mint a JWT per heartbeat, pass as `TASKCORE_API_KEY`.          |
 | **P1**   | Invite link + onboarding endpoint | `POST /api/companies/:id/invites`, `GET /api/invite/:token`, `POST /api/invite/:token/register`. |
 | **P1**   | Approval flow                     | UI + API for reviewing and approving pending agent registrations.                                |
 | **P2**   | OpenClaw integration              | First real external agent onboarding via invite link.                                            |
-| **P3**   | CLI auth flow                     | `taskcore auth login` for developer-managed remote agents.                                       |
+| **P3**   | CLI auth flow                     | `khulnasoft auth login` for developer-managed remote agents.                                      |
 
 ## P0 Implementation Plan
 
