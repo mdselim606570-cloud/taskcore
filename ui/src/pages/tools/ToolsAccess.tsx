@@ -34,8 +34,7 @@ export function ToolsAccess() {
   const { selectedCompany, selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
   const params = useParams<{ tab?: string }>();
-  const activeTab = (TOOL_TABS.find((t) => t.key === params.tab)?.key ??
-    "paste-config") as ToolTabKey;
+  const activeTab = (TOOL_TABS.find((t) => t.key === params.tab)?.key ?? "paste-config") as ToolTabKey;
   const advanced = isAdvancedSetupTab(activeTab);
   const tabLabel = TOOL_TABS.find((t) => t.key === activeTab)?.label;
 
@@ -54,11 +53,7 @@ export function ToolsAccess() {
   }, [setBreadcrumbs, selectedCompany?.name, advanced, tabLabel]);
 
   if (!selectedCompanyId) {
-    return (
-      <div className="p-6 text-sm text-muted-foreground">
-        Select an organization to open advanced setup.
-      </div>
-    );
+    return <div className="p-6 text-sm text-muted-foreground">Select an organization to open advanced setup.</div>;
   }
 
   if (params.tab === "run-your-own") {
@@ -91,21 +86,15 @@ export function ToolsAccess() {
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4 sm:p-6">
         <header>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold text-foreground">
-              Advanced setup
-            </h1>
+            <h1 className="text-xl font-bold text-foreground">Advanced setup</h1>
             <span className="inline-flex items-center rounded-full bg-foreground px-2.5 py-0.5 text-(length:--text-micro) font-bold text-background">
               Advanced
             </span>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            For tools that aren't in the gallery. You'll need details from the
-            tool's documentation. Most people never need this — if the app you
-            want is in the gallery,{" "}
-            <Link
-              to="/apps"
-              className="font-medium text-primary hover:underline"
-            >
+            For tools that aren't in the gallery. You'll need details from the tool's documentation.
+            Most people never need this — if the app you want is in the gallery,{" "}
+            <Link to="/apps" className="font-medium text-primary hover:underline">
               connect it there instead
             </Link>
             .
@@ -129,17 +118,12 @@ export function ToolsAccess() {
           ))}
         </nav>
 
-        <div className="min-h-(--sz-300px)">
-          {renderTab(activeTab, selectedCompanyId)}
-        </div>
+        <div className="min-h-(--sz-300px)">{renderTab(activeTab, selectedCompanyId)}</div>
 
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Wrench className="h-3.5 w-3.5" />
           Looking for the developer surface?{" "}
-          <Link
-            to={advancedTabHref("profiles")}
-            className="font-medium text-primary hover:underline"
-          >
+          <Link to={advancedTabHref("profiles")} className="font-medium text-primary hover:underline">
             Open developer tools
           </Link>
         </p>
@@ -147,7 +131,5 @@ export function ToolsAccess() {
     );
   }
 
-  return (
-    <div className="max-w-5xl">{renderTab(activeTab, selectedCompanyId)}</div>
-  );
+  return <div className="max-w-5xl">{renderTab(activeTab, selectedCompanyId)}</div>;
 }
