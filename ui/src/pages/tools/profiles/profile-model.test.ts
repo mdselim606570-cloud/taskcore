@@ -15,9 +15,7 @@ import {
   type AppGroup,
 } from "./profile-model";
 
-function tool(
-  partial: Partial<ToolCatalogEntry> & { id: string; toolName: string },
-): ToolCatalogEntry {
+function tool(partial: Partial<ToolCatalogEntry> & { id: string; toolName: string }): ToolCatalogEntry {
   return {
     companyId: "c1",
     applicationId: "app-gmail",
@@ -47,9 +45,7 @@ function tool(
   } as ToolCatalogEntry;
 }
 
-function entry(
-  partial: Partial<ToolProfileEntry> & Pick<ToolProfileEntry, "selectorType">,
-): ToolProfileEntry {
+function entry(partial: Partial<ToolProfileEntry> & Pick<ToolProfileEntry, "selectorType">): ToolProfileEntry {
   return {
     id: `e-${partial.selectorType}-${partial.catalogEntryId ?? partial.applicationId ?? partial.toolName ?? "x"}`,
     companyId: "c1",
@@ -75,33 +71,10 @@ const connsById = new Map([["conn-1", "Gmail prod"]]);
 
 // 4 Gmail tools: 2 read, 1 write, 1 destructive.
 const catalog: ToolCatalogEntry[] = [
-  tool({
-    id: "g-list",
-    toolName: "gmail.list",
-    riskLevel: "read",
-    isReadOnly: true,
-  }),
-  tool({
-    id: "g-read",
-    toolName: "gmail.read",
-    riskLevel: "read",
-    isReadOnly: true,
-  }),
-  tool({
-    id: "g-send",
-    toolName: "gmail.send",
-    riskLevel: "write",
-    isReadOnly: false,
-    isWrite: true,
-  }),
-  tool({
-    id: "g-delete",
-    toolName: "gmail.delete",
-    riskLevel: "destructive",
-    isReadOnly: false,
-    isWrite: true,
-    isDestructive: true,
-  }),
+  tool({ id: "g-list", toolName: "gmail.list", riskLevel: "read", isReadOnly: true }),
+  tool({ id: "g-read", toolName: "gmail.read", riskLevel: "read", isReadOnly: true }),
+  tool({ id: "g-send", toolName: "gmail.send", riskLevel: "write", isReadOnly: false, isWrite: true }),
+  tool({ id: "g-delete", toolName: "gmail.delete", riskLevel: "destructive", isReadOnly: false, isWrite: true, isDestructive: true }),
 ];
 
 function gmail(): AppGroup {
@@ -113,12 +86,7 @@ describe("groupCatalogByApp", () => {
     const groups = groupCatalogByApp(catalog, appsById, connsById);
     expect(groups).toHaveLength(1);
     expect(groups[0].name).toBe("Gmail");
-    expect(groups[0].tools.map((t) => t.id)).toEqual([
-      "g-delete",
-      "g-list",
-      "g-read",
-      "g-send",
-    ]);
+    expect(groups[0].tools.map((t) => t.id)).toEqual(["g-delete", "g-list", "g-read", "g-send"]);
   });
 });
 
@@ -155,19 +123,14 @@ describe("toggleApp / toggleTool", () => {
   it("keeps an explicit selection when every current tool is checked", () => {
     const g = gmail();
     let sel: ReturnType<typeof toggleTool> | undefined;
-    for (const id of ["g-list", "g-read", "g-send", "g-delete"])
-      sel = toggleTool(g, sel, id);
-    expect(sel).toEqual({
-      kind: "some",
-      included: ["g-delete", "g-list", "g-read", "g-send"],
-    });
+    for (const id of ["g-list", "g-read", "g-send", "g-delete"]) sel = toggleTool(g, sel, id);
+    expect(sel).toEqual({ kind: "some", included: ["g-delete", "g-list", "g-read", "g-send"] });
   });
 
   it("excluding every tool collapses to none", () => {
     const g = gmail();
     let sel: ReturnType<typeof toggleApp> = { kind: "all" };
-    for (const id of ["g-list", "g-read", "g-send", "g-delete"])
-      sel = toggleTool(g, sel, id);
+    for (const id of ["g-list", "g-read", "g-send", "g-delete"]) sel = toggleTool(g, sel, id);
     expect(sel).toEqual({ kind: "none" });
   });
 });
@@ -176,80 +139,39 @@ describe("buildEntries", () => {
   it("maps all -> application include", () => {
     const g = gmail();
     expect(buildEntries([g], { [g.appKey]: { kind: "all" } })).toEqual([
-      {
-        selectorType: "application",
-        effect: "include",
-        applicationId: "app-gmail",
-      },
+      { selectorType: "application", effect: "include", applicationId: "app-gmail" },
     ]);
   });
 
   it("maps all_except -> app include plus catalog excludes", () => {
     const g = gmail();
-    expect(
-      buildEntries([g], {
-        [g.appKey]: { kind: "all_except", excluded: ["g-delete"] },
-      }),
-    ).toEqual([
-      {
-        selectorType: "application",
-        effect: "include",
-        applicationId: "app-gmail",
-      },
-      {
-        selectorType: "catalog_entry",
-        effect: "exclude",
-        catalogEntryId: "g-delete",
-      },
+    expect(buildEntries([g], { [g.appKey]: { kind: "all_except", excluded: ["g-delete"] } })).toEqual([
+      { selectorType: "application", effect: "include", applicationId: "app-gmail" },
+      { selectorType: "catalog_entry", effect: "exclude", catalogEntryId: "g-delete" },
     ]);
   });
 
   it("maps some -> per-tool catalog includes", () => {
     const g = gmail();
-    expect(
-      buildEntries([g], { [g.appKey]: { kind: "some", included: ["g-list"] } }),
-    ).toEqual([
-      {
-        selectorType: "catalog_entry",
-        effect: "include",
-        catalogEntryId: "g-list",
-      },
+    expect(buildEntries([g], { [g.appKey]: { kind: "some", included: ["g-list"] } })).toEqual([
+      { selectorType: "catalog_entry", effect: "include", catalogEntryId: "g-list" },
     ]);
   });
 
   it("maps bounded allow-default selections to catalog excludes", () => {
     const g = gmail();
     expect(
-      buildEntries(
-        [g],
-        { [g.appKey]: { kind: "some", included: ["g-list"] } },
-        [],
-        "allow",
-      ),
+      buildEntries([g], { [g.appKey]: { kind: "some", included: ["g-list"] } }, [], "allow"),
     ).toEqual([
-      {
-        selectorType: "catalog_entry",
-        effect: "exclude",
-        catalogEntryId: "g-delete",
-      },
-      {
-        selectorType: "catalog_entry",
-        effect: "exclude",
-        catalogEntryId: "g-read",
-      },
-      {
-        selectorType: "catalog_entry",
-        effect: "exclude",
-        catalogEntryId: "g-send",
-      },
+      { selectorType: "catalog_entry", effect: "exclude", catalogEntryId: "g-delete" },
+      { selectorType: "catalog_entry", effect: "exclude", catalogEntryId: "g-read" },
+      { selectorType: "catalog_entry", effect: "exclude", catalogEntryId: "g-send" },
     ]);
   });
 
   it("maps none under allow-default to exclusions for every catalog tool", () => {
     const g = gmail();
-    expect(
-      buildEntries([g], { [g.appKey]: { kind: "none" } }, [], "allow"),
-    ).toEqual(
+    expect(buildEntries([g], { [g.appKey]: { kind: "none" } }, [], "allow")).toEqual(
       g.tools.map((tool) => ({
         selectorType: "catalog_entry",
         effect: "exclude",
@@ -263,51 +185,37 @@ describe("buildEntries", () => {
     const out = buildEntries([g], { [g.appKey]: { kind: "none" } }, [
       { id: "r1", kind: "tool_name", value: "gmail.*", effect: "exclude" },
     ]);
-    expect(out).toEqual([
-      { selectorType: "tool_name", effect: "exclude", toolName: "gmail.*" },
-    ]);
+    expect(out).toEqual([{ selectorType: "tool_name", effect: "exclude", toolName: "gmail.*" }]);
   });
 });
 
 describe("parseEntries round-trips buildEntries", () => {
   it("round-trips all_except", () => {
     const g = gmail();
-    const sel = {
-      [g.appKey]: { kind: "all_except" as const, excluded: ["g-delete"] },
-    };
-    const entries = buildEntries([g], sel).map((e, i) =>
-      entry({ ...e, id: `e${i}` } as never),
-    );
+    const sel = { [g.appKey]: { kind: "all_except" as const, excluded: ["g-delete"] } };
+    const entries = buildEntries([g], sel).map((e, i) => entry({ ...e, id: `e${i}` } as never));
     const parsed = parseEntries([g], entries);
-    expect(parsed.selections[g.appKey]).toEqual({
-      kind: "all_except",
-      excluded: ["g-delete"],
-    });
+    expect(parsed.selections[g.appKey]).toEqual({ kind: "all_except", excluded: ["g-delete"] });
     expect(parsed.advancedRules).toEqual([]);
   });
 
   it("round-trips some", () => {
     const g = gmail();
-    const entries = buildEntries([g], {
-      [g.appKey]: { kind: "some", included: ["g-list", "g-read"] },
-    }).map((e, i) => entry({ ...e, id: `e${i}` } as never));
+    const entries = buildEntries([g], { [g.appKey]: { kind: "some", included: ["g-list", "g-read"] } }).map(
+      (e, i) => entry({ ...e, id: `e${i}` } as never),
+    );
     const parsed = parseEntries([g], entries);
-    expect(parsed.selections[g.appKey]).toEqual({
-      kind: "some",
-      included: ["g-list", "g-read"],
-    });
+    expect(parsed.selections[g.appKey]).toEqual({ kind: "some", included: ["g-list", "g-read"] });
   });
 
   it("keeps all explicit catalog entries as a bounded selection", () => {
     const g = gmail();
-    const entries = g.tools.map((tool, index) =>
-      entry({
-        id: `e${index}`,
-        selectorType: "catalog_entry",
-        catalogEntryId: tool.id,
-        effect: "include",
-      }),
-    );
+    const entries = g.tools.map((tool, index) => entry({
+      id: `e${index}`,
+      selectorType: "catalog_entry",
+      catalogEntryId: tool.id,
+      effect: "include",
+    }));
 
     const parsed = parseEntries([g], entries);
 
@@ -319,23 +227,9 @@ describe("parseEntries round-trips buildEntries", () => {
 
   it("surfaces a wildcard rule as an advanced rule", () => {
     const g = gmail();
-    const parsed = parseEntries(
-      [g],
-      [
-        entry({
-          selectorType: "tool_name",
-          toolName: "gmail.*",
-          effect: "exclude",
-        }),
-      ],
-    );
+    const parsed = parseEntries([g], [entry({ selectorType: "tool_name", toolName: "gmail.*", effect: "exclude" })]);
     expect(parsed.advancedRules).toEqual([
-      {
-        id: "e-tool_name-gmail.*",
-        kind: "tool_name",
-        value: "gmail.*",
-        effect: "exclude",
-      },
+      { id: "e-tool_name-gmail.*", kind: "tool_name", value: "gmail.*", effect: "exclude" },
     ]);
   });
 });
@@ -343,14 +237,7 @@ describe("parseEntries round-trips buildEntries", () => {
 describe("countAllowedTools", () => {
   it("counts selected tools in deny mode", () => {
     const g = gmail();
-    expect(
-      countAllowedTools(
-        [g],
-        { [g.appKey]: { kind: "all_except", excluded: ["g-delete"] } },
-        "deny",
-        4,
-      ),
-    ).toEqual({
+    expect(countAllowedTools([g], { [g.appKey]: { kind: "all_except", excluded: ["g-delete"] } }, "deny", 4)).toEqual({
       allowed: 3,
       total: 4,
     });
@@ -358,16 +245,7 @@ describe("countAllowedTools", () => {
 
   it("counts everything minus opt-outs in allow mode", () => {
     const g = gmail();
-    expect(
-      countAllowedTools(
-        [g],
-        {
-          [g.appKey]: { kind: "all_except", excluded: ["g-delete", "g-send"] },
-        },
-        "allow",
-        4,
-      ),
-    ).toEqual({
+    expect(countAllowedTools([g], { [g.appKey]: { kind: "all_except", excluded: ["g-delete", "g-send"] } }, "allow", 4)).toEqual({
       allowed: 2,
       total: 4,
     });
@@ -378,32 +256,22 @@ describe("templateSelections", () => {
   it("read-only selects only read tools", () => {
     const g = gmail();
     const sel = templateSelections("read_only", [g]);
-    expect(sel[g.appKey]).toEqual({
-      kind: "some",
-      included: ["g-list", "g-read"],
-    });
+    expect(sel[g.appKey]).toEqual({ kind: "some", included: ["g-list", "g-read"] });
   });
 
   it("everyday excludes destructive", () => {
     const g = gmail();
     const sel = templateSelections("everyday", [g]);
-    expect(sel[g.appKey]).toEqual({
-      kind: "some",
-      included: ["g-list", "g-read", "g-send"],
-    });
+    expect(sel[g.appKey]).toEqual({ kind: "some", included: ["g-list", "g-read", "g-send"] });
   });
 
   it("full access selects all", () => {
     const g = gmail();
-    expect(templateSelections("full_access", [g])[g.appKey]).toEqual({
-      kind: "all",
-    });
+    expect(templateSelections("full_access", [g])[g.appKey]).toEqual({ kind: "all" });
   });
 
   it("scratch selects none", () => {
     const g = gmail();
-    expect(templateSelections("scratch", [g])[g.appKey]).toEqual({
-      kind: "none",
-    });
+    expect(templateSelections("scratch", [g])[g.appKey]).toEqual({ kind: "none" });
   });
 });
