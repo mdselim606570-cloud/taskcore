@@ -17,7 +17,7 @@ Taskcore no longer uses release branches or Changesets for publishing.
 
 ## Why the CLI needs special packaging
 
-The CLI package, `taskcore`, imports code from workspace packages such as:
+The CLI package, `khulnasoft`, imports code from workspace packages such as:
 
 - `@taskcore/server`
 - `@taskcore/db`
@@ -113,7 +113,7 @@ Notes:
 If the first real publish returns npm `E404`, check npm-side prerequisites before retrying:
 
 - `npm whoami` must succeed first. An expired or missing npm login will block the publish.
-- For an organization-scoped package like `@taskcore/ui`, the `taskcore` npm organization must exist and the publisher must be a member with permission to publish to that scope.
+- For an organization-scoped package like `@taskcore/ui`, the `khulnasoft` npm organization must exist and the publisher must be a member with permission to publish to that scope.
 - The initial publish must include `--access public` for a public scoped package.
 - npm also requires either account 2FA for publishing or a granular token that is allowed to bypass 2FA.
 
@@ -137,12 +137,12 @@ Canaries publish under the npm dist-tag `canary`.
 
 Example:
 
-- `taskcore@2026.318.1-canary.2`
+- `khulnasoft@2026.318.1-canary.2`
 
 This keeps the default install path unchanged while allowing explicit installs with:
 
 ```bash
-npx taskcore@canary onboard
+npx khulnasoft@canary onboard
 ```
 
 The release script now verifies two things after a canary publish:
@@ -158,7 +158,7 @@ Stable publishes use the npm dist-tag `latest`.
 
 Example:
 
-- `taskcore@2026.318.0`
+- `khulnasoft@2026.318.0`
 
 Stable publishes do not create a release commit. Instead:
 
@@ -239,7 +239,7 @@ After the placeholder publish succeeds:
 
 1. open `https://www.npmjs.com/package/@taskcore/new-package`
 2. go to `Settings` → `Trusted publishing`
-3. add repository `taskcore/taskcore`
+3. add repository `khulnasoft/taskcore`
 4. set workflow filename to `release.yml`
 5. optionally go to `Settings` → `Publishing access` and enable `Require two-factor authentication and disallow tokens`
 6. only then set `"publishFromCi": true` in [`scripts/release-package-manifest.json`](../scripts/release-package-manifest.json)
