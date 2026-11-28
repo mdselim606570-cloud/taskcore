@@ -4,12 +4,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { inferOpenAiCompatibleBiller, type AdapterExecutionContext, type AdapterExecutionResult } from "@taskcore/adapter-utils";
 import {
-  inferOpenAiCompatibleBiller,
-  type AdapterExecutionContext,
-  type AdapterExecutionResult,
-} from "@taskcore/adapter-utils";
-import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetIsRemote,
   adapterExecutionTargetRemoteCwd,
   overrideAdapterExecutionTargetRemoteCwd,
@@ -19,6 +16,7 @@ import {
   adapterExecutionTargetUsesTaskcoreBridge,
   describeAdapterExecutionTarget,
   ensureAdapterExecutionTargetCommandResolvable,
+  ensureAdapterExecutionTargetLocalWorkspace,
   ensureAdapterExecutionTargetRuntimeCommandInstalled,
   prepareAdapterExecutionTargetRuntime,
   adapterExecutionTargetDuplexObservabilityRecorder,
@@ -39,7 +37,6 @@ import {
   buildTaskcoreEnv,
   buildRuntimeToolsEnv,
   buildInvocationEnvForLogs,
-  ensureAbsoluteDirectory,
   ensureTaskcoreSkillSymlink,
   ensurePathInEnv,
   refreshTaskcoreWorkspaceEnvForExecution,
@@ -57,16 +54,8 @@ import {
   DEFAULT_TASKCORE_CONVERSATION_PROMPT_TEMPLATE,
   joinPromptSections,
 } from "@taskcore/adapter-utils/server-utils";
-import {
-  DEFAULT_CURSOR_LOCAL_MODEL,
-  SANDBOX_INSTALL_COMMAND,
-} from "../index.js";
-import {
-  firstCursorDiagnosticLine,
-  parseCursorJsonl,
-  createCursorJsonlParser,
-  isCursorUnknownSessionError,
-} from "./parse.js";
+import { DEFAULT_CURSOR_LOCAL_MODEL, SANDBOX_INSTALL_COMMAND } from "../index.js";
+import { firstCursorDiagnosticLine, parseCursorJsonl, createCursorJsonlParser, isCursorUnknownSessionError } from "./parse.js";
 import { prepareCursorSandboxCommand } from "./remote-command.js";
 import { normalizeCursorStreamLine } from "../shared/stream.js";
 import { hasCursorTrustBypassArg } from "../shared/trust.js";
@@ -74,19 +63,13 @@ import { resolveCursorSkillsHome } from "./skills.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
-function hasNonEmptyEnvValue(
-  env: Record<string, string>,
-  key: string,
-): boolean {
+function hasNonEmptyEnvValue(env: Record<string, string>, key: string): boolean {
   const raw = env[key];
   return typeof raw === "string" && raw.trim().length > 0;
 }
 
-function resolveCursorBillingType(
-  env: Record<string, string>,
-): "api" | "subscription" {
-  return hasNonEmptyEnvValue(env, "CURSOR_API_KEY") ||
-    hasNonEmptyEnvValue(env, "OPENAI_API_KEY")
+function resolveCursorBillingType(env: Record<string, string>): "api" | "subscription" {
+  return hasNonEmptyEnvValue(env, "CURSOR_API_KEY") || hasNonEmptyEnvValue(env, "OPENAI_API_KEY")
     ? "api"
     : "subscription";
 }
@@ -107,8 +90,7 @@ function resolveProviderFromModel(model: string): string | null {
   if (!trimmed) return null;
   const slash = trimmed.indexOf("/");
   if (slash > 0) return trimmed.slice(0, slash);
-  if (trimmed.includes("sonnet") || trimmed.includes("claude"))
-    return "anthropic";
+  if (trimmed.includes("sonnet") || trimmed.includes("claude")) return "anthropic";
   if (trimmed.startsWith("gpt") || trimmed.startsWith("o")) return "openai";
   return null;
 }
@@ -133,21 +115,12 @@ function renderTaskcoreEnvNote(env: Record<string, string>): string {
   ].join("\n");
 }
 
-async function buildCursorSkillsDir(
-  config: Record<string, unknown>,
-): Promise<string> {
-  const tmp = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-cursor-skills-"),
-  );
+async function buildCursorSkillsDir(config: Record<string, unknown>): Promise<string> {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-cursor-skills-"));
   const target = path.join(tmp, "skills");
   await fs.mkdir(target, { recursive: true });
-  const availableEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredNames = new Set(
-    resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries),
-  );
+  const availableEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredNames = new Set(resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries));
   for (const entry of availableEntries) {
     if (!desiredNames.has(entry.key)) continue;
     if (isTaskcoreSkillSourceMissing(entry)) continue;
@@ -167,9 +140,8 @@ export async function ensureCursorSkillsInjected(
   onLog: AdapterExecutionContext["onLog"],
   options: EnsureCursorSkillsInjectedOptions = {},
 ) {
-  const skillsEntries =
-    options.skillsEntries ??
-    (options.skillsDir
+  const skillsEntries = options.skillsEntries
+    ?? (options.skillsDir
       ? (await fs.readdir(options.skillsDir, { withFileTypes: true }))
           .filter((entry) => entry.isDirectory())
           .map((entry) => ({
@@ -200,17 +172,11 @@ export async function ensureCursorSkillsInjected(
       `[taskcore] Removed maintainer-only Cursor skill "${skillName}" from ${skillsHome}\n`,
     );
   }
-  const linkSkill =
-    options.linkSkill ??
-    ((source: string, target: string) => fs.symlink(source, target));
+  const linkSkill = options.linkSkill ?? ((source: string, target: string) => fs.symlink(source, target));
   for (const entry of skillsEntries) {
     const target = path.join(skillsHome, entry.runtimeName);
     try {
-      const result = await ensureTaskcoreSkillSymlink(
-        entry.source,
-        target,
-        linkSkill,
-      );
+      const result = await ensureTaskcoreSkillSymlink(entry.source, target, linkSkill);
       if (result === "skipped") continue;
 
       await onLog(
@@ -226,27 +192,14 @@ export async function ensureCursorSkillsInjected(
   }
 }
 
-export async function execute(
-  ctx: AdapterExecutionContext,
-): Promise<AdapterExecutionResult> {
+export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
-  const {
-    runId,
-    agent,
-    runtime,
-    config,
-    context,
-    onLog,
-    onMeta,
-    onSpawn,
-    authToken,
-  } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
   const executionTarget = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
 
   const promptTemplate = asString(
     config.promptTemplate,
@@ -267,36 +220,21 @@ export async function execute(
   const agentHome = asString(workspaceContext.agentHome, "");
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome
-    ? ""
-    : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
-  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(
-    executionTarget,
-    cwd,
-  );
-  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
-  const cursorSkillEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredCursorSkillNames = resolveLegacyTaskcoreDesiredSkillNames(
-    config,
-    cursorSkillEntries,
-  );
+  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(executionTarget, cwd);
+  await ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd);
+  const cursorSkillEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredCursorSkillNames = resolveLegacyTaskcoreDesiredSkillNames(config, cursorSkillEntries);
   if (!executionTargetIsRemote) {
     await ensureCursorSkillsInjected(onLog, {
       skillsEntries: cursorSkillEntries.filter(
-        (entry) =>
-          desiredCursorSkillNames.includes(entry.key) &&
-          !isTaskcoreSkillSourceMissing(entry),
+        (entry) => desiredCursorSkillNames.includes(entry.key) && !isTaskcoreSkillSourceMissing(entry),
       ),
       skillsHome: resolveCursorSkillsHome(config),
     });
@@ -309,41 +247,27 @@ export async function execute(
   };
   env.TASKCORE_RUN_ID = runId;
   const wakeTaskId =
-    (typeof context.taskId === "string" &&
-      context.taskId.trim().length > 0 &&
-      context.taskId.trim()) ||
-    (typeof context.issueId === "string" &&
-      context.issueId.trim().length > 0 &&
-      context.issueId.trim()) ||
+    (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
+    (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
     null;
   const wakeReason =
-    typeof context.wakeReason === "string" &&
-    context.wakeReason.trim().length > 0
+    typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
       ? context.wakeReason.trim()
       : null;
   const wakeCommentId =
-    (typeof context.wakeCommentId === "string" &&
-      context.wakeCommentId.trim().length > 0 &&
-      context.wakeCommentId.trim()) ||
-    (typeof context.commentId === "string" &&
-      context.commentId.trim().length > 0 &&
-      context.commentId.trim()) ||
+    (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
+    (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
     null;
   const approvalId =
-    typeof context.approvalId === "string" &&
-    context.approvalId.trim().length > 0
+    typeof context.approvalId === "string" && context.approvalId.trim().length > 0
       ? context.approvalId.trim()
       : null;
   const approvalStatus =
-    typeof context.approvalStatus === "string" &&
-    context.approvalStatus.trim().length > 0
+    typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
       ? context.approvalStatus.trim()
       : null;
   const linkedIssueIds = Array.isArray(context.issueIds)
-    ? context.issueIds.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0,
-      )
+    ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     : [];
   const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
   if (wakeTaskId) {
@@ -425,19 +349,18 @@ export async function execute(
   let restoreRemoteWorkspace: (() => Promise<void>) | null = null;
   let localSkillsDir: string | null = null;
   let remoteRuntimeRootDir: string | null = null;
-  let taskcoreBridge: Awaited<
-    ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>
-  > = null;
+  let taskcoreBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>> = null;
 
-  if (executionTargetIsRemote) {
-    try {
-      localSkillsDir = await buildCursorSkillsDir(config);
-      await onLog(
-        "stdout",
-        `[taskcore] Syncing workspace and Cursor runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-      );
-      const preparedExecutionTargetRuntime =
-        await prepareAdapterExecutionTargetRuntime({
+  try {
+    if (executionTargetIsRemote) {
+      try {
+        localSkillsDir = await buildCursorSkillsDir(config);
+        await onLog(
+          "stdout",
+          `[taskcore] Syncing workspace and Cursor runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+        );
+        const preparedExecutionTargetRuntime = await prepareAdapterExecutionTargetRuntime({
+          privateRuntime: Boolean(config.managedAiConnection),
           runId,
           target: executionTarget,
           adapterKey: "cursor",
@@ -447,42 +370,35 @@ export async function execute(
           detectCommand: command,
           onProgress: (line) => onLog("stdout", line),
           onRuntimeProgress: ctx.onRuntimeProgress,
-          assets: [
-            {
-              key: "skills",
-              localDir: localSkillsDir,
-              followSymlinks: true,
-            },
-          ],
+          assets: [{
+            key: "skills",
+            localDir: localSkillsDir,
+            followSymlinks: true,
+          }],
         });
-      restoreRemoteWorkspace = () =>
-        preparedExecutionTargetRuntime.restoreWorkspace((line) =>
-          onLog("stdout", line),
-        );
-      effectiveExecutionCwd =
-        preparedExecutionTargetRuntime.workspaceRemoteDir ??
-        effectiveExecutionCwd;
-      refreshTaskcoreWorkspaceEnvForExecution({
-        env,
-        envConfig,
-        workspaceCwd: effectiveWorkspaceCwd,
-        workspaceSource,
-        workspaceId,
-        workspaceRepoUrl,
-        workspaceRepoRef,
-        workspaceHints,
-        agentHome,
-        executionTargetIsRemote,
-        executionCwd: effectiveExecutionCwd,
-      });
-      remoteRuntimeRootDir = preparedExecutionTargetRuntime.runtimeRootDir;
-      const managedHome =
-        adapterExecutionTargetUsesManagedHome(executionTarget);
-      if (managedHome && preparedExecutionTargetRuntime.runtimeRootDir) {
-        env.HOME = preparedExecutionTargetRuntime.runtimeRootDir;
-      }
-      const remoteHomeDir =
-        managedHome && preparedExecutionTargetRuntime.runtimeRootDir
+        restoreRemoteWorkspace = () =>
+          preparedExecutionTargetRuntime.restoreWorkspace((line) => onLog("stdout", line));
+        effectiveExecutionCwd = preparedExecutionTargetRuntime.workspaceRemoteDir ?? effectiveExecutionCwd;
+        refreshTaskcoreWorkspaceEnvForExecution({
+          env,
+          envConfig,
+          workspaceCwd: effectiveWorkspaceCwd,
+          workspaceSource,
+          workspaceId,
+          workspaceRepoUrl,
+          workspaceRepoRef,
+          workspaceHints,
+          agentHome,
+          executionTargetIsRemote,
+          executionCwd: effectiveExecutionCwd,
+        });
+        remoteRuntimeRootDir = preparedExecutionTargetRuntime.runtimeRootDir;
+        if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false && config.managedAiConnection && remoteRuntimeRootDir) Object.assign(env, managedRemoteHomeEnvironment(remoteRuntimeRootDir));
+        const managedHome = adapterExecutionTargetUsesManagedHome(executionTarget, Boolean(config.managedAiConnection));
+        if (managedHome && preparedExecutionTargetRuntime.runtimeRootDir) {
+          env.HOME = preparedExecutionTargetRuntime.runtimeRootDir;
+        }
+        const remoteHomeDir = managedHome && preparedExecutionTargetRuntime.runtimeRootDir
           ? preparedExecutionTargetRuntime.runtimeRootDir
           : await readAdapterExecutionTargetHomeDir(runId, executionTarget, {
               cwd,
@@ -491,353 +407,270 @@ export async function execute(
               graceSec,
               onLog,
             });
-      if (remoteHomeDir && preparedExecutionTargetRuntime.assetDirs.skills) {
-        const remoteSkillsDir = path.posix.join(
-          remoteHomeDir,
-          ".cursor",
-          "skills",
-        );
-        await runAdapterExecutionTargetShellCommand(
-          runId,
-          executionTarget,
-          `mkdir -p ${JSON.stringify(path.posix.dirname(remoteSkillsDir))} && rm -rf ${JSON.stringify(remoteSkillsDir)} && cp -a ${JSON.stringify(preparedExecutionTargetRuntime.assetDirs.skills)} ${JSON.stringify(remoteSkillsDir)}`,
-          { cwd, env, timeoutSec, graceSec, onLog },
-        );
+        if (remoteHomeDir && preparedExecutionTargetRuntime.assetDirs.skills) {
+          const remoteSkillsDir = path.posix.join(remoteHomeDir, ".cursor", "skills");
+          await runAdapterExecutionTargetShellCommand(
+            runId,
+            executionTarget,
+            `mkdir -p ${JSON.stringify(path.posix.dirname(remoteSkillsDir))} && rm -rf ${JSON.stringify(remoteSkillsDir)} && cp -a ${JSON.stringify(preparedExecutionTargetRuntime.assetDirs.skills)} ${JSON.stringify(remoteSkillsDir)}`,
+            { cwd, env, timeoutSec, graceSec, onLog },
+          );
+        }
+      } catch (error) {
+        await Promise.allSettled([
+          restoreRemoteWorkspace?.(),
+          localSkillsDir ? fs.rm(localSkillsDir, { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
+        ]);
+        restoreRemoteWorkspace = null;
+        throw error;
       }
-    } catch (error) {
-      await Promise.allSettled([
-        restoreRemoteWorkspace?.(),
-        localSkillsDir
-          ? fs
-              .rm(localSkillsDir, { recursive: true, force: true })
-              .catch(() => undefined)
-          : Promise.resolve(),
-      ]);
-      throw error;
     }
-  }
-  const finalSandboxCommand =
-    executionTarget?.kind === "remote" &&
-    executionTarget.transport === "sandbox"
+    const finalSandboxCommand = executionTarget?.kind === "remote" && executionTarget.transport === "sandbox"
       ? await prepareCursorSandboxCommand({
-          runId,
-          target: executionTarget,
-          command,
-          cwd,
-          env,
-          remoteSystemHomeDirHint: sandboxSystemHomeDir,
-          timeoutSec,
-          graceSec,
-        })
+        runId,
+        target: executionTarget,
+        command,
+        cwd,
+        env,
+        remoteSystemHomeDirHint: sandboxSystemHomeDir,
+        timeoutSec,
+        graceSec,
+      })
       : null;
-  if (finalSandboxCommand) {
-    command = finalSandboxCommand.command;
-    env = finalSandboxCommand.env;
-  }
-  const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(
-    executionTarget,
-    effectiveExecutionCwd,
-  );
-  const effectiveEnv = Object.fromEntries(
-    Object.entries({ ...process.env, ...env }).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
-  const billingType = resolveCursorBillingType(effectiveEnv);
-  const runtimeEnv = ensurePathInEnv(effectiveEnv);
-  await ensureAdapterExecutionTargetCommandResolvable(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-    {
+    if (finalSandboxCommand) {
+      command = finalSandboxCommand.command;
+      env = finalSandboxCommand.env;
+    }
+    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+    const effectiveEnv = Object.fromEntries(
+      Object.entries({ ...process.env, ...env }).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+    const billingType = resolveCursorBillingType(effectiveEnv);
+    const runtimeEnv = ensurePathInEnv(effectiveEnv);
+    await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
       installCommand: SANDBOX_INSTALL_COMMAND,
       timeoutSec,
-    },
-  );
-  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-  );
-  let loggedEnv = buildInvocationEnvForLogs(env, {
-    runtimeEnv,
-    includeRuntimeKeys: ["HOME"],
-    resolvedCommand,
-  });
-  if (
-    executionTargetIsRemote &&
-    adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)
-  ) {
-    taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
-      runId,
-      target: runtimeExecutionTarget,
-      enableSandboxDuplexBridge:
-        adapterExecutionTargetEnablesSandboxDuplexBridge(
-          runtimeExecutionTarget,
-        ),
-      duplexObservabilityRecorder:
-        adapterExecutionTargetDuplexObservabilityRecorder(
-          runtimeExecutionTarget,
-        ),
-      runtimeRootDir: remoteRuntimeRootDir,
-      adapterKey: "cursor",
-      timeoutSec,
-      hostApiToken: env.TASKCORE_API_KEY,
-      onLog,
     });
-    if (taskcoreBridge) {
-      Object.assign(env, taskcoreBridge.env);
-      loggedEnv = buildInvocationEnvForLogs(env, {
-        runtimeEnv: ensurePathInEnv({ ...process.env, ...env }),
-        includeRuntimeKeys: ["HOME"],
-        resolvedCommand,
+    const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, executionTarget, cwd, runtimeEnv);
+    let loggedEnv = buildInvocationEnvForLogs(env, {
+      runtimeEnv,
+      includeRuntimeKeys: ["HOME"],
+      resolvedCommand,
+    });
+    if (executionTargetIsRemote && adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)) {
+      taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
+        runId,
+        target: runtimeExecutionTarget,
+        enableSandboxDuplexBridge: adapterExecutionTargetEnablesSandboxDuplexBridge(runtimeExecutionTarget),
+        duplexObservabilityRecorder: adapterExecutionTargetDuplexObservabilityRecorder(runtimeExecutionTarget),
+        runtimeRootDir: remoteRuntimeRootDir,
+        adapterKey: "cursor",
+        timeoutSec,
+        hostApiToken: env.TASKCORE_API_KEY,
+        onLog,
       });
+      if (taskcoreBridge) {
+        Object.assign(env, taskcoreBridge.env);
+        loggedEnv = buildInvocationEnvForLogs(env, {
+          runtimeEnv: ensurePathInEnv({ ...process.env, ...env }),
+          includeRuntimeKeys: ["HOME"],
+          resolvedCommand,
+        });
+      }
     }
-  }
 
-  const runtimeSessionParams = parseObject(runtime.sessionParams);
-  const runtimeSessionId = asString(
-    runtimeSessionParams.sessionId,
-    runtime.sessionId ?? "",
-  );
-  const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-  const runtimeRemoteExecution = parseObject(
-    runtimeSessionParams.remoteExecution,
-  );
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    (runtimeSessionCwd.length === 0 ||
-      path.resolve(runtimeSessionCwd) ===
-        path.resolve(effectiveExecutionCwd)) &&
-    adapterExecutionTargetSessionMatches(
-      runtimeRemoteExecution,
-      runtimeExecutionTarget,
-    );
-  const sessionId = canResumeSession ? runtimeSessionId : null;
-  if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[taskcore] Cursor session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
-    );
-  } else if (runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[taskcore] Cursor session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
-    );
-  }
-
-  const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
-  const instructionsDir = instructionsFilePath
-    ? `${path.dirname(instructionsFilePath)}/`
-    : "";
-  let instructionsPrefix = "";
-  let instructionsChars = 0;
-  if (instructionsFilePath) {
-    try {
-      const instructionsContents = await fs.readFile(
-        instructionsFilePath,
-        "utf8",
-      );
-      instructionsPrefix =
-        `${instructionsContents}\n\n` +
-        `The above agent instructions were loaded from ${instructionsFilePath}. ` +
-        `Resolve any relative file references from ${instructionsDir}.\n\n`;
-      instructionsChars = instructionsPrefix.length;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+    const runtimeSessionParams = parseObject(runtime.sessionParams);
+    const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+    const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
+    const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
+    const canResumeSession =
+      runtimeSessionId.length > 0 &&
+      (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(effectiveExecutionCwd)) &&
+      adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
+    const sessionId = canResumeSession ? runtimeSessionId : null;
+    if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
       await onLog(
         "stdout",
-        `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+        `[taskcore] Cursor session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
+      );
+    } else if (runtimeSessionId && !canResumeSession) {
+      await onLog(
+        "stdout",
+        `[taskcore] Cursor session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
       );
     }
-  }
-  const commandNotes = (() => {
-    const notes: string[] = [];
-    if (autoTrustEnabled) {
-      notes.push("Auto-added --yolo to bypass interactive prompts.");
+
+    const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+    const instructionsDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
+    let instructionsPrefix = "";
+    let instructionsChars = 0;
+    if (instructionsFilePath) {
+      try {
+        const instructionsContents = await fs.readFile(instructionsFilePath, "utf8");
+        instructionsPrefix =
+          `${instructionsContents}\n\n` +
+          `The above agent instructions were loaded from ${instructionsFilePath}. ` +
+          `Resolve any relative file references from ${instructionsDir}.\n\n`;
+        instructionsChars = instructionsPrefix.length;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await onLog(
+          "stdout",
+          `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+        );
+      }
     }
-    notes.push("Prompt is piped to Cursor via stdin.");
-    const sandboxCommand = finalSandboxCommand ?? initialSandboxCommand;
-    if (sandboxCommand?.addedPathEntry) {
+    const commandNotes = (() => {
+      const notes: string[] = [];
+      if (autoTrustEnabled) {
+        notes.push("Auto-added --yolo to bypass interactive prompts.");
+      }
+      notes.push("Prompt is piped to Cursor via stdin.");
+      const sandboxCommand = finalSandboxCommand ?? initialSandboxCommand;
+      if (sandboxCommand?.addedPathEntry) {
+        notes.push(`Remote sandbox runs prepend ${sandboxCommand.addedPathEntry} to PATH.`);
+      }
+      if (sandboxCommand?.preferredCommandPath) {
+        notes.push(
+          `Remote sandbox runs prefer ${sandboxCommand.preferredCommandPath} when using the default Cursor entrypoint.`,
+        );
+      }
+      if (!instructionsFilePath) return notes;
+      if (instructionsPrefix.length > 0) {
+        notes.push(
+          `Loaded agent instructions from ${instructionsFilePath}`,
+          `Prepended instructions + path directive to prompt (relative references from ${instructionsDir}).`,
+        );
+        return notes;
+      }
       notes.push(
-        `Remote sandbox runs prepend ${sandboxCommand.addedPathEntry} to PATH.`,
-      );
-    }
-    if (sandboxCommand?.preferredCommandPath) {
-      notes.push(
-        `Remote sandbox runs prefer ${sandboxCommand.preferredCommandPath} when using the default Cursor entrypoint.`,
-      );
-    }
-    if (!instructionsFilePath) return notes;
-    if (instructionsPrefix.length > 0) {
-      notes.push(
-        `Loaded agent instructions from ${instructionsFilePath}`,
-        `Prepended instructions + path directive to prompt (relative references from ${instructionsDir}).`,
+        `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
       );
       return notes;
-    }
-    notes.push(
-      `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
-    );
-    return notes;
-  })();
+    })();
 
-  const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
-  const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
-  };
-  const buildPrompt = (resumedSession: boolean) => {
-    const renderedBootstrapPrompt =
-      !resumedSession && bootstrapPromptTemplate.trim().length > 0
-        ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
-        : "";
-    const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(
+    const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
+    const templateData = {
+      agentId: agent.id,
+      companyId: agent.companyId,
+      runId,
+      company: { id: agent.companyId },
+      agent,
+      run: { id: runId, source: "on_demand" },
       context,
-      {
+    };
+    const buildPrompt = (resumedSession: boolean) => {
+      const renderedBootstrapPrompt =
+        !resumedSession && bootstrapPromptTemplate.trim().length > 0
+          ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
+          : "";
+      const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(context, {
         resumedSession,
         includeCommunicationGuidance: false,
-      },
-    );
-    const shouldUseResumeDeltaPrompt = resumedSession && wakePrompt.length > 0;
-    const renderedPrompt =
-      shouldUseResumeDeltaPrompt ||
-      isTaskcoreRecoveryWakePayload(context.taskcoreWake)
+      });
+      const shouldUseResumeDeltaPrompt = resumedSession && wakePrompt.length > 0;
+      const renderedPrompt = shouldUseResumeDeltaPrompt || isTaskcoreRecoveryWakePayload(context.taskcoreWake)
         ? ""
         : renderTemplate(promptTemplate, templateData);
-    const sessionHandoffNote = asString(
-      context.taskcoreSessionHandoffMarkdown,
-      "",
-    ).trim();
-    const taskcoreEnvNote = renderTaskcoreEnvNote(env);
-    const basePrompt = joinPromptSections([
-      instructionsPrefix,
-      renderedBootstrapPrompt,
-      wakePrompt,
-      taskContextNote,
-      sessionHandoffNote,
-      taskcoreEnvNote,
-      renderedPrompt,
-    ]);
-    return {
-      basePrompt,
-      promptMetrics: {
-        promptChars: basePrompt.length,
-        instructionsChars,
-        bootstrapPromptChars: renderedBootstrapPrompt.length,
-        wakePromptChars: wakePrompt.length,
-        taskContextChars: taskContextNote.length,
-        sessionHandoffChars: sessionHandoffNote.length,
-        runtimeNoteChars: taskcoreEnvNote.length,
-        heartbeatPromptChars: renderedPrompt.length,
-      },
+      const sessionHandoffNote = asString(context.taskcoreSessionHandoffMarkdown, "").trim();
+      const taskcoreEnvNote = renderTaskcoreEnvNote(env);
+      const basePrompt = joinPromptSections([
+        instructionsPrefix,
+        renderedBootstrapPrompt,
+        wakePrompt,
+        taskContextNote,
+        sessionHandoffNote,
+        taskcoreEnvNote,
+        renderedPrompt,
+      ]);
+      return {
+        basePrompt,
+        promptMetrics: {
+          promptChars: basePrompt.length,
+          instructionsChars,
+          bootstrapPromptChars: renderedBootstrapPrompt.length,
+          wakePromptChars: wakePrompt.length,
+          taskContextChars: taskContextNote.length,
+          sessionHandoffChars: sessionHandoffNote.length,
+          runtimeNoteChars: taskcoreEnvNote.length,
+          heartbeatPromptChars: renderedPrompt.length,
+        },
+      };
     };
-  };
 
-  const buildArgs = (resumeSessionId: string | null) => {
-    const args = [
-      "-p",
-      "--output-format",
-      "stream-json",
-      "--workspace",
-      effectiveExecutionCwd,
-    ];
-    if (resumeSessionId) args.push("--resume", resumeSessionId);
-    if (model) args.push("--model", model);
-    if (mode) args.push("--mode", mode);
-    if (autoTrustEnabled) args.push("--yolo");
-    if (extraArgs.length > 0) args.push(...extraArgs);
-    return args;
-  };
+    const buildArgs = (resumeSessionId: string | null) => {
+      const args = ["-p", "--output-format", "stream-json", "--workspace", effectiveExecutionCwd];
+      if (resumeSessionId) args.push("--resume", resumeSessionId);
+      if (model) args.push("--model", model);
+      if (mode) args.push("--mode", mode);
+      if (autoTrustEnabled) args.push("--yolo");
+      if (extraArgs.length > 0) args.push(...extraArgs);
+      return args;
+    };
 
-  const runAttempt = async (resumeSessionId: string | null) => {
-    await hydrateFreshSessionHandoff(ctx, {
-      resumedSession: Boolean(resumeSessionId),
-    });
-    const { basePrompt, promptMetrics } = buildPrompt(Boolean(resumeSessionId));
-    const prompt = joinPromptSections([
-      selectInitialCommunicationGuidance(context, {
-        resumedSession: Boolean(resumeSessionId),
-      }),
-      basePrompt,
-    ]);
-    const args = buildArgs(resumeSessionId);
-    if (onMeta) {
-      await onMeta({
-        adapterType: "cursor",
-        command: resolvedCommand,
-        cwd: effectiveExecutionCwd,
-        commandNotes,
-        commandArgs: args,
-        env: loggedEnv,
-        prompt,
-        promptMetrics: { ...promptMetrics, promptChars: prompt.length },
-        context,
-      });
-    }
+    const runAttempt = async (resumeSessionId: string | null) => {
+      await hydrateFreshSessionHandoff(ctx, { resumedSession: Boolean(resumeSessionId) });
+      const { basePrompt, promptMetrics } = buildPrompt(Boolean(resumeSessionId));
+      const prompt = joinPromptSections([
+        selectInitialCommunicationGuidance(context, { resumedSession: Boolean(resumeSessionId) }),
+        basePrompt,
+      ]);
+      const args = buildArgs(resumeSessionId);
+      if (onMeta) {
+        await onMeta({
+          adapterType: "cursor",
+          command: resolvedCommand,
+          cwd: effectiveExecutionCwd,
+          commandNotes,
+          commandArgs: args,
+          env: loggedEnv,
+          prompt,
+          promptMetrics: { ...promptMetrics, promptChars: prompt.length },
+          context,
+        });
+      }
 
-    const consumeAccounting = createCursorJsonlParser();
-    const accountingLog = createUsageCheckpointLog(
-      onLog,
-      ctx.onUsage,
-      (stdout) => {
+      const consumeAccounting = createCursorJsonlParser();
+      const accountingLog = createUsageCheckpointLog(onLog, ctx.onUsage, stdout => {
         const parsed = consumeAccounting(stdout);
         const provider = resolveProviderFromModel(model);
-        const hasCompleteAccounting =
-          parsed.usageComplete || parsed.costUsd != null;
+        const hasCompleteAccounting = parsed.usageComplete || parsed.costUsd != null;
         return {
           usage: parsed.usageReported ? parsed.usage : undefined,
           costUsd: parsed.costUsd,
           costStatus: hasCompleteAccounting ? undefined : "unpriced",
-          usageBasis: "per_run",
-          provider,
-          biller: resolveCursorBiller(effectiveEnv, billingType, provider),
-          billingType,
-          model,
+          usageBasis: "per_run", provider,
+          biller: resolveCursorBiller(effectiveEnv, billingType, provider), billingType, model,
           complete: parsed.sawResult && hasCompleteAccounting,
         };
-      },
-    );
-    let stdoutLineBuffer = "";
-    const emitNormalizedStdoutLine = async (rawLine: string) => {
-      const normalized = normalizeCursorStreamLine(rawLine);
-      if (!normalized.line) return;
-      await accountingLog(
-        normalized.stream ?? "stdout",
-        `${normalized.line}\n`,
-      );
-    };
-    const flushStdoutChunk = async (chunk: string, finalize = false) => {
-      const combined = `${stdoutLineBuffer}${chunk}`;
-      const lines = combined.split(/\r?\n/);
-      stdoutLineBuffer = lines.pop() ?? "";
+      });
+      let stdoutLineBuffer = "";
+      const emitNormalizedStdoutLine = async (rawLine: string) => {
+        const normalized = normalizeCursorStreamLine(rawLine);
+        if (!normalized.line) return;
+        await accountingLog(normalized.stream ?? "stdout", `${normalized.line}\n`);
+      };
+      const flushStdoutChunk = async (chunk: string, finalize = false) => {
+        const combined = `${stdoutLineBuffer}${chunk}`;
+        const lines = combined.split(/\r?\n/);
+        stdoutLineBuffer = lines.pop() ?? "";
 
-      for (const line of lines) {
-        await emitNormalizedStdoutLine(line);
-      }
-
-      if (finalize) {
-        const trailing = stdoutLineBuffer.trim();
-        stdoutLineBuffer = "";
-        if (trailing) {
-          await emitNormalizedStdoutLine(trailing);
+        for (const line of lines) {
+          await emitNormalizedStdoutLine(line);
         }
-      }
-    };
 
-    const proc = await runAdapterExecutionTargetProcess(
-      runId,
-      runtimeExecutionTarget,
-      command,
-      args,
-      {
+        if (finalize) {
+          const trailing = stdoutLineBuffer.trim();
+          stdoutLineBuffer = "";
+          if (trailing) {
+            await emitNormalizedStdoutLine(trailing);
+          }
+        }
+      };
+
+      const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env,
@@ -855,126 +688,110 @@ export async function execute(
         },
         runLogTail: taskcoreBridge?.runLogTail,
         settleRunDisposition: taskcoreBridge?.settleRunDisposition,
-      },
-    );
-    await flushStdoutChunk("", true);
-    await accountingLog.flush();
+      });
+      await flushStdoutChunk("", true);
+      await accountingLog.flush();
 
-    return {
-      proc,
-      parsed: parseCursorJsonl(proc.stdout),
-    };
-  };
-
-  const providerFromModel = resolveProviderFromModel(model);
-
-  const toResult = (
-    attempt: {
-      proc: {
-        exitCode: number | null;
-        signal: string | null;
-        timedOut: boolean;
-        stdout: string;
-        stderr: string;
-        errorCode?: string | null;
+      return {
+        proc,
+        parsed: parseCursorJsonl(proc.stdout),
       };
-      parsed: ReturnType<typeof parseCursorJsonl>;
-    },
-    clearSessionOnMissingSession = false,
-  ): AdapterExecutionResult => {
-    const hasCompleteAccounting =
-      attempt.parsed.usageComplete || attempt.parsed.costUsd != null;
-    const usageComplete =
-      hasCompleteAccounting &&
-      (attempt.parsed.sawResult ||
-        (attempt.parsed.sawLegacyStep &&
-          attempt.proc.exitCode === 0 &&
-          !attempt.proc.signal &&
-          !attempt.proc.timedOut &&
-          !attempt.parsed.errorMessage));
-    if (attempt.proc.timedOut) {
+    };
+
+    const providerFromModel = resolveProviderFromModel(model);
+
+    const toResult = (
+      attempt: {
+        proc: {
+          exitCode: number | null;
+          signal: string | null;
+          timedOut: boolean;
+          stdout: string;
+          stderr: string;
+          errorCode?: string | null;
+        };
+        parsed: ReturnType<typeof parseCursorJsonl>;
+      },
+      clearSessionOnMissingSession = false,
+    ): AdapterExecutionResult => {
+      const hasCompleteAccounting = attempt.parsed.usageComplete || attempt.parsed.costUsd != null;
+      const usageComplete = hasCompleteAccounting && (attempt.parsed.sawResult || (attempt.parsed.sawLegacyStep
+        && attempt.proc.exitCode === 0 && !attempt.proc.signal && !attempt.proc.timedOut
+        && !attempt.parsed.errorMessage));
+      if (attempt.proc.timedOut) {
+        return {
+          exitCode: attempt.proc.exitCode,
+          signal: attempt.proc.signal,
+          timedOut: true,
+          usageComplete,
+          usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
+          usageBasis: "per_run",
+          provider: providerFromModel,
+          biller: resolveCursorBiller(effectiveEnv, billingType, providerFromModel),
+          model,
+          billingType,
+          costUsd: attempt.parsed.costUsd,
+          costStatus: hasCompleteAccounting ? undefined : "unpriced",
+          errorMessage: `Timed out after ${timeoutSec}s`,
+          clearSession: clearSessionOnMissingSession,
+        };
+      }
+
+      const resolvedSessionId = attempt.parsed.sessionId ?? runtimeSessionId ?? runtime.sessionId ?? null;
+      const resolvedSessionParams = resolvedSessionId
+        ? ({
+            sessionId: resolvedSessionId,
+            cwd: effectiveExecutionCwd,
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
+            ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
+            ...(executionTargetIsRemote
+              ? {
+                  remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
+                }
+              : {}),
+          } as Record<string, unknown>)
+        : null;
+      const parsedError = typeof attempt.parsed.errorMessage === "string" ? attempt.parsed.errorMessage.trim() : "";
+      const stderrLine = firstCursorDiagnosticLine(attempt.proc.stderr);
+      const fallbackErrorMessage =
+        parsedError ||
+        stderrLine ||
+        `Cursor exited with code ${attempt.proc.exitCode ?? -1}`;
+
       return {
         exitCode: attempt.proc.exitCode,
         signal: attempt.proc.signal,
-        timedOut: true,
+        timedOut: false,
         usageComplete,
-        usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
         usageBasis: "per_run",
+        errorMessage:
+          (attempt.proc.exitCode ?? 0) === 0
+            ? null
+            : fallbackErrorMessage,
+        // Forward the transport-level error code from the run-disposition seam. A
+        // lost duplex control channel surfaces the typed `duplex_channel_lost`
+        // code; every other result carries no code here.
+        errorCode: attempt.proc.errorCode ?? null,
+        usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
+        sessionId: resolvedSessionId,
+        sessionParams: resolvedSessionParams,
+        sessionDisplayId: resolvedSessionId,
         provider: providerFromModel,
-        biller: resolveCursorBiller(
-          effectiveEnv,
-          billingType,
-          providerFromModel,
-        ),
+        biller: resolveCursorBiller(effectiveEnv, billingType, providerFromModel),
         model,
         billingType,
         costUsd: attempt.parsed.costUsd,
         costStatus: hasCompleteAccounting ? undefined : "unpriced",
-        errorMessage: `Timed out after ${timeoutSec}s`,
-        clearSession: clearSessionOnMissingSession,
+        resultJson: {
+          stdout: attempt.proc.stdout,
+          stderr: attempt.proc.stderr,
+        },
+        summary: attempt.parsed.summary,
+        clearSession: Boolean(clearSessionOnMissingSession && !resolvedSessionId),
       };
-    }
-
-    const resolvedSessionId =
-      attempt.parsed.sessionId ?? runtimeSessionId ?? runtime.sessionId ?? null;
-    const resolvedSessionParams = resolvedSessionId
-      ? ({
-          sessionId: resolvedSessionId,
-          cwd: effectiveExecutionCwd,
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
-          ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
-          ...(executionTargetIsRemote
-            ? {
-                remoteExecution: adapterExecutionTargetSessionIdentity(
-                  runtimeExecutionTarget,
-                ),
-              }
-            : {}),
-        } as Record<string, unknown>)
-      : null;
-    const parsedError =
-      typeof attempt.parsed.errorMessage === "string"
-        ? attempt.parsed.errorMessage.trim()
-        : "";
-    const stderrLine = firstCursorDiagnosticLine(attempt.proc.stderr);
-    const fallbackErrorMessage =
-      parsedError ||
-      stderrLine ||
-      `Cursor exited with code ${attempt.proc.exitCode ?? -1}`;
-
-    return {
-      exitCode: attempt.proc.exitCode,
-      signal: attempt.proc.signal,
-      timedOut: false,
-      usageComplete,
-      usageBasis: "per_run",
-      errorMessage:
-        (attempt.proc.exitCode ?? 0) === 0 ? null : fallbackErrorMessage,
-      // Forward the transport-level error code from the run-disposition seam. A
-      // lost duplex control channel surfaces the typed `duplex_channel_lost`
-      // code; every other result carries no code here.
-      errorCode: attempt.proc.errorCode ?? null,
-      usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
-      sessionId: resolvedSessionId,
-      sessionParams: resolvedSessionParams,
-      sessionDisplayId: resolvedSessionId,
-      provider: providerFromModel,
-      biller: resolveCursorBiller(effectiveEnv, billingType, providerFromModel),
-      model,
-      billingType,
-      costUsd: attempt.parsed.costUsd,
-      costStatus: hasCompleteAccounting ? undefined : "unpriced",
-      resultJson: {
-        stdout: attempt.proc.stdout,
-        stderr: attempt.proc.stderr,
-      },
-      summary: attempt.parsed.summary,
-      clearSession: Boolean(clearSessionOnMissingSession && !resolvedSessionId),
     };
-  };
 
-  try {
     const initial = await runAttempt(sessionId);
     if (
       sessionId &&
@@ -994,20 +811,21 @@ export async function execute(
     try {
       await providerStop.collectBeforeRestore();
     } finally {
-      if (taskcoreBridge) {
-        await taskcoreBridge.stop();
-      }
-      if (restoreRemoteWorkspace) {
-        await onLog(
-          "stdout",
-          `[taskcore] Restoring workspace changes from ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-        );
-        await restoreRemoteWorkspace();
-      }
-      if (localSkillsDir) {
-        await fs
-          .rm(localSkillsDir, { recursive: true, force: true })
-          .catch(() => undefined);
+      try {
+        if (taskcoreBridge) {
+          await taskcoreBridge.stop();
+        }
+      } finally {
+        if (restoreRemoteWorkspace) {
+          await onLog(
+            "stdout",
+            `[taskcore] Restoring workspace changes from ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+          ).catch(() => undefined);
+          await restoreRemoteWorkspace();
+        }
+        if (localSkillsDir) {
+          await fs.rm(localSkillsDir, { recursive: true, force: true }).catch(() => undefined);
+        }
       }
     }
   }
