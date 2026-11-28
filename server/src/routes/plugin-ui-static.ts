@@ -32,6 +32,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import type { Db } from "@taskcore/db";
+import type { PluginRecord } from "@taskcore/shared";
 import { pluginRegistryService } from "../services/plugin-registry.js";
 import { logger } from "../middleware/logger.js";
 import { assertCompanyAccess } from "./authz.js";
@@ -52,6 +53,7 @@ import { badRequest } from "../errors.js";
  * The hash portion must be at least 8 hex characters to avoid false positives.
  */
 const CONTENT_HASH_PATTERN = /[.-][a-fA-F0-9]{8,}\.\w+$/;
+const UUID_INPUT_PATTERN = /^[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}$/i;
 
 /**
  * Cache-Control header for content-hashed files.
@@ -118,13 +120,10 @@ export function resolvePluginUiDir(
   if (packagePath) {
     const resolvedPackagePath = path.resolve(packagePath);
     if (fs.existsSync(resolvedPackagePath)) {
-      const uiDirFromPackagePath = path.resolve(
-        resolvedPackagePath,
-        entrypointsUi,
-      );
+      const uiDirFromPackagePath = path.resolve(resolvedPackagePath, entrypointsUi);
       if (
-        uiDirFromPackagePath.startsWith(resolvedPackagePath) &&
-        fs.existsSync(uiDirFromPackagePath)
+        uiDirFromPackagePath.startsWith(resolvedPackagePath)
+        && fs.existsSync(uiDirFromPackagePath)
       ) {
         return uiDirFromPackagePath;
       }
@@ -136,11 +135,7 @@ export function resolvePluginUiDir(
   let packageRoot: string;
   if (packageName.startsWith("@")) {
     // Scoped package: @scope/name -> node_modules/@scope/name
-    packageRoot = path.join(
-      localPluginDir,
-      "node_modules",
-      ...packageName.split("/"),
-    );
+    packageRoot = path.join(localPluginDir, "node_modules", ...packageName.split("/"));
   } else {
     packageRoot = path.join(localPluginDir, "node_modules", packageName);
   }
@@ -199,6 +194,7 @@ export interface PluginUiStaticRouteOptions {
    * Defaults to the standard `~/.taskcore/plugins/` location.
    */
   localPluginDir: string;
+  resolvePackageRoot?: (plugin: PluginRecord) => string;
 }
 
 /**
@@ -214,10 +210,7 @@ export interface PluginUiStaticRouteOptions {
  * @param options - Configuration options
  * @returns Express router
  */
-export function pluginUiStaticRoutes(
-  db: Db,
-  options: PluginUiStaticRouteOptions,
-) {
+export function pluginUiStaticRoutes(db: Db, options: PluginUiStaticRouteOptions) {
   const router = Router();
   const registry = pluginRegistryService(db);
   const log = logger.child({ service: "plugin-ui-static" });
@@ -246,7 +239,7 @@ export function pluginUiStaticRoutes(
     const rawParam = req.params.filePath;
     const rawFilePath = Array.isArray(rawParam)
       ? rawParam.join("/")
-      : (rawParam as string | undefined);
+      : rawParam as string | undefined;
 
     if (!rawFilePath || rawFilePath.length === 0) {
       res.status(400).json({ error: "File path is required" });
@@ -255,16 +248,11 @@ export function pluginUiStaticRoutes(
 
     // Step 1: Look up the plugin
     let plugin = null;
-    try {
+    const uuidInput = pluginId.startsWith("{") && pluginId.endsWith("}")
+      ? pluginId.slice(1, -1)
+      : pluginId;
+    if (UUID_INPUT_PATTERN.test(uuidInput)) {
       plugin = await registry.getById(pluginId);
-    } catch (error) {
-      const maybeCode =
-        typeof error === "object" && error !== null && "code" in error
-          ? (error as { code?: unknown }).code
-          : undefined;
-      if (maybeCode !== "22P02") {
-        throw error;
-      }
     }
     if (!plugin) {
       plugin = await registry.getByKey(pluginId);
@@ -296,8 +284,7 @@ export function pluginUiStaticRoutes(
     ) {
       throw badRequest('"companyId" must be a string when provided');
     }
-    const companyId =
-      typeof rawCompanyId === "string" ? rawCompanyId.trim() : "";
+    const companyId = typeof rawCompanyId === "string" ? rawCompanyId.trim() : "";
     if (companyId) {
       assertCompanyAccess(req, companyId);
     }
@@ -306,19 +293,16 @@ export function pluginUiStaticRoutes(
     // local dev server when a plugin author has configured hot-reload.
     // See PLUGIN_SPEC.md §27.2 — Local Development Workflow
     try {
-      const configRow = companyId
-        ? await registry.getConfig(plugin.id, companyId)
-        : null;
+      const configRow = companyId ? await registry.getConfig(plugin.id, companyId) : null;
       const devUiUrl =
         configRow &&
         typeof configRow === "object" &&
         "configJson" in configRow &&
-        (configRow as { configJson: Record<string, unknown> }).configJson
-          ?.devUiUrl;
+        (configRow as { configJson: Record<string, unknown> }).configJson?.devUiUrl;
 
       if (typeof devUiUrl === "string" && devUiUrl.length > 0) {
         // Dev proxy is only available in development mode
-        if (process.env.NODE_ENV === "production") {
+        if (options.resolvePackageRoot || process.env.NODE_ENV === "production") {
           log.warn(
             { pluginId: plugin.id },
             "plugin-ui-static: devUiUrl ignored in production",
@@ -348,19 +332,11 @@ export function pluginUiStaticRoutes(
           }
 
           // Proxy the request to the dev server
-          const targetUrl = new URL(
-            rawFilePath,
-            devUiUrl.endsWith("/") ? devUiUrl : devUiUrl + "/",
-          );
+          const targetUrl = new URL(rawFilePath, devUiUrl.endsWith("/") ? devUiUrl : devUiUrl + "/");
 
           // SSRF protection: only allow http/https and localhost targets for dev proxy
-          if (
-            targetUrl.protocol !== "http:" &&
-            targetUrl.protocol !== "https:"
-          ) {
-            res
-              .status(400)
-              .json({ error: "devUiUrl must use http or https protocol" });
+          if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
+            res.status(400).json({ error: "devUiUrl must use http or https protocol" });
             return;
           }
 
@@ -391,9 +367,7 @@ export function pluginUiStaticRoutes(
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 10_000);
             try {
-              const upstream = await fetch(targetUrl.href, {
-                signal: controller.signal,
-              });
+              const upstream = await fetch(targetUrl.href, { signal: controller.signal });
               if (!upstream.ok) {
                 res.status(upstream.status).json({
                   error: `Dev server returned ${upstream.status}`,
@@ -416,10 +390,7 @@ export function pluginUiStaticRoutes(
               {
                 pluginId: plugin.id,
                 devUiUrl,
-                err:
-                  proxyErr instanceof Error
-                    ? proxyErr.message
-                    : String(proxyErr),
+                err: proxyErr instanceof Error ? proxyErr.message : String(proxyErr),
               },
               "plugin-ui-static: failed to proxy to devUiUrl, falling back to static",
             );
@@ -432,20 +403,19 @@ export function pluginUiStaticRoutes(
     }
 
     // Step 3: Resolve the plugin's UI directory
-    const uiDir = resolvePluginUiDir(
-      options.localPluginDir,
-      plugin.packageName,
-      manifest.entrypoints.ui,
-      plugin.packagePath,
-    );
+    let uiDir: string | null;
+    try {
+      uiDir = options.resolvePackageRoot
+        ? path.resolve(options.resolvePackageRoot(plugin), manifest.entrypoints.ui)
+        : resolvePluginUiDir(options.localPluginDir, plugin.packageName, manifest.entrypoints.ui, plugin.packagePath);
+    } catch {
+      res.status(503).json({ error: "Plugin package is unavailable in the current image" });
+      return;
+    }
 
     if (!uiDir) {
       log.warn(
-        {
-          pluginId: plugin.id,
-          pluginKey: plugin.pluginKey,
-          packageName: plugin.packageName,
-        },
+        { pluginId: plugin.id, pluginKey: plugin.pluginKey, packageName: plugin.packageName },
         "plugin-ui-static: UI directory not found on disk",
       );
       res.status(404).json({ error: "Plugin UI directory not found" });
