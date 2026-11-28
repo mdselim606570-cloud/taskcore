@@ -9,7 +9,7 @@ pnpm --filter @taskcore/ui exec storybook dev --port 6010 --host 127.0.0.1 --no-
 ## Connector catalog chips
 
 **Apps → Catalog source selection → Chips** is the focused catalog preview.
-The four text chips are **Taskcore**, **Composio**, **Installed**, and **All**.
+The five text chips are **Taskcore**, **Composio**, **Arcade**, **Installed**, and **All**.
 The selected chip has a neutral pill background; the other choices are plain text.
 Connected accounts stay above discovery. Installed shows only saved native and
 Composio apps. All includes every catalog source, including Arcade. Searching
@@ -108,6 +108,7 @@ agent ID as assignee. A scoped agent fixture provides the matching display name.
 Task submission is also intercepted locally and displays a confirmation without
 persisting a real issue. Fixture overrides and the temporary agent cache entry
 are cleaned up on unmount.
+
 
 ## Full agent configuration review
 
