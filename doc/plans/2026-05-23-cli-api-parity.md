@@ -76,7 +76,7 @@ Resolution order:
 
 Behavior requirements:
 
-- `taskcore connect` must show the resolved API base before any auth or mutation and allow the user to override it.
+- `khulnasoft connect` must show the resolved API base before any auth or mutation and allow the user to override it.
 - Non-interactive commands must accept `--api-base` and produce a clear connection error that includes the attempted URL and a health-check hint.
 - Profiles must persist `apiBase` so a board/agent persona is always tied to the API instance it was created for.
 - Commands that mint or use tokens must not silently fall back to a different API base if a stored credential is missing. They should ask interactively or fail with instructions in non-interactive mode.
@@ -89,7 +89,7 @@ Behavior requirements:
 Command:
 
 ```sh
-taskcore connect
+khulnasoft connect
 ```
 
 Flow:
@@ -132,9 +132,9 @@ Expected profile shape should evolve from today's context:
 Commands:
 
 ```sh
-taskcore token board create --company-id <company-id> --name "external-admin"
-taskcore token board list
-taskcore token board revoke <key-id>
+khulnasoft token board create --company-id <company-id> --name "external-admin"
+khulnasoft token board list
+khulnasoft token board revoke <key-id>
 ```
 
 Requirements:
@@ -162,9 +162,9 @@ API gap:
 Commands:
 
 ```sh
-taskcore token agent create --company-id <company-id> --agent <agent-id-or-name> --name "external-worker"
-taskcore token agent list --company-id <company-id> --agent <agent-id-or-name>
-taskcore token agent revoke --agent <agent-id-or-name> <key-id>
+khulnasoft token agent create --company-id <company-id> --agent <agent-id-or-name> --name "external-worker"
+khulnasoft token agent list --company-id <company-id> --agent <agent-id-or-name>
+khulnasoft token agent revoke --agent <agent-id-or-name> <key-id>
 ```
 
 Requirements:
@@ -190,15 +190,15 @@ CLI gap:
 Required user-facing shape:
 
 ```sh
-taskcore agent-prompt <agent-name-or-id> <agent-api-key> "Prompt here"
+khulnasoft agent-prompt <agent-name-or-id> <agent-api-key> "Prompt here"
 ```
 
 Recommended safer variants:
 
 ```sh
-taskcore agent prompt --agent <agent-name-or-id> --api-key-env TASKCORE_API_KEY "Prompt here"
-taskcore agent prompt --profile my-agent "Prompt here"
-taskcore board prompt --agent <agent-name-or-id> "Prompt here"
+khulnasoft agent prompt --agent <agent-name-or-id> --api-key-env TASKCORE_API_KEY "Prompt here"
+khulnasoft agent prompt --profile my-agent "Prompt here"
+khulnasoft board prompt --agent <agent-name-or-id> "Prompt here"
 ```
 
 Behavior:
@@ -287,12 +287,12 @@ Missing CLI surfaces:
 CLI commands to add:
 
 ```sh
-taskcore agent wake <agent>
-taskcore run list --company-id <company-id>
-taskcore run get <run-id>
-taskcore run log <run-id>
-taskcore run cancel <run-id>
-taskcore issue runs <issue-id>
+khulnasoft agent wake <agent>
+khulnasoft run list --company-id <company-id>
+khulnasoft run get <run-id>
+khulnasoft run log <run-id>
+khulnasoft run cancel <run-id>
+khulnasoft issue runs <issue-id>
 ```
 
 ### P1: Projects and Goals
@@ -313,8 +313,8 @@ Missing CLI surfaces:
 Commands:
 
 ```sh
-taskcore project list|get|create|update|delete
-taskcore goal list|get|create|update|delete
+khulnasoft project list|get|create|update|delete
+khulnasoft goal list|get|create|update|delete
 ```
 
 ### P1: Issue Parity Beyond Basic CRUD
@@ -361,14 +361,14 @@ Missing CLI surfaces:
 Commands:
 
 ```sh
-taskcore issue child create <issue-id>
-taskcore issue document list|get|put|delete|lock|unlock|revisions|restore
-taskcore issue work-product list|create|update|delete
-taskcore issue interaction list|create|accept|reject|respond|cancel
-taskcore issue attachment list|upload|download|delete
-taskcore issue force-release <issue-id>
-taskcore issue label list|create|delete
-taskcore issue read|unread|archive|unarchive
+khulnasoft issue child create <issue-id>
+khulnasoft issue document list|get|put|delete|lock|unlock|revisions|restore
+khulnasoft issue work-product list|create|update|delete
+khulnasoft issue interaction list|create|accept|reject|respond|cancel
+khulnasoft issue attachment list|upload|download|delete
+khulnasoft issue force-release <issue-id>
+khulnasoft issue label list|create|delete
+khulnasoft issue read|unread|archive|unarchive
 ```
 
 ### P1: Agent Lifecycle and Configuration
@@ -405,11 +405,11 @@ Missing CLI surfaces:
 Commands:
 
 ```sh
-taskcore agent create|update|pause|resume|approve|terminate|delete
-taskcore agent org
-taskcore agent config get|revisions|rollback
-taskcore agent instructions get|set|file
-taskcore adapter list|models|profiles|detect|test|install|enable|disable|reload
+khulnasoft agent create|update|pause|resume|approve|terminate|delete
+khulnasoft agent org
+khulnasoft agent config get|revisions|rollback
+khulnasoft agent instructions get|set|file
+khulnasoft adapter list|models|profiles|detect|test|install|enable|disable|reload
 ```
 
 ### P1: Costs, Budgets, and Finance
@@ -430,10 +430,10 @@ Missing CLI surfaces:
 Commands:
 
 ```sh
-taskcore cost summary|by-agent|by-project|by-provider|issue
-taskcore cost event create
-taskcore finance event create|list|summary
-taskcore budget overview|set-company|set-agent|policy-create|incident-resolve
+khulnasoft cost summary|by-agent|by-project|by-provider|issue
+khulnasoft cost event create
+khulnasoft finance event create|list|summary
+khulnasoft budget overview|set-company|set-agent|policy-create|incident-resolve
 ```
 
 ### P1: Access, Invites, and Memberships
@@ -456,10 +456,10 @@ Missing CLI surfaces:
 Commands:
 
 ```sh
-taskcore invite create|list|revoke|show|onboarding
-taskcore join list|approve|reject|claim-key
-taskcore member list|update|archive|permissions
-taskcore admin user list|promote|demote|company-access
+khulnasoft invite create|list|revoke|show|onboarding
+khulnasoft join list|approve|reject|claim-key
+khulnasoft member list|update|archive|permissions
+khulnasoft admin user list|promote|demote|company-access
 ```
 
 ### P2: Routines, Workspaces, Environments
@@ -477,10 +477,10 @@ Missing CLI surfaces:
 Commands:
 
 ```sh
-taskcore routine list|create|get|update|run|runs|trigger|revision
-taskcore environment list|create|get|update|delete|probe|leases
-taskcore workspace list|get|update|operations|runtime
-taskcore project workspace list|create|update|delete|runtime
+khulnasoft routine list|create|get|update|run|runs|trigger|revision
+khulnasoft environment list|create|get|update|delete|probe|leases
+khulnasoft workspace list|get|update|operations|runtime
+khulnasoft project workspace list|create|update|delete|runtime
 ```
 
 ### P2: Instance, Sidebar, Assets, Profile, and Miscellaneous
@@ -514,31 +514,31 @@ Missing CLI surfaces:
 Recommended command hierarchy:
 
 ```text
-taskcore connect
-taskcore token board|agent create|list|revoke
-taskcore whoami
-taskcore prompt ...
-taskcore board ...
-taskcore agent ...
-taskcore issue ...
-taskcore project ...
-taskcore goal ...
-taskcore run ...
-taskcore cost ...
-taskcore budget ...
-taskcore routine ...
-taskcore environment ...
-taskcore workspace ...
-taskcore invite ...
-taskcore member ...
-taskcore plugin ...
-taskcore instance ...
+khulnasoft connect
+khulnasoft token board|agent create|list|revoke
+khulnasoft whoami
+khulnasoft prompt ...
+khulnasoft board ...
+khulnasoft agent ...
+khulnasoft issue ...
+khulnasoft project ...
+khulnasoft goal ...
+khulnasoft run ...
+khulnasoft cost ...
+khulnasoft budget ...
+khulnasoft routine ...
+khulnasoft environment ...
+khulnasoft workspace ...
+khulnasoft invite ...
+khulnasoft member ...
+khulnasoft plugin ...
+khulnasoft instance ...
 ```
 
 Alias policy:
 
 - Keep existing commands working.
-- Add aliases only for high-frequency flows, for example `taskcore ask` as an alias for `taskcore prompt`.
+- Add aliases only for high-frequency flows, for example `khulnasoft ask` as an alias for `khulnasoft prompt`.
 
 ## Authorization Rules
 
@@ -598,12 +598,12 @@ Automated tests should prefer mocked HTTP/server fixtures where possible. Live/A
 
 ## Acceptance Criteria
 
-- A new user can run `taskcore connect`, confirm or override the API base, select board or agent, and get a saved working profile tied to that API base.
+- A new user can run `khulnasoft connect`, confirm or override the API base, select board or agent, and get a saved working profile tied to that API base.
 - A board operator can mint an agent key for a selected agent in a selected company without using `agent local-cli`.
 - A script can run a one-liner equivalent to:
 
 ```sh
-taskcore agent-prompt AgentName "$AGENT_API_KEY" "Prompt here"
+khulnasoft agent-prompt AgentName "$AGENT_API_KEY" "Prompt here"
 ```
 
 - The one-liner creates or updates Taskcore work, does not require a browser, and fails with a clear company/agent mismatch error when the token does not belong to the requested agent.
