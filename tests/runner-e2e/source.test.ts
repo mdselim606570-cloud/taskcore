@@ -16,14 +16,15 @@ describe("runner E2E source provenance", () => {
           GITHUB_SHA: "workflow-sha",
           GITHUB_REF: "refs/heads/master",
           GITHUB_SERVER_URL: "https://github.com",
-          GITHUB_repository: "khulnasoft/taskcore",
+          GITHUB_REPOSITORY: "khulnasoft/taskcore",
           GITHUB_RUN_ID: "123",
         },
       ),
     ).toEqual({
       sha: "target-sha",
       ref: "refs/heads/target",
-      workflowRunUrl: "https://github.com/khulnasoft/taskcore/actions/runs/123",
+      workflowRunUrl:
+        "https://github.com/khulnasoft/taskcore/actions/runs/123",
     });
   });
 
@@ -39,14 +40,15 @@ describe("runner E2E source provenance", () => {
           GITHUB_SHA: "workflow-sha",
           GITHUB_REF: "refs/heads/master",
           GITHUB_SERVER_URL: "https://github.com",
-          GITHUB_repository: "khulnasoft/taskcore",
+          GITHUB_REPOSITORY: "khulnasoft/taskcore",
           GITHUB_RUN_ID: "456",
         },
       ),
     ).toEqual({
       sha: "result-sha",
       ref: "refs/heads/master",
-      workflowRunUrl: "https://github.com/khulnasoft/taskcore/actions/runs/456",
+      workflowRunUrl:
+        "https://github.com/khulnasoft/taskcore/actions/runs/456",
     });
     expect(resolveRunnerE2ESource(null, {})).toEqual({
       sha: null,
