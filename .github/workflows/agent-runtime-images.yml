@@ -17,10 +17,10 @@ on:
 permissions:
   contents: read
   packages: write
-  id-token: write # cosign keyless OIDC
+  id-token: write   # cosign keyless OIDC
 
 env:
-  REGISTRY: ghcr.io/taskcore
+  REGISTRY: ghcr.io/khulnasoft
   VERSION: ${{ github.event.inputs.version || format('git-{0}', github.sha) }}
 
 jobs:
