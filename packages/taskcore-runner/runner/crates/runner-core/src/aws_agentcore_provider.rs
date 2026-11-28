@@ -1644,8 +1644,10 @@ impl Provider for AwsAgentCoreHarnessProvider {
     }
 
     fn destroy_session(&mut self) -> Result<(), LocalRunnerError> {
-        self.worker
-            .stop_runtime(format!("taskcore-delete-{}", sha_hex(&self.session_id, 32)))?;
+        self.worker.stop_runtime(format!(
+            "taskcore-delete-{}",
+            sha_hex(&self.session_id, 32)
+        ))?;
         self.worker.delete_memory()?;
         self.worker.shutdown();
         Ok(())
