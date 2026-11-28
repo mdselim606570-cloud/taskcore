@@ -2,40 +2,25 @@ import type { KubeClients } from "./kube-client.js";
 import { buildNetworkPolicyManifests } from "./network-policy.js";
 import { buildCiliumNetworkPolicyManifest } from "./cilium-network-policy.js";
 
-export const NETWORK_EGRESS_GRANT_PATH =
-  "executionWorkspaceSettings.networkEgress";
+export const NETWORK_EGRESS_GRANT_PATH = "executionWorkspaceSettings.networkEgress";
 
 export interface ScopedNetworkEgressGrant {
   allowFqdns: string[];
   allowCidrs: string[];
 }
 
-export function parseScopedNetworkEgressGrant(
-  settings: unknown,
-): ScopedNetworkEgressGrant {
+export function parseScopedNetworkEgressGrant(settings: unknown): ScopedNetworkEgressGrant {
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     return { allowFqdns: [], allowCidrs: [] };
   }
   const networkEgress = (settings as Record<string, unknown>).networkEgress;
-  if (
-    !networkEgress ||
-    typeof networkEgress !== "object" ||
-    Array.isArray(networkEgress)
-  ) {
+  if (!networkEgress || typeof networkEgress !== "object" || Array.isArray(networkEgress)) {
     return { allowFqdns: [], allowCidrs: [] };
   }
   const record = networkEgress as Record<string, unknown>;
-  const strings = (value: unknown) =>
-    Array.isArray(value)
-      ? [
-          ...new Set(
-            value
-              .filter((item): item is string => typeof item === "string")
-              .map((item) => item.trim())
-              .filter(Boolean),
-          ),
-        ]
-      : [];
+  const strings = (value: unknown) => Array.isArray(value)
+    ? [...new Set(value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean))]
+    : [];
   return {
     allowFqdns: strings(record.allowFqdns).map((fqdn) => fqdn.toLowerCase()),
     allowCidrs: strings(record.allowCidrs),
@@ -51,17 +36,12 @@ export async function createScopedNetworkEgressPolicy(input: {
   ownerReference: Record<string, unknown>;
   grant: ScopedNetworkEgressGrant;
 }): Promise<string | null> {
-  if (
-    input.grant.allowFqdns.length === 0 &&
-    input.grant.allowCidrs.length === 0
-  )
-    return null;
+  if (input.grant.allowFqdns.length === 0 && input.grant.allowCidrs.length === 0) return null;
   const suffix = "-egress";
   const maxWorkloadLength = 253 - suffix.length;
-  const workloadName =
-    input.workloadName.length <= maxWorkloadLength
-      ? input.workloadName
-      : `${input.workloadName.slice(0, maxWorkloadLength - 26)}-${input.workloadName.slice(-25)}`;
+  const workloadName = input.workloadName.length <= maxWorkloadLength
+    ? input.workloadName
+    : `${input.workloadName.slice(0, maxWorkloadLength - 26)}-${input.workloadName.slice(-25)}`;
   const name = `${workloadName}${suffix}`;
   if (input.mode === "cilium") {
     const manifest = buildCiliumNetworkPolicyManifest({
@@ -92,10 +72,7 @@ export async function createScopedNetworkEgressPolicy(input: {
       includeBaseRules: false,
       ownerReferences: [input.ownerReference],
     });
-    await input.clients.networking.createNamespacedNetworkPolicy({
-      namespace: input.namespace,
-      body: manifest as never,
-    });
+    await input.clients.networking.createNamespacedNetworkPolicy({ namespace: input.namespace, body: manifest as never });
   }
   return name;
 }
@@ -119,21 +96,11 @@ export async function createScopedNetworkEgressPolicyOrReleaseWorkload(
   }
 }
 
-export function appendNetworkEgressDenyHint(
-  stderr: string,
-  grant: ScopedNetworkEgressGrant,
-): string {
-  if (
-    !/(could not resolve host|network is unreachable|connection timed out|failed to connect|temporary failure in name resolution)/i.test(
-      stderr,
-    )
-  ) {
+export function appendNetworkEgressDenyHint(stderr: string, grant: ScopedNetworkEgressGrant): string {
+  if (!/(could not resolve host|network is unreachable|connection timed out|failed to connect|temporary failure in name resolution)/i.test(stderr)) {
     return stderr;
   }
   const allowed = [...grant.allowFqdns, ...grant.allowCidrs];
-  const detail =
-    allowed.length > 0
-      ? ` Current task grant: ${allowed.join(", ")}.`
-      : " No task-scoped destinations are granted.";
+  const detail = allowed.length > 0 ? ` Current task grant: ${allowed.join(", ")}.` : " No task-scoped destinations are granted.";
   return `${stderr.trimEnd()}\nTaskcore network policy denied or could not route this request.${detail} Request access through ${NETWORK_EGRESS_GRANT_PATH}.\n`;
 }
