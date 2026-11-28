@@ -1,202 +1,234 @@
 /** Canonical definition and documentation for `request_approval`. */
 export const requestApprovalAction = {
-  id: "request_approval",
-  canonical: {
-    operationId: "request_approval",
-    surfaces: ["scenario", "live"],
-    placement: "optional_agent_tool",
-    optionalGroup: "governance",
-    requiredClaims: ["governance:approvals:request"],
-    taskModes: ["standard", "skill_test"],
-    sideEffectClass: "governance",
-    idempotency: "required",
-    disabledByDefault: false,
-    realBindingStatus: "live_codex",
-    realServiceBinding: "unbound",
-    prpEvidence:
-      "approval lifecycle plus governed-wait continuation and audit events",
-    prpBindingStatus: "audit_pending",
-    legacyAliases: [],
+  "id": "request_approval",
+  "canonical": {
+    "operationId": "request_approval",
+    "surfaces": [
+      "scenario",
+      "live"
+    ],
+    "placement": "optional_agent_tool",
+    "optionalGroup": "governance",
+    "requiredClaims": [
+      "governance:approvals:request"
+    ],
+    "taskModes": [
+      "standard",
+      "skill_test"
+    ],
+    "sideEffectClass": "governance",
+    "idempotency": "required",
+    "disabledByDefault": false,
+    "realBindingStatus": "live_codex",
+    "realServiceBinding": "unbound",
+    "prpEvidence": "approval lifecycle plus governed-wait continuation and audit events",
+    "prpBindingStatus": "audit_pending",
+    "legacyAliases": []
   },
-  documentation: {
-    title: "Request approval",
-    description: "Create a governed approval and waiting posture.",
-    note: null,
+  "documentation": {
+    "title": "Request approval",
+    "description": "Create a governed approval and waiting posture.",
+    "note": null
   },
-  examples: {
-    call: {
-      operationId: "request_approval",
-      input: {
-        idempotencyKey: "example",
-        approvalType: "example",
-        payload: {},
-      },
+  "examples": {
+    "call": {
+      "operationId": "request_approval",
+      "input": {
+        "idempotencyKey": "example",
+        "approvalType": "example",
+        "payload": {}
+      }
     },
-    scenarioCall: {
-      operationId: "request_approval",
-      idempotencyKey: "example",
-      input: {
-        approvalType: "example",
-        payload: {},
-      },
+    "scenarioCall": {
+      "operationId": "request_approval",
+      "idempotencyKey": "example",
+      "input": {
+        "approvalType": "example",
+        "payload": {}
+      }
     },
-    success: {
-      ok: true,
-      operationId: "request_approval",
-      result: {
-        commandId: "example",
-        disposition: "applied",
-        stateRevision: 1,
-        entityRefs: ["example"],
-        scheduledWakeIds: ["example"],
-      },
-    },
+    "success": {
+      "ok": true,
+      "operationId": "request_approval",
+      "result": {
+        "commandId": "example",
+        "disposition": "applied",
+        "stateRevision": 1,
+        "entityRefs": [
+          "example"
+        ],
+        "scheduledWakeIds": [
+          "example"
+        ]
+      }
+    }
   },
-  live: {
-    order: 23,
-    descriptor: {
-      schema: "taskcore.semantic-tool.v1",
-      operationId: "request_approval",
-      version: 1,
-      title: "Request approval",
-      description: "Create a governed approval and waiting posture.",
-      exposure: "optional",
-      requiredClaims: ["governance:approvals:request"],
-      allowedModes: ["standard", "skill_test"],
-      inputSchema: {
-        type: "object",
-        properties: {
-          idempotencyKey: {
-            type: "string",
-            description: "Caller-stable retry key.",
-            minLength: 1,
-            maxLength: 240,
+  "live": {
+    "order": 23,
+    "descriptor": {
+      "schema": "taskcore.semantic-tool.v1",
+      "operationId": "request_approval",
+      "version": 1,
+      "title": "Request approval",
+      "description": "Create a governed approval and waiting posture.",
+      "exposure": "optional",
+      "requiredClaims": [
+        "governance:approvals:request"
+      ],
+      "allowedModes": [
+        "standard",
+        "skill_test"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Caller-stable retry key.",
+            "minLength": 1,
+            "maxLength": 240
           },
-          approvalType: {
-            type: "string",
-            description: "Stable approval type.",
-            minLength: 1,
-            maxLength: 200,
+          "approvalType": {
+            "type": "string",
+            "description": "Stable approval type.",
+            "minLength": 1,
+            "maxLength": 200
           },
-          payload: {
-            type: "object",
-            additionalProperties: true,
-          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true
+          }
         },
-        required: ["idempotencyKey", "approvalType", "payload"],
-        additionalProperties: false,
+        "required": [
+          "idempotencyKey",
+          "approvalType",
+          "payload"
+        ],
+        "additionalProperties": false
       },
-      outputSchema: {
-        type: "object",
-        properties: {
-          commandId: {
-            type: "string",
-            description: "Stable command identifier.",
-            minLength: 1,
-            maxLength: 200,
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "description": "Stable command identifier.",
+            "minLength": 1,
+            "maxLength": 200
           },
-          disposition: {
-            enum: ["applied", "duplicate"],
+          "disposition": {
+            "enum": [
+              "applied",
+              "duplicate"
+            ]
           },
-          stateRevision: {
-            type: "integer",
-            minimum: 0,
+          "stateRevision": {
+            "type": "integer",
+            "minimum": 0
           },
-          entityRefs: {
-            type: "array",
-            description: "Entities affected by the operation.",
-            items: {
-              type: "string",
-              minLength: 1,
+          "entityRefs": {
+            "type": "array",
+            "description": "Entities affected by the operation.",
+            "items": {
+              "type": "string",
+              "minLength": 1
             },
-            maxItems: 200,
-            uniqueItems: true,
+            "maxItems": 200,
+            "uniqueItems": true
           },
-          scheduledWakeIds: {
-            type: "array",
-            description: "Wake identifiers scheduled by the operation.",
-            items: {
-              type: "string",
-              minLength: 1,
+          "scheduledWakeIds": {
+            "type": "array",
+            "description": "Wake identifiers scheduled by the operation.",
+            "items": {
+              "type": "string",
+              "minLength": 1
             },
-            maxItems: 200,
-            uniqueItems: true,
-          },
+            "maxItems": 200,
+            "uniqueItems": true
+          }
         },
-        required: [
+        "required": [
           "commandId",
           "disposition",
           "stateRevision",
           "entityRefs",
-          "scheduledWakeIds",
+          "scheduledWakeIds"
         ],
-        additionalProperties: false,
-      },
-    },
+        "additionalProperties": false
+      }
+    }
   },
-  scenario: {
-    order: 21,
-    descriptor: {
-      operationId: "request_approval",
-      version: 1,
-      title: "Request Approval",
-      description:
-        "Request Approval through the Capability governance capability set.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          approvalType: {
-            type: "string",
-            minLength: 1,
+  "scenario": {
+    "order": 21,
+    "descriptor": {
+      "operationId": "request_approval",
+      "version": 1,
+      "title": "Request Approval",
+      "description": "Request Approval through the Capability governance capability set.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalType": {
+            "type": "string",
+            "minLength": 1
           },
-          payload: {},
+          "payload": {}
         },
-        required: ["approvalType", "payload"],
-        additionalProperties: false,
+        "required": [
+          "approvalType",
+          "payload"
+        ],
+        "additionalProperties": false
       },
-      outputSchema: {
-        type: "object",
-        properties: {
-          schema: {
-            type: "string",
-            enum: ["taskcore.capability.tool-result.v1"],
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "string",
+            "enum": [
+              "taskcore.capability.tool-result.v1"
+            ]
           },
-          ok: {
-            type: "boolean",
+          "ok": {
+            "type": "boolean"
           },
-          operationId: {
-            const: "request_approval",
+          "operationId": {
+            "const": "request_approval"
           },
-          operationResultId: {
-            type: "string",
-            minLength: 1,
+          "operationResultId": {
+            "type": "string",
+            "minLength": 1
           },
-          value: {},
-          commandResult: {},
-          authorization: {},
+          "value": {},
+          "commandResult": {},
+          "authorization": {}
         },
-        required: [
+        "required": [
           "schema",
           "ok",
           "operationId",
           "operationResultId",
           "value",
           "commandResult",
-          "authorization",
+          "authorization"
         ],
-        additionalProperties: false,
+        "additionalProperties": false
       },
-      disposition: "optional_agent_tool",
-      optionalGroup: "governance",
-      requiredClaims: ["governance:approvals:request"],
-      taskModes: ["standard", "skill_test"],
-      sideEffectClass: "governance",
-      idempotency: "required",
-      redaction: [],
-      mockCommandMapping: {
-        kind: "semantic_command",
-        commandKind: "request_approval",
-      },
-    },
-  },
+      "disposition": "optional_agent_tool",
+      "optionalGroup": "governance",
+      "requiredClaims": [
+        "governance:approvals:request"
+      ],
+      "taskModes": [
+        "standard",
+        "skill_test"
+      ],
+      "sideEffectClass": "governance",
+      "idempotency": "required",
+      "redaction": [],
+      "mockCommandMapping": {
+        "kind": "semantic_command",
+        "commandKind": "request_approval"
+      }
+    }
+  }
 } as const;
