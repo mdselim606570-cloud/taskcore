@@ -6,16 +6,13 @@ export default defineConfig({
   resolve: {
     alias: [
       {
-        find: /^@taskcore\/taskcore-runner\/live$/,
+        find: /^@khulnasoft\/taskcore-runner\/live$/,
         replacement: fileURLToPath(
-          new URL(
-            "../packages/taskcore-runner/src/live/index.ts",
-            import.meta.url,
-          ),
+          new URL("../packages/taskcore-runner/src/live/index.ts", import.meta.url),
         ),
       },
       {
-        find: /^@taskcore\/taskcore-runner$/,
+        find: /^@khulnasoft\/taskcore-runner$/,
         replacement: fileURLToPath(
           new URL("../packages/taskcore-runner/src/index.ts", import.meta.url),
         ),
