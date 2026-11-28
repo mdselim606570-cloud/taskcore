@@ -44,32 +44,32 @@ The **Import** page previews the package, lets you resolve name collisions and a
 Export a company into a portable folder:
 
 ```sh
-taskcore company export <company-id> --out ./my-export
+khulnasoft company export <company-id> --out ./my-export
 ```
 
 ### Options
 
-| Option                       | Description                                                                       | Default          |
-| ---------------------------- | --------------------------------------------------------------------------------- | ---------------- |
-| `--out <path>`               | Output directory (required)                                                       | —                |
-| `--include <values>`         | Comma-separated set: `company`, `agents`, `projects`, `issues`, `tasks`, `skills` | `company,agents` |
-| `--skills <values>`          | Export only specific skill slugs                                                  | all              |
-| `--projects <values>`        | Export only specific project shortnames or IDs                                    | all              |
-| `--issues <values>`          | Export specific issue identifiers or IDs                                          | none             |
-| `--project-issues <values>`  | Export issues belonging to specific projects                                      | none             |
-| `--expand-referenced-skills` | Vendor skill file contents instead of keeping upstream references                 | `false`          |
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--out <path>` | Output directory (required) | — |
+| `--include <values>` | Comma-separated set: `company`, `agents`, `projects`, `issues`, `tasks`, `skills` | `company,agents` |
+| `--skills <values>` | Export only specific skill slugs | all |
+| `--projects <values>` | Export only specific project shortnames or IDs | all |
+| `--issues <values>` | Export specific issue identifiers or IDs | none |
+| `--project-issues <values>` | Export issues belonging to specific projects | none |
+| `--expand-referenced-skills` | Vendor skill file contents instead of keeping upstream references | `false` |
 
 ### Examples
 
 ```sh
 # Export company with agents and projects
-taskcore company export abc123 --out ./backup --include company,agents,projects
+khulnasoft company export abc123 --out ./backup --include company,agents,projects
 
 # Export everything including tasks and skills
-taskcore company export abc123 --out ./full-export --include company,agents,projects,tasks,skills
+khulnasoft company export abc123 --out ./full-export --include company,agents,projects,tasks,skills
 
 # Export only specific skills
-taskcore company export abc123 --out ./skills-only --include skills --skills review,deploy
+khulnasoft company export abc123 --out ./skills-only --include skills --skills review,deploy
 ```
 
 ### What Gets Exported
@@ -89,33 +89,33 @@ Import from a local directory, GitHub URL, or GitHub shorthand:
 
 ```sh
 # From a local folder
-taskcore company import ./my-export
+khulnasoft company import ./my-export
 
 # From a GitHub URL
-taskcore company import https://github.com/org/repo
+khulnasoft company import https://github.com/org/repo
 
 # From a GitHub subfolder
-taskcore company import https://github.com/org/repo/tree/main/companies/acme
+khulnasoft company import https://github.com/org/repo/tree/main/companies/acme
 
 # From GitHub shorthand
-taskcore company import org/repo
-taskcore company import org/repo/companies/acme
+khulnasoft company import org/repo
+khulnasoft company import org/repo/companies/acme
 ```
 
 ### Options
 
-| Option                      | Description                                                                       | Default               |
-| --------------------------- | --------------------------------------------------------------------------------- | --------------------- |
-| `--target <mode>`           | `new` (create a new company) or `existing` (merge into existing)                  | inferred from context |
-| `--company-id <id>`         | Target company ID for `--target existing`                                         | current context       |
-| `--new-company-name <name>` | Override company name for `--target new`                                          | from package          |
-| `--include <values>`        | Comma-separated set: `company`, `agents`, `projects`, `issues`, `tasks`, `skills` | auto-detected         |
-| `--agents <list>`           | Comma-separated agent slugs to import, or `all`                                   | `all`                 |
-| `--collision <mode>`        | How to handle name conflicts: `rename`, `skip`, or `replace`                      | `rename`              |
-| `--ref <value>`             | Git ref for GitHub imports (branch, tag, or commit)                               | default branch        |
-| `--dry-run`                 | Preview what would be imported without applying                                   | `false`               |
-| `--yes`                     | Skip the interactive confirmation prompt                                          | `false`               |
-| `--json`                    | Output result as JSON                                                             | `false`               |
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--target <mode>` | `new` (create a new company) or `existing` (merge into existing) | inferred from context |
+| `--company-id <id>` | Target company ID for `--target existing` | current context |
+| `--new-company-name <name>` | Override company name for `--target new` | from package |
+| `--include <values>` | Comma-separated set: `company`, `agents`, `projects`, `issues`, `tasks`, `skills` | auto-detected |
+| `--agents <list>` | Comma-separated agent slugs to import, or `all` | `all` |
+| `--collision <mode>` | How to handle name conflicts: `rename`, `skip`, or `replace` | `rename` |
+| `--ref <value>` | Git ref for GitHub imports (branch, tag, or commit) | default branch |
+| `--dry-run` | Preview what would be imported without applying | `false` |
+| `--yes` | Skip the interactive confirmation prompt | `false` |
+| `--json` | Output result as JSON | `false` |
 
 ### Target Modes
 
@@ -141,11 +141,10 @@ When running interactively (no `--yes` or `--json` flags), the import command sh
 Always preview first with `--dry-run`:
 
 ```sh
-taskcore company import org/repo --target existing --company-id abc123 --dry-run
+khulnasoft company import org/repo --target existing --company-id abc123 --dry-run
 ```
 
 The preview shows:
-
 - **Package contents** — How many agents, projects, tasks, and skills are in the source
 - **Import plan** — What will be created, renamed, skipped, or replaced
 - **Env inputs** — Environment variables that may need values after import
@@ -160,7 +159,7 @@ Imports can additionally request `pauseAutomations` (the default in the app's Im
 **Clone a company template from GitHub:**
 
 ```sh
-taskcore company import org/company-templates/engineering-team \
+khulnasoft company import org/company-templates/engineering-team \
   --target new \
   --new-company-name "My Engineering Team"
 ```
@@ -168,7 +167,7 @@ taskcore company import org/company-templates/engineering-team \
 **Add agents from a package into your existing company:**
 
 ```sh
-taskcore company import ./shared-agents \
+khulnasoft company import ./shared-agents \
   --target existing \
   --company-id abc123 \
   --include agents \
@@ -178,13 +177,13 @@ taskcore company import ./shared-agents \
 **Import a specific branch or tag:**
 
 ```sh
-taskcore company import org/repo --ref v2.0.0 --dry-run
+khulnasoft company import org/repo --ref v2.0.0 --dry-run
 ```
 
 **Non-interactive import (CI/scripts):**
 
 ```sh
-taskcore company import ./package \
+khulnasoft company import ./package \
   --target new \
   --yes \
   --json
@@ -194,14 +193,14 @@ taskcore company import ./package \
 
 The CLI commands use these API endpoints under the hood:
 
-| Action                            | Endpoint                                          |
-| --------------------------------- | ------------------------------------------------- |
-| Export company                    | `POST /api/companies/{companyId}/export`          |
-| Export fidelity report            | `GET /api/companies/{companyId}/export/fidelity`  |
+| Action | Endpoint |
+|--------|----------|
+| Export company | `POST /api/companies/{companyId}/export` |
+| Export fidelity report | `GET /api/companies/{companyId}/export/fidelity` |
 | Preview import (existing company) | `POST /api/companies/{companyId}/imports/preview` |
-| Apply import (existing company)   | `POST /api/companies/{companyId}/imports/apply`   |
-| Preview import (new company)      | `POST /api/companies/import/preview`              |
-| Apply import (new company)        | `POST /api/companies/import`                      |
+| Apply import (existing company) | `POST /api/companies/{companyId}/imports/apply` |
+| Preview import (new company) | `POST /api/companies/import/preview` |
+| Apply import (new company) | `POST /api/companies/import` |
 
 Import apply requests accept `pauseAutomations: true` to create imported agents and routines in a paused state.
 
