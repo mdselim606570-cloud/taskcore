@@ -8,6 +8,7 @@ import { instanceSettingsApi } from "../api/instanceSettings";
 import { ProjectWorkspacesContent } from "../components/ProjectWorkspacesContent";
 import { SummarySlotCard } from "../components/SummarySlotCard";
 import { PageSkeleton } from "../components/PageSkeleton";
+import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import type { ProjectWorkspaceSummary } from "../lib/project-workspaces-tab";
@@ -15,17 +16,15 @@ import { queryKeys } from "../lib/queryKeys";
 import { projectRouteRef } from "../lib/utils";
 
 type ProjectWorkspaceGroup = {
-  projectId: string;
+  projectId: string | null;
   projectName: string;
-  projectRef: string;
+  projectRef: string | null;
   summaries: ProjectWorkspaceSummary[];
   lastUpdatedAt: Date;
   runningServiceCount: number;
 };
 
-function overviewItemToSummary(
-  item: WorkspaceOverviewItem,
-): ProjectWorkspaceSummary {
+function overviewItemToSummary(item: WorkspaceOverviewItem): ProjectWorkspaceSummary {
   return {
     key: item.key,
     kind: item.kind,
@@ -47,10 +46,8 @@ function overviewItemToSummary(
   };
 }
 
-function buildProjectWorkspaceGroups(
-  items: WorkspaceOverviewItem[],
-): ProjectWorkspaceGroup[] {
-  const groups = new Map<string, ProjectWorkspaceGroup>();
+function buildProjectWorkspaceGroups(items: WorkspaceOverviewItem[]): ProjectWorkspaceGroup[] {
+  const groups = new Map<string | null, ProjectWorkspaceGroup>();
   for (const item of items) {
     const existing = groups.get(item.projectId);
     const summary = overviewItemToSummary(item);
@@ -64,12 +61,8 @@ function buildProjectWorkspaceGroups(
     }
     groups.set(item.projectId, {
       projectId: item.projectId,
-      projectName: item.projectName,
-      projectRef: projectRouteRef({
-        id: item.projectId,
-        name: item.projectName,
-        urlKey: item.projectUrlKey,
-      }),
+      projectName: item.projectName ?? "Task workspaces",
+      projectRef: item.projectId ? projectRouteRef({ id: item.projectId, name: item.projectName ?? "Project", urlKey: item.projectUrlKey }) : null,
       summaries: [summary],
       lastUpdatedAt: summary.lastUpdatedAt,
       runningServiceCount: summary.runningServiceCount,
@@ -80,9 +73,7 @@ function buildProjectWorkspaceGroups(
     const runningDiff = b.runningServiceCount - a.runningServiceCount;
     if (runningDiff !== 0) return runningDiff;
     const updatedDiff = b.lastUpdatedAt.getTime() - a.lastUpdatedAt.getTime();
-    return updatedDiff !== 0
-      ? updatedDiff
-      : a.projectName.localeCompare(b.projectName);
+    return updatedDiff !== 0 ? updatedDiff : a.projectName.localeCompare(b.projectName);
   });
 }
 
@@ -93,21 +84,19 @@ export function Workspaces() {
     queryKey: queryKeys.instance.experimentalSettings,
     queryFn: () => instanceSettingsApi.getExperimental(),
   });
-  const isolatedWorkspacesEnabled =
-    experimentalSettingsQuery.data?.enableIsolatedWorkspaces === true;
+  const experimentalSettingsView = useQueryView(experimentalSettingsQuery);
+  const isolatedWorkspacesEnabled = experimentalSettingsQuery.data?.enableIsolatedWorkspaces === true;
 
   const overviewQuery = useInfiniteQuery({
     queryKey: selectedCompanyId
       ? queryKeys.executionWorkspaces.overview(selectedCompanyId)
       : ["execution-workspaces", "__workspaces-overview__", "disabled"],
-    queryFn: ({ pageParam }) =>
-      executionWorkspacesApi.listOverview(selectedCompanyId!, {
-        offset: pageParam as number,
-      }),
+    queryFn: ({ pageParam }) => executionWorkspacesApi.listOverview(selectedCompanyId!, { offset: pageParam as number }),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => lastPage.nextOffset ?? undefined,
     enabled: Boolean(selectedCompanyId && isolatedWorkspacesEnabled),
   });
+  const overviewView = useQueryView(overviewQuery);
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Workspaces" }]);
@@ -118,20 +107,33 @@ export function Workspaces() {
     () => overviewPages.flatMap((page) => page.items),
     [overviewPages],
   );
-  const groups = useMemo(
-    () => buildProjectWorkspaceGroups(overviewItems),
-    [overviewItems],
-  );
+  const groups = useMemo(() => buildProjectWorkspaceGroups(overviewItems), [overviewItems]);
   const firstPage = overviewPages[0] ?? null;
   const totalWorkspaceCount = firstPage?.total ?? overviewItems.length;
-  const dataLoading = overviewQuery.isLoading;
+  const dataLoading = overviewQuery.isLoading || overviewView.kind === "reconnecting";
   const error = overviewQuery.error as Error | null;
 
-  if (experimentalSettingsQuery.isLoading)
+  // An outage before the settings load must not redirect away as "disabled".
+  if (experimentalSettingsQuery.isLoading || experimentalSettingsView.kind === "reconnecting") {
     return <PageSkeleton variant="detail" />;
+  }
+  // Nor must a failed settings load: with no settings there is no flag to read.
+  if (experimentalSettingsView.kind === "error" && experimentalSettingsQuery.data === undefined) {
+    return (
+      <QueryErrorState
+        size="page"
+        error={experimentalSettingsQuery.error}
+        action="load workspaces"
+        onRetry={experimentalSettingsView.retry}
+        retrying={experimentalSettingsView.isFetching}
+      />
+    );
+  }
   if (!isolatedWorkspacesEnabled) return <Navigate to="/issues" replace />;
   if (dataLoading) return <PageSkeleton variant="list" />;
-  if (error) return <p className="text-sm text-destructive">{error.message}</p>;
+  if (overviewView.kind === "error") {
+    return <QueryErrorState size="page" error={error} action="load workspaces" onRetry={overviewView.retry} retrying={overviewView.isFetching} />;
+  }
 
   return (
     <div className="space-y-6">
@@ -147,25 +149,22 @@ export function Workspaces() {
       />
 
       {groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No workspace activity yet.
-        </p>
+        <p className="text-sm text-muted-foreground">No workspace activity yet.</p>
       ) : (
         <div className="space-y-8">
           {groups.map((group) => (
-            <section key={group.projectId} className="space-y-3">
+            <section key={group.projectId ?? "task-workspaces"} className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <Link
+                  {group.projectRef ? <Link
                     to={`/projects/${group.projectRef}/workspaces`}
                     className="text-base font-semibold hover:underline"
                   >
                     {group.projectName}
-                  </Link>
+                  </Link> : <h3 className="text-base font-semibold">{group.projectName}</h3>}
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  {group.summaries.length} workspace
-                  {group.summaries.length === 1 ? "" : "s"}
+                  {group.summaries.length} workspace{group.summaries.length === 1 ? "" : "s"}
                 </span>
               </div>
               <ProjectWorkspacesContent
@@ -179,8 +178,7 @@ export function Workspaces() {
           {overviewQuery.hasNextPage ? (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
               <p className="text-sm text-muted-foreground">
-                Showing {overviewItems.length} of {totalWorkspaceCount}{" "}
-                workspaces.
+                Showing {overviewItems.length} of {totalWorkspaceCount} workspaces.
               </p>
               <Button
                 type="button"
