@@ -8,26 +8,17 @@ function cloneRecord(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? { ...value } : null;
 }
 
-function readDesiredState(
-  value: unknown,
-): ProjectWorkspaceRuntimeConfig["desiredState"] {
-  return value === "running" || value === "stopped" || value === "manual"
-    ? value
-    : null;
+function readDesiredState(value: unknown): ProjectWorkspaceRuntimeConfig["desiredState"] {
+  return value === "running" || value === "stopped" || value === "manual" ? value : null;
 }
 
-function readServiceStates(
-  value: unknown,
-): ProjectWorkspaceRuntimeConfig["serviceStates"] {
+function readServiceStates(value: unknown): ProjectWorkspaceRuntimeConfig["serviceStates"] {
   if (!isRecord(value)) return null;
-  const entries = Object.entries(value).filter(
-    ([, state]) =>
-      state === "running" || state === "stopped" || state === "manual",
+  const entries = Object.entries(value).filter(([, state]) =>
+    state === "running" || state === "stopped" || state === "manual"
   );
   if (entries.length === 0) return null;
-  return Object.fromEntries(
-    entries,
-  ) as ProjectWorkspaceRuntimeConfig["serviceStates"];
+  return Object.fromEntries(entries) as ProjectWorkspaceRuntimeConfig["serviceStates"];
 }
 
 export function readProjectWorkspaceRuntimeConfig(
@@ -42,10 +33,7 @@ export function readProjectWorkspaceRuntimeConfig(
     serviceStates: readServiceStates(raw.serviceStates),
   };
 
-  const hasConfig =
-    config.workspaceRuntime !== null ||
-    config.desiredState !== null ||
-    config.serviceStates !== null;
+  const hasConfig = config.workspaceRuntime !== null || config.desiredState !== null || config.serviceStates !== null;
   return hasConfig ? config : null;
 }
 
@@ -67,24 +55,14 @@ export function mergeProjectWorkspaceRuntimeConfig(
 
   const nextConfig: ProjectWorkspaceRuntimeConfig = {
     workspaceRuntime:
-      patch.workspaceRuntime !== undefined
-        ? cloneRecord(patch.workspaceRuntime)
-        : current.workspaceRuntime,
+      patch.workspaceRuntime !== undefined ? cloneRecord(patch.workspaceRuntime) : current.workspaceRuntime,
     desiredState:
-      patch.desiredState !== undefined
-        ? readDesiredState(patch.desiredState)
-        : current.desiredState,
+      patch.desiredState !== undefined ? readDesiredState(patch.desiredState) : current.desiredState,
     serviceStates:
-      patch.serviceStates !== undefined
-        ? readServiceStates(patch.serviceStates)
-        : current.serviceStates,
+      patch.serviceStates !== undefined ? readServiceStates(patch.serviceStates) : current.serviceStates,
   };
 
-  if (
-    nextConfig.workspaceRuntime === null &&
-    nextConfig.desiredState === null &&
-    nextConfig.serviceStates === null
-  ) {
+  if (nextConfig.workspaceRuntime === null && nextConfig.desiredState === null && nextConfig.serviceStates === null) {
     delete nextMetadata.runtimeConfig;
   } else {
     nextMetadata.runtimeConfig = nextConfig;
