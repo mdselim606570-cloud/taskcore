@@ -13,6 +13,7 @@ import type {
   TaskcorePluginManifestV1,
   PluginStateScopeKind,
   PluginEventType,
+  PluginEntityQuery,
   PluginToolDeclaration,
   PluginLauncherDeclaration,
   Company,
@@ -36,7 +37,6 @@ import type {
   AskUserQuestionsInteraction,
   RequestConfirmationInteraction,
   RequestCheckboxConfirmationInteraction,
-  CreateIssueThreadInteraction,
   CreateIssueThreadInteractionInput,
   PluginIssueOriginKind,
   IssueSurfaceVisibility,
@@ -65,6 +65,7 @@ import type { PluginPerformActionContext } from "./protocol.js";
 
 export type {
   TaskcorePluginManifestV1,
+  PluginEntityQuery,
   PluginJobDeclaration,
   PluginWebhookDeclaration,
   PluginToolDeclaration,
@@ -270,9 +271,60 @@ export interface ToolRunContext {
   runId: string;
   /** UUID of the company the run belongs to. */
   companyId: string;
-  /** UUID of the project the run belongs to. */
+  /**
+   * UUID of the project the run belongs to, or an empty string when the run
+   * has no project. Check the value before you use it as a project ID.
+   */
   projectId: string;
+  /**
+   * The connection this call runs on. Present only for tools of a plugin
+   * connector (`ctx.connectors.register`). The host resolves it from the
+   * gateway session; tool arguments can never change it.
+   */
+  connection?: ToolRunConnection;
 }
+
+/**
+ * A credential the host resolved for one connector call. It is valid for
+ * that call only; the worker never reads the vault and never sees another
+ * connection's credential.
+ */
+export interface ConnectionCredential {
+  kind: "api_key";
+  value: string;
+}
+
+/** The connection a plugin connector tool runs on. */
+export interface ToolRunConnection {
+  /** Connection id. */
+  id: string;
+  /** The app slug as declared in the manifest (not namespaced). */
+  appSlug: string;
+  /** The connection method key from the manifest. */
+  methodKey: string;
+  /** The grant whose credential the host resolved for this call. */
+  grantId: string;
+  /** Per-connection settings, validated against the method's `settingsSchema`. */
+  settings: Record<string, unknown>;
+  /** Present when the method authenticates. */
+  credential?: ConnectionCredential;
+}
+
+/** The connection passed to `ctx.connectors.listTools`. */
+export type ConnectorToolListConnection = Omit<ToolRunConnection, "grantId"> & { grantId?: string };
+
+/** One tool a dynamic plugin connector offers for a connection. */
+export interface ConnectorToolDescriptor {
+  /** Lowercase letters, digits and underscores. */
+  name: string;
+  displayName?: string;
+  description?: string;
+  risk: "read" | "write" | "destructive";
+  parametersSchema: Record<string, unknown>;
+}
+
+/** Tool run context for a plugin connector tool: `connection` is always present. */
+export type ConnectorToolRunContext = ToolRunContext & { connection: ToolRunConnection };
 
 /**
  * Result returned from a plugin tool handler.
@@ -342,24 +394,6 @@ export interface PluginEntityRecord {
   updatedAt: string;
 }
 
-/**
- * Query parameters for `ctx.entities.list()`.
- */
-export interface PluginEntityQuery {
-  /** Filter by entity type. */
-  entityType?: string;
-  /** Filter by scope kind. */
-  scopeKind?: PluginStateScopeKind;
-  /** Filter by scope ID. */
-  scopeId?: string;
-  /** Filter by external ID. */
-  externalId?: string;
-  /** Maximum number of results to return. */
-  limit?: number;
-  /** Number of results to skip (for pagination). */
-  offset?: number;
-}
-
 // ---------------------------------------------------------------------------
 // Project workspace metadata (read-only via ctx.projects)
 // ---------------------------------------------------------------------------
@@ -408,8 +442,7 @@ export interface PluginExecutionWorkspaceMetadata {
   id: string;
   /** UUID of the owning company. */
   companyId: string;
-  /** UUID of the parent project. */
-  projectId: string;
+  projectId: string | null;
   /** UUID of the backing project workspace, when present. */
   projectWorkspaceId: string | null;
   /** Absolute filesystem path to the workspace when locally realized. */
@@ -519,26 +552,13 @@ export interface PluginLocalFoldersClient {
   /** Manifest-declared local folders for this plugin. */
   declarations(): import("@taskcore/shared").PluginLocalFolderDeclaration[];
   /** Persist a company-scoped local folder path after validating it. */
-  configure(
-    input: PluginLocalFolderConfigureInput,
-  ): Promise<PluginLocalFolderStatus>;
+  configure(input: PluginLocalFolderConfigureInput): Promise<PluginLocalFolderStatus>;
   /** Check the stored folder readiness for a company and folder key. */
-  status(
-    companyId: string,
-    folderKey: string,
-  ): Promise<PluginLocalFolderStatus>;
+  status(companyId: string, folderKey: string): Promise<PluginLocalFolderStatus>;
   /** List entries below a configured folder after containment checks. */
-  list(
-    companyId: string,
-    folderKey: string,
-    options?: PluginLocalFolderListOptions,
-  ): Promise<PluginLocalFolderListing>;
+  list(companyId: string, folderKey: string, options?: PluginLocalFolderListOptions): Promise<PluginLocalFolderListing>;
   /** Read a UTF-8 text file below a configured folder after containment checks. */
-  readText(
-    companyId: string,
-    folderKey: string,
-    relativePath: string,
-  ): Promise<string>;
+  readText(companyId: string, folderKey: string, relativePath: string): Promise<string>;
   /** Write a UTF-8 text file below a configured folder using atomic rename. */
   writeTextAtomic(
     companyId: string,
@@ -547,11 +567,7 @@ export interface PluginLocalFoldersClient {
     contents: string,
   ): Promise<PluginLocalFolderStatus>;
   /** Delete a file below a configured folder after containment checks. Missing files are treated as already deleted. */
-  deleteFile(
-    companyId: string,
-    folderKey: string,
-    relativePath: string,
-  ): Promise<PluginLocalFolderStatus>;
+  deleteFile(companyId: string, folderKey: string, relativePath: string): Promise<PluginLocalFolderStatus>;
 }
 
 /**
@@ -565,14 +581,11 @@ export interface PluginLocalFoldersClient {
 export interface PluginEventsClient {
   /** Read durable resource hooks. Requires events.subscribe and a company scope.
    * Creation is delivered first, then the remaining events in id order.
-   * Page using afterId; reset it each polling sweep to retry failures and late commits.
+   * Prefer manifest resourceLifecycle + onResourceLifecycle for automatic delivery.
+   * Manual consumers page using afterId and restart pagination to revisit unacknowledged events.
    * Events repeat until acknowledged; use a company-scoped provider idempotency key.
    */
-  listLifecycle(
-    companyId: string,
-    limit?: number,
-    afterId?: string,
-  ): Promise<ResourceLifecycleEvent[]>;
+  listLifecycle(companyId: string, limit?: number, afterId?: string): Promise<ResourceLifecycleEvent[]>;
   /** Acknowledge only after the provider operation succeeds. */
   acknowledgeLifecycle(companyId: string, eventId: string): Promise<void>;
   /**
@@ -581,10 +594,7 @@ export interface PluginEventsClient {
    * @param name - Event type, e.g. `"issue.created"` or `"plugin.@acme/linear.sync-done"`
    * @param fn - Async event handler
    */
-  on(
-    name: PluginEventType | `plugin.${string}`,
-    fn: (event: PluginEvent) => Promise<void>,
-  ): () => void;
+  on(name: PluginEventType | `plugin.${string}`, fn: (event: PluginEvent) => Promise<void>): () => void;
 
   /**
    * Subscribe to an event with an optional server-side filter.
@@ -594,11 +604,7 @@ export interface PluginEventsClient {
    * @param fn - Async event handler
    * @returns An unsubscribe function that removes the handler
    */
-  on(
-    name: PluginEventType | `plugin.${string}`,
-    filter: EventFilter,
-    fn: (event: PluginEvent) => Promise<void>,
-  ): () => void;
+  on(name: PluginEventType | `plugin.${string}`, filter: EventFilter, fn: (event: PluginEvent) => Promise<void>): () => void;
 
   /**
    * Emit a plugin-namespaced event. Other plugins with `events.subscribe` can
@@ -620,17 +626,30 @@ export interface PluginEventsClient {
 }
 
 export type ResourceLifecycleEvent = {
+  /** Native private credentials for this plugin/project. Only supplied to automatic
+   * project lifecycle callbacks with projects.instance-secrets. Never expose to UI. */
+  instanceSecrets?: Record<string, string>;
   id: string;
   companyId: string;
   resourceId: string;
   createdAt: string;
 } & (
-  | {
-      resourceType: "agent";
-      action: "create" | "pause" | "resume" | "terminate";
-    }
-  | { resourceType: "project"; action: "create" | "update" | "archive" }
+  | { resourceType: "agent"; action: "create" | "pause" | "resume" | "terminate" }
+  | { resourceType: "project"; action: "create" | "update" | "archive" | "delete" }
+  | { resourceType: "agent_runtime"; action: "update" | "delete" }
 );
+
+/** Return acknowledged only after durable effects finish. Retry unfinished work;
+ * defer when configuration is missing (replayed on configuration changes or startup).
+ * Both retry and deferred leave the event unacknowledged.
+ */
+export interface ResourceLifecycleResult {
+  eventId: string;
+  status: "acknowledged" | "retry" | "deferred";
+  /** Project-only patch, saved atomically with acknowledgment. Null removes a key.
+   * Up to 16 lowercase snake_case keys, each value at most 128 KiB. */
+  instanceSecrets?: Record<string, string | null>;
+}
 
 /**
  * `ctx.jobs` — register handlers for scheduled jobs declared in the manifest.
@@ -676,10 +695,7 @@ export interface PluginDatabaseClient {
   namespace: string;
 
   /** Run a restricted SELECT against the plugin namespace and whitelisted core tables. */
-  query<T = Record<string, unknown>>(
-    sql: string,
-    params?: unknown[],
-  ): Promise<T[]>;
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
 
   /** Run a restricted INSERT, UPDATE, or DELETE against the plugin namespace. */
   execute(sql: string, params?: unknown[]): Promise<{ rowCount: number }>;
@@ -892,17 +908,31 @@ export interface PluginEntitiesClient {
  *
  * @see PLUGIN_SPEC.md §7 — Project Workspaces
  */
+export interface PluginProjectSnapshot {
+  projectId: string;
+  workspaces: PluginWorkspace[];
+  entity: PluginEntityRecord | null;
+  instanceSecrets: Record<string, string>;
+}
+
 export interface PluginProjectsClient {
+  /** Transient GitHub credential for a stored repository in the current host-issued
+   * lifecycle/workspace invocation. Requires projects.git-credentials. Never persist or log. */
+  resolveGitCredential(projectId: string, workspaceId: string, companyId: string): Promise<string | null>;
+  /** Trusted worker access to this plugin’s native project credentials.
+   * Requires projects.instance-secrets; never expose via UI/data handlers. */
+  getInstanceSecrets(projectId: string, companyId: string): Promise<Record<string, string>>;
+  /** Read authorized project workspaces, instance secrets and one plugin-owned entity per project.
+   * Missing or changing projects reject the batch. Null means the host does not support this method.
+   * Keep the result in the trusted worker. */
+  readSnapshots(projectIds: string[], companyId: string, entityType: string): Promise<PluginProjectSnapshot[] | null>;
+
   /**
    * List projects visible to the plugin.
    *
    * Requires the `projects.read` capability.
    */
-  list(input: {
-    companyId: string;
-    limit?: number;
-    offset?: number;
-  }): Promise<Project[]>;
+  list(input: { companyId: string; limit?: number; offset?: number }): Promise<Project[]>;
 
   /**
    * Get a single project by ID.
@@ -918,10 +948,7 @@ export interface PluginProjectsClient {
    * @param companyId - UUID of the company that owns the project
    * @returns All workspaces for the project, ordered with primary first
    */
-  listWorkspaces(
-    projectId: string,
-    companyId: string,
-  ): Promise<PluginWorkspace[]>;
+  listWorkspaces(projectId: string, companyId: string): Promise<PluginWorkspace[]>;
 
   /**
    * Get the primary workspace for a project.
@@ -930,10 +957,7 @@ export interface PluginProjectsClient {
    * @param companyId - UUID of the company that owns the project
    * @returns The primary workspace, or `null` if no workspace is configured
    */
-  getPrimaryWorkspace(
-    projectId: string,
-    companyId: string,
-  ): Promise<PluginWorkspace | null>;
+  getPrimaryWorkspace(projectId: string, companyId: string): Promise<PluginWorkspace | null>;
 
   /**
    * Resolve the primary workspace for an issue by looking up the issue's
@@ -949,25 +973,13 @@ export interface PluginProjectsClient {
    *
    * @see PLUGIN_SPEC.md §20 — Local Tooling
    */
-  getWorkspaceForIssue(
-    issueId: string,
-    companyId: string,
-  ): Promise<PluginWorkspace | null>;
+  getWorkspaceForIssue(issueId: string, companyId: string): Promise<PluginWorkspace | null>;
 
   /** Resolve and reconcile manifest-declared plugin-managed projects by stable key. Requires `projects.managed`. */
   managed: {
-    get(
-      projectKey: string,
-      companyId: string,
-    ): Promise<PluginManagedProjectResolution>;
-    reconcile(
-      projectKey: string,
-      companyId: string,
-    ): Promise<PluginManagedProjectResolution>;
-    reset(
-      projectKey: string,
-      companyId: string,
-    ): Promise<PluginManagedProjectResolution>;
+    get(projectKey: string, companyId: string): Promise<PluginManagedProjectResolution>;
+    reconcile(projectKey: string, companyId: string): Promise<PluginManagedProjectResolution>;
+    reset(projectKey: string, companyId: string): Promise<PluginManagedProjectResolution>;
   };
 }
 
@@ -981,10 +993,7 @@ export interface PluginExecutionWorkspacesClient {
    * Return plugin-safe metadata for an execution workspace. The host enforces
    * company access before returning any workspace coordinates.
    */
-  get(
-    workspaceId: string,
-    companyId: string,
-  ): Promise<PluginExecutionWorkspaceMetadata | null>;
+  get(workspaceId: string, companyId: string): Promise<PluginExecutionWorkspaceMetadata | null>;
 }
 
 /**
@@ -994,25 +1003,16 @@ export interface PluginExecutionWorkspacesClient {
  */
 export interface PluginRoutinesClient {
   managed: {
-    get(
-      routineKey: string,
-      companyId: string,
-    ): Promise<PluginManagedRoutineResolution>;
+    get(routineKey: string, companyId: string): Promise<PluginManagedRoutineResolution>;
     reconcile(
       routineKey: string,
       companyId: string,
-      overrides?: {
-        assigneeAgentId?: string | null;
-        projectId?: string | null;
-      },
+      overrides?: { assigneeAgentId?: string | null; projectId?: string | null },
     ): Promise<PluginManagedRoutineResolution>;
     reset(
       routineKey: string,
       companyId: string,
-      overrides?: {
-        assigneeAgentId?: string | null;
-        projectId?: string | null;
-      },
+      overrides?: { assigneeAgentId?: string | null; projectId?: string | null },
     ): Promise<PluginManagedRoutineResolution>;
     update(
       routineKey: string,
@@ -1022,10 +1022,7 @@ export interface PluginRoutinesClient {
     run(
       routineKey: string,
       companyId: string,
-      overrides?: {
-        assigneeAgentId?: string | null;
-        projectId?: string | null;
-      },
+      overrides?: { assigneeAgentId?: string | null; projectId?: string | null },
     ): Promise<RoutineRun>;
   };
 }
@@ -1037,18 +1034,9 @@ export interface PluginRoutinesClient {
  */
 export interface PluginSkillsClient {
   managed: {
-    get(
-      skillKey: string,
-      companyId: string,
-    ): Promise<PluginManagedSkillResolution>;
-    reconcile(
-      skillKey: string,
-      companyId: string,
-    ): Promise<PluginManagedSkillResolution>;
-    reset(
-      skillKey: string,
-      companyId: string,
-    ): Promise<PluginManagedSkillResolution>;
+    get(skillKey: string, companyId: string): Promise<PluginManagedSkillResolution>;
+    reconcile(skillKey: string, companyId: string): Promise<PluginManagedSkillResolution>;
+    reset(skillKey: string, companyId: string): Promise<PluginManagedSkillResolution>;
   };
 }
 
@@ -1068,10 +1056,7 @@ export interface PluginDataClient {
    * @param key - Stable string identifier for this data type (e.g. `"sync-health"`)
    * @param handler - Async function that receives request params and returns JSON-serializable data
    */
-  register(
-    key: string,
-    handler: (params: Record<string, unknown>) => Promise<unknown>,
-  ): void;
+  register(key: string, handler: (params: Record<string, unknown>) => Promise<unknown>): void;
 }
 
 /**
@@ -1089,10 +1074,7 @@ export interface PluginActionsClient {
    */
   register(
     key: string,
-    handler: (
-      params: Record<string, unknown>,
-      context: PluginPerformActionContext,
-    ) => Promise<unknown>,
+    handler: (params: Record<string, unknown>, context: PluginPerformActionContext) => Promise<unknown>,
   ): void;
 }
 
@@ -1115,11 +1097,43 @@ export interface PluginToolsClient {
    */
   register(
     name: string,
-    declaration: Pick<
-      PluginToolDeclaration,
-      "displayName" | "description" | "parametersSchema"
-    >,
+    declaration: Pick<PluginToolDeclaration, "displayName" | "description" | "parametersSchema">,
     fn: (params: unknown, runCtx: ToolRunContext) => Promise<ToolResult>,
+  ): void;
+}
+
+/**
+ * `ctx.connectors` — serve the tools of connectors this plugin declares in
+ * `apps` with `transport: "plugin"`.
+ *
+ * Requires the `connectors.provide` capability. Declaring a connector grants
+ * no tools: agents get them only from a connection installed for them or for
+ * the whole company, exactly like built-in connectors.
+ */
+export interface PluginConnectorsClient {
+  /**
+   * Register the handler for one tool of a plugin connector. Every static
+   * tool in the manifest needs a handler before `setup` returns, or the worker
+   * fails to start.
+   *
+   * @param appSlug - App slug as declared in the manifest
+   * @param toolName - Tool name (`[a-z0-9_]`)
+   * @param fn - Handler. `runCtx.connection` identifies the connection, its
+   *   settings and the credential the host resolved for this call.
+   */
+  register(
+    appSlug: string,
+    toolName: string,
+    fn: (params: unknown, runCtx: ConnectorToolRunContext) => Promise<ToolResult>,
+  ): void;
+  /**
+   * Provide the tool list of a `tools: { kind: "dynamic" }` connector for one
+   * connection. The host caches the result in the connection's catalog and
+   * refreshes it on connect, on settings change and on request.
+   */
+  listTools(
+    appSlug: string,
+    fn: (connection: ConnectorToolListConnection) => Promise<ConnectorToolDescriptor[]>,
   ): void;
 }
 
@@ -1173,6 +1187,13 @@ export interface PluginSpan {
  * active host trace context.
  */
 export interface PluginTracer {
+  /** Invocation-wide monotonic clock anchored to epoch milliseconds. */
+  now?(): number;
+  isRecording?(): boolean;
+  /** Completed bounded timing receipt; the host validates times and parentage. */
+  recordSpan?(span: import("./protocol.js").PluginSpanRecord): void;
+  /** Invocation-scoped nesting; absent on older hosts. No additional IPC per child. */
+  withSpan?<T>(name: string, work: () => T | Promise<T>, attributes?: Record<string, string | number | boolean>): Promise<T>;
   /** Start one span. `options.attributes` seeds the span attributes. */
   startSpan(
     name: string,
@@ -1213,11 +1234,7 @@ export interface PluginMetricsClient {
    * @param value - Numeric value
    * @param tags - Optional key-value tags for filtering
    */
-  write(
-    name: string,
-    value: number,
-    tags?: Record<string, string>,
-  ): Promise<void>;
+  write(name: string, value: number, tags?: Record<string, string>): Promise<void>;
 }
 
 /**
@@ -1290,11 +1307,7 @@ export interface PluginIssueDocumentsClient {
    * @param key - Document key (e.g. `"plan"`, `"design-spec"`)
    * @param companyId - UUID of the company
    */
-  get(
-    issueId: string,
-    key: string,
-    companyId: string,
-  ): Promise<IssueDocument | null>;
+  get(issueId: string, key: string, companyId: string): Promise<IssueDocument | null>;
 
   /**
    * Create or update a document on an issue.
@@ -1555,6 +1568,7 @@ export interface PluginIssuesClient {
     projectId?: string;
     goalId?: string;
     parentId?: string;
+    /** Inherit this issue's project and workspace strategy. The new issue always gets its own workspace. */
     inheritExecutionWorkspaceFromIssueId?: string;
     title: string;
     description?: string;
@@ -1578,24 +1592,22 @@ export interface PluginIssuesClient {
   }): Promise<Issue>;
   update(
     issueId: string,
-    patch: Partial<
-      Pick<
-        Issue,
-        | "title"
-        | "description"
-        | "status"
-        | "priority"
-        | "assigneeAgentId"
-        | "assigneeUserId"
-        | "billingCode"
-        | "originKind"
-        | "originId"
-        | "originRunId"
-        | "requestDepth"
-        | "executionWorkspaceId"
-        | "executionWorkspacePreference"
-      >
-    > & {
+    patch: Partial<Pick<
+      Issue,
+      | "title"
+      | "description"
+      | "status"
+      | "priority"
+      | "assigneeAgentId"
+      | "assigneeUserId"
+      | "billingCode"
+      | "originKind"
+      | "originId"
+      | "originRunId"
+      | "requestDepth"
+      | "executionWorkspaceId"
+      | "executionWorkspacePreference"
+    >> & {
       blockedByIssueIds?: string[];
       labelIds?: string[];
       executionWorkspaceSettings?: Record<string, unknown> | null;
@@ -1669,43 +1681,25 @@ export interface PluginIssuesClient {
   ): Promise<IssueThreadInteraction>;
   suggestTasks(
     issueId: string,
-    interaction: Omit<
-      Extract<CreateIssueThreadInteraction, { kind: "suggest_tasks" }>,
-      "kind"
-    >,
+    interaction: Omit<Extract<CreateIssueThreadInteractionInput, { kind: "suggest_tasks" }>, "kind">,
     companyId: string,
     options?: { authorAgentId?: string },
   ): Promise<SuggestTasksInteraction>;
   askUserQuestions(
     issueId: string,
-    interaction: Omit<
-      Extract<
-        CreateIssueThreadInteractionInput,
-        { kind: "ask_user_questions" }
-      >,
-      "kind"
-    >,
+    interaction: Omit<Extract<CreateIssueThreadInteractionInput, { kind: "ask_user_questions" }>, "kind">,
     companyId: string,
     options?: { authorAgentId?: string },
   ): Promise<AskUserQuestionsInteraction>;
   requestConfirmation(
     issueId: string,
-    interaction: Omit<
-      Extract<CreateIssueThreadInteraction, { kind: "request_confirmation" }>,
-      "kind"
-    >,
+    interaction: Omit<Extract<CreateIssueThreadInteractionInput, { kind: "request_confirmation" }>, "kind">,
     companyId: string,
     options?: { authorAgentId?: string },
   ): Promise<RequestConfirmationInteraction>;
   requestCheckboxConfirmation(
     issueId: string,
-    interaction: Omit<
-      Extract<
-        CreateIssueThreadInteraction,
-        { kind: "request_checkbox_confirmation" }
-      >,
-      "kind"
-    >,
+    interaction: Omit<Extract<CreateIssueThreadInteractionInput, { kind: "request_checkbox_confirmation" }>, "kind">,
     companyId: string,
     options?: { authorAgentId?: string },
   ): Promise<RequestCheckboxConfirmationInteraction>;
@@ -1713,10 +1707,7 @@ export interface PluginIssuesClient {
    * List the issue-thread interactions (decision cards) on an issue.
    * Requires `issue.interactions.read`.
    */
-  listInteractions(
-    issueId: string,
-    companyId: string,
-  ): Promise<IssueThreadInteraction[]>;
+  listInteractions(issueId: string, companyId: string): Promise<IssueThreadInteraction[]>;
   /**
    * Resolve (accept/reject) a pending issue-thread interaction on behalf of a
    * paired board user. Requires `issue.interactions.respond`.
@@ -1734,18 +1725,11 @@ export interface PluginIssuesClient {
   respondInteraction(
     issueId: string,
     interactionId: string,
-    input: {
-      action: "accept" | "reject";
-      actorUserId?: string;
-      reason?: string | null;
-    },
+    input: { action: "accept" | "reject"; actorUserId?: string; reason?: string | null },
     companyId: string,
   ): Promise<{ interaction: IssueThreadInteraction; applied: boolean }>;
   /** List attachment metadata for an issue. Requires `issue.attachments.read`. */
-  listAttachments(
-    issueId: string,
-    companyId: string,
-  ): Promise<IssueAttachment[]>;
+  listAttachments(issueId: string, companyId: string): Promise<IssueAttachment[]>;
   /**
    * Read an attachment's content bytes (base64) through the capability-scoped
    * host bridge. Requires `issue.attachments.read`.
@@ -1777,10 +1761,7 @@ export interface PluginIssuesClient {
  * the bridge).
  */
 export interface PluginApprovalsClient {
-  list(input: {
-    companyId: string;
-    status?: string | null;
-  }): Promise<Approval[]>;
+  list(input: { companyId: string; status?: string | null }): Promise<Approval[]>;
   get(approvalId: string, companyId: string): Promise<Approval | null>;
   /**
    * Approve or reject an approval on behalf of a paired board user.
@@ -1796,11 +1777,7 @@ export interface PluginApprovalsClient {
    */
   decide(
     approvalId: string,
-    input: {
-      action: "approve" | "reject";
-      actorUserId?: string;
-      decisionNote?: string | null;
-    },
+    input: { action: "approve" | "reject"; actorUserId?: string; decisionNote?: string | null },
     companyId: string,
   ): Promise<{ approval: Approval; applied: boolean }>;
 }
@@ -1811,38 +1788,57 @@ export interface PluginApprovalsClient {
  * Requires `agents.read` for reads; `agents.pause` / `agents.resume` /
  * `agents.invoke` for write operations.
  */
+export interface PluginAgentRuntimeSkill {
+  key: string;
+  runtimeName: string;
+  source: string;
+  versionId?: string | null;
+  currentVersionId?: string | null;
+  sourceStatus?: "available" | "missing";
+  missingDetail?: string | null;
+}
+
+export interface PluginAgentConnectionAssignments {
+  features: { publicMcp: boolean; chatConnectors: boolean };
+  connections: Array<{ id: string; name: string; transport: string; enabled: boolean; status: string }>;
+  profileIds: string[];
+}
+
+export interface PluginAgentRuntimeState {
+  connectionAssignments: PluginAgentConnectionAssignments;
+  skills: PluginAgentRuntimeSkill[];
+  /** Selected company skills omitted because the environment requires the same skill name. */
+  shadowedSkills?: Array<{ key: string; shadowedBy: string }>;
+  revision: string;
+  agent: Agent;
+  instructionsRootPath: string | null;
+  instructionsEntryFile: string;
+  /** Default entry content when the agent has no instruction directory. */
+  instructionsEntryContent?: string;
+  instanceSecrets: Record<string, string>;
+}
+
+export type PluginAgentRuntimeIdentity = Pick<PluginAgentRuntimeState, "revision" | "instanceSecrets"> & {
+  agent: Pick<Agent, "id" | "companyId" | "status" | "lifecycleState" | "lifecycleVersion">;
+};
+
 export interface PluginAgentsClient {
-  list(input: {
-    companyId: string;
-    status?: Agent["status"];
-    limit?: number;
-    offset?: number;
-  }): Promise<Agent[]>;
+  getRuntimeIdentity(agentId: string, companyId: string): Promise<PluginAgentRuntimeIdentity | null>;
+  /** Lifecycle reconciliation can install missing environment skills; task and recovery reads leave this false. */
+  getRuntime(agentId: string, companyId: string, environmentId?: string, installEnvironmentSkills?: boolean): Promise<PluginAgentRuntimeState | null>;
+  list(input: { companyId: string; status?: Agent["status"]; limit?: number; offset?: number }): Promise<Agent[]>;
   get(agentId: string, companyId: string): Promise<Agent | null>;
   /** Pause an agent. Throws if agent is terminated or not found. Requires `agents.pause`. */
   pause(agentId: string, companyId: string): Promise<Agent>;
   /** Resume a paused agent (sets status to idle). Throws if terminated, pending_approval, or not found. Requires `agents.resume`. */
   resume(agentId: string, companyId: string): Promise<Agent>;
   /** Invoke (wake up) an agent with a prompt payload. Throws if paused, terminated, pending_approval, or not found. Requires `agents.invoke`. */
-  invoke(
-    agentId: string,
-    companyId: string,
-    opts: { prompt: string; reason?: string },
-  ): Promise<{ runId: string }>;
+  invoke(agentId: string, companyId: string, opts: { prompt: string; reason?: string }): Promise<{ runId: string }>;
   /** Resolve and reconcile manifest-declared plugin-managed agents by stable key. Requires `agents.managed`. */
   managed: {
-    get(
-      agentKey: string,
-      companyId: string,
-    ): Promise<PluginManagedAgentResolution>;
-    reconcile(
-      agentKey: string,
-      companyId: string,
-    ): Promise<PluginManagedAgentResolution>;
-    reset(
-      agentKey: string,
-      companyId: string,
-    ): Promise<PluginManagedAgentResolution>;
+    get(agentKey: string, companyId: string): Promise<PluginManagedAgentResolution>;
+    reconcile(agentKey: string, companyId: string): Promise<PluginManagedAgentResolution>;
+    reset(agentKey: string, companyId: string): Promise<PluginManagedAgentResolution>;
   };
   /** Create, message, and close agent chat sessions. Requires `agent.sessions.*` capabilities. */
   sessions: PluginAgentSessionsClient;
@@ -1898,14 +1894,10 @@ export interface AgentSessionSendResult {
  */
 export interface PluginAgentSessionsClient {
   /** Create a new conversational session with an agent. Requires `agent.sessions.create`. */
-  create(
-    agentId: string,
-    companyId: string,
-    opts?: {
-      taskKey?: string;
-      reason?: string;
-    },
-  ): Promise<AgentSession>;
+  create(agentId: string, companyId: string, opts?: {
+    taskKey?: string;
+    reason?: string;
+  }): Promise<AgentSession>;
 
   /** List active sessions for an agent owned by this plugin. Requires `agent.sessions.list`. */
   list(agentId: string, companyId: string): Promise<AgentSession[]>;
@@ -1915,15 +1907,11 @@ export interface PluginAgentSessionsClient {
    * Returns immediately with `{ runId }`. Events are delivered asynchronously.
    * Requires `agent.sessions.send`.
    */
-  sendMessage(
-    sessionId: string,
-    companyId: string,
-    opts: {
-      prompt: string;
-      reason?: string;
-      onEvent?: (event: AgentSessionEvent) => void;
-    },
-  ): Promise<AgentSessionSendResult>;
+  sendMessage(sessionId: string, companyId: string, opts: {
+    prompt: string;
+    reason?: string;
+    onEvent?: (event: AgentSessionEvent) => void;
+  }): Promise<AgentSessionSendResult>;
 
   /** Close a session, releasing resources. Requires `agent.sessions.close`. */
   close(sessionId: string, companyId: string): Promise<void>;
@@ -1957,17 +1945,10 @@ export interface PluginGoalsClient {
   }): Promise<Goal>;
   update(
     goalId: string,
-    patch: Partial<
-      Pick<
-        Goal,
-        | "title"
-        | "description"
-        | "level"
-        | "status"
-        | "parentId"
-        | "ownerAgentId"
-      >
-    >,
+    patch: Partial<Pick<
+      Goal,
+      "title" | "description" | "level" | "status" | "parentId" | "ownerAgentId"
+    >>,
     companyId: string,
   ): Promise<Goal>;
 }
@@ -2004,10 +1985,7 @@ export interface PluginAccessInvite {
 }
 
 export interface PluginAccessMembersClient {
-  list(input: {
-    companyId: string;
-    includeArchived?: boolean;
-  }): Promise<PluginAccessMember[]>;
+  list(input: { companyId: string; includeArchived?: boolean }): Promise<PluginAccessMember[]>;
   get(memberId: string, companyId: string): Promise<PluginAccessMember | null>;
   update(
     memberId: string,
@@ -2063,12 +2041,7 @@ export interface PluginAuthorizationPolicyRecord {
 export interface PluginAssignmentPreviewInput {
   companyId: string;
   actor:
-    | {
-        type: "board";
-        userId?: string | null;
-        companyIds?: string[];
-        isInstanceAdmin?: boolean;
-      }
+    | { type: "board"; userId?: string | null; companyIds?: string[]; isInstanceAdmin?: boolean }
     | { type: "agent"; agentId: string; companyId: string };
   target: {
     issueId?: string | null;
@@ -2107,41 +2080,26 @@ export interface PluginAuthorizationAuditEntry {
 
 export interface PluginAuthorizationClient {
   grants: {
-    list(input: {
-      companyId: string;
-      principalType?: PrincipalType;
-      principalId?: string;
-    }): Promise<PrincipalPermissionGrant[]>;
+    list(input: { companyId: string; principalType?: PrincipalType; principalId?: string }): Promise<PrincipalPermissionGrant[]>;
     set(input: {
       companyId: string;
       principalType: PrincipalType;
       principalId: string;
-      grants: Array<{
-        permissionKey: PermissionKey;
-        scope?: Record<string, unknown> | null;
-      }>;
+      grants: Array<{ permissionKey: PermissionKey; scope?: Record<string, unknown> | null }>;
       grantedByUserId?: string | null;
     }): Promise<PrincipalPermissionGrant[]>;
   };
   policies: {
     summary(companyId: string): Promise<PluginAuthorizationPolicySummary>;
-    get(input: {
-      companyId: string;
-      resourceType: PluginAuthorizationPolicyRecord["resourceType"];
-      resourceId: string;
-    }): Promise<PluginAuthorizationPolicyRecord | null>;
+    get(input: { companyId: string; resourceType: PluginAuthorizationPolicyRecord["resourceType"]; resourceId: string }): Promise<PluginAuthorizationPolicyRecord | null>;
     update(input: {
       companyId: string;
       resourceType: PluginAuthorizationPolicyRecord["resourceType"];
       resourceId: string;
       policy: Record<string, unknown> | null;
     }): Promise<PluginAuthorizationPolicyRecord>;
-    previewAssignment(
-      input: PluginAssignmentPreviewInput,
-    ): Promise<PluginAuthorizationDecisionResult>;
-    explainAssignment(
-      input: PluginAssignmentPreviewInput,
-    ): Promise<PluginAuthorizationDecisionResult>;
+    previewAssignment(input: PluginAssignmentPreviewInput): Promise<PluginAuthorizationDecisionResult>;
+    explainAssignment(input: PluginAssignmentPreviewInput): Promise<PluginAuthorizationDecisionResult>;
   };
   audit: {
     search(input: {
@@ -2260,11 +2218,7 @@ export interface PluginLoginPtyClient {
    * @param workerSessionId - The worker session identifier the open reply returned.
    * @param exitCode - The child exit code, or null when the child ended with no code.
    */
-  exit(
-    hostRouteId: string,
-    workerSessionId: string,
-    exitCode: number | null,
-  ): void;
+  exit(hostRouteId: string, workerSessionId: string, exitCode: number | null): void;
 }
 
 /**
@@ -2431,6 +2385,9 @@ export interface PluginContext {
 
   /** Register agent tool handlers. Requires `agent.tools.register`. */
   tools: PluginToolsClient;
+
+  /** Serve plugin connector tools. Requires `connectors.provide`. */
+  connectors: PluginConnectorsClient;
 
   /** Write plugin metrics. Requires `metrics.write`. */
   metrics: PluginMetricsClient;
