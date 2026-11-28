@@ -1,7 +1,17 @@
 import express from "express";
 import { readFile } from "node:fs/promises";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const runnerTarget = vi.hoisted(() => ({ driver: "local", platform: "linux", architecture: "x64" }));
+vi.mock("../services/agent-runner-selection.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/agent-runner-selection.js")>();
+  return {
+    ...actual,
+    resolveNewAgentRunnerForCompany: vi.fn(async (...[_db, _companyId, input]: Parameters<typeof actual.resolveNewAgentRunnerForCompany>) =>
+      actual.resolveNewAgentRunner({ ...input, target: runnerTarget })),
+  };
+});
 
 const mockAgentService = vi.hoisted(() => ({
   getById: vi.fn(),
@@ -50,14 +60,13 @@ const mockCompanySkillService = vi.hoisted(() => ({
 }));
 
 const mockInstanceSettingsService = vi.hoisted(() => ({
+  get: vi.fn(),
   getExperimental: vi.fn(),
 }));
 
 const mockSecretService = vi.hoisted(() => ({
   resolveAdapterConfigForRuntime: vi.fn(),
-  normalizeAdapterConfigForPersistence: vi.fn(
-    async (_companyId: string, config: Record<string, unknown>) => config,
-  ),
+  normalizeAdapterConfigForPersistence: vi.fn(async (_companyId: string, config: Record<string, unknown>) => config),
   syncEnvBindingsForTarget: vi.fn(),
 }));
 
@@ -101,8 +110,7 @@ vi.mock("../services/index.js", () => ({
   issueService: () => ({}),
   logActivity: mockLogActivity,
   secretService: () => mockSecretService,
-  syncInstructionsBundleConfigFromFilePath:
-    mockSyncInstructionsBundleConfigFromFilePath,
+  syncInstructionsBundleConfigFromFilePath: mockSyncInstructionsBundleConfigFromFilePath,
   workspaceOperationService: () => mockWorkspaceOperationService,
 }));
 
@@ -111,19 +119,15 @@ vi.mock("../services/secrets.js", () => ({
 }));
 
 vi.mock("../services/instance-settings.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../services/instance-settings.js")
-  >()),
+  ...(await importOriginal<typeof import("../services/instance-settings.js")>()),
   instanceSettingsService: () => mockInstanceSettingsService,
 }));
 
 vi.mock("../adapters/index.js", () => ({
   findServerAdapter: vi.fn(() => mockAdapter),
-  findActiveServerAdapter: vi.fn((adapterType: string) =>
-    adapterType === "taskcore_runner"
-      ? { ...mockAdapter, supportsInstructionsBundle: true }
-      : mockAdapter,
-  ),
+  findActiveServerAdapter: vi.fn((adapterType: string) => adapterType === "taskcore_runner"
+    ? { ...mockAdapter, supportsInstructionsBundle: true }
+    : mockAdapter),
   listAdapterModels: vi.fn(),
   detectAdapterModel: vi.fn(),
 }));
@@ -151,8 +155,7 @@ function registerModuleMocks() {
     issueService: () => ({}),
     logActivity: mockLogActivity,
     secretService: () => mockSecretService,
-    syncInstructionsBundleConfigFromFilePath:
-      mockSyncInstructionsBundleConfigFromFilePath,
+    syncInstructionsBundleConfigFromFilePath: mockSyncInstructionsBundleConfigFromFilePath,
     workspaceOperationService: () => mockWorkspaceOperationService,
   }));
 
@@ -161,19 +164,15 @@ function registerModuleMocks() {
   }));
 
   vi.doMock("../services/instance-settings.js", async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import("../services/instance-settings.js")
-    >()),
+    ...(await importOriginal<typeof import("../services/instance-settings.js")>()),
     instanceSettingsService: () => mockInstanceSettingsService,
   }));
 
   vi.doMock("../adapters/index.js", () => ({
     findServerAdapter: vi.fn(() => mockAdapter),
-    findActiveServerAdapter: vi.fn((adapterType: string) =>
-      adapterType === "taskcore_runner"
-        ? { ...mockAdapter, supportsInstructionsBundle: true }
-        : mockAdapter,
-    ),
+    findActiveServerAdapter: vi.fn((adapterType: string) => adapterType === "taskcore_runner"
+      ? { ...mockAdapter, supportsInstructionsBundle: true }
+      : mockAdapter),
     listAdapterModels: vi.fn(),
     detectAdapterModel: vi.fn(),
   }));
@@ -197,10 +196,7 @@ function createDb(requireBoardApprovalForNewAgents = false) {
 let agentRoutes: (typeof import("../routes/agents.js"))["agentRoutes"];
 let errorHandler: (typeof import("../middleware/index.js"))["errorHandler"];
 
-async function createApp(
-  db: Record<string, unknown> = createDb(),
-  actor?: Record<string, unknown>,
-) {
+async function createApp(db: Record<string, unknown> = createDb(), actor?: Record<string, unknown>) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -222,8 +218,7 @@ async function requestApp(
   app: express.Express,
   buildRequest: (baseUrl: string) => request.Test,
 ) {
-  const { createServer } =
-    await vi.importActual<typeof import("node:http")>("node:http");
+  const { createServer } = await vi.importActual<typeof import("node:http")>("node:http");
   const server = createServer(app);
   try {
     await new Promise<void>((resolve) => {
@@ -265,24 +260,41 @@ function makeAgent(adapterType: string) {
   };
 }
 
+function skillSnapshot(adapterType = "claude_local", mode = "ephemeral") {
+  return {
+    adapterType: adapterType,
+    supported: true,
+    mode: mode,
+    desiredSkills: ["khulnasoft/taskcore/taskcore"],
+    entries: [],
+    warnings: [],
+  };
+}
+
 describe("agent skill routes", () => {
-  beforeEach(async () => {
+  beforeAll(async () => {
     vi.resetModules();
     vi.doUnmock("../routes/agents.js");
     vi.doUnmock("../routes/authz.js");
     vi.doUnmock("../middleware/index.js");
     registerModuleMocks();
+    [{ agentRoutes }, { errorHandler }] = await Promise.all([
+      vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js"),
+      vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
+    ]);
+  });
+
+  beforeEach(() => {
+    runnerTarget.platform = "linux";
+    runnerTarget.architecture = "x64";
     vi.clearAllMocks();
     for (const mock of Object.values(mockAgentService)) mock.mockReset();
     for (const mock of Object.values(mockAccessService)) mock.mockReset();
     for (const mock of Object.values(mockApprovalService)) mock.mockReset();
-    for (const mock of Object.values(mockIssueApprovalService))
-      mock.mockReset();
-    for (const mock of Object.values(mockAgentInstructionsService))
-      mock.mockReset();
+    for (const mock of Object.values(mockIssueApprovalService)) mock.mockReset();
+    for (const mock of Object.values(mockAgentInstructionsService)) mock.mockReset();
     for (const mock of Object.values(mockCompanySkillService)) mock.mockReset();
-    for (const mock of Object.values(mockInstanceSettingsService))
-      mock.mockReset();
+    for (const mock of Object.values(mockInstanceSettingsService)) mock.mockReset();
     for (const mock of Object.values(mockSecretService)) mock.mockReset();
     mockLogActivity.mockReset();
     mockTrackAgentCreated.mockReset();
@@ -290,25 +302,20 @@ describe("agent skill routes", () => {
     mockSyncInstructionsBundleConfigFromFilePath.mockReset();
     mockAdapter.listSkills.mockReset();
     mockAdapter.syncSkills.mockReset();
-    mockSyncInstructionsBundleConfigFromFilePath.mockImplementation(
-      (_agent, config) => config,
-    );
+    mockSyncInstructionsBundleConfigFromFilePath.mockImplementation((_agent, config) => config);
     mockGetTelemetryClient.mockReturnValue({ track: vi.fn() });
     let persistedAgent: Record<string, unknown> | null = null;
     mockAgentService.resolveByReference.mockResolvedValue({
       ambiguous: false,
       agent: makeAgent("claude_local"),
     });
-    mockSecretService.resolveAdapterConfigForRuntime.mockResolvedValue({
-      config: { env: {} },
-    });
-    mockInstanceSettingsService.getExperimental.mockResolvedValue({
-      enableBetaSkills: false,
-    });
+    mockSecretService.resolveAdapterConfigForRuntime.mockResolvedValue({ config: { env: {} } });
+    mockInstanceSettingsService.get.mockResolvedValue({ defaultEnvironmentId: null, experimental: {}, general: {} });
+    mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableBetaSkills: false });
     mockSecretService.syncEnvBindingsForTarget.mockResolvedValue(undefined);
     mockCompanySkillService.listRuntimeSkillEntries.mockResolvedValue([
       {
-        key: "taskcore/taskcore/taskcore",
+        key: "khulnasoft/taskcore/taskcore",
         runtimeName: "taskcore",
         source: "/tmp/taskcore",
       },
@@ -316,81 +323,54 @@ describe("agent skill routes", () => {
     mockCompanySkillService.resolveRequestedSkillKeys.mockImplementation(
       async (_companyId: string, requested: string[]) =>
         requested.map((value) =>
-          value === "taskcore" ? "taskcore/taskcore/taskcore" : value,
+          value === "taskcore"
+            ? "khulnasoft/taskcore/taskcore"
+            : value,
         ),
     );
     mockCompanySkillService.resolveRequestedSkillEntries.mockImplementation(
-      async (
-        _companyId: string,
-        requested: Array<{ key: string; versionId?: string | null }>,
-      ) => ({
+      async (_companyId: string, requested: Array<{ key: string; versionId?: string | null }>) => ({
         resolved: requested.map((entry) => ({
-          key:
-            entry.key === "taskcore" ? "taskcore/taskcore/taskcore" : entry.key,
+          key: entry.key === "taskcore" ? "khulnasoft/taskcore/taskcore" : entry.key,
           versionId: entry.versionId ?? null,
         })),
         unresolved: [],
       }),
     );
-    mockAdapter.listSkills.mockResolvedValue({
-      adapterType: "claude_local",
-      supported: true,
-      mode: "ephemeral",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
+    mockAdapter.listSkills.mockResolvedValue(skillSnapshot());
+    mockAdapter.syncSkills.mockResolvedValue(skillSnapshot());
+    mockAgentService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+      const previousAgent = persistedAgent ?? makeAgent("claude_local");
+      persistedAgent = {
+        ...previousAgent,
+        ...patch,
+        adapterConfig: patch.adapterConfig ?? previousAgent.adapterConfig ?? {},
+      };
+      return persistedAgent;
     });
-    mockAdapter.syncSkills.mockResolvedValue({
-      adapterType: "claude_local",
-      supported: true,
-      mode: "ephemeral",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
+    mockAgentService.create.mockImplementation(async (_companyId: string, input: Record<string, unknown>) => {
+      persistedAgent = {
+        ...makeAgent(String(input.adapterType ?? "claude_local")),
+        ...input,
+        adapterConfig: input.adapterConfig ?? {},
+        runtimeConfig: input.runtimeConfig ?? {},
+        budgetMonthlyCents: Number(input.budgetMonthlyCents ?? 0),
+        permissions: null,
+      };
+      return persistedAgent;
     });
-    mockAgentService.update.mockImplementation(
-      async (_id: string, patch: Record<string, unknown>) => {
-        const previousAgent = persistedAgent ?? makeAgent("claude_local");
-        persistedAgent = {
-          ...previousAgent,
-          ...patch,
-          adapterConfig:
-            patch.adapterConfig ?? previousAgent.adapterConfig ?? {},
-        };
-        return persistedAgent;
-      },
-    );
-    mockAgentService.create.mockImplementation(
-      async (_companyId: string, input: Record<string, unknown>) => {
-        persistedAgent = {
-          ...makeAgent(String(input.adapterType ?? "claude_local")),
-          ...input,
-          adapterConfig: input.adapterConfig ?? {},
-          runtimeConfig: input.runtimeConfig ?? {},
-          budgetMonthlyCents: Number(input.budgetMonthlyCents ?? 0),
-          permissions: null,
-        };
-        return persistedAgent;
-      },
-    );
-    mockApprovalService.create.mockImplementation(
-      async (_companyId: string, input: Record<string, unknown>) => ({
-        id: "approval-1",
-        companyId: "company-1",
-        type: "hire_agent",
-        status: "pending",
-        payload: input.payload ?? {},
-      }),
-    );
+    mockApprovalService.create.mockImplementation(async (_companyId: string, input: Record<string, unknown>) => ({
+      id: "approval-1",
+      companyId: "company-1",
+      type: "hire_agent",
+      status: "pending",
+      payload: input.payload ?? {},
+    }));
     mockAgentInstructionsService.materializeManagedBundle.mockImplementation(
-      async (
-        agent: Record<string, unknown>,
-        files: Record<string, string>,
-      ) => ({
+      async (agent: Record<string, unknown>, files: Record<string, string>) => ({
         bundle: null,
         adapterConfig: {
-          ...((agent.adapterConfig as Record<string, unknown> | undefined) ??
-            {}),
+          ...((agent.adapterConfig as Record<string, unknown> | undefined) ?? {}),
           instructionsBundleMode: "managed",
           instructionsRootPath: `/tmp/${String(agent.id)}/instructions`,
           instructionsEntryFile: "AGENTS.md",
@@ -411,38 +391,22 @@ describe("agent skill routes", () => {
     mockAccessService.listPrincipalGrants.mockResolvedValue([]);
     mockAccessService.ensureMembership.mockResolvedValue(undefined);
     mockAccessService.setPrincipalPermission.mockResolvedValue(undefined);
-
-    // Prepare the module graph inside the setup budget after every reset. Each
-    // test still constructs its own app after configuring its request-specific mocks.
-    [{ agentRoutes }, { errorHandler }] = await Promise.all([
-      vi.importActual<typeof import("../routes/agents.js")>(
-        "../routes/agents.js",
-      ),
-      vi.importActual<typeof import("../middleware/index.js")>(
-        "../middleware/index.js",
-      ),
-    ]);
   });
 
   it("skips runtime materialization when listing Claude skills", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1",
-      ),
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl)
+        .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(
-      mockCompanySkillService.listRuntimeSkillEntries,
-    ).toHaveBeenCalledWith(
-      "company-1",
-      expect.objectContaining({
-        materializeMissing: false,
-        versionSelections: expect.any(Map),
-      }),
-    );
+    expect(mockCompanySkillService.listRuntimeSkillEntries).toHaveBeenCalledWith("company-1", expect.objectContaining({
+      materializeMissing: false,
+      versionSelections: expect.any(Map),
+    }));
     expect(mockAdapter.listSkills).toHaveBeenCalledWith(
       expect.objectContaining({
         adapterType: "claude_local",
@@ -452,6 +416,48 @@ describe("agent skill routes", () => {
       }),
     );
   }, 10_000);
+
+  it("round-trips latest assignments without inventing beta version pins", async () => {
+    const existing = "github/fixture/existing";
+    const added = "github/fixture/added";
+    const resolvedVersionId = "22222222-2222-4222-8222-222222222222";
+    mockAgentService.getById.mockResolvedValue({
+      ...makeAgent("claude_local"),
+      adapterConfig: { taskcoreSkillSync: { desiredSkills: [existing] } },
+    });
+    // Adapters describe the resolved runtime version. It is not an assignment pin.
+    mockAdapter.listSkills.mockResolvedValue({
+      ...skillSnapshot(), desiredSkills: [existing],
+      desiredSkillEntries: [{ key: existing, versionId: resolvedVersionId }],
+    });
+    mockAdapter.syncSkills.mockResolvedValue({
+      ...skillSnapshot(), desiredSkills: [existing, added],
+      desiredSkillEntries: [{ key: existing, versionId: resolvedVersionId }, { key: added, versionId: resolvedVersionId }],
+    });
+    const app = await createApp();
+    const snapshot = await requestApp(app, baseUrl => request(baseUrl)
+      .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"));
+    expect(snapshot.status).toBe(200);
+    const saved = await requestApp(app, baseUrl => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: [...snapshot.body.desiredSkillEntries, { key: added, versionId: null }], mode: "replace" }));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.desiredSkillEntries).toEqual([{ key: existing, versionId: null }, { key: added, versionId: null }]);
+    expect(mockAgentService.update.mock.calls.at(-1)?.[1].adapterConfig.taskcoreSkillSync.desiredSkills).toEqual([existing, added]);
+  });
+
+  it("keeps explicit historical assignment pins in skill snapshots", async () => {
+    const key = "github/fixture/pinned";
+    const pinnedVersionId = "22222222-2222-4222-8222-222222222222";
+    mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableBetaSkills: true });
+    mockAgentService.getById.mockResolvedValue({ ...makeAgent("claude_local"),
+      adapterConfig: { taskcoreSkillSync: { desiredSkills: [{ key, versionId: pinnedVersionId }] } } });
+    mockAdapter.listSkills.mockResolvedValue({ ...skillSnapshot(), desiredSkills: [key], desiredSkillEntries: [{ key, versionId: null }] });
+    const snapshot = await requestApp(await createApp(), baseUrl => request(baseUrl)
+      .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"));
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.body.desiredSkillEntries).toEqual([{ key, versionId: pinnedVersionId }]);
+  });
 
   it("lists skills without resolving required user-secret env bindings", async () => {
     const adapterConfig = {
@@ -487,18 +493,15 @@ describe("agent skill routes", () => {
           actorSource: "local_implicit",
           responsibleUserId: "local-board",
         });
-        expect(opts).toEqual({
-          adapterType: "claude_local",
-          skipUserSecrets: true,
-        });
+        expect(opts).toEqual({ adapterType: "claude_local", skipUserSecrets: true });
         return { config: { env: { HOME: "/home/agent" } } };
       },
     );
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1",
-      ),
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl)
+        .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -513,87 +516,23 @@ describe("agent skill routes", () => {
     );
   });
 
-  it("threads a non-undefined actor secret context into resolveAdapterConfigForRuntime on both skills routes (audit fidelity, skipUserSecrets preserved)", async () => {
-    const expectedContext = {
-      consumerType: "agent",
-      consumerId: "11111111-1111-4111-8111-111111111111",
-      actorType: "user",
-      actorId: "local-board",
-      actorSource: "local_implicit",
-      responsibleUserId: "local-board",
-    };
 
-    // GET /agents/:id/skills
-    mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
-    const listRes = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1",
-      ),
-    );
-    expect(listRes.status, JSON.stringify(listRes.body)).toBe(200);
-    const listCall =
-      mockSecretService.resolveAdapterConfigForRuntime.mock.calls.at(-1);
-    expect(listCall?.[2]).toBeDefined();
-    expect(listCall?.[2]).toEqual(expectedContext);
-    expect(listCall?.[3]).toEqual({
-      adapterType: "claude_local",
-      skipUserSecrets: true,
-    });
-
-    // POST /agents/:id/skills/sync
-    mockAdapter.syncSkills.mockResolvedValue({
-      adapterType: "claude_local",
-      supported: true,
-      mode: "ephemeral",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
-    });
-    const syncRes = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"], mode: "replace" }),
-    );
-    expect(syncRes.status, JSON.stringify(syncRes.body)).toBe(200);
-    const syncCall =
-      mockSecretService.resolveAdapterConfigForRuntime.mock.calls.at(-1);
-    expect(syncCall?.[2]).toBeDefined();
-    expect(syncCall?.[2]).toEqual(expectedContext);
-    expect(syncCall?.[3]).toEqual({
-      adapterType: "claude_local",
-      skipUserSecrets: true,
-    });
-  });
 
   it("skips runtime materialization when listing Codex skills", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("codex_local"));
-    mockAdapter.listSkills.mockResolvedValue({
-      adapterType: "codex_local",
-      supported: true,
-      mode: "ephemeral",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
-    });
+    mockAdapter.listSkills.mockResolvedValue(skillSnapshot("codex_local"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1",
-      ),
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl)
+        .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(
-      mockCompanySkillService.listRuntimeSkillEntries,
-    ).toHaveBeenCalledWith(
-      "company-1",
-      expect.objectContaining({
-        materializeMissing: false,
-        versionSelections: expect.any(Map),
-      }),
-    );
+    expect(mockCompanySkillService.listRuntimeSkillEntries).toHaveBeenCalledWith("company-1", expect.objectContaining({
+      materializeMissing: false,
+      versionSelections: expect.any(Map),
+    }));
   });
 
   it("passes ACPX Claude config through the agent skill listing route", async () => {
@@ -604,31 +543,19 @@ describe("agent skill routes", () => {
     mockSecretService.resolveAdapterConfigForRuntime.mockResolvedValueOnce({
       config: { agent: "claude" },
     });
-    mockAdapter.listSkills.mockResolvedValue({
-      adapterType: "acpx_local",
-      supported: true,
-      mode: "ephemeral",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
-    });
+    mockAdapter.listSkills.mockResolvedValue(skillSnapshot("acpx_local"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1",
-      ),
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl)
+        .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(
-      mockCompanySkillService.listRuntimeSkillEntries,
-    ).toHaveBeenCalledWith(
-      "company-1",
-      expect.objectContaining({
-        materializeMissing: false,
-        versionSelections: expect.any(Map),
-      }),
-    );
+    expect(mockCompanySkillService.listRuntimeSkillEntries).toHaveBeenCalledWith("company-1", expect.objectContaining({
+      materializeMissing: false,
+      versionSelections: expect.any(Map),
+    }));
     expect(mockAdapter.listSkills).toHaveBeenCalledWith(
       expect.objectContaining({
         adapterType: "acpx_local",
@@ -645,36 +572,23 @@ describe("agent skill routes", () => {
       ...makeAgent("acpx_local"),
       adapterConfig: { agent: "codex" },
     });
-    mockAgentService.update.mockImplementationOnce(
-      async (_id: string, patch: Record<string, unknown>) => ({
-        ...makeAgent("acpx_local"),
-        adapterConfig: patch.adapterConfig ?? {},
-      }),
-    );
+    mockAgentService.update.mockImplementationOnce(async (_id: string, patch: Record<string, unknown>) => ({
+      ...makeAgent("acpx_local"),
+      adapterConfig: patch.adapterConfig ?? {},
+    }));
     mockSecretService.resolveAdapterConfigForRuntime.mockResolvedValueOnce({
       config: {
         agent: "codex",
         taskcoreSkillSync: {
-          desiredSkills: ["taskcore/taskcore/taskcore"],
+          desiredSkills: ["khulnasoft/taskcore/taskcore"],
         },
       },
     });
-    mockAdapter.syncSkills.mockResolvedValue({
-      adapterType: "acpx_local",
-      supported: true,
-      mode: "ephemeral",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
-    });
+    mockAdapter.syncSkills.mockResolvedValue(skillSnapshot("acpx_local"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"], mode: "replace" }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["taskcore"], mode: "replace" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -683,7 +597,7 @@ describe("agent skill routes", () => {
         adapterConfig: expect.objectContaining({
           agent: "codex",
           taskcoreSkillSync: expect.objectContaining({
-            desiredSkills: ["taskcore/taskcore/taskcore"],
+            desiredSkills: ["khulnasoft/taskcore/taskcore"],
           }),
         }),
       }),
@@ -697,18 +611,14 @@ describe("agent skill routes", () => {
           taskcoreRuntimeSkills: expect.any(Array),
         }),
       }),
-      ["taskcore/taskcore/taskcore"],
+      ["khulnasoft/taskcore/taskcore"],
     );
   });
 
   it("requires an explicit actionable merge mode for skill sync", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"] }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["taskcore"] }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(res.body.error).toContain('"add", "remove", or "replace"');
@@ -724,13 +634,9 @@ describe("agent skill routes", () => {
       },
     });
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"], mode: "add" }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["taskcore"], mode: "add" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -738,7 +644,7 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: {
-            desiredSkills: ["company-1/keep", "taskcore/taskcore/taskcore"],
+            desiredSkills: ["company-1/keep", "khulnasoft/taskcore/taskcore"],
           },
         }),
       }),
@@ -751,18 +657,14 @@ describe("agent skill routes", () => {
       ...makeAgent("claude_local"),
       adapterConfig: {
         taskcoreSkillSync: {
-          desiredSkills: ["company-1/keep", "taskcore/taskcore/taskcore"],
+          desiredSkills: ["company-1/keep", "khulnasoft/taskcore/taskcore"],
         },
       },
     });
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"], mode: "remove" }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["taskcore"], mode: "remove" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -784,13 +686,9 @@ describe("agent skill routes", () => {
       },
     });
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"], mode: "replace" }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["taskcore"], mode: "replace" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -798,7 +696,7 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: {
-            desiredSkills: ["taskcore/taskcore/taskcore"],
+            desiredSkills: ["khulnasoft/taskcore/taskcore"],
           },
         }),
       }),
@@ -809,21 +707,15 @@ describe("agent skill routes", () => {
   it("rejects version pins while beta skills are disabled", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          mode: "replace",
-          desiredSkills: [
-            {
-              key: "taskcore/taskcore/taskcore",
-              versionId: "22222222-2222-4222-8222-222222222222",
-            },
-          ],
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({
+        mode: "replace",
+        desiredSkills: [{
+          key: "khulnasoft/taskcore/taskcore",
+          versionId: "22222222-2222-4222-8222-222222222222",
+        }],
+      }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(400);
     expect(res.body.error).toContain("Beta skills experimental setting");
@@ -831,22 +723,16 @@ describe("agent skill routes", () => {
   });
 
   it("accepts version pins while beta skills are enabled", async () => {
-    mockInstanceSettingsService.getExperimental.mockResolvedValue({
-      enableBetaSkills: true,
-    });
+    mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableBetaSkills: true });
     mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
     const versionId = "22222222-2222-4222-8222-222222222222";
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          mode: "replace",
-          desiredSkills: [{ key: "taskcore/taskcore/taskcore", versionId }],
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({
+        mode: "replace",
+        desiredSkills: [{ key: "khulnasoft/taskcore/taskcore", versionId }],
+      }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -854,7 +740,7 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: expect.objectContaining({
-            desiredSkills: [{ key: "taskcore/taskcore/taskcore", versionId }],
+            desiredSkills: [{ key: "khulnasoft/taskcore/taskcore", versionId }],
           }),
         }),
       }),
@@ -881,10 +767,7 @@ describe("agent skill routes", () => {
             unresolved.push(entry.key);
           } else {
             resolved.push({
-              key:
-                entry.key === "taskcore"
-                  ? "taskcore/taskcore/taskcore"
-                  : entry.key,
+              key: entry.key === "taskcore" ? "khulnasoft/taskcore/taskcore" : entry.key,
               versionId: entry.versionId ?? null,
             });
           }
@@ -893,16 +776,9 @@ describe("agent skill routes", () => {
       },
     );
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          desiredSkills: ["taskcore", "stale/removed/skill"],
-          mode: "replace",
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["taskcore", "stale/removed/skill"], mode: "replace" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     // Stale key preserved in the persisted config alongside the resolved skill.
@@ -911,70 +787,45 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: expect.objectContaining({
-            desiredSkills: [
-              "taskcore/taskcore/taskcore",
-              "stale/removed/skill",
-            ],
+            desiredSkills: ["khulnasoft/taskcore/taskcore", "stale/removed/skill"],
           }),
         }),
       }),
       expect.any(Object),
     );
     // Runtime version selection only considers resolvable keys.
-    expect(
-      mockCompanySkillService.listRuntimeSkillEntries,
-    ).toHaveBeenCalledWith(
+    expect(mockCompanySkillService.listRuntimeSkillEntries).toHaveBeenCalledWith(
       "company-1",
       expect.objectContaining({ versionSelections: expect.any(Map) }),
     );
-    const versionSelections =
-      mockCompanySkillService.listRuntimeSkillEntries.mock.calls.at(-1)?.[1]
-        ?.versionSelections as Map<string, unknown> | undefined;
+    const versionSelections = mockCompanySkillService.listRuntimeSkillEntries.mock.calls.at(-1)?.[1]
+      ?.versionSelections as Map<string, unknown> | undefined;
     expect(versionSelections?.has("stale/removed/skill")).toBe(false);
   });
 
   it("skips runtime materialization when listing persistent skill adapters", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("cursor"));
-    mockAdapter.listSkills.mockResolvedValue({
-      adapterType: "cursor",
-      supported: true,
-      mode: "persistent",
-      desiredSkills: ["taskcore/taskcore/taskcore"],
-      entries: [],
-      warnings: [],
-    });
+    mockAdapter.listSkills.mockResolvedValue(skillSnapshot("cursor", "persistent"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1",
-      ),
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl)
+        .get("/api/agents/11111111-1111-4111-8111-111111111111/skills?companyId=company-1"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(
-      mockCompanySkillService.listRuntimeSkillEntries,
-    ).toHaveBeenCalledWith(
-      "company-1",
-      expect.objectContaining({
-        materializeMissing: false,
-        versionSelections: expect.any(Map),
-      }),
-    );
+    expect(mockCompanySkillService.listRuntimeSkillEntries).toHaveBeenCalledWith("company-1", expect.objectContaining({
+      materializeMissing: false,
+      versionSelections: expect.any(Map),
+    }));
   });
 
   it("skips runtime materialization when syncing Claude skills", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          desiredSkills: ["taskcore/taskcore/taskcore"],
-          mode: "replace",
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["khulnasoft/taskcore/taskcore"], mode: "replace" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAdapter.syncSkills).toHaveBeenCalled();
@@ -983,16 +834,9 @@ describe("agent skill routes", () => {
   it("ignores the reserved legacy Taskcore skill for taskcore_runner", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("taskcore_runner"));
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          desiredSkills: ["taskcore/taskcore/taskcore"],
-          mode: "replace",
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["khulnasoft/taskcore/taskcore"], mode: "replace" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -1004,7 +848,10 @@ describe("agent skill routes", () => {
       }),
       expect.any(Object),
     );
-    expect(mockAdapter.syncSkills).toHaveBeenCalledWith(expect.any(Object), []);
+    expect(mockAdapter.syncSkills).toHaveBeenCalledWith(
+      expect.any(Object),
+      [],
+    );
   });
 
   it("allows taskcore_runner to remove a pre-existing legacy Taskcore skill", async () => {
@@ -1012,21 +859,14 @@ describe("agent skill routes", () => {
       ...makeAgent("taskcore_runner"),
       adapterConfig: {
         taskcoreSkillSync: {
-          desiredSkills: ["company-1/keep", "taskcore/taskcore/taskcore"],
+          desiredSkills: ["company-1/keep", "khulnasoft/taskcore/taskcore"],
         },
       },
     });
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          desiredSkills: ["taskcore/taskcore/taskcore"],
-          mode: "remove",
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["khulnasoft/taskcore/taskcore"], mode: "remove" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(
@@ -1077,10 +917,7 @@ describe("agent skill routes", () => {
           actorSource: "local_implicit",
           responsibleUserId: "local-board",
         });
-        expect(opts).toEqual({
-          adapterType: "claude_local",
-          skipUserSecrets: true,
-        });
+        expect(opts).toEqual({ adapterType: "claude_local", skipUserSecrets: true });
         return {
           config: {
             ...config,
@@ -1090,16 +927,9 @@ describe("agent skill routes", () => {
       },
     );
 
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({
-          desiredSkills: ["taskcore/taskcore/taskcore"],
-          mode: "replace",
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1")
+      .send({ desiredSkills: ["khulnasoft/taskcore/taskcore"], mode: "replace" }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockAdapter.syncSkills).toHaveBeenCalledWith(
@@ -1110,47 +940,21 @@ describe("agent skill routes", () => {
           taskcoreRuntimeSkills: expect.any(Array),
         }),
       }),
-      ["taskcore/taskcore/taskcore"],
-    );
-  });
-
-  it("canonicalizes desired skill references before syncing", async () => {
-    mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
-
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/agents/11111111-1111-4111-8111-111111111111/skills/sync?companyId=company-1",
-        )
-        .send({ desiredSkills: ["taskcore"], mode: "replace" }),
-    );
-
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(mockAgentService.update).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        adapterConfig: expect.objectContaining({
-          taskcoreSkillSync: expect.objectContaining({
-            desiredSkills: ["taskcore/taskcore/taskcore"],
-          }),
-        }),
-      }),
-      expect.any(Object),
+      ["khulnasoft/taskcore/taskcore"],
     );
   });
 
   it("persists canonical desired skills when creating an agent directly", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post("/api/companies/company-1/agents")
-        .send({
-          name: "QA Agent",
-          role: "engineer",
-          adapterType: "claude_local",
-          desiredSkills: ["taskcore"],
-          adapterConfig: {},
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
+        name: "QA Agent",
+        role: "engineer",
+        adapterType: "claude_local",
+        runner: "legacy",
+        desiredSkills: ["taskcore"],
+        adapterConfig: {},
+      }));
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
     const createdAgentId = expectResponseId(res.body.id);
@@ -1159,18 +963,11 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: expect.objectContaining({
-            desiredSkills: ["taskcore/taskcore/taskcore"],
+            desiredSkills: ["khulnasoft/taskcore/taskcore"],
           }),
         }),
       }),
-      {
-        createdByUserId: "local-board",
-        claudeLogin: {
-          storedSessionId: null,
-          ownerUserId: "local-board",
-          applyExistingWithoutClaim: false,
-        },
-      },
+      { runnerResolved: true, aiConnectionInstall: undefined, createdByAgentId: null, interactionTexts: [expect.any(String)], createdByUserId: "local-board", responsibleUserId: "local-board", claudeLogin: { storedSessionId: null, ownerUserId: "local-board", applyExistingWithoutClaim: false } },
     );
     expect(mockTrackAgentCreated).toHaveBeenCalledWith(
       expect.anything(),
@@ -1182,22 +979,19 @@ describe("agent skill routes", () => {
   });
 
   it("rejects version pins when creating an agent while beta skills are disabled", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post("/api/companies/company-1/agents")
-        .send({
-          name: "QA Agent",
-          role: "engineer",
-          adapterType: "claude_local",
-          desiredSkills: [
-            {
-              key: "taskcore/taskcore/taskcore",
-              versionId: "22222222-2222-4222-8222-222222222222",
-            },
-          ],
-          adapterConfig: {},
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
+        name: "QA Agent",
+        role: "engineer",
+        adapterType: "claude_local",
+        runner: "legacy",
+        desiredSkills: [{
+          key: "khulnasoft/taskcore/taskcore",
+          versionId: "22222222-2222-4222-8222-222222222222",
+        }],
+        adapterConfig: {},
+      }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(400);
     expect(res.body.error).toContain("Beta skills experimental setting");
@@ -1205,14 +999,15 @@ describe("agent skill routes", () => {
   });
 
   it("accepts the security role on direct agent creation and preserves it in telemetry", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).post("/api/companies/company-1/agents").send({
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
         name: "Security Engineer",
         role: "security",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {},
-      }),
-    );
+      }));
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
     const createdAgentId = expectResponseId(res.body.id);
@@ -1224,14 +1019,7 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         role: "security",
       }),
-      {
-        createdByUserId: "local-board",
-        claudeLogin: {
-          storedSessionId: null,
-          ownerUserId: "local-board",
-          applyExistingWithoutClaim: false,
-        },
-      },
+      { runnerResolved: true, aiConnectionInstall: undefined, createdByAgentId: null, interactionTexts: [expect.any(String)], createdByUserId: "local-board", responsibleUserId: "local-board", claudeLogin: { storedSessionId: null, ownerUserId: "local-board", applyExistingWithoutClaim: false } },
     );
     expect(mockTrackAgentCreated).toHaveBeenCalledWith(
       expect.anything(),
@@ -1243,21 +1031,20 @@ describe("agent skill routes", () => {
   });
 
   it("materializes a managed AGENTS.md for directly created local agents", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post("/api/companies/company-1/agents")
-        .send({
-          name: "QA Agent",
-          role: "engineer",
-          adapterType: "claude_local",
-          adapterConfig: {},
-          instructionsBundle: {
-            files: {
-              "AGENTS.md": "You are QA.",
-            },
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
+        name: "QA Agent",
+        role: "engineer",
+        adapterType: "claude_local",
+        runner: "legacy",
+        adapterConfig: {},
+        instructionsBundle: {
+          files: {
+            "AGENTS.md": "You are QA.",
           },
-        }),
-    );
+        },
+      }));
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
     const createdAgentId = expectResponseId(res.body.id);
@@ -1281,145 +1068,105 @@ describe("agent skill routes", () => {
   });
 
   it("rejects legacy prompt templates for directly created local agents", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl)
-        .post("/api/companies/company-1/agents")
-        .send({
-          name: "QA Agent",
-          role: "engineer",
-          adapterType: "claude_local",
-          adapterConfig: {
-            instructionsFilePath: "/tmp/existing/AGENTS.md",
-            promptTemplate: "You are QA.",
-            bootstrapPromptTemplate: "Bootstrap QA.",
-          },
-        }),
-    );
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
+        name: "QA Agent",
+        role: "engineer",
+        adapterType: "claude_local",
+        runner: "legacy",
+        adapterConfig: {
+          instructionsFilePath: "/tmp/existing/AGENTS.md",
+          promptTemplate: "You are QA.",
+          bootstrapPromptTemplate: "Bootstrap QA.",
+        },
+      }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(422);
-    expect(res.body.error).toContain(
-      "New agents must use instructionsBundle/AGENTS.md",
-    );
+    expect(res.body.error).toContain("New agents must use instructionsBundle/AGENTS.md");
     expect(mockAgentService.create).not.toHaveBeenCalled();
-    expect(
-      mockAgentInstructionsService.materializeManagedBundle,
-    ).not.toHaveBeenCalled();
+    expect(mockAgentInstructionsService.materializeManagedBundle).not.toHaveBeenCalled();
   });
 
-  it.each(
-    ["claude_local", "taskcore_runner"].flatMap((adapterType) =>
-      ["agents", "agent-hires"].map((route) => ({ adapterType, route })),
-    ),
-  )(
-    "materializes only the CEO entry file for $adapterType via $route",
-    async ({ adapterType, route }) => {
-      mockInstanceSettingsService.getExperimental.mockResolvedValue({
-        enableBetaSkills: false,
-        enableNativeRunner: true,
-      });
-      const res = await requestApp(await createApp(), (baseUrl) =>
-        request(baseUrl)
-          .post(`/api/companies/company-1/${route}`)
-          .send({
-            name: "CEO",
-            role: "ceo",
-            adapterType,
-            adapterConfig:
-              adapterType === "taskcore_runner" ? { provider: "codex" } : {},
-          }),
-      );
+  it.each(["claude_local", "taskcore_runner"].flatMap((adapterType) =>
+    ["agents", "agent-hires"].map((route) => ({ adapterType, route })),
+  ))("materializes only the CEO entry file for $adapterType via $route", async ({ adapterType, route }) => {
+    mockInstanceSettingsService.getExperimental.mockResolvedValue({
+      enableBetaSkills: false,
+      enableNativeRunner: true,
+    });
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post(`/api/companies/company-1/${route}`)
+      .send({
+        name: "CEO",
+        role: "ceo",
+        adapterType,
+        ...(adapterType === "claude_local" ? { runner: "legacy" } : {}),
+        adapterConfig: adapterType === "taskcore_runner" ? { provider: "codex" } : {},
+      }));
 
-      expect(res.status, JSON.stringify(res.body)).toBe(201);
-      const createdAgentId = expectResponseId(
-        route === "agents" ? res.body.id : res.body.agent.id,
-      );
-      const entry = await readFile(
-        new URL("../onboarding-assets/ceo/AGENTS.md", import.meta.url),
-        "utf8",
-      );
-      expect(
-        mockAgentInstructionsService.materializeManagedBundle,
-      ).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          id: createdAgentId,
-          role: "ceo",
-          adapterType,
-        }),
-        { "AGENTS.md": entry },
-        { entryFile: "AGENTS.md", replaceExisting: false },
-      );
-    },
-  );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const createdAgentId = expectResponseId(route === "agents" ? res.body.id : res.body.agent.id);
+    const entry = await readFile(new URL("../onboarding-assets/ceo/AGENTS.md", import.meta.url), "utf8");
+    expect(mockAgentInstructionsService.materializeManagedBundle).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: createdAgentId, role: "ceo", adapterType }),
+      { "AGENTS.md": entry },
+      { entryFile: "AGENTS.md", replaceExisting: false },
+    );
+  });
 
-  it.each(
-    ["claude_local", "taskcore_runner"].flatMap((adapterType) =>
-      ["agents", "agent-hires"].map((route) => ({ adapterType, route })),
-    ),
-  )(
-    "preserves an explicit CEO instruction bundle for $adapterType via $route",
-    async ({ adapterType, route }) => {
-      mockInstanceSettingsService.getExperimental.mockResolvedValue({
-        enableBetaSkills: false,
-        enableNativeRunner: true,
-      });
-      const customFiles = {
-        "AGENTS.md":
-          "You lead the bespoke research company. Read NOTES.md for its current focus.",
-        "NOTES.md": "Focus on the board's research questions.",
-      };
-      const res = await requestApp(await createApp(), (baseUrl) =>
-        request(baseUrl)
-          .post(`/api/companies/company-1/${route}`)
-          .send({
-            name: "Research Lead",
-            role: "ceo",
-            adapterType,
-            adapterConfig:
-              adapterType === "taskcore_runner" ? { provider: "codex" } : {},
-            instructionsBundle: { entryFile: "AGENTS.md", files: customFiles },
-          }),
-      );
+  it.each(["claude_local", "taskcore_runner"].flatMap((adapterType) =>
+    ["agents", "agent-hires"].map((route) => ({ adapterType, route })),
+  ))("preserves an explicit CEO instruction bundle for $adapterType via $route", async ({ adapterType, route }) => {
+    mockInstanceSettingsService.getExperimental.mockResolvedValue({
+      enableBetaSkills: false,
+      enableNativeRunner: true,
+    });
+    const customFiles = {
+      "AGENTS.md": "You lead the bespoke research company. Read NOTES.md for its current focus.",
+      "NOTES.md": "Focus on the board's research questions.",
+    };
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post(`/api/companies/company-1/${route}`)
+      .send({
+        name: "Research Lead",
+        role: "ceo",
+        adapterType,
+        ...(adapterType === "claude_local" ? { runner: "legacy" } : {}),
+        adapterConfig: adapterType === "taskcore_runner" ? { provider: "codex" } : {},
+        instructionsBundle: { entryFile: "AGENTS.md", files: customFiles },
+      }));
 
-      expect(res.status, JSON.stringify(res.body)).toBe(201);
-      const createdAgentId = expectResponseId(
-        route === "agents" ? res.body.id : res.body.agent.id,
-      );
-      expect(
-        mockAgentInstructionsService.materializeManagedBundle,
-      ).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          id: createdAgentId,
-          role: "ceo",
-          adapterType,
-        }),
-        customFiles,
-        { entryFile: "AGENTS.md", replaceExisting: false },
-      );
-      const returnedAgent = route === "agents" ? res.body : res.body.agent;
-      expect(returnedAgent.adapterConfig).toMatchObject({
-        instructionsEntryFile: "AGENTS.md",
-        instructionsFilePath: `/tmp/${createdAgentId}/instructions/AGENTS.md`,
-      });
-      expect(returnedAgent.adapterConfig).not.toHaveProperty("promptTemplate");
-    },
-  );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const createdAgentId = expectResponseId(route === "agents" ? res.body.id : res.body.agent.id);
+    expect(mockAgentInstructionsService.materializeManagedBundle).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: createdAgentId, role: "ceo", adapterType }),
+      customFiles,
+      { entryFile: "AGENTS.md", replaceExisting: false },
+    );
+    const returnedAgent = route === "agents" ? res.body : res.body.agent;
+    expect(returnedAgent.adapterConfig).toMatchObject({
+      instructionsEntryFile: "AGENTS.md",
+      instructionsFilePath: `/tmp/${createdAgentId}/instructions/AGENTS.md`,
+    });
+    expect(returnedAgent.adapterConfig).not.toHaveProperty("promptTemplate");
+  });
 
   it("materializes minimal default instructions for non-CEO agents with no prompt template", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).post("/api/companies/company-1/agents").send({
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
         name: "Engineer",
         role: "engineer",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {},
-      }),
-    );
+      }));
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
     const createdAgentId = expectResponseId(res.body.id);
     await vi.waitFor(() => {
-      expect(
-        mockAgentInstructionsService.materializeManagedBundle,
-      ).toHaveBeenCalledWith(
+      expect(mockAgentInstructionsService.materializeManagedBundle).toHaveBeenCalledWith(
         expect.objectContaining({
           id: createdAgentId,
           role: "engineer",
@@ -1434,229 +1181,146 @@ describe("agent skill routes", () => {
   });
 
   it("seeds the chief-of-staff persona for the onboarding first agent", async () => {
-    const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).post("/api/companies/company-1/agents").send({
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
         name: "Ada",
         role: "general",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {},
         onboardingFirstAgent: true,
-      }),
-    );
+      }));
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
     const createdAgentId = expectResponseId(res.body.id);
     await vi.waitFor(() => {
-      expect(
-        mockAgentInstructionsService.materializeManagedBundle,
-      ).toHaveBeenCalledWith(
+      expect(mockAgentInstructionsService.materializeManagedBundle).toHaveBeenCalledWith(
         expect.objectContaining({ id: createdAgentId, role: "general" }),
         expect.objectContaining({
-          "AGENTS.md": expect.stringContaining(
-            "You are Ada, chief of staff for",
-          ),
+          "AGENTS.md": expect.stringContaining("You are Ada, chief of staff for"),
         }),
         { entryFile: "AGENTS.md", replaceExisting: false },
       );
     });
     // The generic default persona must NOT be what was seeded over the entry file.
-    const seededCalls =
-      mockAgentInstructionsService.materializeManagedBundle.mock.calls;
-    const entrySeed = seededCalls.at(-1)?.[1] as
-      Record<string, string> | undefined;
+    const seededCalls = mockAgentInstructionsService.materializeManagedBundle.mock.calls;
+    const entrySeed = seededCalls.at(-1)?.[1] as Record<string, string> | undefined;
     expect(entrySeed?.["AGENTS.md"]).toContain("chief of staff");
     // The normal onboarding flow has beta skill version selection disabled.
-    expect(
-      mockAgentService.create.mock.calls[0][1].adapterConfig.taskcoreSkillSync
-        .desiredSkills,
-    ).toContain("taskcore/taskcore/first-task");
+    expect(mockAgentService.create.mock.calls[0][1].adapterConfig.taskcoreSkillSync.desiredSkills)
+      .toContain("khulnasoft/taskcore/first-task");
   });
 
-  it.each(
-    ["codex_local", "claude_local"].flatMap((adapterType) =>
-      [
-        ["agents", "taskcore/taskcore/taskcore-create-agent"],
-        ["agent-hires", "taskcore/taskcore/taskcore-create-agent"],
-        ["agents", "taskcore"],
-        ["agent-hires", "taskcore"],
-        ["agents", "taskcore/taskcore/first-task"],
-        ["agent-hires", "taskcore/taskcore/first-task"],
-      ].map(([route, skill]) => ({ adapterType, route, skill })),
-    ),
-  )(
-    "gives $adapterType onboarding agents core and first-task skills via $route, preserving $skill pins",
-    async ({ adapterType, route, skill }) => {
-      mockInstanceSettingsService.getExperimental.mockResolvedValue({
-        enableBetaSkills: true,
+  const codexRunnerCases = [
+    { adapterType: "codex_local", runner: "auto", platform: "linux", expectedType: "taskcore_runner" },
+    { adapterType: "codex_local", runner: "legacy", platform: "linux", expectedType: "codex_local" },
+    { adapterType: "codex_local", runner: "auto", platform: "darwin", expectedType: "taskcore_runner" },
+    { adapterType: "codex_local", runner: "legacy", platform: "darwin", expectedType: "codex_local" },
+    { adapterType: "codex_local", runner: "auto", platform: "win32", expectedType: "codex_local" },
+  ];
+  const creationRunnerCases = [...codexRunnerCases,
+    { adapterType: "claude_local", runner: "auto", platform: "linux", expectedType: "taskcore_runner" },
+    { adapterType: "claude_local", runner: "legacy", platform: "linux", expectedType: "claude_local" },
+    { adapterType: "claude_local", runner: "auto", platform: "darwin", expectedType: "taskcore_runner" },
+    { adapterType: "claude_local", runner: "legacy", platform: "darwin", expectedType: "claude_local" },
+  ];
+  it.each(creationRunnerCases.flatMap((runnerCase) => [
+    ["agents", "khulnasoft/taskcore/taskcore-create-agent"],
+    ["agent-hires", "khulnasoft/taskcore/taskcore-create-agent"],
+    ["agents", "taskcore"],
+    ["agent-hires", "taskcore"],
+    ["agents", "khulnasoft/taskcore/first-task"],
+    ["agent-hires", "khulnasoft/taskcore/first-task"],
+  ].map(([route, skill]) => ({ ...runnerCase, route, skill }))))("assigns onboarding skills via $route for $adapterType/$runner on $platform with $skill pins", async ({ adapterType, runner, platform, expectedType, route, skill }) => {
+    runnerTarget.platform = platform;
+    runnerTarget.architecture = platform === "darwin" ? "arm64" : "x64";
+    mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableBetaSkills: true });
+    const versionId = "22222222-2222-4222-8222-222222222222";
+    const res = await request(await createApp(createDb(route === "agent-hires")))
+      .post(`/api/companies/company-1/${route}`)
+      .send({
+        name: "Chiff", role: "general", adapterType, ...(runner === "auto" ? {} : { runner }),
+        onboardingFirstAgent: true,
+        desiredSkills: [{ key: skill, versionId }],
       });
-      const versionId = "22222222-2222-4222-8222-222222222222";
-      const res = await request(
-        await createApp(createDb(route === "agent-hires")),
-      )
-        .post(`/api/companies/company-1/${route}`)
-        .send({
-          name: "Chiff",
-          role: "general",
-          adapterType,
-          onboardingFirstAgent: true,
-          desiredSkills: [{ key: skill, versionId }],
-        });
-      expect(res.status, JSON.stringify(res.body)).toBe(201);
-      const input = mockAgentService.create.mock.calls[0][1];
-      expect(input.role).toBe("general");
-      const canonicalKey =
-        skill === "taskcore" ? "taskcore/taskcore/taskcore" : skill;
-      const expected = [
-        "taskcore",
-        "taskcore-board",
-        "taskcore-converting-plans-to-tasks",
-        "taskcore-create-agent",
-        "para-memory-files",
-        "first-task",
-      ].map((name) => ({
-        key: `taskcore/taskcore/${name}`,
-        versionId:
-          `taskcore/taskcore/${name}` === canonicalKey ? versionId : null,
-      }));
-      expect(input.adapterConfig.taskcoreSkillSync.desiredSkills).toEqual(
-        expect.arrayContaining(expected),
-      );
-      expect(input.adapterConfig.taskcoreSkillSync.desiredSkills).toHaveLength(
-        6,
-      );
-    },
-  );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const input = mockAgentService.create.mock.calls[0][1];
+    expect(input.role).toBe("general");
+    expect(input.adapterType).toBe(expectedType);
+    const native = expectedType === "taskcore_runner";
+    if (native) expect(input.adapterConfig).toMatchObject(adapterType === "claude_local" ? { provider: "acpx", acpxAgent: "claude", model: "claude-opus-5-5" } : { provider: "codex" });
+    const canonicalKey = skill === "taskcore" ? "khulnasoft/taskcore/taskcore" : skill;
+    const expected = ["taskcore", "taskcore-board", "taskcore-converting-plans-to-tasks", "taskcore-create-agent", "para-memory-files", "first-task"]
+      .filter((name) => !native || name !== "taskcore")
+      .map((name) => ({ key: `khulnasoft/taskcore/${name}`, versionId: `khulnasoft/taskcore/${name}` === canonicalKey ? versionId : null }));
+    const desiredSkills = input.adapterConfig.taskcoreSkillSync.desiredSkills.map((entry: string | { key: string; versionId: string | null }) =>
+      typeof entry === "string" ? { key: entry, versionId: null } : entry);
+    expect(desiredSkills).toEqual(expect.arrayContaining(expected));
+    expect(desiredSkills).toHaveLength(expected.length);
+  });
 
-  it.each(["agents", "agent-hires"])(
-    "leaves ordinary general agents' defaults unchanged via %s",
-    async (route) => {
-      const res = await request(await createApp())
-        .post(`/api/companies/company-1/${route}`)
-        .send({ name: "Biff", role: "general", adapterType: "codex_local" });
-      expect(res.status, JSON.stringify(res.body)).toBe(201);
-      expect(
-        mockAgentService.create.mock.calls[0][1].adapterConfig
-          .taskcoreSkillSync,
-      ).toBeUndefined();
-    },
-  );
+  it.each(["agents", "agent-hires"])("leaves ordinary general agents' defaults unchanged via %s", async (route) => {
+    const res = await request(await createApp())
+      .post(`/api/companies/company-1/${route}`)
+      .send({ name: "Biff", role: "general", adapterType: "codex_local" });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(mockAgentService.create.mock.calls[0][1].adapterConfig.taskcoreSkillSync).toBeUndefined();
+  });
 
-  it.each(["agents", "agent-hires"])(
-    "does not assign first-task to ordinary CEOs via %s",
-    async (route) => {
-      const res = await request(await createApp())
-        .post(`/api/companies/company-1/${route}`)
-        .send({ name: "CEO", role: "ceo", adapterType: "codex_local" });
-      expect(res.status, JSON.stringify(res.body)).toBe(201);
-      const desiredSkills =
-        mockAgentService.create.mock.calls[0][1].adapterConfig.taskcoreSkillSync
-          .desiredSkills;
-      expect(desiredSkills).toContain("taskcore/taskcore/taskcore");
-      expect(desiredSkills).not.toContain("taskcore/taskcore/first-task");
-    },
-  );
+  it.each(creationRunnerCases.flatMap((runnerCase) => ["agents", "agent-hires"].map((route) => ({ ...runnerCase, route }))))("assigns core skills without first-task to ordinary CEOs via $route using $runner on $platform", async ({ route, runner, platform, expectedType, adapterType }) => {
+    runnerTarget.platform = platform;
+    runnerTarget.architecture = platform === "darwin" ? "arm64" : "x64";
+    const res = await request(await createApp())
+      .post(`/api/companies/company-1/${route}`)
+      .send({ name: "CEO", role: "ceo", adapterType, ...(runner === "auto" ? {} : { runner }) });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const input = mockAgentService.create.mock.calls[0][1];
+    expect(input.adapterType).toBe(expectedType);
+    const native = expectedType === "taskcore_runner";
+    if (native) expect(input.adapterConfig).toMatchObject(adapterType === "claude_local" ? { provider: "acpx", acpxAgent: "claude", model: "claude-opus-5-5" } : { provider: "codex" });
+    const desiredSkills = input.adapterConfig.taskcoreSkillSync.desiredSkills;
+    const expected = ["taskcore", "taskcore-board", "taskcore-converting-plans-to-tasks", "taskcore-create-agent", "para-memory-files"]
+      .filter((name) => !native || name !== "taskcore")
+      .map((name) => `khulnasoft/taskcore/${name}`);
+    expect(desiredSkills).toEqual(expect.arrayContaining(expected));
+    expect(desiredSkills).toHaveLength(expected.length);
+    expect(desiredSkills).not.toContain("khulnasoft/taskcore/first-task");
+  });
 
   it("does not trust an agent-supplied onboarding marker to select chief-of-staff defaults", async () => {
     mockAgentService.getById.mockResolvedValue(makeAgent("claude_local"));
-    const res = await request(
-      await createApp(createDb(), {
-        type: "agent",
-        agentId: "11111111-1111-4111-8111-111111111111",
-        companyId: "company-1",
-      }),
-    )
+    const res = await request(await createApp(createDb(), {
+      type: "agent", agentId: "11111111-1111-4111-8111-111111111111", companyId: "company-1",
+    }))
       .post("/api/companies/company-1/agent-hires")
-      .send({
-        name: "Biff",
-        role: "general",
-        adapterType: "claude_local",
-        onboardingFirstAgent: true,
-      });
+      .send({ name: "Biff", role: "general", adapterType: "claude_local",
+        runner: "legacy", onboardingFirstAgent: true });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(
-      mockAgentService.create.mock.calls[0][1].adapterConfig.taskcoreSkillSync,
-    ).toBeUndefined();
-    await vi.waitFor(() =>
-      expect(
-        mockAgentInstructionsService.materializeManagedBundle,
-      ).toHaveBeenCalled(),
-    );
-    expect(
-      mockAgentInstructionsService.materializeManagedBundle.mock.calls[0][1][
-        "AGENTS.md"
-      ],
-    ).not.toContain("chief of staff");
+    expect(mockAgentService.create.mock.calls[0][1].adapterConfig.taskcoreSkillSync).toBeUndefined();
+    await vi.waitFor(() => expect(mockAgentInstructionsService.materializeManagedBundle).toHaveBeenCalled());
+    expect(mockAgentInstructionsService.materializeManagedBundle.mock.calls[0][1]["AGENTS.md"])
+      .not.toContain("chief of staff");
   });
 
   it("creates nothing for rejected Biff payloads and exactly one approval-gated hire after correction", async () => {
     const app = await createApp(createDb(true));
-    const hire = {
-      name: "Biff",
-      role: "general",
-      adapterType: "codex_local",
-      capabilities: "Be a friendly, affable robot",
-    };
-    const retired = await request(app)
-      .post("/api/companies/company-1/agent-hires")
+    const hire = { name: "Biff", role: "general", adapterType: "codex_local", capabilities: "Be a friendly, affable robot" };
+    const retired = await request(app).post("/api/companies/company-1/agent-hires")
       .send({ ...hire, adapterConfig: { promptTemplate: "Be friendly" } });
     expect(retired.status).toBe(422);
-    const malformed = await request(app)
-      .post("/api/companies/company-1/agent-hires")
-      .send({
-        ...hire,
-        instructionsBundle: {
-          files: [{ path: "AGENTS.md", content: "Be friendly" }],
-        },
-      });
+    const malformed = await request(app).post("/api/companies/company-1/agent-hires")
+      .send({ ...hire, instructionsBundle: { files: [{ path: "AGENTS.md", content: "Be friendly" }] } });
     expect(malformed.status).toBe(400);
     expect(mockAgentService.create).not.toHaveBeenCalled();
     expect(mockApprovalService.create).not.toHaveBeenCalled();
-    const corrected = await request(app)
-      .post("/api/companies/company-1/agent-hires")
-      .send({
-        ...hire,
-        instructionsBundle: {
-          files: { "AGENTS.md": "Be a friendly, affable robot." },
-        },
-      });
+    const corrected = await request(app).post("/api/companies/company-1/agent-hires")
+      .send({ ...hire, instructionsBundle: { files: { "AGENTS.md": "Be a friendly, affable robot." } } });
     expect(corrected.status, JSON.stringify(corrected.body)).toBe(201);
-    expect(corrected.body.agent).toMatchObject({
-      name: "Biff",
-      status: "pending_approval",
-    });
-    expect(corrected.body.approval).toMatchObject({
-      type: "hire_agent",
-      status: "pending",
-    });
+    expect(corrected.body.agent).toMatchObject({ name: "Biff", status: "pending_approval" });
+    expect(corrected.body.approval).toMatchObject({ type: "hire_agent", status: "pending" });
     expect(mockAgentService.create).toHaveBeenCalledTimes(1);
     expect(mockApprovalService.create).toHaveBeenCalledTimes(1);
-  });
-
-  it("includes canonical desired skills in hire approvals", async () => {
-    const db = createDb(true);
-
-    const res = await request(await createApp(db))
-      .post("/api/companies/company-1/agent-hires")
-      .send({
-        name: "QA Agent",
-        role: "engineer",
-        adapterType: "claude_local",
-        desiredSkills: ["taskcore"],
-        adapterConfig: {},
-      });
-
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(mockApprovalService.create).toHaveBeenCalledWith(
-      "company-1",
-      expect.objectContaining({
-        payload: expect.objectContaining({
-          desiredSkills: ["taskcore/taskcore/taskcore"],
-          requestedConfigurationSnapshot: expect.objectContaining({
-            desiredSkills: ["taskcore/taskcore/taskcore"],
-          }),
-        }),
-      }),
-    );
   });
 
   it("gives a CEO hire the core taskcore skills when none are requested", async () => {
@@ -1666,6 +1330,7 @@ describe("agent skill routes", () => {
         name: "First Lead",
         role: "ceo",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {},
       });
 
@@ -1676,11 +1341,11 @@ describe("agent skill routes", () => {
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: expect.objectContaining({
             desiredSkills: expect.arrayContaining([
-              "taskcore/taskcore/taskcore",
-              "taskcore/taskcore/taskcore-board",
-              "taskcore/taskcore/taskcore-converting-plans-to-tasks",
-              "taskcore/taskcore/taskcore-create-agent",
-              "taskcore/taskcore/para-memory-files",
+              "khulnasoft/taskcore/taskcore",
+              "khulnasoft/taskcore/taskcore-board",
+              "khulnasoft/taskcore/taskcore-converting-plans-to-tasks",
+              "khulnasoft/taskcore/taskcore-create-agent",
+              "khulnasoft/taskcore/para-memory-files",
             ]),
           }),
         }),
@@ -1708,11 +1373,11 @@ describe("agent skill routes", () => {
     const createInput = mockAgentService.create.mock.calls[0]?.[1] as {
       adapterConfig: { taskcoreSkillSync: { desiredSkills: string[] } };
     };
-    expect(
-      createInput.adapterConfig.taskcoreSkillSync.desiredSkills,
-    ).not.toContain("taskcore/taskcore/taskcore");
+    expect(createInput.adapterConfig.taskcoreSkillSync.desiredSkills).not.toContain(
+      "khulnasoft/taskcore/taskcore",
+    );
     expect(createInput.adapterConfig.taskcoreSkillSync.desiredSkills).toContain(
-      "taskcore/taskcore/taskcore-board",
+      "khulnasoft/taskcore/taskcore-board",
     );
   });
 
@@ -1723,6 +1388,7 @@ describe("agent skill routes", () => {
         name: "First Lead",
         role: "ceo",
         adapterType: "claude_local",
+        runner: "legacy",
         desiredSkills: ["taskcore"],
         adapterConfig: {},
       });
@@ -1734,7 +1400,7 @@ describe("agent skill routes", () => {
     const desired = createInput.adapterConfig.taskcoreSkillSync.desiredSkills;
     // "taskcore" resolves to its canonical key and dedupes with the default.
     expect(desired).toHaveLength(5);
-    expect(desired).toContain("taskcore/taskcore/taskcore");
+    expect(desired).toContain("khulnasoft/taskcore/taskcore");
   });
 
   it("does not add default skills to non-CEO hires", async () => {
@@ -1744,6 +1410,7 @@ describe("agent skill routes", () => {
         name: "QA Agent",
         role: "engineer",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {},
       });
 
@@ -1761,12 +1428,11 @@ describe("agent skill routes", () => {
         name: "QA Agent",
         role: "engineer",
         adapterType: "claude_local",
-        desiredSkills: [
-          {
-            key: "taskcore/taskcore/taskcore",
-            versionId: "22222222-2222-4222-8222-222222222222",
-          },
-        ],
+        runner: "legacy",
+        desiredSkills: [{
+          key: "khulnasoft/taskcore/taskcore",
+          versionId: "22222222-2222-4222-8222-222222222222",
+        }],
         adapterConfig: {},
       });
 
@@ -1787,6 +1453,7 @@ describe("agent skill routes", () => {
         role: "engineer",
         icon: "crown",
         adapterType: "claude_local",
+        runner: "legacy",
         desiredSkills: ["taskcore"],
         adapterConfig: {},
         sourceIssueId,
@@ -1799,12 +1466,16 @@ describe("agent skill routes", () => {
         icon: "crown",
         adapterConfig: expect.objectContaining({
           taskcoreSkillSync: expect.objectContaining({
-            desiredSkills: ["taskcore/taskcore/taskcore"],
+            desiredSkills: ["khulnasoft/taskcore/taskcore"],
           }),
         }),
       }),
       {
-        createdByUserId: "local-board",
+        runnerResolved: true,
+        aiConnectionInstall: undefined,
+        createdByAgentId: null,
+        interactionTexts: [expect.any(String)],
+        createdByUserId: "local-board", responsibleUserId: "local-board",
         claudeLogin: {
           storedSessionId: null,
           ownerUserId: "local-board",
@@ -1818,9 +1489,9 @@ describe("agent skill routes", () => {
       expect.objectContaining({
         payload: expect.objectContaining({
           icon: "crown",
-          desiredSkills: ["taskcore/taskcore/taskcore"],
+          desiredSkills: ["khulnasoft/taskcore/taskcore"],
           requestedConfigurationSnapshot: expect.objectContaining({
-            desiredSkills: ["taskcore/taskcore/taskcore"],
+            desiredSkills: ["khulnasoft/taskcore/taskcore"],
           }),
         }),
       }),
@@ -1839,6 +1510,7 @@ describe("agent skill routes", () => {
         name: "QA Agent",
         role: "engineer",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {},
         instructionsBundle: {
           files: {
@@ -1849,12 +1521,7 @@ describe("agent skill routes", () => {
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const approvalInput = mockApprovalService.create.mock.calls.at(-1)?.[1] as
-      | {
-          payload?: {
-            agentId?: string;
-            adapterConfig?: Record<string, unknown>;
-          };
-        }
+      | { payload?: { agentId?: string; adapterConfig?: Record<string, unknown> } }
       | undefined;
     const hiredAgentId = expectResponseId(approvalInput?.payload?.agentId);
     expect(mockApprovalService.create).toHaveBeenCalledWith(
@@ -1870,9 +1537,7 @@ describe("agent skill routes", () => {
         }),
       }),
     );
-    expect(
-      approvalInput?.payload?.adapterConfig?.promptTemplate,
-    ).toBeUndefined();
+    expect(approvalInput?.payload?.adapterConfig?.promptTemplate).toBeUndefined();
   });
 
   it("rejects legacy prompt templates for hire approval payloads", async () => {
@@ -1882,6 +1547,7 @@ describe("agent skill routes", () => {
         name: "QA Agent",
         role: "engineer",
         adapterType: "claude_local",
+        runner: "legacy",
         adapterConfig: {
           instructionsFilePath: "/tmp/existing/AGENTS.md",
           promptTemplate: "You are QA.",
@@ -1890,12 +1556,15 @@ describe("agent skill routes", () => {
       });
 
     expect(res.status, JSON.stringify(res.body)).toBe(422);
-    expect(res.body.error).toContain(
-      "New agents must use instructionsBundle/AGENTS.md",
-    );
+    expect(res.body.error).toContain("New agents must use instructionsBundle/AGENTS.md");
     expect(mockAgentService.create).not.toHaveBeenCalled();
-    expect(
-      mockAgentInstructionsService.materializeManagedBundle,
-    ).not.toHaveBeenCalled();
+    expect(mockAgentInstructionsService.materializeManagedBundle).not.toHaveBeenCalled();
   });
+});
+
+vi.mock("../services/agent-lifecycle.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/agent-lifecycle.js")>();
+  return { ...actual, createAgentLifecycle: () => ({
+    requestHire: (...args: unknown[]) => mockAgentService.create(...args),
+  }) };
 });
