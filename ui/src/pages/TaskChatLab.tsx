@@ -107,14 +107,11 @@ function useStreamingReplay(
         1
       : fullText.length;
     const baseIntervalMs = 24;
-    const interval = window.setInterval(
-      () => {
-        n += 1;
-        setChars(n);
-        if (n >= stopAt) window.clearInterval(interval);
-      },
-      Math.max(4, baseIntervalMs / speed),
-    );
+    const interval = window.setInterval(() => {
+      n += 1;
+      setChars(n);
+      if (n >= stopAt) window.clearInterval(interval);
+    }, Math.max(4, baseIntervalMs / speed));
     return () => window.clearInterval(interval);
   }, [streamingIndex, fullText, isInterstitial, segments, speed, playToken]);
 
@@ -128,13 +125,7 @@ function useStreamingReplay(
     // segment by segment; the pill holds each finished one until the next
     // swaps in.
     if (it.kind === "turn" && it.liveStatus) {
-      return {
-        ...it,
-        liveStatus: {
-          ...it.liveStatus,
-          selfTalk: selfTalkAtTick(segments, chars),
-        },
-      };
+      return { ...it, liveStatus: { ...it.liveStatus, selfTalk: selfTalkAtTick(segments, chars) } };
     }
     return it;
   });
@@ -179,45 +170,37 @@ export function TaskChatLab() {
       <header className="border-b border-border px-4 py-2">
         <h1 className="text-sm font-semibold">Task Chat Lab</h1>
         <p className="text-xs text-muted-foreground">
-          Synthetic harness for the task chat redesign · every state renders
-          here with no live agent.
+          Synthetic harness for the task chat redesign · every state renders here with no live agent.
         </p>
       </header>
 
       <div className="flex min-h-0 flex-1">
         {/* State switcher */}
-        <nav
-          className="w-56 shrink-0 overflow-y-auto border-r border-border p-2"
-          aria-label="States"
-        >
+        <nav className="w-56 shrink-0 overflow-y-auto border-r border-border p-2" aria-label="States">
           {(["live", "tier-b"] as const).map((tier) => (
             <div key={tier} className="mb-3">
               <p className="mb-1 px-1 text-(length:--text-nano) font-semibold uppercase tracking-wide text-muted-foreground">
                 {tier === "live" ? "Live states" : "Tier-B (synthetic)"}
               </p>
               <ul className="flex flex-col gap-0.5">
-                {TASK_CHAT_STATE_LIST.filter((m) => m.tier === tier).map(
-                  (m) => (
-                    <li key={m.id}>
-                      <button
-                        type="button"
-                        data-state-id={m.id}
-                        onClick={() => {
-                          setSelected(m.id);
-                          setPlayToken((t) => t + 1);
-                        }}
-                        className={cn(
-                          "w-full rounded px-2 py-1 text-left text-xs",
-                          selected === m.id
-                            ? "bg-primary text-primary-foreground"
-                            : "hover:bg-accent",
-                        )}
-                      >
-                        {m.label}
-                      </button>
-                    </li>
-                  ),
-                )}
+                {TASK_CHAT_STATE_LIST.filter((m) => m.tier === tier).map((m) => (
+                  <li key={m.id}>
+                    <button
+                      type="button"
+                      data-state-id={m.id}
+                      onClick={() => {
+                        setSelected(m.id);
+                        setPlayToken((t) => t + 1);
+                      }}
+                      className={cn(
+                        "w-full rounded px-2 py-1 text-left text-xs",
+                        selected === m.id ? "bg-primary text-primary-foreground" : "hover:bg-accent",
+                      )}
+                    >
+                      {m.label}
+                    </button>
+                  </li>
+                ))}
               </ul>
             </div>
           ))}
@@ -231,11 +214,7 @@ export function TaskChatLab() {
               onClick={() => setPlaying((p) => !p)}
               className="flex items-center gap-1 rounded border border-border px-2 py-1 hover:bg-accent"
             >
-              {playing ? (
-                <Pause className="h-3.5 w-3.5" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
+              {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
               {playing ? "Pause" : "Play"}
             </button>
             <button
@@ -262,11 +241,7 @@ export function TaskChatLab() {
             </label>
             <div className="ml-auto flex items-center gap-2">
               <span className="text-muted-foreground">Agent bubble</span>
-              <div
-                className="flex items-center gap-0.5 rounded border border-border p-0.5"
-                role="group"
-                aria-label="Agent bubble treatment"
-              >
+              <div className="flex items-center gap-0.5 rounded border border-border p-0.5" role="group" aria-label="Agent bubble treatment">
                 {BUBBLE_VARIANTS.map((v) => (
                   <button
                     key={v.id || "current"}
@@ -275,18 +250,14 @@ export function TaskChatLab() {
                     onClick={() => setBubbleVariant(v.id)}
                     className={cn(
                       "rounded px-2 py-0.5 text-(length:--text-micro)",
-                      bubbleVariant === v.id
-                        ? "bg-primary text-primary-foreground"
-                        : "hover:bg-accent",
+                      bubbleVariant === v.id ? "bg-primary text-primary-foreground" : "hover:bg-accent",
                     )}
                   >
                     {v.label}
                   </button>
                 ))}
               </div>
-              <span className="font-mono text-(length:--text-micro) text-muted-foreground">
-                {meta.protocol}
-              </span>
+              <span className="font-mono text-(length:--text-micro) text-muted-foreground">{meta.protocol}</span>
             </div>
           </div>
 
@@ -302,10 +273,7 @@ export function TaskChatLab() {
               </div>
             ) : (
               <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
-                <TaskChatThreadView
-                  items={items}
-                  renderMessageActions={labMessageActions}
-                />
+                <TaskChatThreadView items={items} renderMessageActions={labMessageActions} />
               </div>
             )}
           </div>
