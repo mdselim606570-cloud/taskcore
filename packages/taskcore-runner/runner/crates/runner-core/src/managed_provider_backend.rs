@@ -2610,12 +2610,15 @@ mod tests {
             runner_digest: "sha256:test".to_owned(),
             acpx_launch_profile: None,
             opencode_launch_profile: None,
+            cursor_cloud_launch_profile: None,
             max_outbox_bytes: 1024 * 1024,
             p0_reserve_bytes: 64 * 1024,
             max_frame_bytes: 1024 * 1024,
             reconnect_delay: Duration::from_millis(1),
             reconnect_grace: None,
             max_runtime: Duration::from_secs(60),
+            turn_scoped: false,
+            controller_silence: crate::durable::DEFAULT_CONTROLLER_SILENCE,
         }
     }
 
@@ -2695,6 +2698,70 @@ mod tests {
                 },
             },
         })
+    }
+
+    #[test]
+    fn disconnected_managed_executor_does_not_restore_or_reconcile_remote_streams() {
+        let directory =
+            std::env::temp_dir().join(format!("taskcore-managed-disconnected-{}", Uuid::new_v4()));
+        let config = test_config(&directory);
+        let mut executor = ManagedProviderCommandExecutor::with_runner_config(&directory, &config);
+        let mut payload = claude_prepare_payload();
+        payload["provider"]["runtimeContext"] = Value::Null;
+        executor
+            .execute(&test_command(1, "run.prepare", payload))
+            .unwrap();
+        let ManagedProviderDescriptor::ClaudeManaged(descriptor) =
+            executor.state.as_ref().unwrap().descriptor.clone()
+        else {
+            panic!("expected Claude managed descriptor");
+        };
+        let (provider, requests) =
+            crate::claude_managed_provider::tests::disconnected_executor_fixture(descriptor);
+        executor.provider = Some(provider);
+        executor.state.as_mut().unwrap().lifecycle = "session_open".to_owned();
+        executor.refresh_provider_checkpoint();
+        executor.save_state().unwrap();
+        let retained = fs::read(executor.state_path()).unwrap();
+        let before = requests();
+        assert_eq!(
+            before
+                .iter()
+                .filter(|path| path.contains("/events/stream"))
+                .count(),
+            1
+        );
+
+        for _ in 0..64 {
+            assert!(executor.poll_disconnected_events().unwrap().is_empty());
+        }
+        assert_eq!(requests(), before);
+        assert_eq!(fs::read(executor.state_path()).unwrap(), retained);
+
+        let mut replacement =
+            ManagedProviderCommandExecutor::with_runner_config(&directory, &config);
+        assert!(replacement.poll_disconnected_events().unwrap().is_empty());
+        assert!(!replacement.restore_checked);
+        assert_eq!(requests(), before);
+
+        // The real worker's closed stream needs history and a reopen on ordinary
+        // polling. This control proves disconnected polling left it untouched.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while requests().len() == before.len() && std::time::Instant::now() < deadline {
+            let _ = executor.poll_events();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let after = requests();
+        assert!(after.iter().any(|path| path.contains("/events?")));
+        assert_eq!(
+            after
+                .iter()
+                .filter(|path| path.contains("/events/stream"))
+                .count(),
+            2
+        );
+        executor.shutdown().unwrap();
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -2854,8 +2921,10 @@ mod tests {
     }
 
     fn managed_failure_event_types(recovery: bool) -> Vec<String> {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-terminal-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-terminal-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3270,8 +3339,10 @@ mod tests {
 
     #[test]
     fn durable_pending_agentcore_usage_is_charged_once_before_turn_admission() {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-provider-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-provider-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3424,8 +3495,10 @@ mod tests {
 
     #[test]
     fn durable_claude_skill_ownership_is_reused_on_cold_recovery() {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-provider-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-provider-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3490,8 +3563,10 @@ mod tests {
 
     #[test]
     fn failed_fresh_bootstrap_checkpoints_session_and_skills_before_recovery() {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-provider-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-provider-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3553,8 +3628,10 @@ mod tests {
 
     #[test]
     fn ambiguous_fresh_create_checkpoints_skills_before_metadata_reconciliation() {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-provider-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-provider-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3606,8 +3683,10 @@ mod tests {
 
     #[test]
     fn claude_skill_ids_cannot_be_supplied_by_the_prepare_caller() {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-provider-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-provider-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3638,8 +3717,10 @@ mod tests {
 
     #[test]
     fn claude_destroy_reports_closed_only_after_all_owned_resources_are_deleted() {
-        let directory =
-            std::env::temp_dir().join(format!("taskcore-managed-provider-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "taskcore-managed-provider-test-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&directory).unwrap();
         #[cfg(unix)]
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
