@@ -9,6 +9,9 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/context/ToastContext";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { gatewaysQueryKey } from "../NewGatewayDialog";
+import { describeError } from "@/api/errors";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { cn } from "@/lib/utils";
 
 /**
  * Advanced tab — raw protocol/transport details, config JSON and the archive
@@ -49,23 +52,16 @@ export function GatewayAdvancedPanel({
   );
 
   const archiveMutation = useMutation({
-    mutationFn: () =>
-      toolsApi.updateGateway(companyId, gateway.id, { status: "archived" }),
+    mutationFn: () => toolsApi.updateGateway(companyId, gateway.id, { status: "archived" }),
     onSuccess: async () => {
-      pushToast({
-        title: "Gateway archived",
-        body: `${gateway.name} is no longer reachable.`,
-        tone: "success",
-      });
-      await queryClient.invalidateQueries({
-        queryKey: gatewaysQueryKey(companyId),
-      });
+      pushToast({ title: "Gateway archived", body: `${gateway.name} is no longer reachable.`, tone: "success" });
+      await queryClient.invalidateQueries({ queryKey: gatewaysQueryKey(companyId) });
       navigate("/apps/gateways");
     },
     onError: (error) =>
       pushToast({
         title: "Couldn't archive the gateway",
-        body: error instanceof Error ? error.message : String(error),
+        body: describeError(error).body,
         tone: "error",
       }),
   });
@@ -75,11 +71,7 @@ export function GatewayAdvancedPanel({
       await copyTextToClipboard(value);
       pushToast({ title: "Copied", body: label, tone: "success" });
     } catch {
-      pushToast({
-        title: "Copy failed",
-        body: "Clipboard access is unavailable.",
-        tone: "error",
-      });
+      pushToast({ title: "Copy failed", body: "Clipboard access is unavailable.", tone: "error" });
     }
   }
 
@@ -97,11 +89,7 @@ export function GatewayAdvancedPanel({
           <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-3 py-2 font-mono text-xs text-muted-foreground">
             {endpoint}
           </code>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void copy(endpoint, "Endpoint URL")}
-          >
+          <Button variant="outline" size="sm" onClick={() => void copy(endpoint, "Endpoint URL")}>
             <Copy className="mr-1 h-3.5 w-3.5" />
             Copy
           </Button>
@@ -110,19 +98,13 @@ export function GatewayAdvancedPanel({
 
       <section className="space-y-2">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-foreground">
-            Raw configuration
-          </h3>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void copy(rawConfig, "Gateway config JSON")}
-          >
+          <h3 className="text-sm font-semibold text-foreground">Raw configuration</h3>
+          <Button variant="outline" size="sm" onClick={() => void copy(rawConfig, "Gateway config JSON")}>
             <Copy className="mr-1 h-3.5 w-3.5" />
             Copy JSON
           </Button>
         </div>
-        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs text-muted-foreground">
+        <pre className={cn("max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs text-muted-foreground", ANALYTICS_MASK_CLASS)}>
           {rawConfig}
         </pre>
       </section>
@@ -130,8 +112,8 @@ export function GatewayAdvancedPanel({
       <section className="space-y-2 rounded-lg border border-destructive/40 p-4">
         <h3 className="text-sm font-semibold text-destructive">Danger zone</h3>
         <p className="text-sm text-muted-foreground">
-          Archiving takes the gateway offline for every client. Existing tokens
-          stop working. Type the gateway name to confirm.
+          Archiving takes the gateway offline for every client. Existing tokens stop working. Type the
+          gateway name to confirm.
         </p>
         {confirming ? (
           <div className="space-y-2">
@@ -145,33 +127,18 @@ export function GatewayAdvancedPanel({
               <Button
                 variant="destructive"
                 size="sm"
-                disabled={
-                  confirmName.trim() !== gateway.name ||
-                  archiveMutation.isPending
-                }
+                disabled={confirmName.trim() !== gateway.name || archiveMutation.isPending}
                 onClick={() => archiveMutation.mutate()}
               >
                 {archiveMutation.isPending ? "Archiving…" : "Archive gateway"}
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setConfirming(false);
-                  setConfirmName("");
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={() => { setConfirming(false); setConfirmName(""); }}>
                 Cancel
               </Button>
             </div>
           </div>
         ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive"
-            onClick={() => setConfirming(true)}
-          >
+          <Button variant="outline" size="sm" className="text-destructive" onClick={() => setConfirming(true)}>
             Archive gateway
           </Button>
         )}
@@ -180,25 +147,11 @@ export function GatewayAdvancedPanel({
   );
 }
 
-function Row({
-  label,
-  value,
-  mono,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
+function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div>
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd
-        className={
-          mono ? "mt-0.5 font-mono text-foreground" : "mt-0.5 text-foreground"
-        }
-      >
-        {value}
-      </dd>
+      <dd className={mono ? "mt-0.5 font-mono text-foreground" : "mt-0.5 text-foreground"}>{value}</dd>
     </div>
   );
 }
