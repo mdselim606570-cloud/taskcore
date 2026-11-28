@@ -5,13 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { IssueChatThread } from "../components/IssueChatThread";
 import {
   issueChatUxAgentMap,
@@ -28,16 +22,7 @@ import {
   issueChatUxTranscriptsByRunId,
 } from "../fixtures/issueChatUxFixtures";
 import { cn } from "../lib/utils";
-import {
-  Bot,
-  Brain,
-  FlaskConical,
-  Loader2,
-  MessagesSquare,
-  Route,
-  Sparkles,
-  WandSparkles,
-} from "lucide-react";
+import { Bot, Brain, FlaskConical, Loader2, MessagesSquare, Route, Sparkles, WandSparkles } from "lucide-react";
 
 const noop = async () => {};
 
@@ -78,9 +63,7 @@ function LabSection({
             {eyebrow}
           </div>
           <h2 className="mt-1 text-xl font-semibold tracking-tight">{title}</h2>
-          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            {description}
-          </p>
+          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{description}</p>
         </div>
       </div>
       {children}
@@ -109,10 +92,7 @@ function RotatingReasoningDemo({ intervalMs = 2200 }: { intervalMs?: number }) {
   useEffect(() => {
     // Respect reduced motion (also makes the visual suite deterministic —
     // it captures with reducedMotion: "reduce").
-    if (
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
+    if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       return;
     }
     const timer = setInterval(() => {
@@ -127,11 +107,7 @@ function RotatingReasoningDemo({ intervalMs = 2200 }: { intervalMs?: number }) {
     if (currentLine !== prevRef.current) {
       const prev = prevRef.current;
       prevRef.current = currentLine;
-      setTicker((t) => ({
-        key: t.key + 1,
-        current: currentLine,
-        exiting: prev,
-      }));
+      setTicker((t) => ({ key: t.key + 1, current: currentLine, exiting: prev }));
     }
   }, [currentLine]);
 
@@ -176,47 +152,28 @@ export function IssueChatUxLab() {
               <FlaskConical className="h-3.5 w-3.5" />
               Chat UX Lab
             </div>
-            <h1 className="mt-4 text-3xl font-semibold tracking-tight">
-              Issue chat review surface
-            </h1>
+            <h1 className="mt-4 text-3xl font-semibold tracking-tight">Issue chat review surface</h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-              This page exercises the real assistant-ui issue chat with
-              fixture-backed messages. Use it to review spacing, chronology,
-              running states, tool rendering, activity rows, queueing, and
-              composer behavior without needing a live issue in progress.
+              This page exercises the real assistant-ui issue chat with fixture-backed messages. Use it to review
+              spacing, chronology, running states, tool rendering, activity rows, queueing, and composer behavior
+              without needing a live issue in progress.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 /tests/ux/chat
               </Badge>
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 assistant-ui thread
               </Badge>
-              <Badge
-                variant="outline"
-                className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)"
-              >
+              <Badge variant="outline" className="rounded-full px-3 py-1 text-(length:--text-nano) uppercase tracking-(--tracking-caps)">
                 fixture-backed live run
               </Badge>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-full"
-                onClick={() => setShowComposer((value) => !value)}
-              >
-                {showComposer
-                  ? "Hide composer in primary preview"
-                  : "Show composer in primary preview"}
+              <Button variant="outline" size="sm" className="rounded-full" onClick={() => setShowComposer((value) => !value)}>
+                {showComposer ? "Hide composer in primary preview" : "Show composer in primary preview"}
               </Button>
               <a
                 href="#live-execution"
@@ -301,9 +258,7 @@ export function IssueChatUxLab() {
                 </span>
                 Worked
               </span>
-              <span className="text-xs text-muted-foreground/60">
-                for 1 min 24s
-              </span>
+              <span className="text-xs text-muted-foreground/60">for 1 min 24s</span>
             </div>
           </div>
         </div>
@@ -412,12 +367,9 @@ export function IssueChatUxLab() {
                 <MessagesSquare className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
                 Review checklist
               </div>
-              <CardTitle className="text-lg">
-                What to evaluate on this page
-              </CardTitle>
+              <CardTitle className="text-lg">What to evaluate on this page</CardTitle>
               <CardDescription>
-                This route should be the fastest way to inspect the chat system
-                before or after tweaks.
+                This route should be the fastest way to inspect the chat system before or after tweaks.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 px-5 pb-5 pt-0 text-sm text-muted-foreground">
@@ -426,16 +378,14 @@ export function IssueChatUxLab() {
                   <Bot className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
                   Message hierarchy
                 </div>
-                Check that user, assistant, and system rows scan differently
-                without feeling like separate products.
+                Check that user, assistant, and system rows scan differently without feeling like separate products.
               </div>
               <div className="rounded-2xl border border-border/70 bg-background/80 px-4 py-3">
                 <div className="mb-1 flex items-center gap-2 font-medium text-foreground">
                   <Sparkles className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
                   Stream polish
                 </div>
-                Watch the live preview for reasoning density, tool expansion
-                behavior, and queued follow-up readability.
+                Watch the live preview for reasoning density, tool expansion behavior, and queued follow-up readability.
               </div>
             </CardContent>
           </Card>
