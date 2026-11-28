@@ -10,10 +10,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  MCP_CONFIG_HELP_INSTRUCTIONS,
-  MCP_CONFIG_HELP_PROMPT,
-} from "@taskcore/shared";
+import { MCP_CONFIG_HELP_INSTRUCTIONS, MCP_CONFIG_HELP_PROMPT } from "@taskcore/shared";
 
 /**
  * Compact question-mark help beside the Paste-a-config copy (PAP-17087, plan 3A).
@@ -41,8 +38,8 @@ export function McpConfigHelpDialog() {
         <DialogHeader>
           <DialogTitle>Ask an agent for an MCP config</DialogTitle>
           <DialogDescription>
-            Don't know the URL or headers a tool needs? Hand this request to an
-            agent and paste back what it gives you.
+            Don't know the URL or headers a tool needs? Hand this request to an agent and paste back what it
+            gives you.
           </DialogDescription>
         </DialogHeader>
 
@@ -53,10 +50,7 @@ export function McpConfigHelpDialog() {
         </ol>
 
         <div className="space-y-2">
-          <label
-            htmlFor="mcp-config-help-prompt"
-            className="text-sm font-medium text-foreground"
-          >
+          <label htmlFor="mcp-config-help-prompt" className="text-sm font-medium text-foreground">
             Prompt to send
           </label>
           <Textarea
