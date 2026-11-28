@@ -83,4 +83,4 @@ env \
   HOST="$TASKCORE_HOST" \
   PORT="$TASKCORE_PORT" \
   TASKCORE_OPEN_ON_LISTEN="$TASKCORE_OPEN_ON_LISTEN" \
-  pnpm taskcore onboard --yes --data-dir "$PC_DATA"
+  pnpm khulnasoft onboard --yes --data-dir "$PC_DATA"
