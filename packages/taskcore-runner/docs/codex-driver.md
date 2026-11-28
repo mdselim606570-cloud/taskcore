@@ -12,15 +12,15 @@ delimited JSON-RPC over stdio. It is not exposed as a network service.
 
 ## Identity mapping
 
-| Runner identity       | Codex source                                          | Persistence rule                                                                                                   |
-| --------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| run ID                | mock-core input                                       | Never replaced during recovery.                                                                                    |
-| normalized session ID | controller-owned mock-core input                      | A distinct identity, independent of the run and provider IDs, that stays stable across transport/process recovery. |
-| driver session ID     | `thread.id`                                           | Resumed by exact ID. A different returned ID fails recovery.                                                       |
-| provider session ID   | `thread.sessionId`                                    | Kept separately from the driver thread ID.                                                                         |
-| turn ID               | `turn.id`                                             | Required by steer and interrupt preconditions.                                                                     |
-| item ID               | `item.id`, request ID, or deterministic turn/kind key | Preserved on lifecycle and delta events.                                                                           |
-| source event ID       | runner instance + run + source sequence               | Source sequence continues from the persisted snapshot.                                                             |
+| Runner identity | Codex source | Persistence rule |
+| --- | --- | --- |
+| run ID | mock-core input | Never replaced during recovery. |
+| normalized session ID | controller-owned mock-core input | A distinct identity, independent of the run and provider IDs, that stays stable across transport/process recovery. |
+| driver session ID | `thread.id` | Resumed by exact ID. A different returned ID fails recovery. |
+| provider session ID | `thread.sessionId` | Kept separately from the driver thread ID. |
+| turn ID | `turn.id` | Required by steer and interrupt preconditions. |
+| item ID | `item.id`, request ID, or deterministic turn/kind key | Preserved on lifecycle and delta events. |
+| source event ID | runner instance + run + source sequence | Source sequence continues from the persisted snapshot. |
 
 The persisted session snapshot records run, normalized session, driver
 session, provider session, the exact active turn, committed semantic-result
@@ -36,17 +36,17 @@ not emitted again.
 
 ## App-server operations
 
-| Driver operation | App-server method                       | Degradation                                              |
-| ---------------- | --------------------------------------- | -------------------------------------------------------- |
-| initialize       | `initialize`, then `initialized`        | Startup fails visibly.                                   |
-| create           | `thread/start`                          | Required.                                                |
-| resume           | `thread/resume`                         | `recovered: false` with a redacted reason.               |
-| read             | `thread/read`                           | Explicit `HarnessCapabilityUnavailableError`.            |
-| start turn       | `turn/start`                            | Required.                                                |
-| steer            | `turn/steer` with `expectedTurnId`      | Explicit unsupported diagnostic; no stdin fallback.      |
-| interrupt        | `turn/interrupt`                        | Explicit unsupported diagnostic; session is not killed.  |
-| usage            | `thread/tokenUsage/updated`             | Returns the last snapshot or explicit unsupported error. |
-| reconcile        | `thread/read` plus `session.reconciled` | Disabled when read is unavailable.                       |
+| Driver operation | App-server method | Degradation |
+| --- | --- | --- |
+| initialize | `initialize`, then `initialized` | Startup fails visibly. |
+| create | `thread/start` | Required. |
+| resume | `thread/resume` | `recovered: false` with a redacted reason. |
+| read | `thread/read` | Explicit `HarnessCapabilityUnavailableError`. |
+| start turn | `turn/start` | Required. |
+| steer | `turn/steer` with `expectedTurnId` | Explicit unsupported diagnostic; no stdin fallback. |
+| interrupt | `turn/interrupt` | Explicit unsupported diagnostic; session is not killed. |
+| usage | `thread/tokenUsage/updated` | Returns the last snapshot or explicit unsupported error. |
+| reconcile | `thread/read` plus `session.reconciled` | Disabled when read is unavailable. |
 
 Capability flags are descriptive and executable. Unsupported operations emit
 canonical `harness.diagnostic` events with secret-redacted detail. No
@@ -81,6 +81,37 @@ workspace overlapping host `CODEX_HOME`. A workspace below host `HOME` is
 valid, but when `TASKCORE_WORKSPACE_CWD` is present its canonical path must be
 equal to or below that assigned workspace so sibling and symlink escapes fail
 before provider startup.
+
+When the execution target is itself the sandbox (a remote sandbox such as
+Daytona sets `TASKCORE_RUNNER_EXTERNAL_SANDBOX=1`), standard and ask runs use
+the default execution mode. The Runner starts their Codex threads and turns
+with the external sandbox policy and sends no collaboration mode. Ask mode
+restricts Taskcore mutation tools, not the Codex sandbox. Planning runs keep
+the `taskcore-runner-workspace-read-only` profile on `thread/start` and
+`turn/start` everywhere, because Codex's plan collaboration mode is a prompt
+and does not block writes or commands. Inside an external sandbox that profile
+reads the whole filesystem (`":root"="read"`), writes nowhere except a
+brokered GitHub CLI config directory, and keeps the controller's network
+decision (`TASKCORE_RUNNER_NETWORK_ACCESS`). A deny entry would make Codex
+read through its filesystem helper again, so this profile has none. Codex then
+reports a `readOnly` sandbox, loads `AGENTS.md` and other files directly
+instead of through the helper, and, with network enabled, runs commands under
+bubblewrap without `--unshare-net`. The helper always isolates the network,
+and a container without `CAP_NET_ADMIN` cannot bring up loopback in a new
+network namespace (`bwrap: loopback: Failed RTM_NEWADDR`), which made thread
+creation fail. Writes from commands and patches are still refused. When the
+controller disables network, the thread still starts, but bubblewrap must
+isolate the network, so planning commands fail closed in such a container.
+On the current Daytona image, bubblewrap also cannot map user IDs for
+planning commands (`bwrap: setting up uid map: Permission denied`), so shell
+commands fail closed there in every planning turn. The planning turn still
+reads files and writes its Plan through Codex and Taskcore tools.
+The broader read access matches what default-mode turns already have in the
+same sandbox, and the session context records `rootAccess: "read"` for these
+planning turns. Local and SSH planning keep the narrower profile that denies host
+`HOME` and `CODEX_HOME`. If a remote target still refuses provider startup,
+the run ends as a provider startup failure with Retry (see
+`durable-recovery.md`).
 
 The returned sandbox facts remain authoritative. Codex 0.132.0 may inject a
 provider-managed writable root such as `~/.codex/memories` after a first run,
@@ -169,6 +200,7 @@ than surfacing a raw filesystem `ENOENT`. See the
 This phase changes no browser surface, so no new browser screenshot applies.
 The canonical events are proved through the existing reducer/replay path and
 JSON trace evidence.
+
 
 ## Explicit assigned skills in native tasks
 
