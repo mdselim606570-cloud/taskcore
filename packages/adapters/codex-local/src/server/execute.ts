@@ -1,23 +1,28 @@
+import { asStringArray } from "@taskcore/adapter-utils/server-utils";
+import { applyObservabilityEnvironment } from "@taskcore/adapter-utils/agent-observability";
+import { prepareCodexObservabilityProfile, selectedCodexProfile, replaceCodexProfileArgs, disableCodexObservabilityArgs } from "@taskcore/adapter-utils/codex-observability-profile";
 import { createProviderStoppedBoundary } from "@taskcore/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@taskcore/adapter-utils/usage-checkpoint";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
-import {
-  inferOpenAiCompatibleBiller,
-  resolveManagedOpenAiBilling,
-  type AdapterExecutionContext,
-  type AdapterExecutionResult,
-} from "@taskcore/adapter-utils";
+import { inferOpenAiCompatibleBiller, resolveManagedOpenAiBilling, type AdapterExecutionContext, type AdapterExecutionResult } from "@taskcore/adapter-utils";
 import { buildCodexAuthInboundProvision } from "./codex-auth-merge-scripts.js";
 import { copyBackCodexAuth } from "./codex-auth-copyback.js";
+import { prepareCodexSshSessionState } from "./ssh-session-state.js";
+import { readCodexSshHostHome, readCodexSshHostProfile, buildCodexSshHostRuntimeInstall } from "./ssh-host-runtime.js";
+import { shellQuote } from "@taskcore/adapter-utils/ssh";
 import {
   ensureCodexAuthCacheEntryDir,
   isCodexAuthCacheEnabled,
+  readSubscriptionAccountId,
   resolveCodexAuthCacheEntryPath,
   selectVendCredential,
 } from "./codex-auth-cache.js";
 import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetIsRemote,
   adapterExecutionTargetRemoteCwd,
   overrideAdapterExecutionTargetRemoteCwd,
@@ -67,8 +72,7 @@ import {
   type LocalProcessSandboxOptions,
 } from "@taskcore/adapter-utils/local-process-sandbox";
 import {
-  parseCodexJsonl,
-  createCodexJsonlParser,
+  parseCodexJsonl, createCodexJsonlParser,
   classifyCodexAuthRefreshFailure,
   extractCodexRetryNotBefore,
   isCodexHarnessCrash,
@@ -115,6 +119,7 @@ import {
   createCodexAcpExecutor,
   resolveCodexExecutionEngineForRun,
 } from "./acp.js";
+import { codexShellEnvironmentKeys } from "@taskcore/adapter-utils/codex-shell-environment";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const executeCodexAcp = createCodexAcpExecutor();
@@ -172,11 +177,7 @@ function signalCodexChild(
   target: { pid: number | null; processGroupId: number | null },
   signal: NodeJS.Signals,
 ): boolean {
-  if (
-    process.platform !== "win32" &&
-    target.processGroupId &&
-    target.processGroupId > 0
-  ) {
+  if (process.platform !== "win32" && target.processGroupId && target.processGroupId > 0) {
     try {
       process.kill(-target.processGroupId, signal);
       return true;
@@ -195,40 +196,29 @@ function signalCodexChild(
   return false;
 }
 
-function hasNonEmptyEnvValue(
-  env: Record<string, string>,
-  key: string,
-): boolean {
+function hasNonEmptyEnvValue(env: Record<string, string>, key: string): boolean {
   const raw = env[key];
   return typeof raw === "string" && raw.trim().length > 0;
 }
 
-function resolveCodexBillingType(
-  env: Record<string, string>,
-): "api" | "subscription" {
+function resolveCodexBillingType(env: Record<string, string>): "api" | "subscription" {
   // Codex uses API-key auth when OPENAI_API_KEY is present; otherwise rely on local login/session auth.
   return hasNonEmptyEnvValue(env, "OPENAI_API_KEY") ? "api" : "subscription";
 }
 
-function resolveCodexBiller(
-  env: Record<string, string>,
-  billingType: "api" | "subscription",
-): string {
+function resolveCodexBiller(env: Record<string, string>, billingType: "api" | "subscription"): string {
   const openAiCompatibleBiller = inferOpenAiCompatibleBiller(env, "openai");
   if (openAiCompatibleBiller === "openrouter") return "openrouter";
-  return billingType === "subscription"
-    ? "chatgpt"
-    : (openAiCompatibleBiller ?? "openai");
+  return billingType === "subscription" ? "chatgpt" : openAiCompatibleBiller ?? "openai";
 }
 
 async function isLikelyTaskcoreRepoRoot(candidate: string): Promise<boolean> {
-  const [hasWorkspace, hasPackageJson, hasServerDir, hasAdapterUtilsDir] =
-    await Promise.all([
-      pathExists(path.join(candidate, "pnpm-workspace.yaml")),
-      pathExists(path.join(candidate, "package.json")),
-      pathExists(path.join(candidate, "server")),
-      pathExists(path.join(candidate, "packages", "adapter-utils")),
-    ]);
+  const [hasWorkspace, hasPackageJson, hasServerDir, hasAdapterUtilsDir] = await Promise.all([
+    pathExists(path.join(candidate, "pnpm-workspace.yaml")),
+    pathExists(path.join(candidate, "package.json")),
+    pathExists(path.join(candidate, "server")),
+    pathExists(path.join(candidate, "packages", "adapter-utils")),
+  ]);
 
   return hasWorkspace && hasPackageJson && hasServerDir && hasAdapterUtilsDir;
 }
@@ -241,10 +231,7 @@ async function isLikelyTaskcoreRuntimeSkillPath(
   if (path.basename(candidate) !== skillName) return false;
   const skillsRoot = path.dirname(candidate);
   if (path.basename(skillsRoot) !== "skills") return false;
-  if (
-    options.requireSkillMarkdown !== false &&
-    !(await pathExists(path.join(candidate, "SKILL.md")))
-  ) {
+  if (options.requireSkillMarkdown !== false && !(await pathExists(path.join(candidate, "SKILL.md")))) {
     return false;
   }
 
@@ -265,9 +252,7 @@ async function pruneBrokenUnavailableTaskcoreSkillSymlinks(
   onLog: AdapterExecutionContext["onLog"],
 ) {
   const allowed = new Set(Array.from(allowedSkillNames));
-  const entries = await fs
-    .readdir(skillsHome, { withFileTypes: true })
-    .catch(() => []);
+  const entries = await fs.readdir(skillsHome, { withFileTypes: true }).catch(() => []);
 
   for (const entry of entries) {
     if (allowed.has(entry.name) || !entry.isSymbolicLink()) continue;
@@ -311,9 +296,7 @@ type CodexTransientFallbackMode =
   | "fresh_session"
   | "fresh_session_safer_invocation";
 
-function readCodexTransientFallbackMode(
-  context: Record<string, unknown>,
-): CodexTransientFallbackMode | null {
+function readCodexTransientFallbackMode(context: Record<string, unknown>): CodexTransientFallbackMode | null {
   const value = asString(context.codexTransientFallbackMode, "").trim();
   switch (value) {
     case "same_session":
@@ -326,28 +309,18 @@ function readCodexTransientFallbackMode(
   }
 }
 
-function fallbackModeUsesSaferInvocation(
-  mode: CodexTransientFallbackMode | null,
-): boolean {
-  return (
-    mode === "safer_invocation" || mode === "fresh_session_safer_invocation"
-  );
+function fallbackModeUsesSaferInvocation(mode: CodexTransientFallbackMode | null): boolean {
+  return mode === "safer_invocation" || mode === "fresh_session_safer_invocation";
 }
 
-function fallbackModeUsesFreshSession(
-  mode: CodexTransientFallbackMode | null,
-): boolean {
+function fallbackModeUsesFreshSession(mode: CodexTransientFallbackMode | null): boolean {
   return mode === "fresh_session" || mode === "fresh_session_safer_invocation";
 }
 
-function managedMcpGatewaysFromContext(
-  context: Record<string, unknown>,
-): ManagedCodexMcpGateway[] {
+function managedMcpGatewaysFromContext(context: Record<string, unknown>): ManagedCodexMcpGateway[] {
   const managedMcp = parseObject(context.taskcoreManagedMcp);
   if (managedMcp.managedMcpOnly !== true) return [];
-  const gateways = Array.isArray(managedMcp.gateways)
-    ? managedMcp.gateways
-    : [];
+  const gateways = Array.isArray(managedMcp.gateways) ? managedMcp.gateways : [];
   return gateways
     .map((raw): ManagedCodexMcpGateway | null => {
       const gateway = parseObject(raw);
@@ -376,11 +349,7 @@ async function probeSandboxCodexAuthJson(input: {
   target: MaybeResolvedExecutionTarget;
   cwd: string;
 }): Promise<SandboxCodexAuthProbeResult> {
-  if (
-    !input.target ||
-    input.target.kind !== "remote" ||
-    input.target.transport !== "sandbox"
-  ) {
+  if (!input.target || input.target.kind !== "remote" || input.target.transport !== "sandbox") {
     return "absent";
   }
 
@@ -492,11 +461,7 @@ async function emitSandboxAuthPrecedenceWarningIfNeeded(input: {
   onLog: AdapterExecutionContext["onLog"];
   onEvent: AdapterExecutionContext["onEvent"];
 }): Promise<void> {
-  if (
-    !input.target ||
-    input.target.kind !== "remote" ||
-    input.target.transport !== "sandbox"
-  ) {
+  if (!input.target || input.target.kind !== "remote" || input.target.transport !== "sandbox") {
     return;
   }
 
@@ -535,9 +500,7 @@ function buildCodexTransientHandoffNote(input: {
 }): string {
   return [
     "Taskcore session handoff:",
-    input.previousSessionId
-      ? `- Previous session: ${input.previousSessionId}`
-      : "",
+    input.previousSessionId ? `- Previous session: ${input.previousSessionId}` : "",
     "- Rotation reason: repeated Codex transient remote-compaction failures",
     `- Fallback mode: ${input.fallbackMode}`,
     input.continuationSummaryBody
@@ -553,21 +516,17 @@ export async function ensureCodexSkillsInjected(
   onLog: AdapterExecutionContext["onLog"],
   options: EnsureCodexSkillsInjectedOptions = {},
 ) {
-  const allSkillsEntries =
-    options.skillsEntries ??
-    (await readTaskcoreRuntimeSkillEntries({}, __moduleDir)).filter(
+  const allSkillsEntries = options.skillsEntries
+    ?? (await readTaskcoreRuntimeSkillEntries({}, __moduleDir)).filter(
       (entry) => !isTaskcoreSkillSourceMissing(entry),
     );
   const desiredSkillNames =
     options.desiredSkillNames ?? allSkillsEntries.map((entry) => entry.key);
   const desiredSet = new Set(desiredSkillNames);
-  const skillsEntries = allSkillsEntries.filter((entry) =>
-    desiredSet.has(entry.key),
-  );
+  const skillsEntries = allSkillsEntries.filter((entry) => desiredSet.has(entry.key));
   if (skillsEntries.length === 0) return;
 
-  const skillsHome =
-    options.skillsHome ?? resolveCodexSkillsDir(resolveSharedCodexHomeDir());
+  const skillsHome = options.skillsHome ?? resolveCodexSkillsDir(resolveSharedCodexHomeDir());
   await fs.mkdir(skillsHome, { recursive: true });
   const linkSkill = options.linkSkill;
   for (const entry of skillsEntries) {
@@ -583,10 +542,7 @@ export async function ensureCodexSkillsInjected(
         if (
           resolvedLinkedPath &&
           resolvedLinkedPath !== entry.source &&
-          (await isLikelyTaskcoreRuntimeSkillPath(
-            resolvedLinkedPath,
-            entry.runtimeName,
-          ))
+          (await isLikelyTaskcoreRuntimeSkillPath(resolvedLinkedPath, entry.runtimeName))
         ) {
           await fs.unlink(target);
           if (linkSkill) {
@@ -602,11 +558,7 @@ export async function ensureCodexSkillsInjected(
         }
       }
 
-      const result = await ensureTaskcoreSkillSymlink(
-        entry.source,
-        target,
-        linkSkill,
-      );
+      const result = await ensureTaskcoreSkillSymlink(entry.source, target, linkSkill);
       if (result === "skipped") continue;
 
       await onLog(
@@ -628,9 +580,7 @@ export async function ensureCodexSkillsInjected(
   );
 }
 
-export async function execute(
-  ctx: AdapterExecutionContext,
-): Promise<AdapterExecutionResult> {
+export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
   const engineSelection = await resolveCodexExecutionEngineForRun(ctx);
   if (engineSelection.unavailableReason) {
@@ -649,18 +599,7 @@ export async function execute(
     return executeCodexAcp(ctx);
   }
 
-  const {
-    runId,
-    agent,
-    runtime,
-    config,
-    context,
-    onLog,
-    onMeta,
-    onEvent,
-    onSpawn,
-    authToken,
-  } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onEvent, onSpawn, authToken } = ctx;
 
   const promptTemplate = asString(
     config.promptTemplate,
@@ -683,22 +622,17 @@ export async function execute(
   const agentHome = asString(workspaceContext.agentHome, "");
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
-  const runtimeServiceIntents = Array.isArray(
-    context.taskcoreRuntimeServiceIntents,
-  )
+  const runtimeServiceIntents = Array.isArray(context.taskcoreRuntimeServiceIntents)
     ? context.taskcoreRuntimeServiceIntents.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const runtimeServices = Array.isArray(context.taskcoreRuntimeServices)
     ? context.taskcoreRuntimeServices.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const runtimePrimaryUrl = asString(context.taskcoreRuntimePrimaryUrl, "");
@@ -706,60 +640,64 @@ export async function execute(
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const targetWorkspaceRealization =
-    executionTarget?.workspaceRealization ?? null;
+  const targetWorkspaceRealization = executionTarget?.workspaceRealization ?? null;
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd =
-    targetWorkspaceRealization?.mode === "in_place"
-      ? targetWorkspaceRealization.authoritativeRoot
-      : useConfiguredInsteadOfAgentHome
-        ? ""
-        : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = targetWorkspaceRealization?.mode === "in_place"
+    ? targetWorkspaceRealization.authoritativeRoot
+    : useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
   const envConfig = parseObject(config.env);
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
+  const useSshHostAuth = executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === true;
   let configuredCodexHome =
-    typeof envConfig.CODEX_HOME === "string" &&
-    envConfig.CODEX_HOME.trim().length > 0
+    !useSshHostAuth && typeof envConfig.CODEX_HOME === "string" && envConfig.CODEX_HOME.trim().length > 0
       ? path.resolve(envConfig.CODEX_HOME.trim())
       : null;
-  const connectorSourceHome = configuredCodexHome;
-  const connectorSkillDigest =
-    typeof config.taskcoreConnectorSkillDigest === "string" &&
-    /^[a-f0-9]{64}$/.test(config.taskcoreConnectorSkillDigest)
-      ? config.taskcoreConnectorSkillDigest
+  const configuredOpenAiApiKey =
+    typeof envConfig.OPENAI_API_KEY === "string" && envConfig.OPENAI_API_KEY.trim().length > 0
+      ? envConfig.OPENAI_API_KEY.trim()
       : null;
-  if (connectorSkillDigest) {
-    // Never mount assignment-specific skills into the shared company/user home.
-    // A different skill revision gets a new home, so revoked/changed resources
-    // cannot survive as stale symlinks or bleed into another agent's session.
-    configuredCodexHome = path.join(
-      resolveManagedCodexHomeDir(process.env, agent.companyId),
-      "connector-runtimes",
-      agent.id,
-      connectorSkillDigest,
-    );
-  }
-  const codexSkillEntries = (
-    await readTaskcoreRuntimeSkillEntries(config, __moduleDir)
-  )
-    // A missing-source entry would become a dangling skill symlink; skip it.
+  const skillSourceHome = configuredCodexHome;
+  const connectorSkillDigest = typeof config.taskcoreConnectorSkillDigest === "string"
+    && /^[a-f0-9]{64}$/.test(config.taskcoreConnectorSkillDigest) ? config.taskcoreConnectorSkillDigest : null;
+  const codexSkillEntries = (await readTaskcoreRuntimeSkillEntries(config, __moduleDir))
     .filter((entry) => !isTaskcoreSkillSourceMissing(entry));
-  const desiredSkillNames = resolveCodexDesiredSkillNames(
-    config,
-    codexSkillEntries,
-  );
+  const desiredSkillNames = resolveCodexDesiredSkillNames(config, codexSkillEntries);
+  const desiredSet = new Set(desiredSkillNames);
+  // An explicit inventory is the server's authorized execution selection. Include
+  // empty inventories: revocation must not fall back to a previously populated home.
+  let runtimeSkillDigest = Array.isArray(config.taskcoreRuntimeSkills)
+    ? createHash("sha256").update(JSON.stringify({ connectorSkillDigest,
+      skills: codexSkillEntries.filter(entry => desiredSet.has(entry.key))
+        .map(entry => [entry.key, entry.source]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    })).digest("hex")
+    : connectorSkillDigest;
+  const runtimeCredentialHome = runtimeSkillDigest && !useSshHostAuth
+    ? skillSourceHome ?? await prepareManagedCodexHome(process.env, onLog, agent.companyId, { apiKey: configuredOpenAiApiKey })
+    : null;
+  if (runtimeSkillDigest && !useSshHostAuth) {
+    const credentialHome = runtimeCredentialHome!;
+    const credentialBytes = await fs.readFile(path.join(credentialHome, "auth.json")).catch(() => null);
+    const selectedConfig = await fs.readFile(path.join(credentialHome, "config.toml")).catch(() => null);
+    // Keep selected-home provider/MCP edits (and removals) in the launched home.
+    const selectedConfigDigest = selectedConfig ? createHash("sha256").update(selectedConfig).digest("hex") : null;
+    // Copy-back may retain a refreshed regular credential in a generated home.
+    // Account switches must select a different home, while token refreshes for
+    // the same subscription identity preserve its cache and session state.
+    const credentialIdentity = credentialBytes
+      ? readSubscriptionAccountId(credentialBytes) ?? createHash("sha256").update(credentialBytes).digest("hex") : null;
+    runtimeSkillDigest = createHash("sha256").update(JSON.stringify({
+      runtimeSkillDigest, credentialHome, credentialIdentity, selectedConfigDigest, apiKey: envConfig.OPENAI_API_KEY ?? null,
+    })).digest("hex");
+    // Different authorized versions/assignments get separate homes, including
+    // session state. Previously permitted private links cannot survive revocation.
+    configuredCodexHome = path.join(resolveManagedCodexHomeDir(process.env, agent.companyId),
+      connectorSkillDigest ? "connector-runtimes" : "skill-runtimes", agent.id, runtimeSkillDigest);
+  }
   if (!executionTargetIsRemote) {
     await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
   }
-  const configuredOpenAiApiKey =
-    typeof envConfig.OPENAI_API_KEY === "string" &&
-    envConfig.OPENAI_API_KEY.trim().length > 0
-      ? envConfig.OPENAI_API_KEY.trim()
-      : null;
   // A configured CODEX_HOME that lives under the Taskcore-managed company tree
   // (the per-agent home set by the server isolation guard) still needs auth
   // seeded — it ships with no credentials and OPENAI_API_KEY="" by default.
@@ -775,18 +713,14 @@ export async function execute(
   // holds no credential it does nothing (no random pick). This keeps the change
   // additive: the managed home still symlinks the shared `auth.json`, now at its
   // freshest same-identity copy. The off-switch (default on) skips the vend.
-  if (!config.managedAiConnection && isCodexAuthCacheEnabled(process.env)) {
-    const sharedHomeAuthPath = path.join(
-      resolveSharedCodexHomeDir(process.env),
-      "auth.json",
-    );
+  if (!useSshHostAuth && !config.managedAiConnection && isCodexAuthCacheEnabled(process.env)) {
+    const sharedHomeAuthPath = path.join(resolveSharedCodexHomeDir(process.env), "auth.json");
     // This caller reads `process.env` directly and holds no separate `env`
     // object, so `selectVendCredential` falls back to its own `process.env`
     // default for the merge lock root.
     await selectVendCredential(
       sharedHomeAuthPath,
-      (accountId) =>
-        resolveCodexAuthCacheEntryPath(process.env, accountId, agent.companyId),
+      (accountId) => resolveCodexAuthCacheEntryPath(process.env, accountId, agent.companyId),
       (line) => onLog("stdout", `${line}\n`),
     ).catch(async (error) => {
       // The vend is best-effort and additive. A vend failure must never block a
@@ -798,31 +732,20 @@ export async function execute(
       void error;
     });
   }
-  if (
-    configuredCodexHome == null ||
-    (connectorSkillDigest && connectorSourceHome == null)
-  ) {
+  if (!useSshHostAuth && configuredCodexHome == null) {
     await prepareManagedCodexHome(process.env, onLog, agent.companyId, {
       apiKey: configuredOpenAiApiKey,
     });
   }
-  if (configuredHomeIsManaged && configuredCodexHome) {
-    const seedEnv = connectorSkillDigest
-      ? {
-          ...process.env,
-          CODEX_HOME:
-            connectorSourceHome ??
-            resolveManagedCodexHomeDir(process.env, agent.companyId),
-        }
-      : process.env;
+  if (!useSshHostAuth && configuredHomeIsManaged && configuredCodexHome) {
+    const seedEnv = runtimeSkillDigest ? {
+      ...process.env, CODEX_HOME: runtimeCredentialHome ?? resolveManagedCodexHomeDir(process.env, agent.companyId),
+    } : process.env;
     await seedManagedCodexHome(configuredCodexHome, seedEnv, onLog, {
       apiKey: configuredOpenAiApiKey,
     });
   }
-  const defaultCodexHome = resolveManagedCodexHomeDir(
-    process.env,
-    agent.companyId,
-  );
+  const defaultCodexHome = resolveManagedCodexHomeDir(process.env, agent.companyId);
   const effectiveCodexHome = configuredCodexHome ?? defaultCodexHome;
   await fs.mkdir(effectiveCodexHome, { recursive: true });
 
@@ -836,7 +759,7 @@ export async function execute(
   // and sandbox targets are additionally allowed to supply their own login
   // (the pre-dispatch gate defers sandbox-destined runs here for exactly that
   // probe).
-  await assertCodexCredentialsLaunchable({
+  if (!useSshHostAuth) await assertCodexCredentialsLaunchable({
     runId,
     companyId: agent.companyId,
     configuredCodexHome,
@@ -849,7 +772,8 @@ export async function execute(
   // Merge custom model providers (TASKCORE_CODEX_PROVIDERS) into the managed
   // CODEX_HOME's config.toml BEFORE the home is shipped to a remote execution
   // target, so both local and sandboxed Codex processes pick up the routing.
-  // An explicit env.CODEX_HOME override is treated as user-managed and skipped.
+  // A caller-owned home stays untouched. A generated skill home receives the
+  // configured provider routing even when it seeds credentials from that home.
   const envConfigStrings = Object.fromEntries(
     Object.entries(envConfig).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -857,30 +781,64 @@ export async function execute(
   );
   const preparedRuntimeConfig = await prepareCodexRuntimeConfig({
     env: envConfigStrings,
-    codexHome: configuredCodexHome ? null : effectiveCodexHome,
+    codexHome: useSshHostAuth || (configuredCodexHome && !runtimeSkillDigest) ? null : effectiveCodexHome,
   });
   // Curated allowlist dir staged for the remote `home` asset (see below). Held
   // here so the outer `finally` can remove it on every exit path (teardown and
   // error), never only the happy path.
   let stagedCodexHomeDir: string | null = null;
+  let sshHostHome: Awaited<ReturnType<typeof readCodexSshHostHome>> | null = null;
+  let sshHostProfilePath: string | null = null;
+  let sshSessionState: Awaited<ReturnType<typeof prepareCodexSshSessionState>> | null = null;
+  let observabilityProfile: Awaited<ReturnType<typeof prepareCodexObservabilityProfile>> | null = null;
+  let observabilityPreparationFailed = false;
+  const runSshHostConfigurationCommand = async (command: string) => {
+    const result = await runAdapterExecutionTargetShellCommand(runId, executionTarget, command, { cwd: "/", env: {}, timeoutSec: 15 });
+    if (result.exitCode !== 0 || result.timedOut) throw new Error("Cannot read remote Codex configuration");
+    return result;
+  };
   try {
+    if (useSshHostAuth) {
+      stagedCodexHomeDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-codex-host-runtime-"));
+      sshHostHome = await readCodexSshHostHome({
+        configuredHome: asString(envConfig.CODEX_HOME, "") || undefined,
+        run: runSshHostConfigurationCommand,
+      });
+      await fs.writeFile(path.join(stagedCodexHomeDir, "config.toml"), sshHostHome.config, { mode: 0o600 });
+      await fs.writeFile(path.join(stagedCodexHomeDir, ".taskcore-native-config-before"), sshHostHome.config, { mode: 0o600 });
+    }
+    const runtimeConfigurationHome = stagedCodexHomeDir ?? effectiveCodexHome;
+    if (ctx.observability) {
+      if (useSshHostAuth || isManagedCodexHomePath(process.env, agent.companyId, effectiveCodexHome)) {
+        try {
+          const sourceProfile = selectedCodexProfile(buildCodexExecArgs(config).args);
+          if (sshHostHome && sourceProfile) {
+            const content = await readCodexSshHostProfile({ home: sshHostHome.home, profile: sourceProfile, run: runSshHostConfigurationCommand });
+            await fs.writeFile(path.join(runtimeConfigurationHome, `${sourceProfile}.config.toml`), content, { mode: 0o600 });
+          }
+          observabilityProfile = await prepareCodexObservabilityProfile({ home: runtimeConfigurationHome, runId,
+            launch: ctx.observability, sourceProfile });
+        } catch {
+          observabilityPreparationFailed = true;
+          await onLog("stderr", "[taskcore] Company observability configuration could not be prepared; execution continues with export disabled.\n");
+        }
+      } else await onLog("stderr", "[taskcore] Company observability is unavailable for a caller-owned Codex home.\n");
+    }
     for (const note of preparedRuntimeConfig.notes) {
       await onLog("stdout", `[taskcore] ${note}\n`);
     }
     const taskcoreBaseEnv = buildTaskcoreEnv(agent, ctx.agentIdentity);
-    const runtimeMcpGateways = (ctx.runtimeMcp?.getServers() ?? []).map(
-      (server) => ({
-        name: server.name,
-        endpointPath: server.url,
-        bearerToken: server.token,
-      }),
-    );
+    const runtimeMcpGateways = (ctx.runtimeMcp?.getServers() ?? []).map((server) => ({
+      name: server.name,
+      endpointPath: server.url,
+      bearerToken: server.token,
+    }));
     const managedMcpGateways = mergeManagedCodexMcpGateways(
       runtimeMcpGateways,
       managedMcpGatewaysFromContext(context),
     );
     const managedMcp = await writeManagedCodexMcpConfig({
-      codexHome: effectiveCodexHome,
+      codexHome: runtimeConfigurationHome,
       apiBaseUrl: taskcoreBaseEnv.TASKCORE_API_URL,
       gateways: managedMcpGateways,
     });
@@ -895,21 +853,23 @@ export async function execute(
     }
     // Inject skills into the same CODEX_HOME that Codex will actually run with
     // (managed home in the default case, or an explicit override from adapter config).
-    const codexSkillsDir = resolveCodexSkillsDir(effectiveCodexHome);
-    await ensureCodexSkillsInjected(onLog, {
-      skillsHome: codexSkillsDir,
-      skillsEntries: codexSkillEntries,
-      desiredSkillNames,
-    });
+    const codexSkillsDir = resolveCodexSkillsDir(runtimeConfigurationHome);
+    await ensureCodexSkillsInjected(
+      onLog,
+      {
+        skillsHome: codexSkillsDir,
+        skillsEntries: codexSkillEntries,
+        desiredSkillNames,
+      },
+    );
     const timeoutSec = resolveAdapterExecutionTargetTimeoutSec(
       executionTarget,
       asNumber(config.timeoutSec, 0),
     );
     const graceSec = asNumber(config.graceSec, 20);
-    let effectiveExecutionCwd =
-      targetWorkspaceRealization?.mode === "in_place"
-        ? targetWorkspaceRealization.authoritativeRoot
-        : adapterExecutionTargetRemoteCwd(executionTarget, cwd);
+    let effectiveExecutionCwd = targetWorkspaceRealization?.mode === "in_place"
+      ? targetWorkspaceRealization.authoritativeRoot
+      : adapterExecutionTargetRemoteCwd(executionTarget, cwd);
     const preparedExecutionTargetRuntime = executionTargetIsRemote
       ? await (async () => {
           await onLog(
@@ -924,10 +884,9 @@ export async function execute(
           // the single-use `auth.json`) are dereferenced to bytes. This drops the
           // large runtime state (`sessions/`, `*.sqlite`, `plugins/`, …) that the
           // 4-name denylist missed and that a sandbox run never needs.
-          stagedCodexHomeDir = await stageCodexHomeForSync(effectiveCodexHome, {
-            runId,
-          });
-          return await prepareAdapterExecutionTargetRuntime({
+          if (!useSshHostAuth) stagedCodexHomeDir = await stageCodexHomeForSync(effectiveCodexHome, { runId, additionalFiles: observabilityProfile ? [observabilityProfile.filename] : [] });
+          const prepared = await prepareAdapterExecutionTargetRuntime({
+            privateRuntime: useSshHostAuth || Boolean(config.managedAiConnection),
             runId,
             target: executionTarget,
             adapterKey: "codex",
@@ -942,7 +901,7 @@ export async function execute(
             detectCommand: command,
             onProgress: (line) => onLog("stdout", line),
             onRuntimeProgress: ctx.onRuntimeProgress,
-            assets: [
+            assets: stagedCodexHomeDir ? [
               {
                 key: "home",
                 localDir: stagedCodexHomeDir,
@@ -952,7 +911,7 @@ export async function execute(
                 // that already carries a Codex `auth.json` keeps whichever
                 // credential is newer. The sandbox runtime core stays adapter-
                 // agnostic — it just invokes this generic `provision` seam.
-                provision: buildCodexAuthInboundProvision(),
+                provision: useSshHostAuth ? undefined : buildCodexAuthInboundProvision(),
                 // Outbound (sandbox→host) auth copy-back contribution: at
                 // teardown, read the sandbox's `auth.json` and — guarded by the
                 // same direction-agnostic decision predicate under a directory
@@ -962,719 +921,549 @@ export async function execute(
                 // generic `restore` seam per asset before destroying the sandbox.
                 // Target is the shared symlink SOURCE (what managed homes point
                 // `auth.json` at), not the in-sandbox symlink.
-                restore: async ({ assetDir, readFile }) =>
-                  void (await copyBackCodexAuth({
-                    readSandboxAuth: () =>
-                      readFile(path.posix.join(assetDir, "auth.json")),
-                    hostAuthPath: path.join(
-                      config.managedAiConnection
-                        ? effectiveCodexHome
-                        : resolveSharedCodexHomeDir(process.env),
-                      "auth.json",
-                    ),
+                restore: useSshHostAuth ? async ({ assetDir }) => {
+                  const result = await runAdapterExecutionTargetShellCommand(runId, executionTarget,
+                    `rm -rf -- ${shellQuote(assetDir)}${sshHostProfilePath ? ` && rm -f -- ${shellQuote(sshHostProfilePath)}` : ""}`, { cwd: "/", env: {}, timeoutSec: 15 });
+                  if (result.exitCode !== 0 || result.timedOut) throw new Error("Cannot remove remote Codex runtime files");
+                } : async ({ assetDir, readFile }) => {
+                  try { await copyBackCodexAuth({
+                    readSandboxAuth: () => readFile(path.posix.join(sshSessionState?.home ?? assetDir, "auth.json")),
+                    hostAuthPath: path.join(config.managedAiConnection ? effectiveCodexHome : resolveSharedCodexHomeDir(process.env), "auth.json"),
                     log: (line) => onLog("stdout", `${line}\n`),
                     // Additive cache write (sandbox to host): also cache the
                     // sandbox subscription credential in its per-identity slot,
                     // keyed by the real `account_id`. Company-scoped root; the
                     // helper ensures the slot directory private and containment-
                     // guarded. The off-switch (default on) is read inside.
-                    resolveCacheEntryPath: config.managedAiConnection
-                      ? undefined
-                      : (accountId) =>
-                          ensureCodexAuthCacheEntryDir(
-                            process.env,
-                            accountId,
-                            agent.companyId,
-                          ),
+                    resolveCacheEntryPath: config.managedAiConnection ? undefined : (accountId) =>
+                      ensureCodexAuthCacheEntryDir(process.env, accountId, agent.companyId),
                     env: process.env,
-                  })),
+                  }); } finally { await sshSessionState?.cleanup(); }
+                },
                 // No `exclude` denylist: `stagedCodexHomeDir` already contains
                 // ONLY the allowlisted files (auth/config/skills), so there is
                 // nothing to filter out.
               },
-            ],
+            ] : [],
           });
+          try {
+            if (sshHostHome) {
+              const result = await runAdapterExecutionTargetShellCommand(runId, executionTarget,
+                buildCodexSshHostRuntimeInstall({ ...sshHostHome, assetDir: prepared.assetDirs.home!, profileFilename: observabilityProfile?.filename }),
+                { cwd: "/", env: {}, timeoutSec: 15 });
+              if (result.exitCode !== 0 || result.timedOut) throw new Error("Cannot install remote Codex runtime configuration");
+              sshHostProfilePath = observabilityProfile ? path.posix.join(sshHostHome.home, observabilityProfile.filename) : null;
+            }
+          } catch (error) {
+            try { await prepared.restoreWorkspace(line => onLog("stdout", line)); }
+            catch (cleanup) { throw new AggregateError([error, cleanup], "Codex SSH setup and cleanup failed"); }
+            throw error;
+          }
+          return prepared;
         })()
       : null;
     if (preparedExecutionTargetRuntime?.workspaceRemoteDir) {
       effectiveExecutionCwd = preparedExecutionTargetRuntime.workspaceRemoteDir;
     }
-    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(
-      executionTarget,
-      effectiveExecutionCwd,
-    );
+    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
     const executionTargetIsSandbox =
-      runtimeExecutionTarget?.kind === "remote" &&
-      runtimeExecutionTarget.transport === "sandbox";
+      runtimeExecutionTarget?.kind === "remote" && runtimeExecutionTarget.transport === "sandbox";
     const restoreRemoteWorkspace = preparedExecutionTargetRuntime
-      ? () =>
-          preparedExecutionTargetRuntime.restoreWorkspace((line) =>
-            onLog("stdout", line),
-          )
+      ? () => preparedExecutionTargetRuntime.restoreWorkspace((line) => onLog("stdout", line))
       : null;
-    let taskcoreBridge: Awaited<
-      ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>
-    > = null;
-    const remoteCodexHome = executionTargetIsRemote
-      ? (preparedExecutionTargetRuntime?.assetDirs.home ??
-        path.posix.join(
-          effectiveExecutionCwd,
-          ".taskcore-runtime",
-          "codex",
-          "home",
-        ))
-      : null;
-    await emitSandboxAuthPrecedenceWarningIfNeeded({
-      runId,
-      target: runtimeExecutionTarget,
-      cwd: effectiveExecutionCwd,
-      configuredApiKey: Boolean(configuredOpenAiApiKey),
-      hostAuthJson: await codexHomeHasUsableAuth(effectiveCodexHome),
-      onLog,
-      onEvent,
-    });
-    const env: Record<string, string> = { ...taskcoreBaseEnv };
-    env.TASKCORE_RUN_ID = runId;
-    const wakeTaskId =
-      (typeof context.taskId === "string" &&
-        context.taskId.trim().length > 0 &&
-        context.taskId.trim()) ||
-      (typeof context.issueId === "string" &&
-        context.issueId.trim().length > 0 &&
-        context.issueId.trim()) ||
-      null;
-    const wakeReason =
-      typeof context.wakeReason === "string" &&
-      context.wakeReason.trim().length > 0
-        ? context.wakeReason.trim()
+    let taskcoreBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>> = null;
+    let executionError: unknown = null;
+    try {
+      let remoteCodexHome = executionTargetIsRemote && !useSshHostAuth
+        ? preparedExecutionTargetRuntime?.assetDirs.home ??
+          path.posix.join(effectiveExecutionCwd, ".taskcore-runtime", "codex", "home")
         : null;
-    const wakeCommentId =
-      (typeof context.wakeCommentId === "string" &&
-        context.wakeCommentId.trim().length > 0 &&
-        context.wakeCommentId.trim()) ||
-      (typeof context.commentId === "string" &&
-        context.commentId.trim().length > 0 &&
-        context.commentId.trim()) ||
-      null;
-    const approvalId =
-      typeof context.approvalId === "string" &&
-      context.approvalId.trim().length > 0
-        ? context.approvalId.trim()
-        : null;
-    const approvalStatus =
-      typeof context.approvalStatus === "string" &&
-      context.approvalStatus.trim().length > 0
-        ? context.approvalStatus.trim()
-        : null;
-    const linkedIssueIds = Array.isArray(context.issueIds)
-      ? context.issueIds.filter(
-          (value): value is string =>
-            typeof value === "string" && value.trim().length > 0,
-        )
-      : [];
-    const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
-    if (wakeTaskId) {
-      env.TASKCORE_TASK_ID = wakeTaskId;
-    }
-    if (issueWorkMode) {
-      env.TASKCORE_ISSUE_WORK_MODE = issueWorkMode;
-    }
-    if (wakeReason) {
-      env.TASKCORE_WAKE_REASON = wakeReason;
-    }
-    if (wakeCommentId) {
-      env.TASKCORE_WAKE_COMMENT_ID = wakeCommentId;
-    }
-    if (approvalId) {
-      env.TASKCORE_APPROVAL_ID = approvalId;
-    }
-    if (approvalStatus) {
-      env.TASKCORE_APPROVAL_STATUS = approvalStatus;
-    }
-    if (linkedIssueIds.length > 0) {
-      env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
-    }
-    refreshTaskcoreWorkspaceEnvForExecution({
-      env,
-      envConfig,
-      workspaceCwd: effectiveWorkspaceCwd,
-      workspaceSource,
-      workspaceStrategy,
-      workspaceId,
-      workspaceRepoUrl,
-      workspaceRepoRef,
-      workspaceBranch,
-      workspaceWorktreePath,
-      workspaceHints,
-      agentHome,
-      executionTargetIsRemote,
-      executionCwd: effectiveExecutionCwd,
-    });
-    if (targetWorkspaceRealization) {
-      env.TASKCORE_WORKSPACE_REALIZATION_MODE = targetWorkspaceRealization.mode;
-      env.TASKCORE_WORKSPACE_AUTHORITATIVE_ROOT =
-        targetWorkspaceRealization.authoritativeRoot;
-    }
-    if (runtimeServiceIntents.length > 0) {
-      env.TASKCORE_RUNTIME_SERVICE_INTENTS_JSON = JSON.stringify(
-        runtimeServiceIntents,
-      );
-    }
-    if (runtimeServices.length > 0) {
-      env.TASKCORE_RUNTIME_SERVICES_JSON = JSON.stringify(runtimeServices);
-    }
-    if (runtimePrimaryUrl) {
-      env.TASKCORE_RUNTIME_PRIMARY_URL = runtimePrimaryUrl;
-    }
-    env.CODEX_HOME = remoteCodexHome ?? effectiveCodexHome;
-    if (authToken) {
-      env.TASKCORE_API_KEY = authToken;
-    }
-    if (
-      executionTargetIsRemote &&
-      adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)
-    ) {
-      taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
+      if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false
+        && config.managedAiConnection && targetWorkspaceRealization?.mode === "in_place" && remoteCodexHome) {
+        const account = parseObject(config.managedAiConnection);
+        const identity = asString(account.sessionIdentity, asString(account.identity, ""));
+        if (!identity) throw new Error("Managed SSH Codex execution requires an account identity");
+        sshSessionState = await prepareCodexSshSessionState({
+          remoteRoot: executionTarget.spec.remoteWorkspacePath, companyId: agent.companyId, agentId: agent.id,
+          accountIdentity: identity, executionIdentity: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
+          runId, saved: parseObject(runtime.sessionParams), stagedHome: remoteCodexHome,
+          run: async command => {
+            const result = await runAdapterExecutionTargetShellCommand(runId, runtimeExecutionTarget, command, { cwd: effectiveExecutionCwd, env: {}, timeoutSec: 15 });
+            if (result.exitCode !== 0 || result.timedOut) throw new Error("Cannot prepare or clean up SSH Codex conversation state");
+          },
+        });
+        remoteCodexHome = sshSessionState.home;
+      }
+      await emitSandboxAuthPrecedenceWarningIfNeeded({
         runId,
         target: runtimeExecutionTarget,
-        enableSandboxDuplexBridge:
-          adapterExecutionTargetEnablesSandboxDuplexBridge(
-            runtimeExecutionTarget,
-          ),
-        duplexObservabilityRecorder:
-          adapterExecutionTargetDuplexObservabilityRecorder(
-            runtimeExecutionTarget,
-          ),
-        runtimeRootDir: preparedExecutionTargetRuntime?.runtimeRootDir,
-        adapterKey: "codex",
-        timeoutSec,
-        hostApiToken: env.TASKCORE_API_KEY,
+        cwd: effectiveExecutionCwd,
+        configuredApiKey: Boolean(configuredOpenAiApiKey),
+        hostAuthJson: await codexHomeHasUsableAuth(effectiveCodexHome),
         onLog,
+        onEvent,
       });
-      if (taskcoreBridge) {
-        Object.assign(env, taskcoreBridge.env);
+      const env: Record<string, string> = { ...taskcoreBaseEnv };
+      env.TASKCORE_RUN_ID = runId;
+      const wakeTaskId =
+        (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
+        (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
+        null;
+      const wakeReason =
+        typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
+          ? context.wakeReason.trim()
+          : null;
+      const wakeCommentId =
+        (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
+        (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
+        null;
+      const approvalId =
+        typeof context.approvalId === "string" && context.approvalId.trim().length > 0
+          ? context.approvalId.trim()
+          : null;
+      const approvalStatus =
+        typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
+          ? context.approvalStatus.trim()
+          : null;
+      const linkedIssueIds = Array.isArray(context.issueIds)
+        ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+        : [];
+      const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
+      if (wakeTaskId) {
+        env.TASKCORE_TASK_ID = wakeTaskId;
       }
-    }
-    const effectiveEnv = Object.fromEntries(
-      Object.entries({ ...process.env, ...env }).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    );
-    const managedBilling = resolveManagedOpenAiBilling(config.managedAiRouting);
-    const billingType =
-      managedBilling?.billingType ?? resolveCodexBillingType(effectiveEnv);
-    const biller =
-      managedBilling?.biller ?? resolveCodexBiller(effectiveEnv, billingType);
-    const networkScope = parseLocalProcessNetworkScope(config.networkScope);
-    const filesystemScope = parseLocalProcessFilesystemScope(
-      config.filesystemScope,
-    );
-    const localProcessSandbox: LocalProcessSandboxOptions | null =
-      (filesystemScope || networkScope) && !executionTargetIsRemote
-        ? {
-            workspaceDir: effectiveExecutionCwd,
-            filesystemScope,
-            managedPaths: [{ path: effectiveCodexHome, access: "rw" }],
-            extraPaths: parseLocalProcessSandboxExtraPaths(
-              config.filesystemExtraPaths,
-            ),
-            pathAliases:
-              targetWorkspaceRealization?.mode === "copy"
+      if (issueWorkMode) {
+        env.TASKCORE_ISSUE_WORK_MODE = issueWorkMode;
+      }
+      if (wakeReason) {
+        env.TASKCORE_WAKE_REASON = wakeReason;
+      }
+      if (wakeCommentId) {
+        env.TASKCORE_WAKE_COMMENT_ID = wakeCommentId;
+      }
+      if (approvalId) {
+        env.TASKCORE_APPROVAL_ID = approvalId;
+      }
+      if (approvalStatus) {
+        env.TASKCORE_APPROVAL_STATUS = approvalStatus;
+      }
+      if (linkedIssueIds.length > 0) {
+        env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
+      }
+      refreshTaskcoreWorkspaceEnvForExecution({
+        env,
+        envConfig,
+        workspaceCwd: effectiveWorkspaceCwd,
+        workspaceSource,
+        workspaceStrategy,
+        workspaceId,
+        workspaceRepoUrl,
+        workspaceRepoRef,
+        workspaceBranch,
+        workspaceWorktreePath,
+        workspaceHints,
+        agentHome,
+        executionTargetIsRemote,
+        executionCwd: effectiveExecutionCwd,
+      });
+      if (targetWorkspaceRealization) {
+        env.TASKCORE_WORKSPACE_REALIZATION_MODE = targetWorkspaceRealization.mode;
+        env.TASKCORE_WORKSPACE_AUTHORITATIVE_ROOT = targetWorkspaceRealization.authoritativeRoot;
+      }
+      if (runtimeServiceIntents.length > 0) {
+        env.TASKCORE_RUNTIME_SERVICE_INTENTS_JSON = JSON.stringify(runtimeServiceIntents);
+      }
+      if (runtimeServices.length > 0) {
+        env.TASKCORE_RUNTIME_SERVICES_JSON = JSON.stringify(runtimeServices);
+      }
+      if (runtimePrimaryUrl) {
+        env.TASKCORE_RUNTIME_PRIMARY_URL = runtimePrimaryUrl;
+      }
+      if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false && config.managedAiConnection && preparedExecutionTargetRuntime?.runtimeRootDir) Object.assign(env, managedRemoteHomeEnvironment(preparedExecutionTargetRuntime.runtimeRootDir));
+      if (useSshHostAuth) {
+        if (!sshHostHome) throw new Error("Remote Codex home was not resolved");
+        env.CODEX_HOME = sshHostHome.home;
+      } else env.CODEX_HOME = remoteCodexHome ?? effectiveCodexHome;
+      if (ctx.observability && (observabilityProfile || observabilityPreparationFailed)) applyObservabilityEnvironment(env, ctx.observability);
+      if (authToken) {
+        env.TASKCORE_API_KEY = authToken;
+      }
+      if (executionTargetIsRemote && adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)) {
+        taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
+          runId,
+          target: runtimeExecutionTarget,
+          enableSandboxDuplexBridge: adapterExecutionTargetEnablesSandboxDuplexBridge(runtimeExecutionTarget),
+          duplexObservabilityRecorder: adapterExecutionTargetDuplexObservabilityRecorder(runtimeExecutionTarget),
+          runtimeRootDir: preparedExecutionTargetRuntime?.runtimeRootDir,
+          adapterKey: "codex",
+          timeoutSec,
+          hostApiToken: env.TASKCORE_API_KEY,
+          onLog,
+        });
+        if (taskcoreBridge) {
+          Object.assign(env, taskcoreBridge.env);
+        }
+      }
+      const effectiveEnv = Object.fromEntries(
+        Object.entries({ ...process.env, ...env }).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      );
+      const managedBilling = resolveManagedOpenAiBilling(config.managedAiRouting);
+      const billingType = managedBilling?.billingType ?? resolveCodexBillingType(effectiveEnv);
+      const biller = managedBilling?.biller ?? resolveCodexBiller(effectiveEnv, billingType);
+      const networkScope = parseLocalProcessNetworkScope(config.networkScope);
+      const filesystemScope = parseLocalProcessFilesystemScope(config.filesystemScope);
+      const localProcessSandbox: LocalProcessSandboxOptions | null =
+        (filesystemScope || networkScope) && !executionTargetIsRemote
+          ? {
+              workspaceDir: effectiveExecutionCwd,
+              filesystemScope,
+              managedPaths: [{ path: effectiveCodexHome, access: "rw" }],
+              extraPaths: parseLocalProcessSandboxExtraPaths(config.filesystemExtraPaths),
+              pathAliases: targetWorkspaceRealization?.mode === "copy"
                 ? targetWorkspaceRealization.pathAliases
                 : [],
-            outboundRestorePaths:
-              targetWorkspaceRealization?.outboundRestorePaths ?? [],
-            homeDir: filesystemScope ? effectiveCodexHome : null,
-            networkScope,
-            networkAllowlist: parseLocalProcessNetworkAllowlist(
-              config.networkAllowlist,
-            ),
-            networkTrustedUrls: [
-              taskcoreBaseEnv.TASKCORE_API_URL,
-              ...runtimeMcpGateways.map((gateway) => gateway.endpointPath),
-            ],
-            command: asString(config.filesystemSandboxCommand, "bwrap"),
-          }
-        : null;
-    if (localProcessSandbox) {
-      const scopes = [
-        filesystemScope ? "workspace filesystem" : null,
-        networkScope ? `${networkScope} network` : null,
-      ]
-        .filter(Boolean)
-        .join(" and ");
-      await onLog(
-        "stdout",
-        `[taskcore] Confining Codex with ${scopes} scope.\n`,
-      );
-    }
-    const runtimeEnv = Object.fromEntries(
-      Object.entries(ensurePathInEnv(effectiveEnv)).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    );
-    await ensureAdapterExecutionTargetRuntimeCommandInstalled({
-      runId,
-      target: executionTarget,
-      installCommand: ctx.runtimeCommandSpec?.installCommand,
-      detectCommand: ctx.runtimeCommandSpec?.detectCommand,
-      cwd,
-      env: runtimeEnv,
-      timeoutSec,
-      graceSec,
-      onLog,
-    });
-    await ensureAdapterExecutionTargetCommandResolvable(
-      command,
-      executionTarget,
-      cwd,
-      runtimeEnv,
-    );
-    const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(
-      command,
-      executionTarget,
-      cwd,
-      runtimeEnv,
-    );
-    const loggedEnv = buildInvocationEnvForLogs(env, {
-      runtimeEnv,
-      includeRuntimeKeys: ["HOME"],
-      resolvedCommand,
-    });
-
-    const monitorResolution = resolveCodexInactivityTimeout(
-      config.outputInactivityTimeoutMs,
-    );
-    if (monitorResolution.mode === "disabled") {
-      await onLog(
-        "stdout",
-        `[taskcore] Codex output inactivity monitor is DISABLED via adapterConfig.outputInactivityTimeoutMs=null. Hung codex runs will only be detected by the platform-level silent-run safety net.\n`,
-      );
-    } else if (
-      monitorResolution.mode === "default" &&
-      "reason" in monitorResolution
-    ) {
-      await onLog(
-        "stdout",
-        `[taskcore] Ignoring non-positive adapterConfig.outputInactivityTimeoutMs; falling back to default ${monitorResolution.timeoutMs}ms.\n`,
-      );
-    }
-    const runtimeSessionParams = parseObject(runtime.sessionParams);
-    const runtimeSessionId = asString(
-      runtimeSessionParams.sessionId,
-      runtime.sessionId ?? "",
-    );
-    const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-    const runtimeRemoteExecution = parseObject(
-      runtimeSessionParams.remoteExecution,
-    );
-    const canResumeSession =
-      runtimeSessionId.length > 0 &&
-      (runtimeSessionCwd.length === 0 ||
-        path.resolve(runtimeSessionCwd) ===
-          path.resolve(effectiveExecutionCwd)) &&
-      adapterExecutionTargetSessionMatches(
-        runtimeRemoteExecution,
-        runtimeExecutionTarget,
-      );
-    const codexTransientFallbackMode = readCodexTransientFallbackMode(context);
-    const forceSaferInvocation = fallbackModeUsesSaferInvocation(
-      codexTransientFallbackMode,
-    );
-    const forceFreshSession = fallbackModeUsesFreshSession(
-      codexTransientFallbackMode,
-    );
-    const sessionId =
-      canResumeSession && !forceFreshSession ? runtimeSessionId : null;
-    if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
-      await onLog(
-        "stdout",
-        `[taskcore] Codex session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
-      );
-    } else if (runtimeSessionId && !canResumeSession) {
-      await onLog(
-        "stdout",
-        `[taskcore] Codex session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
-      );
-    }
-    const instructionsFilePath = asString(
-      config.instructionsFilePath,
-      "",
-    ).trim();
-    const instructionsDir = instructionsFilePath
-      ? `${path.dirname(instructionsFilePath)}/`
-      : "";
-    let instructionsPrefix = "";
-    if (instructionsFilePath) {
-      try {
-        const instructionsContents = await fs.readFile(
-          instructionsFilePath,
-          "utf8",
-        );
-        instructionsPrefix =
-          `${instructionsContents}\n\n` +
-          `The above agent instructions were loaded from ${instructionsFilePath}. ` +
-          `Resolve any relative file references from ${instructionsDir}.\n\n`;
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
+              outboundRestorePaths: targetWorkspaceRealization?.outboundRestorePaths ?? [],
+              homeDir: filesystemScope ? effectiveCodexHome : null,
+              networkScope,
+              networkAllowlist: parseLocalProcessNetworkAllowlist(config.networkAllowlist),
+              networkTrustedUrls: [
+                taskcoreBaseEnv.TASKCORE_API_URL,
+                ...runtimeMcpGateways.map((gateway) => gateway.endpointPath),
+              ],
+              command: asString(config.filesystemSandboxCommand, "bwrap"),
+            }
+          : null;
+      if (localProcessSandbox) {
+        const scopes = [filesystemScope ? "workspace filesystem" : null, networkScope ? `${networkScope} network` : null]
+          .filter(Boolean)
+          .join(" and ");
         await onLog(
           "stdout",
-          `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+          `[taskcore] Confining Codex with ${scopes} scope.\n`,
         );
       }
-    }
-    const repoAgentsNote =
-      "Codex exec automatically applies repo-scoped AGENTS.md instructions from the current workspace; Taskcore does not currently suppress that discovery.";
-    const bootstrapPromptTemplate = asString(
-      config.bootstrapPromptTemplate,
-      "",
-    );
-    const templateData = {
-      agentId: agent.id,
-      companyId: agent.companyId,
-      runId,
-      company: { id: agent.companyId },
-      agent,
-      run: { id: runId, source: "on_demand" },
-      context,
-    };
-    const continuationSummary = parseObject(
-      context.taskcoreContinuationSummary,
-    );
-    const continuationSummaryBody =
-      asString(continuationSummary.body, "").trim() || null;
-    const codexFallbackHandoffNote = forceFreshSession
-      ? buildCodexTransientHandoffNote({
-          previousSessionId: runtimeSessionId || runtime.sessionId || null,
-          fallbackMode: codexTransientFallbackMode ?? "fresh_session",
-          continuationSummaryBody,
-        })
-      : "";
-    const runAttempt = async (resumeSessionId: string | null) => {
-      await hydrateFreshSessionHandoff(ctx, {
-        resumedSession: Boolean(resumeSessionId),
+      const runtimeEnv = Object.fromEntries(
+        Object.entries(ensurePathInEnv(effectiveEnv)).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      );
+      await ensureAdapterExecutionTargetRuntimeCommandInstalled({
+        runId,
+        target: executionTarget,
+        installCommand: ctx.runtimeCommandSpec?.installCommand,
+        detectCommand: ctx.runtimeCommandSpec?.detectCommand,
+        cwd,
+        env: runtimeEnv,
+        timeoutSec,
+        graceSec,
+        onLog,
       });
-      const renderedBootstrapPrompt =
-        !resumeSessionId && bootstrapPromptTemplate.trim().length > 0
-          ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
-          : "";
-      const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(
+      await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv);
+      const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, executionTarget, cwd, runtimeEnv);
+      if (observabilityProfile) {
+        let qualified = false;
+        try {
+          const version = await runAdapterExecutionTargetProcess(`${runId}-observability-version`, executionTarget, command, ["--version"], {
+            cwd, env: runtimeEnv, timeoutSec: 5, graceSec: 1, onLog: async () => {},
+          });
+          qualified = version.exitCode === 0 && /^codex-cli 0\.170\.0\s*$/.test(version.stdout.trim());
+        } catch { /* Export qualification must not block baseline work. */ }
+        if (!qualified) {
+          await observabilityProfile.cleanup();
+          observabilityProfile = null;
+          await onLog("stderr", "[taskcore] Company observability was not applied: this Codex executable is not the qualified 0.170.0 release.\n");
+        }
+      }
+      const loggedEnv = buildInvocationEnvForLogs(env, {
+        runtimeEnv,
+        includeRuntimeKeys: ["HOME"],
+        resolvedCommand,
+      });
+
+      const monitorResolution = resolveCodexInactivityTimeout(config.outputInactivityTimeoutMs);
+      if (monitorResolution.mode === "disabled") {
+        await onLog(
+          "stdout",
+          `[taskcore] Codex output inactivity monitor is DISABLED via adapterConfig.outputInactivityTimeoutMs=null. Hung codex runs will only be detected by the platform-level silent-run safety net.\n`,
+        );
+      } else if (monitorResolution.mode === "default" && "reason" in monitorResolution) {
+        await onLog(
+          "stdout",
+          `[taskcore] Ignoring non-positive adapterConfig.outputInactivityTimeoutMs; falling back to default ${monitorResolution.timeoutMs}ms.\n`,
+        );
+      }
+      const runtimeSessionParams = parseObject(runtime.sessionParams);
+      const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+      const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
+      const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
+      const canResumeSession =
+        runtimeSessionId.length > 0 &&
+        (!sshSessionState || sshSessionState.canResume) &&
+        (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(effectiveExecutionCwd)) &&
+        adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
+      const codexTransientFallbackMode = readCodexTransientFallbackMode(context);
+      const forceSaferInvocation = fallbackModeUsesSaferInvocation(codexTransientFallbackMode);
+      const forceFreshSession = fallbackModeUsesFreshSession(codexTransientFallbackMode);
+      const sessionId = canResumeSession && !forceFreshSession ? runtimeSessionId : null;
+      if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
+        await onLog(
+          "stdout",
+          `[taskcore] Codex session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
+        );
+      } else if (runtimeSessionId && !canResumeSession) {
+        await onLog(
+          "stdout",
+          `[taskcore] Codex session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
+        );
+      }
+      const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+      const instructionsDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
+      let instructionsPrefix = "";
+      if (instructionsFilePath) {
+        try {
+          const instructionsContents = await fs.readFile(instructionsFilePath, "utf8");
+          instructionsPrefix =
+            `${instructionsContents}\n\n` +
+            `The above agent instructions were loaded from ${instructionsFilePath}. ` +
+            `Resolve any relative file references from ${instructionsDir}.\n\n`;
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          await onLog(
+            "stdout",
+            `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+          );
+        }
+      }
+      const repoAgentsNote =
+        "Codex exec automatically applies repo-scoped AGENTS.md instructions from the current workspace; Taskcore does not currently suppress that discovery.";
+      const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
+      const templateData = {
+        agentId: agent.id,
+        companyId: agent.companyId,
+        runId,
+        company: { id: agent.companyId },
+        agent,
+        run: { id: runId, source: "on_demand" },
         context,
-        {
+      };
+      const continuationSummary = parseObject(context.taskcoreContinuationSummary);
+      const continuationSummaryBody = asString(continuationSummary.body, "").trim() || null;
+      const codexFallbackHandoffNote =
+        forceFreshSession
+          ? buildCodexTransientHandoffNote({
+              previousSessionId: runtimeSessionId || runtime.sessionId || null,
+              fallbackMode: codexTransientFallbackMode ?? "fresh_session",
+              continuationSummaryBody,
+            })
+          : "";
+      const runAttempt = async (resumeSessionId: string | null) => {
+        await hydrateFreshSessionHandoff(ctx, { resumedSession: Boolean(resumeSessionId) });
+        const renderedBootstrapPrompt =
+          !resumeSessionId && bootstrapPromptTemplate.trim().length > 0
+            ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
+            : "";
+        const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(context, {
           resumedSession: Boolean(resumeSessionId),
           includeCommunicationGuidance: false,
-        },
-      );
-      const shouldUseResumeDeltaPrompt =
-        Boolean(resumeSessionId) && wakePrompt.length > 0;
-      const promptInstructionsPrefix = shouldUseResumeDeltaPrompt
-        ? ""
-        : instructionsPrefix;
-      const commandNotes = (() => {
-        if (!instructionsFilePath) {
-          const notes = [repoAgentsNote];
-          if (forceSaferInvocation) {
-            notes.push(
-              "Codex transient fallback requested safer invocation settings for this retry.",
-            );
+        });
+        const shouldUseResumeDeltaPrompt = Boolean(resumeSessionId) && wakePrompt.length > 0;
+        const promptInstructionsPrefix = shouldUseResumeDeltaPrompt ? "" : instructionsPrefix;
+        const commandNotes = (() => {
+          if (!instructionsFilePath) {
+            const notes = [repoAgentsNote];
+            if (forceSaferInvocation) {
+              notes.push("Codex transient fallback requested safer invocation settings for this retry.");
+            }
+            if (forceFreshSession) {
+              notes.push("Codex transient fallback forced a fresh session with a continuation handoff.");
+            }
+            return notes;
           }
-          if (forceFreshSession) {
-            notes.push(
-              "Codex transient fallback forced a fresh session with a continuation handoff.",
-            );
-          }
-          return notes;
-        }
-        if (instructionsPrefix.length > 0) {
-          if (shouldUseResumeDeltaPrompt) {
+          if (instructionsPrefix.length > 0) {
+            if (shouldUseResumeDeltaPrompt) {
+              const notes = [
+                `Loaded agent instructions from ${instructionsFilePath}`,
+                "Skipped stdin instruction reinjection because an existing Codex session is being resumed with a wake delta.",
+                repoAgentsNote,
+              ];
+              if (forceSaferInvocation) {
+                notes.push("Codex transient fallback requested safer invocation settings for this retry.");
+              }
+              if (forceFreshSession) {
+                notes.push("Codex transient fallback forced a fresh session with a continuation handoff.");
+              }
+              return notes;
+            }
             const notes = [
               `Loaded agent instructions from ${instructionsFilePath}`,
-              "Skipped stdin instruction reinjection because an existing Codex session is being resumed with a wake delta.",
+              `Prepended instructions + path directive to stdin prompt (relative references from ${instructionsDir}).`,
               repoAgentsNote,
             ];
             if (forceSaferInvocation) {
-              notes.push(
-                "Codex transient fallback requested safer invocation settings for this retry.",
-              );
+              notes.push("Codex transient fallback requested safer invocation settings for this retry.");
             }
             if (forceFreshSession) {
-              notes.push(
-                "Codex transient fallback forced a fresh session with a continuation handoff.",
-              );
+              notes.push("Codex transient fallback forced a fresh session with a continuation handoff.");
             }
             return notes;
           }
           const notes = [
-            `Loaded agent instructions from ${instructionsFilePath}`,
-            `Prepended instructions + path directive to stdin prompt (relative references from ${instructionsDir}).`,
+            `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
             repoAgentsNote,
           ];
           if (forceSaferInvocation) {
-            notes.push(
-              "Codex transient fallback requested safer invocation settings for this retry.",
-            );
+            notes.push("Codex transient fallback requested safer invocation settings for this retry.");
           }
           if (forceFreshSession) {
-            notes.push(
-              "Codex transient fallback forced a fresh session with a continuation handoff.",
-            );
+            notes.push("Codex transient fallback forced a fresh session with a continuation handoff.");
           }
           return notes;
-        }
-        const notes = [
-          `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
-          repoAgentsNote,
-        ];
-        if (forceSaferInvocation) {
-          notes.push(
-            "Codex transient fallback requested safer invocation settings for this retry.",
+        })();
+        if (executionTargetIsSandbox) {
+          commandNotes.push(
+            "Added --skip-git-repo-check for sandbox execution because Codex requires an explicit trust bypass in headless remote workspaces.",
           );
         }
-        if (forceFreshSession) {
-          notes.push(
-            "Codex transient fallback forced a fresh session with a continuation handoff.",
-          );
+        if (preparedRuntimeConfig.notes.length > 0) {
+          commandNotes.unshift(...preparedRuntimeConfig.notes);
         }
-        return notes;
-      })();
-      if (executionTargetIsSandbox) {
-        commandNotes.push(
-          "Added --skip-git-repo-check for sandbox execution because Codex requires an explicit trust bypass in headless remote workspaces.",
-        );
-      }
-      if (preparedRuntimeConfig.notes.length > 0) {
-        commandNotes.unshift(...preparedRuntimeConfig.notes);
-      }
-      const renderedPrompt =
-        shouldUseResumeDeltaPrompt ||
-        isTaskcoreRecoveryWakePayload(context.taskcoreWake)
+        const renderedPrompt = shouldUseResumeDeltaPrompt || isTaskcoreRecoveryWakePayload(context.taskcoreWake)
           ? ""
           : renderTemplate(promptTemplate, templateData);
-      const sessionHandoffNote = asString(
-        context.taskcoreSessionHandoffMarkdown,
-        "",
-      ).trim();
-      const prompt = joinPromptSections([
-        promptInstructionsPrefix,
-        renderedBootstrapPrompt,
-        selectInitialCommunicationGuidance(context, {
-          resumedSession: Boolean(resumeSessionId),
-        }),
-        wakePrompt,
-        codexFallbackHandoffNote,
-        sessionHandoffNote,
-        taskContextNote,
-        renderedPrompt,
-      ]);
-      const promptMetrics = {
-        promptChars: prompt.length,
-        instructionsChars: promptInstructionsPrefix.length,
-        bootstrapPromptChars: renderedBootstrapPrompt.length,
-        wakePromptChars: wakePrompt.length,
-        sessionHandoffChars: sessionHandoffNote.length,
-        taskContextChars: taskContextNote.length,
-        heartbeatPromptChars: renderedPrompt.length,
-      };
-      const execArgs = buildCodexExecArgs(
-        forceSaferInvocation ? { ...config, fastMode: false } : config,
-        {
-          resumeSessionId,
-          skipGitRepoCheck: executionTargetIsSandbox,
-          networkAccess: env.TASKCORE_RUNNER_NETWORK_ACCESS !== "disabled",
-        },
-      );
-      const args = execArgs.args;
-      const pricingContext = execArgs.fastModeApplied
-        ? { serviceTier: "fast" }
-        : undefined;
-      if (ctx.agentIdentity) {
-        const identityNames = [
-          "TASKCORE_AGENT_KEY_ID",
-          "TASKCORE_AGENT_PUBLIC_KEY",
-          "TASKCORE_AGENT_PRIVATE_KEY",
-        ];
-        const shellKeys = [
-          ...new Set([
-            "PATH",
-            "HOME",
-            "LANG",
-            "LANGUAGE",
-            "LC_ALL",
-            "LC_CTYPE",
-            "TZ",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-            "CODEX_HOME",
-            // Keep Codex's default secret-name exclusions except for the scoped
-            // Taskcore API token used by the agent skill. Never include host env.
-            ...Object.keys(env).filter(
-              (key) =>
-                key === "TASKCORE_API_KEY" || !/key|secret|token/i.test(key),
-            ),
-            ...identityNames,
-          ]),
-        ];
-        args.unshift(
-          "-c",
-          "features.shell_snapshot=false",
-          "-c",
-          'shell_environment_policy.inherit="all"',
-          "-c",
-          "shell_environment_policy.ignore_default_excludes=true",
-          "-c",
-          `shell_environment_policy.include_only=${JSON.stringify(shellKeys)}`,
-        );
-      }
-      const commandNotesWithFastMode =
-        execArgs.fastModeIgnoredReason == null
-          ? commandNotes
-          : [...commandNotes, execArgs.fastModeIgnoredReason];
-      if (onMeta) {
-        await onMeta({
-          adapterType: "codex_local",
-          command: resolvedCommand,
-          cwd: effectiveExecutionCwd,
-          commandNotes: commandNotesWithFastMode,
-          commandArgs: args.map((value, idx) => {
-            if (idx === args.length - 1 && value !== "-")
-              return `<prompt ${prompt.length} chars>`;
-            return value;
-          }),
-          env: loggedEnv,
-          prompt,
-          promptMetrics,
-          context,
-        });
-      }
-
-      let monitorFired = false;
-      let monitorTerminationSignal: NodeJS.Signals | null = null;
-      let monitorElapsedMs = 0;
-      let monitorTimeoutMs = 0;
-      let killTarget: {
-        pid: number | null;
-        processGroupId: number | null;
-      } | null = null;
-      let sigkillTimer: ReturnType<typeof setTimeout> | null = null;
-      let monitorLogPromise: Promise<unknown> | null = null;
-      const processActivityMonitor: {
-        current: CodexProcessActivityMonitorHandle | null;
-      } = { current: null };
-      const resolvedMonitorTimeoutMs =
-        monitorResolution.mode === "disabled"
-          ? null
-          : monitorResolution.timeoutMs;
-
-      const monitor =
-        monitorResolution.mode === "disabled"
-          ? null
-          : createCodexOutputInactivityMonitor({
-              timeoutMs: monitorResolution.timeoutMs,
-              onFire: (state) => {
-                monitorFired = true;
-                monitorElapsedMs =
-                  (state.firedAt ?? Date.now()) - state.lastEventAt;
-                monitorTimeoutMs = monitorResolution.timeoutMs;
-                const message =
-                  formatOutputInactivityMonitorErrorMessage(monitorElapsedMs);
-                const elapsedSec = Math.round(monitorElapsedMs / 1000);
-                const timeoutSecLabel = Math.round(
-                  monitorResolution.timeoutMs / 1000,
-                );
-                const logLine =
-                  `[taskcore] adapter.invoke ${message}; ` +
-                  `timeoutMs=${monitorResolution.timeoutMs} elapsedSinceLastEventMs=${monitorElapsedMs} ` +
-                  `outputChunkCount=${state.outputChunkCount} outputBytes=${state.outputBytes} ` +
-                  `parsedEvents=${state.parsedEventCount} processActivityCount=${state.processActivityCount} ` +
-                  `(timeout=${timeoutSecLabel}s elapsed=${elapsedSec}s); ` +
-                  `terminating codex child via SIGTERM (5s grace, then SIGKILL).\n`;
-                // Issue the log without awaiting on the kill hot path, but capture
-                // the promise so the surrounding try/finally can await flush before
-                // the run resolves. Without this the diagnostic that explains the
-                // kill could be dropped if the child exits faster than onLog flushes.
-                monitorLogPromise = Promise.resolve(
-                  onLog("stderr", logLine),
-                ).catch(() => {});
-                const target = killTarget;
-                if (
-                  !target ||
-                  (target.pid == null && target.processGroupId == null)
-                ) {
-                  return;
-                }
-                const sentSig = signalCodexChild(target, "SIGTERM");
-                if (sentSig) monitorTerminationSignal = "SIGTERM";
-                sigkillTimer = setTimeout(() => {
-                  sigkillTimer = null;
-                  const stillSent = signalCodexChild(target, "SIGKILL");
-                  if (stillSent) monitorTerminationSignal = "SIGKILL";
-                }, CODEX_OUTPUT_INACTIVITY_MONITOR_SIGTERM_GRACE_MS);
-                if (
-                  typeof (sigkillTimer as { unref?: () => void }).unref ===
-                  "function"
-                ) {
-                  (sigkillTimer as { unref: () => void }).unref();
-                }
-              },
-            });
-
-      const wrappedOnSpawn = async (meta: {
-        pid: number;
-        processGroupId: number | null;
-        startedAt: string;
-      }) => {
-        killTarget = {
-          pid: meta.pid ?? null,
-          processGroupId: meta.processGroupId,
+        const sessionHandoffNote = asString(context.taskcoreSessionHandoffMarkdown, "").trim();
+        const prompt = joinPromptSections([
+          promptInstructionsPrefix,
+          renderedBootstrapPrompt,
+          selectInitialCommunicationGuidance(context, { resumedSession: Boolean(resumeSessionId) }),
+          wakePrompt,
+          codexFallbackHandoffNote,
+          sessionHandoffNote,
+          taskContextNote,
+          renderedPrompt,
+        ]);
+        const promptMetrics = {
+          promptChars: prompt.length,
+          instructionsChars: promptInstructionsPrefix.length,
+          bootstrapPromptChars: renderedBootstrapPrompt.length,
+          wakePromptChars: wakePrompt.length,
+          sessionHandoffChars: sessionHandoffNote.length,
+          taskContextChars: taskContextNote.length,
+          heartbeatPromptChars: renderedPrompt.length,
         };
-        if (
-          monitor &&
-          resolvedMonitorTimeoutMs !== null &&
-          !executionTargetIsRemote
-        ) {
-          processActivityMonitor.current = createCodexProcessActivityMonitor({
-            pid: meta.pid,
-            processGroupId: meta.processGroupId,
-            intervalMs: Math.min(
-              CODEX_PROCESS_ACTIVITY_POLL_INTERVAL_MS,
-              Math.max(1_000, Math.floor(resolvedMonitorTimeoutMs / 4)),
-            ),
-            onActivity: () => monitor.noteProcessActivity(),
+        const execArgs = buildCodexExecArgs(
+          forceSaferInvocation ? { ...config, fastMode: false } : config,
+          {
+            resumeSessionId,
+            skipGitRepoCheck: executionTargetIsSandbox,
+            networkAccess: env.TASKCORE_RUNNER_NETWORK_ACCESS !== "disabled",
+          },
+        );
+        const args = execArgs.args;
+        if (observabilityProfile) replaceCodexProfileArgs(args, observabilityProfile.name);
+        else if (observabilityPreparationFailed) disableCodexObservabilityArgs(args);
+        const pricingContext = execArgs.fastModeApplied ? { serviceTier: "fast" } : undefined;
+        const shellKeys = codexShellEnvironmentKeys(env, envConfigStrings, Boolean(ctx.agentIdentity));
+        args.unshift("-c", "features.shell_snapshot=false", "-c", 'shell_environment_policy.inherit="all"', "-c", "shell_environment_policy.ignore_default_excludes=true",
+          "-c", `shell_environment_policy.include_only=${JSON.stringify(shellKeys)}`);
+        const commandNotesWithFastMode =
+          execArgs.fastModeIgnoredReason == null
+            ? commandNotes
+            : [...commandNotes, execArgs.fastModeIgnoredReason];
+        if (onMeta) {
+          await onMeta({
+            adapterType: "codex_local",
+            command: resolvedCommand,
+            cwd: effectiveExecutionCwd,
+            commandNotes: commandNotesWithFastMode,
+            commandArgs: args.map((value, idx) => {
+              if (idx === args.length - 1 && value !== "-") return `<prompt ${prompt.length} chars>`;
+              return value;
+            }),
+            env: loggedEnv,
+            prompt,
+            promptMetrics,
+            context,
           });
         }
-        if (onSpawn) {
-          await onSpawn(meta);
-        }
-      };
 
-      const consumeAccounting = createCodexJsonlParser();
-      const accountingLog = createUsageCheckpointLog(
-        onLog,
-        ctx.onUsage,
-        (stdout) => {
+        let monitorFired = false;
+        let monitorTerminationSignal: NodeJS.Signals | null = null;
+        let monitorElapsedMs = 0;
+        let monitorTimeoutMs = 0;
+        let killTarget: { pid: number | null; processGroupId: number | null } | null = null;
+        let sigkillTimer: ReturnType<typeof setTimeout> | null = null;
+        let monitorLogPromise: Promise<unknown> | null = null;
+        const processActivityMonitor: { current: CodexProcessActivityMonitorHandle | null } = { current: null };
+        const resolvedMonitorTimeoutMs = monitorResolution.mode === "disabled" ? null : monitorResolution.timeoutMs;
+
+        const monitor =
+          monitorResolution.mode === "disabled"
+            ? null
+            : createCodexOutputInactivityMonitor({
+                timeoutMs: monitorResolution.timeoutMs,
+                onFire: (state) => {
+                  monitorFired = true;
+                  monitorElapsedMs = (state.firedAt ?? Date.now()) - state.lastEventAt;
+                  monitorTimeoutMs = monitorResolution.timeoutMs;
+                  const message = formatOutputInactivityMonitorErrorMessage(monitorElapsedMs);
+                  const elapsedSec = Math.round(monitorElapsedMs / 1000);
+                  const timeoutSecLabel = Math.round(monitorResolution.timeoutMs / 1000);
+                  const logLine =
+                    `[taskcore] adapter.invoke ${message}; ` +
+                    `timeoutMs=${monitorResolution.timeoutMs} elapsedSinceLastEventMs=${monitorElapsedMs} ` +
+                    `outputChunkCount=${state.outputChunkCount} outputBytes=${state.outputBytes} ` +
+                    `parsedEvents=${state.parsedEventCount} processActivityCount=${state.processActivityCount} ` +
+                    `(timeout=${timeoutSecLabel}s elapsed=${elapsedSec}s); ` +
+                    `terminating codex child via SIGTERM (5s grace, then SIGKILL).\n`;
+                  // Issue the log without awaiting on the kill hot path, but capture
+                  // the promise so the surrounding try/finally can await flush before
+                  // the run resolves. Without this the diagnostic that explains the
+                  // kill could be dropped if the child exits faster than onLog flushes.
+                  monitorLogPromise = Promise.resolve(onLog("stderr", logLine)).catch(() => {});
+                  const target = killTarget;
+                  if (!target || (target.pid == null && target.processGroupId == null)) {
+                    return;
+                  }
+                  const sentSig = signalCodexChild(target, "SIGTERM");
+                  if (sentSig) monitorTerminationSignal = "SIGTERM";
+                  sigkillTimer = setTimeout(() => {
+                    sigkillTimer = null;
+                    const stillSent = signalCodexChild(target, "SIGKILL");
+                    if (stillSent) monitorTerminationSignal = "SIGKILL";
+                  }, CODEX_OUTPUT_INACTIVITY_MONITOR_SIGTERM_GRACE_MS);
+                  if (typeof (sigkillTimer as { unref?: () => void }).unref === "function") {
+                    (sigkillTimer as { unref: () => void }).unref();
+                  }
+                },
+              });
+
+        const wrappedOnSpawn = async (meta: { pid: number; processGroupId: number | null; startedAt: string }) => {
+          killTarget = { pid: meta.pid ?? null, processGroupId: meta.processGroupId };
+          if (monitor && resolvedMonitorTimeoutMs !== null && !executionTargetIsRemote) {
+            processActivityMonitor.current = createCodexProcessActivityMonitor({
+              pid: meta.pid,
+              processGroupId: meta.processGroupId,
+              intervalMs: Math.min(
+                CODEX_PROCESS_ACTIVITY_POLL_INTERVAL_MS,
+                Math.max(1_000, Math.floor(resolvedMonitorTimeoutMs / 4)),
+              ),
+              onActivity: () => monitor.noteProcessActivity(),
+            });
+          }
+          if (onSpawn) {
+            await onSpawn(meta);
+          }
+        };
+
+        const consumeAccounting = createCodexJsonlParser();
+        const accountingLog = createUsageCheckpointLog(onLog, ctx.onUsage, stdout => {
           const parsed = consumeAccounting(stdout);
-          return {
-            usage: parsed.usageReported ? parsed.usage : undefined,
-            costStatus: parsed.usageComplete ? undefined : "unpriced",
-            usageBasis: "per_run",
-            provider: "openai",
-            biller,
-            billingType,
-            model,
-            pricingContext,
-            costUsd: null,
-            complete: parsed.usageComplete,
-          };
-        },
-      );
-      try {
-        const proc = await runAdapterExecutionTargetProcess(
-          runId,
-          runtimeExecutionTarget,
-          command,
-          args,
-          {
+          return { usage: parsed.usageReported ? parsed.usage : undefined, costStatus: parsed.usageComplete ? undefined : "unpriced", usageBasis: "per_run", provider: "openai", biller, billingType, model, pricingContext, costUsd: null, complete: parsed.usageComplete };
+        });
+        try {
+          const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
             onProcessStopped: providerStop.beginInvocation(),
             cwd,
             env,
@@ -1696,86 +1485,212 @@ export async function execute(
             runLogTail: taskcoreBridge?.runLogTail,
             settleRunDisposition: taskcoreBridge?.settleRunDisposition,
             localProcessSandbox,
-          },
-        );
-        await accountingLog.flush();
-        const cleanedStderr = stripCodexRolloutNoise(proc.stderr);
-        return {
-          proc: {
-            ...proc,
-            stderr: cleanedStderr,
-          },
-          rawStderr: proc.stderr,
-          parsed: parseCodexJsonl(proc.stdout),
-          pricingContext,
-          monitor: monitorFired
-            ? {
-                fired: true as const,
-                terminationSignal: monitorTerminationSignal,
-                elapsedMsSinceLastEvent: monitorElapsedMs,
-                timeoutMs: monitorTimeoutMs,
-              }
-            : { fired: false as const },
-        };
-      } finally {
-        processActivityMonitor.current?.stop();
-        monitor?.stop();
-        if (sigkillTimer) {
-          clearTimeout(sigkillTimer);
-          sigkillTimer = null;
+          });
+          await accountingLog.flush();
+          const cleanedStderr = stripCodexRolloutNoise(proc.stderr);
+          return {
+            proc: {
+              ...proc,
+              stderr: cleanedStderr,
+            },
+            rawStderr: proc.stderr,
+            parsed: parseCodexJsonl(proc.stdout),
+            pricingContext,
+            monitor: monitorFired
+              ? {
+                  fired: true as const,
+                  terminationSignal: monitorTerminationSignal,
+                  elapsedMsSinceLastEvent: monitorElapsedMs,
+                  timeoutMs: monitorTimeoutMs,
+                }
+              : { fired: false as const },
+          };
+        } finally {
+          processActivityMonitor.current?.stop();
+          monitor?.stop();
+          if (sigkillTimer) {
+            clearTimeout(sigkillTimer);
+            sigkillTimer = null;
+          }
+          if (monitorLogPromise) {
+            await monitorLogPromise;
+            monitorLogPromise = null;
+          }
         }
-        if (monitorLogPromise) {
-          await monitorLogPromise;
-          monitorLogPromise = null;
-        }
-      }
-    };
+      };
 
-    const toResult = (
-      attempt: {
-        proc: {
-          exitCode: number | null;
-          signal: string | null;
-          timedOut: boolean;
-          stdout: string;
-          stderr: string;
-          errorCode?: string | null;
-        };
-        rawStderr: string;
-        parsed: ReturnType<typeof parseCodexJsonl>;
-        pricingContext?: AdapterExecutionResult["pricingContext"];
-        monitor?:
-          | { fired: false }
-          | {
-              fired: true;
-              terminationSignal: NodeJS.Signals | null;
-              elapsedMsSinceLastEvent: number;
-              timeoutMs: number;
-            };
-      },
-      clearSessionOnMissingSession = false,
-      isRetry = false,
-    ): AdapterExecutionResult => {
-      if (attempt.monitor?.fired) {
-        const errorMessage = formatOutputInactivityMonitorErrorMessage(
-          attempt.monitor.elapsedMsSinceLastEvent,
-        );
+      const toResult = (
+        attempt: {
+          proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string; errorCode?: string | null };
+          rawStderr: string;
+          parsed: ReturnType<typeof parseCodexJsonl>;
+          pricingContext?: AdapterExecutionResult["pricingContext"];
+          monitor?:
+            | { fired: false }
+            | { fired: true; terminationSignal: NodeJS.Signals | null; elapsedMsSinceLastEvent: number; timeoutMs: number };
+        },
+        clearSessionOnMissingSession = false,
+        isRetry = false,
+      ): AdapterExecutionResult => {
+        if (attempt.monitor?.fired) {
+          const errorMessage = formatOutputInactivityMonitorErrorMessage(attempt.monitor.elapsedMsSinceLastEvent);
+          return {
+            exitCode: null,
+            signal: attempt.monitor.terminationSignal ?? attempt.proc.signal,
+            timedOut: false,
+            usageComplete: attempt.parsed.usageComplete,
+            costStatus: attempt.parsed.usageComplete ? undefined : "unpriced",
+            errorMessage,
+            errorCode: "codex_output_inactivity_monitor",
+            errorFamily: null,
+            usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
+            usageBasis: attempt.parsed.usageBasis,
+            sessionId: null,
+            sessionParams: null,
+            sessionDisplayId: null,
+            provider: "openai",
+            biller,
+            model,
+            billingType,
+            costUsd: null,
+            pricingContext: attempt.pricingContext,
+            resultJson: {
+              stdout: attempt.proc.stdout,
+              stderr: attempt.proc.stderr,
+              outputInactivityMonitor: {
+                kind: "output_inactivity",
+                timeoutMs: attempt.monitor.timeoutMs,
+                elapsedMsSinceLastEvent: attempt.monitor.elapsedMsSinceLastEvent,
+                terminationSignal: attempt.monitor.terminationSignal,
+              },
+            },
+            summary: attempt.parsed.summary,
+            clearSession: clearSessionOnMissingSession,
+          };
+        }
+        if (attempt.proc.timedOut) {
+          return {
+            exitCode: attempt.proc.exitCode,
+            signal: attempt.proc.signal,
+            timedOut: true,
+            usageComplete: attempt.parsed.usageComplete,
+            costStatus: attempt.parsed.usageComplete ? undefined : "unpriced",
+            usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
+            usageBasis: "per_run",
+            provider: "openai",
+            biller,
+            model,
+            billingType,
+            costUsd: null,
+            pricingContext: attempt.pricingContext,
+            errorMessage: `Timed out after ${timeoutSec}s`,
+            clearSession: clearSessionOnMissingSession,
+          };
+        }
+
+        const canFallbackToRuntimeSession = !isRetry && !forceFreshSession && (!sshSessionState || sshSessionState.canResume);
+        const resolvedSessionId =
+          attempt.parsed.sessionId ??
+          (canFallbackToRuntimeSession ? (runtimeSessionId ?? runtime.sessionId ?? null) : null);
+        const resolvedSessionParams = resolvedSessionId
+          ? ({
+            sessionId: resolvedSessionId,
+            cwd: effectiveExecutionCwd,
+            ...(sshSessionState ? { sshCodexConversationId: sshSessionState.conversationId, sshCodexAccountScope: sshSessionState.scope } : {}),
+            ...(executionTargetIsRemote
+              ? {
+                  remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
+                }
+              : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
+            ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
+          } as Record<string, unknown>)
+          : null;
+        const parsedError = typeof attempt.parsed.errorMessage === "string" ? attempt.parsed.errorMessage.trim() : "";
+        const stderrLine = firstMeaningfulStderrLine(attempt.proc.stderr);
+        const fallbackErrorMessage =
+          parsedError ||
+          stderrLine ||
+          `Codex exited with code ${attempt.proc.exitCode ?? -1}`;
+        const transientRetryNotBefore =
+          (attempt.proc.exitCode ?? 0) !== 0
+            ? extractCodexRetryNotBefore({
+                stdout: attempt.proc.stdout,
+                stderr: attempt.proc.stderr,
+                errorMessage: fallbackErrorMessage,
+              })
+            : null;
+        const authRefreshFailure =
+          (attempt.proc.exitCode ?? 0) !== 0
+            ? classifyCodexAuthRefreshFailure({
+                stdout: attempt.proc.stdout,
+                stderr: attempt.proc.stderr,
+                errorMessage: fallbackErrorMessage,
+              })
+            : null;
+        const providerQuota =
+          (attempt.proc.exitCode ?? 0) !== 0 &&
+          !authRefreshFailure &&
+          isCodexProviderQuotaError({
+            stdout: attempt.proc.stdout,
+            stderr: attempt.proc.stderr,
+            errorMessage: fallbackErrorMessage,
+          });
+        const transientUpstream =
+          (attempt.proc.exitCode ?? 0) !== 0 &&
+          !authRefreshFailure &&
+          !providerQuota &&
+          isCodexTransientUpstreamError({
+            stdout: attempt.proc.stdout,
+            stderr: attempt.proc.stderr,
+            errorMessage: fallbackErrorMessage,
+          });
+        const harnessCrash =
+          !authRefreshFailure &&
+          !providerQuota &&
+          !transientUpstream &&
+          isCodexHarnessCrash({
+            exitCode: attempt.proc.exitCode,
+            sawProtocolEvent: attempt.parsed.sawProtocolEvent,
+            sawProtocolTerminalEvent: attempt.parsed.sawProtocolTerminalEvent,
+          });
+        const errorFamily =
+          authRefreshFailure ??
+          (providerQuota ? "provider_quota" : transientUpstream || harnessCrash ? "transient_upstream" : null);
+
         return {
-          exitCode: null,
-          signal: attempt.monitor.terminationSignal ?? attempt.proc.signal,
+          exitCode: attempt.proc.exitCode,
+          signal: attempt.proc.signal,
           timedOut: false,
           usageComplete: attempt.parsed.usageComplete,
           costStatus: attempt.parsed.usageComplete ? undefined : "unpriced",
-          errorMessage,
-          errorCode: "codex_output_inactivity_monitor",
-          errorFamily: null,
-          usage: attempt.parsed.usageReported
-            ? attempt.parsed.usage
-            : undefined,
+          errorMessage:
+            (attempt.proc.exitCode ?? 0) === 0
+              ? null
+              : fallbackErrorMessage,
+          errorCode:
+            // Forward the transport-level error code from the run-disposition
+            // seam first. A lost duplex control channel surfaces the typed
+            // `duplex_channel_lost` code before any provider classification.
+            attempt.proc.errorCode
+              ? attempt.proc.errorCode
+              : authRefreshFailure
+              ? authRefreshFailure
+              : providerQuota
+              ? "provider_quota"
+              : transientUpstream
+              ? "codex_transient_upstream"
+              : harnessCrash
+              ? "codex_harness_crash"
+              : null,
+          errorFamily,
+          retryNotBefore: transientRetryNotBefore ? transientRetryNotBefore.toISOString() : null,
+          usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
           usageBasis: attempt.parsed.usageBasis,
-          sessionId: null,
-          sessionParams: null,
-          sessionDisplayId: null,
+          sessionId: resolvedSessionId,
+          sessionParams: resolvedSessionParams,
+          sessionDisplayId: resolvedSessionId,
           provider: "openai",
           biller,
           model,
@@ -1785,185 +1700,18 @@ export async function execute(
           resultJson: {
             stdout: attempt.proc.stdout,
             stderr: attempt.proc.stderr,
-            outputInactivityMonitor: {
-              kind: "output_inactivity",
-              timeoutMs: attempt.monitor.timeoutMs,
-              elapsedMsSinceLastEvent: attempt.monitor.elapsedMsSinceLastEvent,
-              terminationSignal: attempt.monitor.terminationSignal,
-            },
+            ...(sshSessionState && runtimeSessionId && !sshSessionState.canResume
+              ? { sessionReset: { code: "codex_ssh_session_state_unavailable" } } : {}),
+            ...(errorFamily ? { errorFamily } : {}),
+            ...(transientRetryNotBefore ? { retryNotBefore: transientRetryNotBefore.toISOString() } : {}),
+            ...(transientRetryNotBefore ? { transientRetryNotBefore: transientRetryNotBefore.toISOString() } : {}),
+            ...(providerQuota && transientRetryNotBefore ? { providerQuotaRetryNotBefore: transientRetryNotBefore.toISOString() } : {}),
           },
           summary: attempt.parsed.summary,
-          clearSession: clearSessionOnMissingSession,
+          clearSession: Boolean((clearSessionOnMissingSession || forceFreshSession) && !resolvedSessionId),
         };
-      }
-      if (attempt.proc.timedOut) {
-        return {
-          exitCode: attempt.proc.exitCode,
-          signal: attempt.proc.signal,
-          timedOut: true,
-          usageComplete: attempt.parsed.usageComplete,
-          costStatus: attempt.parsed.usageComplete ? undefined : "unpriced",
-          usage: attempt.parsed.usageReported
-            ? attempt.parsed.usage
-            : undefined,
-          usageBasis: "per_run",
-          provider: "openai",
-          biller,
-          model,
-          billingType,
-          costUsd: null,
-          pricingContext: attempt.pricingContext,
-          errorMessage: `Timed out after ${timeoutSec}s`,
-          clearSession: clearSessionOnMissingSession,
-        };
-      }
-
-      const canFallbackToRuntimeSession = !isRetry && !forceFreshSession;
-      const resolvedSessionId =
-        attempt.parsed.sessionId ??
-        (canFallbackToRuntimeSession
-          ? (runtimeSessionId ?? runtime.sessionId ?? null)
-          : null);
-      const resolvedSessionParams = resolvedSessionId
-        ? ({
-            sessionId: resolvedSessionId,
-            cwd: effectiveExecutionCwd,
-            ...(executionTargetIsRemote
-              ? {
-                  remoteExecution: adapterExecutionTargetSessionIdentity(
-                    runtimeExecutionTarget,
-                  ),
-                }
-              : {}),
-            ...(workspaceId ? { workspaceId } : {}),
-            ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
-            ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
-          } as Record<string, unknown>)
-        : null;
-      const parsedError =
-        typeof attempt.parsed.errorMessage === "string"
-          ? attempt.parsed.errorMessage.trim()
-          : "";
-      const stderrLine = firstMeaningfulStderrLine(attempt.proc.stderr);
-      const fallbackErrorMessage =
-        parsedError ||
-        stderrLine ||
-        `Codex exited with code ${attempt.proc.exitCode ?? -1}`;
-      const transientRetryNotBefore =
-        (attempt.proc.exitCode ?? 0) !== 0
-          ? extractCodexRetryNotBefore({
-              stdout: attempt.proc.stdout,
-              stderr: attempt.proc.stderr,
-              errorMessage: fallbackErrorMessage,
-            })
-          : null;
-      const authRefreshFailure =
-        (attempt.proc.exitCode ?? 0) !== 0
-          ? classifyCodexAuthRefreshFailure({
-              stdout: attempt.proc.stdout,
-              stderr: attempt.proc.stderr,
-              errorMessage: fallbackErrorMessage,
-            })
-          : null;
-      const providerQuota =
-        (attempt.proc.exitCode ?? 0) !== 0 &&
-        !authRefreshFailure &&
-        isCodexProviderQuotaError({
-          stdout: attempt.proc.stdout,
-          stderr: attempt.proc.stderr,
-          errorMessage: fallbackErrorMessage,
-        });
-      const transientUpstream =
-        (attempt.proc.exitCode ?? 0) !== 0 &&
-        !authRefreshFailure &&
-        !providerQuota &&
-        isCodexTransientUpstreamError({
-          stdout: attempt.proc.stdout,
-          stderr: attempt.proc.stderr,
-          errorMessage: fallbackErrorMessage,
-        });
-      const harnessCrash =
-        !authRefreshFailure &&
-        !providerQuota &&
-        !transientUpstream &&
-        isCodexHarnessCrash({
-          exitCode: attempt.proc.exitCode,
-          sawProtocolEvent: attempt.parsed.sawProtocolEvent,
-          sawProtocolTerminalEvent: attempt.parsed.sawProtocolTerminalEvent,
-        });
-      const errorFamily =
-        authRefreshFailure ??
-        (providerQuota
-          ? "provider_quota"
-          : transientUpstream || harnessCrash
-            ? "transient_upstream"
-            : null);
-
-      return {
-        exitCode: attempt.proc.exitCode,
-        signal: attempt.proc.signal,
-        timedOut: false,
-        usageComplete: attempt.parsed.usageComplete,
-        costStatus: attempt.parsed.usageComplete ? undefined : "unpriced",
-        errorMessage:
-          (attempt.proc.exitCode ?? 0) === 0 ? null : fallbackErrorMessage,
-        errorCode:
-          // Forward the transport-level error code from the run-disposition
-          // seam first. A lost duplex control channel surfaces the typed
-          // `duplex_channel_lost` code before any provider classification.
-          attempt.proc.errorCode
-            ? attempt.proc.errorCode
-            : authRefreshFailure
-              ? authRefreshFailure
-              : providerQuota
-                ? "provider_quota"
-                : transientUpstream
-                  ? "codex_transient_upstream"
-                  : harnessCrash
-                    ? "codex_harness_crash"
-                    : null,
-        errorFamily,
-        retryNotBefore: transientRetryNotBefore
-          ? transientRetryNotBefore.toISOString()
-          : null,
-        usage: attempt.parsed.usageReported ? attempt.parsed.usage : undefined,
-        usageBasis: attempt.parsed.usageBasis,
-        sessionId: resolvedSessionId,
-        sessionParams: resolvedSessionParams,
-        sessionDisplayId: resolvedSessionId,
-        provider: "openai",
-        biller,
-        model,
-        billingType,
-        costUsd: null,
-        pricingContext: attempt.pricingContext,
-        resultJson: {
-          stdout: attempt.proc.stdout,
-          stderr: attempt.proc.stderr,
-          ...(errorFamily ? { errorFamily } : {}),
-          ...(transientRetryNotBefore
-            ? { retryNotBefore: transientRetryNotBefore.toISOString() }
-            : {}),
-          ...(transientRetryNotBefore
-            ? { transientRetryNotBefore: transientRetryNotBefore.toISOString() }
-            : {}),
-          ...(providerQuota && transientRetryNotBefore
-            ? {
-                providerQuotaRetryNotBefore:
-                  transientRetryNotBefore.toISOString(),
-              }
-            : {}),
-        },
-        summary: attempt.parsed.summary,
-        clearSession: Boolean(
-          (clearSessionOnMissingSession || forceFreshSession) &&
-          !resolvedSessionId,
-        ),
       };
-    };
 
-    let executionError: unknown = null;
-    try {
       const initial = await runAttempt(sessionId);
       if (
         sessionId &&
@@ -1999,29 +1747,32 @@ export async function execute(
       try {
         await providerStop.collectBeforeRestore();
       } finally {
-        if (taskcoreBridge) {
-          await taskcoreBridge.stop();
-        }
-        if (restoreRemoteWorkspace) {
-          try {
-            await onLog(
-              "stdout",
-              `[taskcore] Restoring workspace changes from ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-            );
-            await restoreRemoteWorkspace();
-          } catch (error) {
-            await Promise.resolve(
-              onLog(
-                "stderr",
-                `[taskcore] Failed to restore workspace changes from ${describeAdapterExecutionTarget(
-                  executionTarget,
-                )}: ${error instanceof Error ? error.message : String(error)}\n`,
-              ),
-            ).catch(() => undefined);
-            // A provider failure remains the primary outcome. When provider work
-            // succeeded, however, silently accepting a failed copy-back can lose
-            // the only workspace edits before a replacement sandbox starts.
-            if (executionError === null) throw error;
+        try {
+          if (taskcoreBridge) {
+            await taskcoreBridge.stop();
+          }
+        } finally {
+          if (restoreRemoteWorkspace) {
+            try {
+              await onLog(
+                "stdout",
+                `[taskcore] Restoring workspace changes from ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+              ).catch(() => undefined);
+              await restoreRemoteWorkspace();
+            } catch (error) {
+              await Promise.resolve(
+                onLog(
+                  "stderr",
+                  `[taskcore] Failed to restore workspace changes from ${describeAdapterExecutionTarget(
+                    executionTarget,
+                  )}: ${error instanceof Error ? error.message : String(error)}\n`,
+                ),
+              ).catch(() => undefined);
+              // A provider failure remains the primary outcome. When provider work
+              // succeeded, however, silently accepting a failed copy-back can lose
+              // the only workspace edits before a replacement sandbox starts.
+              if (executionError === null) throw error;
+            }
           }
         }
       }
@@ -2031,16 +1782,14 @@ export async function execute(
     // (teardown AND error), never only the happy path. Cleanup failure is
     // logged, not fatal — a leaked temp dir must not crash the run.
     if (stagedCodexHomeDir) {
-      await fs
-        .rm(stagedCodexHomeDir, { recursive: true, force: true })
-        .catch(async (error) => {
-          await onLog(
-            "stderr",
-            `[taskcore] Failed to remove staged Codex home "${stagedCodexHomeDir}": ${
-              error instanceof Error ? error.message : String(error)
-            }\n`,
-          );
-        });
+      await fs.rm(stagedCodexHomeDir, { recursive: true, force: true }).catch(async (error) => {
+        await onLog(
+          "stderr",
+          `[taskcore] Failed to remove staged Codex home "${stagedCodexHomeDir}": ${
+            error instanceof Error ? error.message : String(error)
+          }\n`,
+        );
+      });
     }
     // Restore the managed config.toml so TASKCORE_CODEX_PROVIDERS changes
     // (or removal) between runs never leave stale provider routing behind. This
@@ -2050,6 +1799,7 @@ export async function execute(
     // If the process dies before reaching this, the next
     // prepareCodexRuntimeConfig restores the original from the pre-run backup
     // written at prepare time.
+    await observabilityProfile?.cleanup();
     await preparedRuntimeConfig.cleanup();
   }
 }
