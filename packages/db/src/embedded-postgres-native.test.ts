@@ -4,10 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  ensureLinuxSharedLibraryAliases,
-  prepareEmbeddedPostgresNativeRuntime,
-} from "./embedded-postgres-native.js";
+import { ensureLinuxSharedLibraryAliases, prepareEmbeddedPostgresNativeRuntime } from "./embedded-postgres-native.js";
 
 const require = createRequire(import.meta.url);
 
@@ -20,47 +17,33 @@ describe("embedded Postgres native runtime", () => {
     }
   });
 
-  it.runIf(process.platform !== "win32")(
-    "creates soname aliases for bundled patch-level shared libraries",
-    async () => {
-      const tempDir = fs.mkdtempSync(
-        path.join(os.tmpdir(), "taskcore-embedded-pg-libs-"),
-      );
-      tempDirs.push(tempDir);
-      fs.writeFileSync(path.join(tempDir, "libicuuc.so.60.2"), "");
-      fs.writeFileSync(path.join(tempDir, "libicui18n.so.60.2"), "");
-      fs.writeFileSync(path.join(tempDir, "README.md"), "");
+  it.runIf(process.platform !== "win32")("creates soname aliases for bundled patch-level shared libraries", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-embedded-pg-libs-"));
+    tempDirs.push(tempDir);
+    fs.writeFileSync(path.join(tempDir, "libicuuc.so.60.2"), "");
+    fs.writeFileSync(path.join(tempDir, "libicui18n.so.60.2"), "");
+    fs.writeFileSync(path.join(tempDir, "README.md"), "");
 
-      const created = await ensureLinuxSharedLibraryAliases(tempDir);
+    const created = await ensureLinuxSharedLibraryAliases(tempDir);
 
-      expect(created.map((file) => path.basename(file)).sort()).toEqual([
-        "libicui18n.so.60",
-        "libicuuc.so.60",
-      ]);
-      expect(fs.readlinkSync(path.join(tempDir, "libicuuc.so.60"))).toBe(
-        "libicuuc.so.60.2",
-      );
-    },
-  );
+    expect(created.map((file) => path.basename(file)).sort()).toEqual([
+      "libicui18n.so.60",
+      "libicuuc.so.60",
+    ]);
+    expect(fs.readlinkSync(path.join(tempDir, "libicuuc.so.60"))).toBe("libicuuc.so.60.2");
+  });
 
-  it.runIf(process.platform !== "win32")(
-    "is idempotent when aliases already exist",
-    async () => {
-      const tempDir = fs.mkdtempSync(
-        path.join(os.tmpdir(), "taskcore-embedded-pg-libs-"),
-      );
-      tempDirs.push(tempDir);
-      fs.writeFileSync(path.join(tempDir, "libicuuc.so.60.2"), "");
+  it.runIf(process.platform !== "win32")("is idempotent when aliases already exist", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-embedded-pg-libs-"));
+    tempDirs.push(tempDir);
+    fs.writeFileSync(path.join(tempDir, "libicuuc.so.60.2"), "");
 
-      await ensureLinuxSharedLibraryAliases(tempDir);
-      const second = await ensureLinuxSharedLibraryAliases(tempDir);
+    await ensureLinuxSharedLibraryAliases(tempDir);
+    const second = await ensureLinuxSharedLibraryAliases(tempDir);
 
-      expect(second).toEqual([]);
-      expect(fs.readlinkSync(path.join(tempDir, "libicuuc.so.60"))).toBe(
-        "libicuuc.so.60.2",
-      );
-    },
-  );
+    expect(second).toEqual([]);
+    expect(fs.readlinkSync(path.join(tempDir, "libicuuc.so.60"))).toBe("libicuuc.so.60.2");
+  });
 
   it("keeps the child process API untouched while preparing the runtime", async () => {
     const originalSpawn = childProcess.spawn;
@@ -71,10 +54,7 @@ describe("embedded Postgres native runtime", () => {
   });
 
   it("uses the dependency-scoped portable locale patch", () => {
-    const source = fs.readFileSync(
-      require.resolve("embedded-postgres"),
-      "utf8",
-    );
+    const source = fs.readFileSync(require.resolve("embedded-postgres"), "utf8");
 
     expect(source).toContain("const LC_MESSAGES_LOCALE = 'C';");
     expect(source).toContain("globalThis.process.env");
