@@ -1,3 +1,8 @@
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
+import { registerSecretProposalExpiryWork } from "../services/secret-proposal-expiry-work.js";
+import { deleteCompany } from "../services/company-deletion.js";
+import { createDeliveryWorkCoordinator } from "../services/delivery-work-coordinator.js";
+import { idleWorkSnapshot } from "../services/task-admission.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -5,15 +10,7 @@ import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { and, eq, sql } from "drizzle-orm";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   agents,
@@ -46,31 +43,23 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 
-const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const externalTestDatabase = resolveExternalTestDatabaseUrl("TASKCORE_SECRET_PROPOSAL_TEST_DATABASE_URL");
+const embeddedPostgresSupport = externalTestDatabase ? { supported: true } : await getEmbeddedPostgresTestSupport();
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 describeEmbeddedPostgres("secret proposal routes", () => {
   let stopDb: (() => Promise<void>) | null = null;
   let db!: ReturnType<typeof createDb>;
   const previousKeyFile = process.env.TASKCORE_SECRETS_MASTER_KEY_FILE;
-  const secretsTmpDir = path.join(
-    os.tmpdir(),
-    `taskcore-secret-proposals-${randomUUID()}`,
-  );
+  const secretsTmpDir = path.join(os.tmpdir(), `taskcore-secret-proposals-${randomUUID()}`);
 
   beforeAll(async () => {
     mkdirSync(secretsTmpDir, { recursive: true });
-    process.env.TASKCORE_SECRETS_MASTER_KEY_FILE = path.join(
-      secretsTmpDir,
-      "master.key",
-    );
-    const started = await startEmbeddedPostgresTestDatabase(
-      "secret-proposal-routes",
-    );
+    process.env.TASKCORE_SECRETS_MASTER_KEY_FILE = path.join(secretsTmpDir, "master.key");
+    if (externalTestDatabase) { db = createDb(externalTestDatabase, { maxConnections: 6, idleTimeoutSeconds: 0, maxLifetimeSeconds: 0 }); return; }
+    const started = await startEmbeddedPostgresTestDatabase("secret-proposal-routes");
     stopDb = started.cleanup;
-    db = createDb(started.connectionString);
+    db = createDb(started.connectionString, { maxConnections: 6, idleTimeoutSeconds: 0, maxLifetimeSeconds: 0 });
   });
 
   afterEach(async () => {
@@ -92,15 +81,14 @@ describeEmbeddedPostgres("secret proposal routes", () => {
   });
 
   afterAll(async () => {
+    await db?.$client.end({ timeout: 1 });
     await stopDb?.();
-    if (previousKeyFile === undefined)
-      delete process.env.TASKCORE_SECRETS_MASTER_KEY_FILE;
+    if (previousKeyFile === undefined) delete process.env.TASKCORE_SECRETS_MASTER_KEY_FILE;
     else process.env.TASKCORE_SECRETS_MASTER_KEY_FILE = previousKeyFile;
     rmSync(secretsTmpDir, { recursive: true, force: true });
   });
 
-  async function seedRun() {
-    const companyId = randomUUID();
+  async function seedRun(identifier = "SEC-1", companyId = randomUUID()) {
     const agentId = randomUUID();
     const heartbeatRunId = randomUUID();
     const issueId = randomUUID();
@@ -132,7 +120,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       id: issueId,
       companyId,
       title: "Needs credential",
-      identifier: "SEC-1",
+      identifier,
       status: "in_progress",
       responsibleUserId: "user-1",
       executionRunId: heartbeatRunId,
@@ -150,11 +138,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       releaseLock = resolve;
     });
     const transaction = db.transaction(async (tx) => {
-      await tx
-        .select({ id: issues.id })
-        .from(issues)
-        .where(eq(issues.id, issueId))
-        .for("update");
+      await tx.select({ id: issues.id }).from(issues).where(eq(issues.id, issueId)).for("update");
       signalLocked();
       await release;
     });
@@ -197,10 +181,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
   function createAgentApp(
     fixture: Awaited<ReturnType<typeof seedRun>>,
     source: "agent_jwt" | "agent_key" = "agent_jwt",
-    keyScope:
-      { kind: "standard" } | { kind: "task_bridge"; parentIssueId: string } = {
-      kind: "standard",
-    },
+    keyScope: { kind: "standard" } | { kind: "task_bridge"; parentIssueId: string } = { kind: "standard" },
   ) {
     const app = express();
     app.use(express.json());
@@ -236,74 +217,359 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         userId: "board-user",
         companyIds: [fixture.companyId],
         source: options?.admin === false ? "session" : "local_implicit",
-        memberships:
-          options?.admin === false
-            ? [
-                {
-                  companyId: fixture.companyId,
-                  status: "active",
-                  membershipRole: "member",
-                },
-              ]
-            : undefined,
+        memberships: options?.admin === false
+          ? [{ companyId: fixture.companyId, status: "active", membershipRole: "member" }]
+          : undefined,
       };
       next();
     });
-    app.use(
-      "/api",
-      secretRoutes(db, {
-        heartbeat: options?.heartbeat,
-        issues: options?.issues,
-      }),
-    );
+    app.use("/api", secretRoutes(db, { heartbeat: options?.heartbeat, issues: options?.issues }));
     app.use(errorHandler);
     return app;
   }
+
+  it("returns 422, not 500, when a proposal omits a required field", async () => {
+    const fixture = await seedRun();
+
+    const secretMissingJustification = await request(createAgentApp(fixture))
+      .post("/api/agents/me/secret-proposals")
+      .send({ kind: "secret", name: "dev/missing/justification", value: "a-32-character-or-longer-secret", description: "x" });
+    expect(secretMissingJustification.status).toBe(422);
+
+    const secretMissingName = await request(createAgentApp(fixture))
+      .post("/api/agents/me/secret-proposals")
+      .send({ kind: "secret", value: "a-32-character-or-longer-secret", justification: "Needed by the task" });
+    expect(secretMissingName.status).toBe(422);
+
+    const bindingMissingJustification = await request(createAgentApp(fixture))
+      .post("/api/agents/me/secret-proposals")
+      .send({ kind: "binding", sourceConfigPath: "env.SOURCE_TOKEN", configPath: "env.TARGET_TOKEN" });
+    expect(bindingMissingJustification.status).toBe(422);
+
+    const complete = await request(createAgentApp(fixture))
+      .post("/api/agents/me/secret-proposals")
+      .send({ kind: "secret", name: "dev/missing/ok", value: "a-32-character-or-longer-secret", justification: "Needed by the task" });
+    expect(complete.status).toBe(201);
+  });
+
+  describe("expiry scheduling", () => {
+    let coordinator: ReturnType<typeof createDeliveryWorkCoordinator> | undefined;
+    let proposals: ReturnType<typeof createSecretProposalsService>;
+    let fixture: Awaited<ReturnType<typeof seedRun>>;
+    let draining: boolean;
+    const errors: unknown[] = [];
+    const expiryMs = 14 * 24 * 60 * 60_000;
+
+    beforeEach(async () => {
+      await Promise.all(Array.from({ length: 6 }, () => db.execute(sql`select pg_sleep(0.01)`)));
+      fixture = await seedRun();
+      proposals = createSecretProposalsService(db);
+      draining = false;
+      errors.length = 0;
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"], shouldAdvanceTime: true });
+    });
+    afterEach(async () => {
+      await coordinator?.stop();
+      coordinator = undefined;
+      vi.useRealTimers();
+      expect(errors).toEqual([]);
+    });
+    async function start() {
+      coordinator = createDeliveryWorkCoordinator({ owner: db, canRun: () => !draining,
+        canReconcile: () => true, onError: error => errors.push(error) });
+      await registerSecretProposalExpiryWork(coordinator, proposals, () => !draining).ready;
+    }
+    async function settle(ms = 60_000) {
+      await vi.advanceTimersByTimeAsync(ms);
+      if (!draining) await vi.waitFor(() => expect(idleWorkSnapshot().active === 0).toBe(true), { timeout: 5000 });
+    }
+    async function quiet() {
+      await settle();
+      expect(coordinator!.nextWakeAt()).toBeNull();
+      const reads = vi.spyOn(db, "select");
+      await settle(60 * 60_000);
+      expect(reads).not.toHaveBeenCalled();
+      reads.mockRestore();
+    }
+    const create = (service = proposals) => service.createSecret({ ...fixture, registerForRedaction: () => {} }, {
+      name: "dev/scheduled/secret", value: "expiry-test-only", justification: "Test durable expiry",
+    });
+    const bind = (secretProposalId: string) => proposals.createBinding(fixture, {
+      secretProposalId, configPath: "access.SCHEDULED", justification: "Test dependent expiry",
+      bindingTargetPolicy: "self_and_reports",
+    });
+
+    async function createWithExpiry(expiresAt: Date) {
+      return db.transaction(async tx => {
+        const proposal = await create(createSecretProposalsService(tx as unknown as typeof db));
+        const [updated] = await tx.update(companySecretProposals).set({ expiresAt })
+          .where(eq(companySecretProposals.id, proposal.id)).returning();
+        return updated;
+      });
+    }
+
+    it("honors a saved five-second expiry without clamping it to recovery spacing", async () => {
+      const delay = 5000;
+      await start(); await quiet();
+      const expiresAt = new Date(Date.now() + delay);
+      const proposal = await createWithExpiry(expiresAt); await settle(1);
+      expect(coordinator!.nextWakeAt()).toBe(expiresAt.getTime());
+      await settle(delay / 2);
+      expect(await proposals.getById(fixture.companyId, proposal.id)).toMatchObject({ status: "pending" });
+      await settle(delay);
+      expect(await proposals.getById(fixture.companyId, proposal.id)).toMatchObject({ status: "expired", valueCiphertext: null });
+      await quiet();
+    });
+
+    it("moves to an earlier committed proposal deadline without losing the later one", async () => {
+      await start(); await quiet();
+      const later = await createWithExpiry(new Date(Date.now() + 120_000)); await settle(1);
+      expect(coordinator!.nextWakeAt()).toBe(later.expiresAt.getTime());
+      const earlier = await createWithExpiry(new Date(Date.now() + 5000)); await settle(1);
+      expect(coordinator!.nextWakeAt()).toBe(earlier.expiresAt.getTime());
+      await settle(6000);
+      expect(await proposals.getById(fixture.companyId, earlier.id)).toMatchObject({ status: "expired", valueCiphertext: null });
+      expect(await proposals.getById(fixture.companyId, later.id)).toMatchObject({ status: "pending" });
+      expect(coordinator!.nextWakeAt()).toBe(later.expiresAt.getTime());
+      await settle(120_000); await quiet();
+    });
+
+    it("keeps sequential tenant writes from scanning another company's proposals", async () => {
+      const other = await seedRun("OTHER-1");
+      const foreign = await proposals.createSecret({ ...other, registerForRedaction: () => {} }, {
+        name: "dev/other/secret", value: "other-expiry-only", justification: "Another company's deadline",
+      });
+      await start(); await settle(1);
+      const reads: Array<{ query: string; params: unknown[] }> = [];
+      const debug = db.$client.options.debug;
+      db.$client.options.debug = (_id, query, params) => {
+        if (/^select/i.test(query) && query.includes('"company_secret_proposals"') &&
+          (query.includes('min(') || query.includes('"expires_at" <='))) reads.push({ query, params: [...params] });
+      };
+      try {
+        for (let i = 0; i < 3; i++) { await create(); await settle(1000); }
+      } finally { db.$client.options.debug = debug; }
+      expect(reads.length).toBeGreaterThan(0);
+      for (const read of reads) {
+        expect(read.query).toContain('"company_secret_proposals"."company_id" =');
+        expect(read.params).toContain(fixture.companyId);
+        expect(read.params).not.toContain(other.companyId);
+      }
+      expect(await proposals.getById(other.companyId, foreign.id)).toMatchObject({ status: "pending", valueCiphertext: foreign.valueCiphertext });
+    });
+
+    it("expires only the company whose saved deadline is due", async () => {
+      const other = await seedRun("OTHER-1");
+      const foreign = await proposals.createSecret({ ...other, registerForRedaction: () => {} }, {
+        name: "dev/other/secret", value: "other-expiry-only", justification: "Another company's deadline",
+      });
+      const due = await createWithExpiry(new Date(Date.now() + 5000));
+      await start(); await settle(1);
+      const reads: Array<{ query: string; params: unknown[] }> = [];
+      const debug = db.$client.options.debug;
+      db.$client.options.debug = (_id, query, params) => {
+        if (/^select/i.test(query) && query.includes('"company_secret_proposals"') &&
+          (query.includes('min(') || query.includes('"expires_at" <='))) reads.push({ query, params: [...params] });
+      };
+      try { await settle(6000); } finally { db.$client.options.debug = debug; }
+      expect(reads.some(read => read.query.includes('"expires_at" <='))).toBe(true);
+      for (const read of reads) {
+        expect(read.query).toContain('"company_secret_proposals"."company_id" =');
+        expect(read.params).toContain(fixture.companyId);
+        expect(read.params).not.toContain(other.companyId);
+      }
+      expect(await proposals.getById(fixture.companyId, due.id)).toMatchObject({ status: "expired", valueCiphertext: null });
+      expect(await proposals.getById(other.companyId, foreign.id)).toMatchObject({ status: "pending", valueCiphertext: foreign.valueCiphertext });
+      expect(coordinator!.nextWakeAt()).toBe(foreign.expiresAt.getTime());
+    });
+
+    it.each([0, 3000])("keeps a failed company on backoff while another company expires on time (offset %s)", async offset => {
+      // Make the failing company first in the fair dispatch order.
+      const other = await seedRun("OTHER-1", "ffffffff-ffff-ffff-ffff-ffffffffffff");
+      const failing = await createWithExpiry(new Date(Date.now() + 5000));
+      const healthy = await db.transaction(async tx => {
+        const proposal = await createSecretProposalsService(tx as unknown as typeof db).createSecret(
+          { ...other, registerForRedaction: () => {} },
+          { name: "dev/other/secret", value: "other-expiry-only", justification: "Independent expiry" });
+        const [saved] = await tx.update(companySecretProposals).set({ expiresAt: new Date(failing.expiresAt.getTime() + offset) })
+          .where(eq(companySecretProposals.id, proposal.id)).returning();
+        return saved;
+      });
+      const sweep = proposals.sweepExpiredForCompany;
+      let unavailable = true;
+      const attempts = vi.spyOn(proposals, "sweepExpiredForCompany").mockImplementation(async companyId => {
+        if (unavailable && companyId === fixture.companyId) throw new Error("company expiry unavailable");
+        return sweep(companyId);
+      });
+      await start(); await settle(10_000);
+      expect(errors).toHaveLength(1); errors.length = 0;
+      expect(await proposals.getById(other.companyId, healthy.id)).toMatchObject({ status: "expired", valueCiphertext: null });
+      expect(await proposals.getById(fixture.companyId, failing.id)).toMatchObject({ status: "pending" });
+      // A new write must refresh this company without erasing its failed sweep's backoff.
+      await create(); await settle(1000);
+      expect(attempts.mock.calls.filter(([id]) => id === fixture.companyId)).toHaveLength(1);
+      unavailable = false; await settle(30_000);
+      expect(await proposals.getById(fixture.companyId, failing.id)).toMatchObject({ status: "expired", valueCiphertext: null });
+      await settle(expiryMs); await quiet();
+    });
+
+    it("removes the cached expiry when the company deletion owner commits", async () => {
+      await create(); await start(); await settle(1);
+      expect(coordinator!.nextWakeAt()).not.toBeNull();
+      await db.update(heartbeatRuns).set({ status: "succeeded", finishedAt: new Date() })
+        .where(eq(heartbeatRuns.id, fixture.heartbeatRunId));
+      await db.update(issues).set({ executionRunId: null }).where(eq(issues.id, fixture.issueId));
+      // The deletion fixture has no live resources; its agent has already
+      // finished termination before entering the company deletion transaction.
+      await db.update(agents).set({ status: "terminated", lifecycleState: "terminated" })
+        .where(eq(agents.id, fixture.agentId));
+      expect(await deleteCompany(db, fixture.companyId)).toMatchObject({ id: fixture.companyId });
+      await quiet();
+      expect(await proposals.expiryDeadlines()).toEqual([]);
+    });
+
+    it("stays quiet until the real proposal deadline, scrubs ciphertext, and leaves terminal history quiet", async () => {
+      await start(); await quiet();
+      const secret = await create();
+      const binding = await bind(secret.id);
+      expect(secret.valueCiphertext).not.toBeNull();
+      await settle();
+      expect(coordinator!.nextWakeAt()).toBe(secret.expiresAt.getTime());
+      const reads = vi.spyOn(db, "select");
+      await settle(24 * 60 * 60_000);
+      expect(reads).not.toHaveBeenCalled(); reads.mockRestore();
+      await settle(expiryMs);
+      expect(await proposals.getById(fixture.companyId, secret.id)).toMatchObject({
+        status: "expired", valueCiphertext: null, ciphertextScrubbedAt: expect.any(Date),
+      });
+      expect(await proposals.getById(fixture.companyId, binding.id)).toMatchObject({ status: "rejected" });
+      expect(await db.select().from(issueThreadInteractions).where(eq(issueThreadInteractions.id, binding.interactionId!)))
+        .toEqual([expect.objectContaining({ status: "rejected" })]);
+      await quiet();
+    });
+
+    it.each([false, true])("only observes the producer after outer settlement (rollback %s)", async rollback => {
+      await start(); await quiet();
+      let release!: () => void, written!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const staged = new Promise<void>(resolve => { written = resolve; });
+      const rollbackError = new Error("rollback fixture");
+      const writing = db.transaction(async tx => {
+        await create(createSecretProposalsService(tx as unknown as typeof db));
+        written(); await gate;
+        if (rollback) throw rollbackError;
+      }).catch(error => { if (error !== rollbackError) throw error; });
+      await staged;
+      try {
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(await proposals.nextExpiryAt()).toBeNull();
+      } finally { release(); }
+      await writing; await settle();
+      expect(await proposals.nextExpiryAt()).toEqual(rollback ? null : expect.any(Number));
+      if (rollback) await quiet();
+      else expect(coordinator!.nextWakeAt()).toBe(await proposals.nextExpiryAt());
+    });
+
+    it("retains a proposal committed while an empty deadline read is finishing", async () => {
+      let release!: () => void, reading!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const entered = new Promise<void>(resolve => { reading = resolve; });
+      const readDeadline = proposals.expiryDeadlines;
+      vi.spyOn(proposals, "expiryDeadlines").mockImplementationOnce(async () => {
+        const stale = await readDeadline();
+        reading(); await gate;
+        return stale;
+      });
+      const starting = start();
+      await entered;
+      let secret!: Awaited<ReturnType<typeof create>>;
+      try { secret = await create(); } finally { release(); }
+      await starting; await settle();
+      expect(coordinator!.nextWakeAt()).toBe(secret.expiresAt.getTime());
+      await proposals.transition(fixture.companyId, secret.id, "withdrawn", { proposerAgentId: fixture.agentId });
+      await quiet();
+    });
+
+    it("reconstructs a deadline after restart and disarms when the proposer withdraws", async () => {
+      const secret = await create();
+      await start(); await settle();
+      expect(coordinator!.nextWakeAt()).toBe(secret.expiresAt.getTime());
+      await proposals.transition(fixture.companyId, secret.id, "withdrawn", { proposerAgentId: fixture.agentId });
+      await quiet();
+      expect(await proposals.getById(fixture.companyId, secret.id)).toMatchObject({ valueCiphertext: null });
+    });
+
+    it.each(["startup", "first_write", "failed_pass"])("retains %s work through drain and still rejects expired approval on use", async mode => {
+      if (mode === "startup") draining = true;
+      await start();
+      if (mode === "first_write") { await quiet(); draining = true; }
+      const secret = await create();
+      if (mode === "failed_pass") {
+        vi.spyOn(proposals, "expiryDeadlines").mockRejectedValueOnce(new Error("database unavailable"));
+        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.waitFor(() => expect(errors).toHaveLength(1)); errors.length = 0;
+        draining = true;
+      }
+      await settle();
+      vi.setSystemTime(Date.now() + expiryMs);
+      const reads = vi.spyOn(db, "select");
+      await settle(2 * 60 * 60_000);
+      expect(reads).not.toHaveBeenCalled(); reads.mockRestore();
+      expect(await proposals.getById(fixture.companyId, secret.id)).toMatchObject({ status: "pending" });
+      await expect(proposals.approve(fixture.companyId, secret.id, { resolvedByUserId: "board-user" }))
+        .rejects.toThrow("Expired proposals cannot be approved");
+      draining = false; await settle();
+      expect(await proposals.getById(fixture.companyId, secret.id)).toMatchObject({ status: "expired", valueCiphertext: null });
+      await quiet();
+    });
+
+    it.each(["rejected", "execution_failed"])("reschedules when the interaction owner resolves a binding: %s", async mode => {
+      const secret = await create();
+      await start();
+      const approved = await proposals.approve(fixture.companyId, secret.id, { resolvedByUserId: "board-user" });
+      await quiet();
+      const remaining = await proposals.createBinding(fixture, { secretId: approved.createdSecretId,
+        configPath: "access.SECOND", justification: "Independent binding", bindingTargetPolicy: "self_and_reports" });
+      await settle();
+      expect(coordinator!.nextWakeAt()).toBe(remaining.expiresAt.getTime());
+      const interactions = issueThreadInteractionService(db);
+      if (mode === "rejected") {
+        await interactions.rejectInteraction({ id: fixture.issueId, companyId: fixture.companyId, status: "in_progress" },
+          remaining.interactionId!, { reason: "No longer required" }, { userId: "board-user" });
+      } else {
+        await db.update(issueThreadInteractions).set({ status: "accepted", result: { version: 1, outcome: "accepted" },
+          resolvedByUserId: "board-user", resolvedAt: new Date() }).where(eq(issueThreadInteractions.id, remaining.interactionId!));
+        await interactions.recordSecretProposalExecutionResult({ id: fixture.issueId, companyId: fixture.companyId },
+          remaining.interactionId!, remaining.id, { status: "failed", errorCode: "permission_denied" });
+      }
+      expect(await proposals.getById(fixture.companyId, remaining.id)).toMatchObject({ status: "rejected" });
+      await quiet();
+    });
+  });
 
   it("requires company admin access to reject secret proposals", async () => {
     const fixture = await seedRun();
     const proposed = await request(createAgentApp(fixture))
       .post("/api/agents/me/secret-proposals")
-      .send({
-        kind: "secret",
-        name: "dev/reject/token",
-        value: "reject-secret",
-        justification: "Needed",
-      });
+      .send({ kind: "secret", name: "dev/reject/token", value: "reject-secret", justification: "Needed" });
 
     const rejected = await request(createBoardApp(fixture, { admin: false }))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${proposed.body.id}/reject`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposed.body.id}/reject`)
       .send({ reason: "Not approved" });
 
     expect(rejected.status).toBe(403);
-    expect(
-      await db
-        .select()
-        .from(companySecretProposals)
-        .where(eq(companySecretProposals.id, proposed.body.id)),
-    ).toEqual([
-      expect.objectContaining({
-        status: "pending",
-        valueCiphertext: expect.any(Object),
-      }),
-    ]);
+    expect(await db.select().from(companySecretProposals).where(eq(companySecretProposals.id, proposed.body.id)))
+      .toEqual([expect.objectContaining({ status: "pending", valueCiphertext: expect.any(Object) })]);
   });
 
   it("keeps committed approve and reject responses successful when resolution notifications fail", async () => {
     const fixture = await seedRun();
-    await db
-      .update(issues)
+    await db.update(issues)
       .set({ assigneeAgentId: fixture.agentId })
       .where(eq(issues.id, fixture.issueId));
-    const wakeup = vi
-      .fn()
-      .mockRejectedValue(new Error("wakeup queue unavailable"));
+    const wakeup = vi.fn().mockRejectedValue(new Error("wakeup queue unavailable"));
     const persistedIssues = issueService(db);
-    const addComment = vi
-      .fn()
-      .mockRejectedValue(new Error("comment store unavailable"));
+    const addComment = vi.fn().mockRejectedValue(new Error("comment store unavailable"));
     const boardApp = createBoardApp(fixture, {
       heartbeat: { wakeup },
       issues: { getById: persistedIssues.getById, addComment },
@@ -318,9 +584,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         justification: "Needed by task",
       });
     const approved = await request(boardApp)
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${approvedProposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${approvedProposal.body.id}/approve`)
       .send({});
 
     expect(approved.status).toBe(200);
@@ -335,58 +599,41 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         justification: "Needed by task",
       });
     const rejected = await request(boardApp)
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${rejectedProposal.body.id}/reject`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${rejectedProposal.body.id}/reject`)
       .send({ reason: "No longer needed" });
 
     expect(rejected.status).toBe(200);
     expect(rejected.body.status).toBe("rejected");
     expect(addComment).toHaveBeenCalledTimes(2);
     expect(wakeup).toHaveBeenCalledTimes(2);
-    expect(await db.select().from(companySecretProposals)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: approvedProposal.body.id,
-          status: "approved",
-          valueCiphertext: null,
-        }),
-        expect.objectContaining({
-          id: rejectedProposal.body.id,
-          status: "rejected",
-          valueCiphertext: null,
-        }),
-      ]),
-    );
+    expect(await db.select().from(companySecretProposals)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: approvedProposal.body.id, status: "approved", valueCiphertext: null }),
+      expect.objectContaining({ id: rejectedProposal.body.id, status: "rejected", valueCiphertext: null }),
+    ]));
     expect(await db.select().from(issueComments)).toHaveLength(0);
   });
 
   it("uses the selected provider vault when approving a secret proposal", async () => {
     const fixture = await seedRun();
-    const vault = await secretService(db).createProviderConfig(
-      fixture.companyId,
-      {
-        provider: "aws_secrets_manager",
-        displayName: "AWS production",
-        config: { region: "us-east-1", namespace: "prod-use1" },
-      },
-    );
+    const vault = await secretService(db).createProviderConfig(fixture.companyId, {
+      provider: "aws_secrets_manager",
+      displayName: "AWS production",
+      config: { region: "us-east-1", namespace: "prod-use1" },
+    });
     const externalRef =
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:taskcore/prod-use1/proposed-token";
-    const createSecret = vi
-      .spyOn(awsSecretsManagerProvider, "createSecret")
-      .mockResolvedValue({
-        material: {
-          scheme: "aws_secrets_manager_v1",
-          secretId: externalRef,
-          versionId: "aws-version-1",
-          source: "managed",
-        },
-        valueSha256: "value-sha-1",
-        fingerprintSha256: "fingerprint-sha-1",
-        externalRef,
-        providerVersionRef: "aws-version-1",
-      });
+    const createSecret = vi.spyOn(awsSecretsManagerProvider, "createSecret").mockResolvedValue({
+      material: {
+        scheme: "aws_secrets_manager_v1",
+        secretId: externalRef,
+        versionId: "aws-version-1",
+        source: "managed",
+      },
+      valueSha256: "value-sha-1",
+      fingerprintSha256: "fingerprint-sha-1",
+      externalRef,
+      providerVersionRef: "aws-version-1",
+    });
 
     const proposal = await request(createAgentApp(fixture))
       .post("/api/agents/me/secret-proposals")
@@ -397,21 +644,14 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         justification: "Store this credential in the company vault",
       });
     const approved = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`)
       .send({ overrides: { providerConfigId: vault.id } });
 
     expect(approved.status).toBe(200);
-    expect(createSecret).toHaveBeenCalledWith(
-      expect.objectContaining({
-        value: "provider-secret",
-        providerConfig: expect.objectContaining({
-          id: vault.id,
-          provider: "aws_secrets_manager",
-        }),
-      }),
-    );
+    expect(createSecret).toHaveBeenCalledWith(expect.objectContaining({
+      value: "provider-secret",
+      providerConfig: expect.objectContaining({ id: vault.id, provider: "aws_secrets_manager" }),
+    }));
     expect(await db.select().from(companySecrets)).toEqual([
       expect.objectContaining({
         provider: "aws_secrets_manager",
@@ -421,30 +661,22 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     ]);
   });
 
-  it("requires agent JWT and atomically cascade-approves a secret plus binding with dual audits", async () => {
+  it("requires agent JWT and approves a secret before its binding with dual audits", async () => {
     const fixture = await seedRun();
     const denied = await request(createAgentApp(fixture, "agent_key"))
       .post("/api/agents/me/secret-proposals")
-      .send({
-        kind: "secret",
-        name: "dev/vendor/token",
-        value: "top-secret",
-        justification: "Needed by task",
-      });
+      .send({ kind: "secret", name: "dev/vendor/token", value: "top-secret", justification: "Needed by task" });
     expect(denied.status).toBe(403);
-    const scopedDenied = await request(
-      createAgentApp(fixture, "agent_jwt", {
-        kind: "task_bridge",
-        parentIssueId: fixture.issueId,
-      }),
-    )
-      .post("/api/agents/me/secret-proposals")
-      .send({
-        kind: "secret",
-        name: "dev/vendor/token",
-        value: "top-secret",
-        justification: "Needed by task",
-      });
+    const scopedDenied = await request(createAgentApp(
+      fixture,
+      "agent_jwt",
+      { kind: "task_bridge", parentIssueId: fixture.issueId },
+    )).post("/api/agents/me/secret-proposals").send({
+      kind: "secret",
+      name: "dev/vendor/token",
+      value: "top-secret",
+      justification: "Needed by task",
+    });
     expect(scopedDenied.status).toBe(403);
 
     const secretResponse = await request(createAgentApp(fixture))
@@ -459,20 +691,10 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(secretResponse.status).toBe(201);
     expect(JSON.stringify(secretResponse.body)).not.toContain("top-secret");
     expect(secretResponse.body).not.toHaveProperty("valueFingerprintSha256");
-    const [registeredRun] = await db
-      .select()
-      .from(heartbeatRuns)
-      .where(eq(heartbeatRuns.id, fixture.heartbeatRunId));
-    expect(JSON.stringify(registeredRun.contextSnapshot)).not.toContain(
-      "top-secret",
-    );
+    const [registeredRun] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, fixture.heartbeatRunId));
+    expect(JSON.stringify(registeredRun.contextSnapshot)).not.toContain("top-secret");
     expect(registeredRun.contextSnapshot).toMatchObject({
-      taskcoreSecretRedactions: [
-        expect.objectContaining({
-          fingerprintSha256: expect.any(String),
-          material: expect.any(Object),
-        }),
-      ],
+      taskcoreSecretRedactions: [expect.objectContaining({ fingerprintSha256: expect.any(String), material: expect.any(Object) })],
     });
 
     const bindingResponse = await request(createAgentApp(fixture))
@@ -512,25 +734,19 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(confirmation.payload).not.toHaveProperty("secretId");
 
     const agentApprovalDenied = await request(createAgentApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${secretResponse.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${secretResponse.body.id}/approve`)
       .send({});
     expect(agentApprovalDenied.status).toBe(403);
     expect(await db.select().from(companySecrets)).toHaveLength(0);
 
     const prerequisite = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${bindingResponse.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${bindingResponse.body.id}/approve`)
       .send({});
     expect(prerequisite.status).toBe(409);
     expect(await db.select().from(companySecrets)).toHaveLength(0);
 
     const approved = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${bindingResponse.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${bindingResponse.body.id}/approve`)
       .send({ cascade: true });
     expect(approved.status).toBe(200);
     expect(approved.body).toMatchObject({
@@ -540,19 +756,10 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     });
 
     const proposalRows = await db.select().from(companySecretProposals);
-    expect(proposalRows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: secretResponse.body.id,
-          status: "approved",
-          valueCiphertext: null,
-        }),
-        expect.objectContaining({
-          id: bindingResponse.body.id,
-          status: "approved",
-        }),
-      ]),
-    );
+    expect(proposalRows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: secretResponse.body.id, status: "approved", valueCiphertext: null }),
+      expect.objectContaining({ id: bindingResponse.body.id, status: "approved" }),
+    ]));
     const [secret] = await db.select().from(companySecrets);
     expect(secret).toMatchObject({
       name: "dev/vendor/token",
@@ -561,36 +768,20 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       createdByUserId: "board-user",
     });
     expect(await db.select().from(companySecretBindings)).toEqual([
-      expect.objectContaining({
-        secretId: secret.id,
-        targetId: fixture.agentId,
-        configPath: "env.VENDOR_TOKEN",
-      }),
+      expect.objectContaining({ secretId: secret.id, targetId: fixture.agentId, configPath: "env.VENDOR_TOKEN" }),
     ]);
     const [agent] = await db.select().from(agents);
     expect(agent.adapterConfig).toMatchObject({
-      env: {
-        VENDOR_TOKEN: {
-          type: "secret_ref",
-          secretId: secret.id,
-          version: "latest",
-        },
-      },
+      env: { VENDOR_TOKEN: { type: "secret_ref", secretId: secret.id, version: "latest" } },
     });
-    const actions = (await db.select().from(activityLog)).map(
-      (row) => row.action,
-    );
-    expect(
-      actions.filter((action) => action === "secret.proposal.approved"),
-    ).toHaveLength(2);
-    expect(actions).toEqual(
-      expect.arrayContaining([
-        "secret.proposal.created",
-        "secret.created",
-        "agent.updated",
-        "secret.binding.created",
-      ]),
-    );
+    const actions = (await db.select().from(activityLog)).map((row) => row.action);
+    expect(actions.filter((action) => action === "secret.proposal.approved")).toHaveLength(2);
+    expect(actions).toEqual(expect.arrayContaining([
+      "secret.proposal.created",
+      "secret.created",
+      "agent.updated",
+      "secret.binding.created",
+    ]));
     expect(await db.select().from(issueThreadInteractions)).toEqual([
       expect.objectContaining({
         id: confirmation.id,
@@ -607,6 +798,75 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         authorUserId: "board-user",
         body: expect.stringContaining("GET /api/agents/me/secrets"),
       }),
+    ]);
+  });
+
+  it("keeps an approved secret after binding fails and reuses it on retry", async () => {
+    const fixture = await seedRun();
+    const agentApp = createAgentApp(fixture);
+    const boardApp = createBoardApp(fixture);
+    const secret = await request(agentApp).post("/api/agents/me/secret-proposals").send({
+      kind: "secret", name: "dev/retry/token", value: "retry-fixture", justification: "Needed by task",
+    });
+    const binding = await request(agentApp).post("/api/agents/me/secret-proposals").send({
+      kind: "binding", secretProposalId: secret.body.id, configPath: "env.RETRY_TOKEN", justification: "Use saved secret",
+    });
+    expect(secret.status).toBe(201);
+    expect(binding.status).toBe(201);
+    await db.update(agents).set({ adapterConfig: { env: { RETRY_TOKEN: "existing-value" } } })
+      .where(eq(agents.id, fixture.agentId));
+    const approve = () => request(boardApp)
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${binding.body.id}/approve`).send({ cascade: true });
+
+    expect((await approve()).status).toBe(409);
+    const [saved] = await db.select().from(companySecrets);
+    expect(saved).toMatchObject({ name: "dev/retry/token", status: "active" });
+    expect(await db.select().from(companySecretProposals)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: secret.body.id, status: "approved", createdSecretId: saved.id, valueCiphertext: null }),
+      expect.objectContaining({ id: binding.body.id, status: "pending" }),
+    ]));
+    expect(await db.select().from(companySecretBindings)).toHaveLength(0);
+    expect((await db.select().from(agents))[0].adapterConfig).toEqual({ env: { RETRY_TOKEN: "existing-value" } });
+    expect((await db.select().from(issueThreadInteractions))[0].status).toBe("pending");
+
+    await db.update(agents).set({ adapterConfig: {} }).where(eq(agents.id, fixture.agentId));
+    expect((await approve()).status).toBe(200);
+    expect(await db.select().from(companySecrets)).toHaveLength(1);
+    expect(await db.select().from(companySecretVersions)).toHaveLength(1);
+    expect(await db.select().from(companySecretBindings)).toEqual([
+      expect.objectContaining({ secretId: saved.id, targetId: fixture.agentId, configPath: "env.RETRY_TOKEN" }),
+    ]);
+    const history = await db.select().from(activityLog);
+    expect(history.filter(row => row.action === "secret.created")).toHaveLength(1);
+    expect(history.filter(row => row.action === "secret.proposal.approved")).toHaveLength(2);
+  });
+
+  it.each([
+    ["an empty string", ""],
+    ["an empty plain value", { type: "plain", value: "" }],
+  ])("fills a target key left as %s instead of refusing the approved binding", async (_label, blank) => {
+    const fixture = await seedRun();
+    const agentApp = createAgentApp(fixture);
+    const boardApp = createBoardApp(fixture);
+    const secret = await request(agentApp).post("/api/agents/me/secret-proposals").send({
+      kind: "secret", name: "dev/blank/token", value: "blank-fixture", justification: "Needed by task",
+    });
+    const binding = await request(agentApp).post("/api/agents/me/secret-proposals").send({
+      kind: "binding", secretProposalId: secret.body.id, configPath: "env.BLANK_TOKEN", justification: "Use saved secret",
+    });
+    await db.update(agents).set({ adapterConfig: { env: { BLANK_TOKEN: blank, KEEP: "kept" } } })
+      .where(eq(agents.id, fixture.agentId));
+
+    const approved = await request(boardApp)
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${binding.body.id}/approve`).send({ cascade: true });
+
+    expect(approved.status).toBe(200);
+    const [saved] = await db.select().from(companySecrets);
+    const env = ((await db.select().from(agents))[0].adapterConfig as { env: Record<string, unknown> }).env;
+    expect(env.BLANK_TOKEN).toMatchObject({ type: "secret_ref", secretId: saved.id, version: "latest" });
+    expect(JSON.stringify(env.KEEP)).toContain("kept");
+    expect(await db.select().from(companySecretBindings)).toEqual([
+      expect.objectContaining({ secretId: saved.id, targetId: fixture.agentId, configPath: "env.BLANK_TOKEN" }),
     ]);
   });
 
@@ -635,20 +895,13 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(bindingProposal.status).toBe(201);
 
     const approvedSecret = await request(boardApp)
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${secretProposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${secretProposal.body.id}/approve`)
       .send({});
     expect(approvedSecret.status).toBe(200);
-    expect(approvedSecret.body).toMatchObject({
-      status: "approved",
-      createdSecretId: expect.any(String),
-    });
+    expect(approvedSecret.body).toMatchObject({ status: "approved", createdSecretId: expect.any(String) });
 
     const approvedBinding = await request(boardApp)
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`)
       .send({});
     expect(approvedBinding.status).toBe(200);
     expect(approvedBinding.body).toMatchObject({
@@ -663,6 +916,73 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         configPath: "env.SEQUENTIAL_TOKEN",
       }),
     ]);
+  });
+
+  it.each(["rejected", "approved", "pending"] as const)("deletes a secret whose %s binding proposal referenced it", async (outcome) => {
+    const fixture = await seedRun();
+    const secret = await secretService(db).create(fixture.companyId, {
+      name: "dev/deploy/publishing",
+      key: "DEPLOY_PUBLISHING",
+      provider: "local_encrypted",
+      value: "publishing-secret",
+    });
+    const proposals = createSecretProposalsService(db);
+    const proposal = await proposals.createBinding({ companyId: fixture.companyId, heartbeatRunId: fixture.heartbeatRunId }, {
+      secretId: secret.id,
+      configPath: "env.PUBLISHING_API_KEY",
+      justification: "Publish the site",
+      bindingTargetPolicy: "self_and_reports",
+    });
+    if (outcome === "rejected") await proposals.transition(fixture.companyId, proposal.id, "rejected", { resolvedByUserId: "board-user" });
+    if (outcome === "approved") {
+      await proposals.approve(fixture.companyId, proposal.id, { resolvedByUserId: "board-user" });
+      await db.delete(companySecretBindings).where(eq(companySecretBindings.secretId, secret.id));
+    }
+
+    // The proposal's secret reference used ON DELETE SET NULL, which the binding
+    // shape check rejects, so deleting the secret failed with a 500.
+    await db.update(issues).set({ assigneeAgentId: fixture.agentId }).where(eq(issues.id, fixture.issueId));
+    const wakeup = vi.fn().mockResolvedValue(null);
+    const persistedIssues = issueService(db);
+    const addComment = vi.fn().mockResolvedValue(undefined);
+    const deleted = await request(createBoardApp(fixture, {
+      heartbeat: { wakeup },
+      issues: { getById: persistedIssues.getById, addComment },
+    })).delete(`/api/secrets/${secret.id}`);
+    expect(deleted.status).toBe(200);
+    // Only a pending proposal is rejected by the delete; it gets the normal rejection signal.
+    expect(addComment).toHaveBeenCalledTimes(outcome === "pending" ? 1 : 0);
+    if (outcome === "pending") {
+      expect(addComment.mock.calls[0]?.[1]).toContain("Status: **rejected**");
+      expect(addComment.mock.calls[0]?.[1]).toContain("The referenced secret was deleted.");
+    }
+    expect(wakeup).toHaveBeenCalledTimes(outcome === "pending" ? 1 : 0);
+    expect(await db.select().from(companySecrets).where(eq(companySecrets.id, secret.id))).toEqual([]);
+    expect(await db.select().from(companySecretProposals).where(eq(companySecretProposals.id, proposal.id))).toEqual([]);
+    // A pending review card closes as rejected instead of pointing at a deleted proposal.
+    const [card] = await db.select().from(issueThreadInteractions).where(eq(issueThreadInteractions.id, proposal.interactionId!));
+    expect(card?.status).toBe(outcome === "approved" ? "accepted" : "rejected");
+  });
+
+  it("refuses a new binding proposal for a secret that a delete already marked deleted", async () => {
+    const fixture = await seedRun();
+    const secret = await secretService(db).create(fixture.companyId, {
+      name: "dev/deploy/deleting",
+      key: "DEPLOY_DELETING",
+      provider: "local_encrypted",
+      value: "deleting-secret",
+    });
+    let proposalDuringDelete: unknown;
+    await secretService(db).remove(secret.id, {
+      beforeDelete: async () => {
+        proposalDuringDelete = await createSecretProposalsService(db).createBinding(
+          { companyId: fixture.companyId, heartbeatRunId: fixture.heartbeatRunId },
+          { secretId: secret.id, configPath: "env.LATE_KEY", justification: "Late request", bindingTargetPolicy: "self_and_reports" },
+        ).catch((error: unknown) => error);
+      },
+    });
+    expect(proposalDuringDelete).toMatchObject({ status: 404 });
+    expect(await db.select().from(companySecretProposals)).toEqual([]);
   });
 
   it("proposes and approves a binding by resolving the proposer's own sourceConfigPath", async () => {
@@ -697,34 +1017,21 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       configPath: "access.new_alias",
       target: { id: fixture.agentId },
     });
-    expect(
-      await db
-        .select()
-        .from(companySecretProposals)
-        .where(eq(companySecretProposals.id, proposal.body.id)),
-    ).toEqual([
-      expect.objectContaining({
-        secretId: sourceSecret.id,
-        targetId: fixture.agentId,
-      }),
-    ]);
+    expect(await db.select().from(companySecretProposals).where(eq(companySecretProposals.id, proposal.body.id)))
+      .toEqual([expect.objectContaining({ secretId: sourceSecret.id, targetId: fixture.agentId })]);
 
     const approved = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`)
       .send({});
 
     expect(approved.status).toBe(200);
-    expect(await db.select().from(companySecretBindings)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          secretId: sourceSecret.id,
-          targetId: fixture.agentId,
-          configPath: "access.new_alias",
-        }),
-      ]),
-    );
+    expect(await db.select().from(companySecretBindings)).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        secretId: sourceSecret.id,
+        targetId: fixture.agentId,
+        configPath: "access.new_alias",
+      }),
+    ]));
   });
 
   it("rejects binding proposals that provide both secretId and sourceConfigPath", async () => {
@@ -754,31 +1061,22 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
 
     expect(response.status).toBe(400);
-    expect(response.body.error).toMatch(
-      /exactly one of secretId, sourceConfigPath, or secretProposalId/,
-    );
+    expect(response.body.error).toMatch(/exactly one of secretId, sourceConfigPath, or secretProposalId/);
     expect(await db.select().from(companySecretProposals)).toHaveLength(0);
   });
 
   it("accepts a user-scoped source secret only through the proposer's existing binding", async () => {
     const fixture = await seedRun();
     const secrets = secretService(db);
-    const definition = await secrets.createUserSecretDefinition(
-      fixture.companyId,
-      {
-        key: "personal_source_token",
-        name: "Personal source token",
-        provider: "local_encrypted",
-      },
-    );
-    const userSecret = await secrets.createCurrentUserSecretValue(
-      fixture.companyId,
-      "user-1",
-      {
-        definitionId: definition.id,
-        value: "personal-source-secret",
-      },
-    );
+    const definition = await secrets.createUserSecretDefinition(fixture.companyId, {
+      key: "personal_source_token",
+      name: "Personal source token",
+      provider: "local_encrypted",
+    });
+    const userSecret = await secrets.createCurrentUserSecretValue(fixture.companyId, "user-1", {
+      definitionId: definition.id,
+      value: "personal-source-secret",
+    });
     await agentService(db).update(fixture.agentId, {
       adapterConfig: {
         "access.personal_source": {
@@ -801,15 +1099,10 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
 
     expect(proposal.status).toBe(201);
-    expect(proposal.body).toMatchObject({
-      secretId: userSecret.id,
-      target: { id: fixture.agentId },
-    });
+    expect(proposal.body).toMatchObject({ secretId: userSecret.id, target: { id: fixture.agentId } });
 
     const approved = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`)
       .send({});
 
     expect(approved.status).toBe(200);
@@ -823,13 +1116,8 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         allowMissingOverride: false,
       },
     });
-    expect(
-      await db
-        .select()
-        .from(userSecretDeclarations)
-        .where(eq(userSecretDeclarations.targetId, fixture.agentId)),
-    ).toEqual(
-      expect.arrayContaining([
+    expect(await db.select().from(userSecretDeclarations).where(eq(userSecretDeclarations.targetId, fixture.agentId)))
+      .toEqual(expect.arrayContaining([
         expect.objectContaining({
           userSecretDefinitionId: definition.id,
           configPath: "access.personal_source",
@@ -838,8 +1126,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
           userSecretDefinitionId: definition.id,
           configPath: "access.personal_alias",
         }),
-      ]),
-    );
+      ]));
   });
 
   it("preserves user-secret declaration semantics when rebinding a source secret to a report", async () => {
@@ -857,22 +1144,15 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       status: "idle",
     });
     const secrets = secretService(db);
-    const definition = await secrets.createUserSecretDefinition(
-      fixture.companyId,
-      {
-        key: "personal_report_source_token",
-        name: "Personal report source token",
-        provider: "local_encrypted",
-      },
-    );
-    const userSecret = await secrets.createCurrentUserSecretValue(
-      fixture.companyId,
-      "user-1",
-      {
-        definitionId: definition.id,
-        value: "personal-report-source-secret",
-      },
-    );
+    const definition = await secrets.createUserSecretDefinition(fixture.companyId, {
+      key: "personal_report_source_token",
+      name: "Personal report source token",
+      provider: "local_encrypted",
+    });
+    const userSecret = await secrets.createCurrentUserSecretValue(fixture.companyId, "user-1", {
+      definitionId: definition.id,
+      value: "personal-report-source-secret",
+    });
     await secrets.createCurrentUserSecretValue(fixture.companyId, "user-2", {
       definitionId: definition.id,
       value: "second-user-report-secret",
@@ -900,15 +1180,10 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
 
     expect(proposal.status).toBe(201);
-    expect(proposal.body).toMatchObject({
-      secretId: userSecret.id,
-      target: { id: reportAgentId },
-    });
+    expect(proposal.body).toMatchObject({ secretId: userSecret.id, target: { id: reportAgentId } });
 
     const approved = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`)
       .send({});
 
     expect(approved.status).toBe(200);
@@ -922,47 +1197,34 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         allowMissingOverride: false,
       },
     });
-    expect(
-      await db
-        .select()
-        .from(userSecretDeclarations)
-        .where(
-          and(
-            eq(userSecretDeclarations.targetId, reportAgentId),
-            eq(userSecretDeclarations.configPath, "access.personal_alias"),
-          ),
-        ),
-    ).toEqual([
-      expect.objectContaining({ userSecretDefinitionId: definition.id }),
-    ]);
-    await expect(
-      secrets.resolveUserSecretValue(
-        fixture.companyId,
-        {
-          definitionKey: definition.key,
-          responsibleUserId: "user-1",
-        },
-        {
-          consumerType: "agent",
-          consumerId: reportAgentId,
-          configPath: "access.personal_alias",
-        },
-      ),
-    ).resolves.toMatchObject({ value: "personal-report-source-secret" });
-    await expect(
-      secrets.resolveUserSecretValue(
-        fixture.companyId,
-        {
-          definitionKey: definition.key,
-          responsibleUserId: "user-2",
-        },
-        {
-          consumerType: "agent",
-          consumerId: reportAgentId,
-          configPath: "access.personal_alias",
-        },
-      ),
-    ).resolves.toMatchObject({ value: "second-user-report-secret" });
+    expect(await db.select().from(userSecretDeclarations).where(and(
+      eq(userSecretDeclarations.targetId, reportAgentId),
+      eq(userSecretDeclarations.configPath, "access.personal_alias"),
+    ))).toEqual([expect.objectContaining({ userSecretDefinitionId: definition.id })]);
+    await expect(secrets.resolveUserSecretValue(
+      fixture.companyId,
+      {
+        definitionKey: definition.key,
+        responsibleUserId: "user-1",
+      },
+      {
+        consumerType: "agent",
+        consumerId: reportAgentId,
+        configPath: "access.personal_alias",
+      },
+    )).resolves.toMatchObject({ value: "personal-report-source-secret" });
+    await expect(secrets.resolveUserSecretValue(
+      fixture.companyId,
+      {
+        definitionKey: definition.key,
+        responsibleUserId: "user-2",
+      },
+      {
+        consumerType: "agent",
+        consumerId: reportAgentId,
+        configPath: "access.personal_alias",
+      },
+    )).resolves.toMatchObject({ value: "second-user-report-secret" });
   });
 
   it("returns 404 when sourceConfigPath is missing or belongs to another agent", async () => {
@@ -1034,45 +1296,85 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     });
     const agentApp = createAgentApp(fixture);
 
-    const responses = await Promise.all(
-      Array.from({ length: 21 }, (_, index) =>
-        request(agentApp)
-          .post("/api/agents/me/secret-proposals")
-          .send({
-            kind: "binding",
-            sourceConfigPath: "access.quota_source",
-            configPath: `env.QUOTA_${index}`,
-            justification: "Exercise the concurrent proposal cap",
-          }),
-      ),
-    );
-    expect(
-      responses.filter((response) => response.status === 201),
-    ).toHaveLength(20);
-    expect(
-      responses.filter((response) => response.status === 422),
-    ).toHaveLength(1);
+    const responses = await Promise.all(Array.from({ length: 21 }, (_, index) =>
+      request(agentApp)
+        .post("/api/agents/me/secret-proposals")
+        .send({
+          kind: "binding",
+          sourceConfigPath: "access.quota_source",
+          configPath: `env.QUOTA_${index}`,
+          justification: "Exercise the concurrent proposal cap",
+        })));
+    expect(responses.filter((response) => response.status === 201)).toHaveLength(20);
+    expect(responses.filter((response) => response.status === 422)).toHaveLength(1);
     expect(await db.select().from(companySecretProposals)).toHaveLength(20);
-    expect(await db.select().from(activityLog)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ action: "secret.proposal.denied" }),
-      ]),
-    );
+    expect(await db.select().from(activityLog)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "secret.proposal.denied" }),
+    ]));
 
-    const firstPage = await request(agentApp).get(
-      "/api/agents/me/secret-proposals?limit=7&offset=0",
-    );
+    const firstPage = await request(agentApp).get("/api/agents/me/secret-proposals?limit=7&offset=0");
     expect(firstPage.status).toBe(200);
     expect(firstPage.body.proposals).toHaveLength(7);
     expect(firstPage.body.nextOffset).toBe(7);
     expect(firstPage.headers["x-next-offset"]).toBe("7");
 
-    const lastBoardPage = await request(createBoardApp(fixture)).get(
-      `/api/companies/${fixture.companyId}/secret-proposals?status=pending&limit=7&offset=14`,
-    );
+    const lastBoardPage = await request(createBoardApp(fixture))
+      .get(`/api/companies/${fixture.companyId}/secret-proposals?status=pending&limit=7&offset=14`);
     expect(lastBoardPage.status).toBe(200);
     expect(lastBoardPage.body).toHaveLength(6);
     expect(lastBoardPage.headers["x-next-offset"]).toBeUndefined();
+  });
+
+  it("lists decided proposals by decision time when asked, and rejects an unknown order", async () => {
+    const fixture = await seedRun();
+    const liveSecret = await secretService(db).create(fixture.companyId, {
+      name: "dev/order/source",
+      key: "ORDER_SOURCE",
+      provider: "local_encrypted",
+      value: "order-source-secret",
+    });
+    await secretService(db).createBinding({
+      companyId: fixture.companyId,
+      secretId: liveSecret.id,
+      targetType: "agent",
+      targetId: fixture.agentId,
+      configPath: "access.order_source",
+    });
+    const agentApp = createAgentApp(fixture);
+    const created: string[] = [];
+    for (const index of [0, 1, 2]) {
+      const response = await request(agentApp)
+        .post("/api/agents/me/secret-proposals")
+        .send({
+          kind: "binding",
+          sourceConfigPath: "access.order_source",
+          configPath: `env.ORDER_${index}`,
+          justification: "Exercise decision-time ordering",
+        });
+      expect(response.status).toBe(201);
+      created.push(response.body.id);
+    }
+    // Decide them in the opposite order to their creation: the oldest request is decided last.
+    const decidedAt = [3, 2, 1].map((minutes) => new Date(Date.UTC(2026, 0, 1, 12, minutes)));
+    for (const [index, id] of created.entries()) {
+      await db.update(companySecretProposals)
+        .set({ status: "rejected", resolvedAt: decidedAt[index], createdAt: new Date(Date.UTC(2026, 0, 1, 10, index)) })
+        .where(eq(companySecretProposals.id, id));
+    }
+    const boardApp = createBoardApp(fixture);
+    const base = `/api/companies/${fixture.companyId}/secret-proposals?status=rejected`;
+
+    const byDecision = await request(boardApp).get(`${base}&order=resolved`);
+    expect(byDecision.status).toBe(200);
+    expect(byDecision.body.map((row: { id: string }) => row.id)).toEqual(created);
+
+    const byCreation = await request(boardApp).get(base);
+    expect(byCreation.body.map((row: { id: string }) => row.id)).toEqual([...created].reverse());
+
+    const topDecision = await request(boardApp).get(`${base}&order=resolved&limit=1`);
+    expect(topDecision.body.map((row: { id: string }) => row.id)).toEqual([created[0]]);
+
+    expect((await request(boardApp).get(`${base}&order=newest`)).status).toBe(422);
   });
 
   it("bounds each expiry sweep batch", async () => {
@@ -1095,28 +1397,19 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         });
       expect(response.status).toBe(201);
     }
-    await db
-      .update(companySecretProposals)
-      .set({ expiresAt: new Date(Date.now() - 1_000) });
+    await db.update(companySecretProposals).set({ expiresAt: new Date(Date.now() - 1_000) });
 
     const proposals = createSecretProposalsService(db);
     let injectedCollision = false;
-    await expect(
-      proposals.sweepExpired(new Date(), 2, async (companyId, proposalId) => {
-        if (!injectedCollision) {
-          injectedCollision = true;
-          throw conflict("Proposal is no longer pending");
-        }
-        return proposals.transition(companyId, proposalId, "expired", {
-          reason: "Pending proposal expired",
-        });
-      }),
-    ).resolves.toBe(1);
-    expect(
-      (await db.select().from(companySecretProposals)).filter(
-        (proposal) => proposal.status === "pending",
-      ),
-    ).toHaveLength(2);
+    await expect(proposals.sweepExpired(new Date(), 2, async (companyId, proposalId) => {
+      if (!injectedCollision) {
+        injectedCollision = true;
+        throw conflict("Proposal is no longer pending");
+      }
+      return proposals.transition(companyId, proposalId, "expired", { reason: "Pending proposal expired" });
+    })).resolves.toBe(1);
+    expect((await db.select().from(companySecretProposals)).filter((proposal) => proposal.status === "pending"))
+      .toHaveLength(2);
     await expect(proposals.sweepExpired(new Date(), 2)).resolves.toBe(2);
   });
 
@@ -1130,8 +1423,9 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     });
     const agentApp = createAgentApp(fixture);
     const boardApp = createBoardApp(fixture);
-    const createBinding = async (configPath: string) =>
-      request(agentApp).post("/api/agents/me/secret-proposals").send({
+    const createBinding = async (configPath: string) => request(agentApp)
+      .post("/api/agents/me/secret-proposals")
+      .send({
         kind: "binding",
         secretId: liveSecret.id,
         configPath,
@@ -1140,62 +1434,36 @@ describeEmbeddedPostgres("secret proposal routes", () => {
 
     const rejected = await createBinding("access.REJECTED_ALIAS");
     expect(rejected.status).toBe(201);
-    expect(
-      (
-        await request(boardApp)
-          .post(
-            `/api/companies/${fixture.companyId}/secret-proposals/${rejected.body.id}/reject`,
-          )
-          .send({ reason: "Use a narrower alias" })
-      ).status,
-    ).toBe(200);
+    expect((await request(boardApp)
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${rejected.body.id}/reject`)
+      .send({ reason: "Use a narrower alias" })).status).toBe(200);
 
     const withdrawn = await createBinding("access.WITHDRAWN_ALIAS");
     expect(withdrawn.status).toBe(201);
-    expect(
-      (
-        await request(agentApp).delete(
-          `/api/agents/me/secret-proposals/${withdrawn.body.id}`,
-        )
-      ).status,
-    ).toBe(200);
+    expect((await request(agentApp)
+      .delete(`/api/agents/me/secret-proposals/${withdrawn.body.id}`)).status).toBe(200);
 
     const expired = await createBinding("access.EXPIRED_ALIAS");
     expect(expired.status).toBe(201);
-    await db
-      .update(companySecretProposals)
+    await db.update(companySecretProposals)
       .set({ expiresAt: new Date(Date.now() - 1_000) })
       .where(eq(companySecretProposals.id, expired.body.id));
-    await expect(createSecretProposalsService(db).sweepExpired()).resolves.toBe(
-      1,
-    );
+    await expect(createSecretProposalsService(db).sweepExpired()).resolves.toBe(1);
 
     const proposalRows = await db.select().from(companySecretProposals);
     const cards = await db.select().from(issueThreadInteractions);
-    const cardByProposalId = new Map(
-      cards.map((card) => {
-        const payload = card.payload as {
-          secretProposal?: { proposalId?: string };
-        };
-        return [payload.secretProposal?.proposalId, card];
-      }),
-    );
-    expect(proposalRows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: rejected.body.id, status: "rejected" }),
-        expect.objectContaining({ id: withdrawn.body.id, status: "withdrawn" }),
-        expect.objectContaining({ id: expired.body.id, status: "expired" }),
-      ]),
-    );
-    expect(cardByProposalId.get(rejected.body.id)).toMatchObject({
-      status: "rejected",
-    });
-    expect(cardByProposalId.get(withdrawn.body.id)).toMatchObject({
-      status: "cancelled",
-    });
-    expect(cardByProposalId.get(expired.body.id)).toMatchObject({
-      status: "expired",
-    });
+    const cardByProposalId = new Map(cards.map((card) => {
+      const payload = card.payload as { secretProposal?: { proposalId?: string } };
+      return [payload.secretProposal?.proposalId, card];
+    }));
+    expect(proposalRows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: rejected.body.id, status: "rejected" }),
+      expect.objectContaining({ id: withdrawn.body.id, status: "withdrawn" }),
+      expect.objectContaining({ id: expired.body.id, status: "expired" }),
+    ]));
+    expect(cardByProposalId.get(rejected.body.id)).toMatchObject({ status: "rejected" });
+    expect(cardByProposalId.get(withdrawn.body.id)).toMatchObject({ status: "cancelled" });
+    expect(cardByProposalId.get(expired.body.id)).toMatchObject({ status: "expired" });
   });
 
   it("mirrors card rejection onto the linked binding proposal", async () => {
@@ -1216,33 +1484,22 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
     expect(proposed.status).toBe(201);
 
-    const [card] = await db
-      .select()
-      .from(issueThreadInteractions)
+    const [card] = await db.select().from(issueThreadInteractions)
       .where(eq(issueThreadInteractions.id, proposed.body.interactionId));
     expect(card).toMatchObject({ status: "pending" });
     await issueThreadInteractionService(db).rejectInteraction(
-      {
-        id: fixture.issueId,
-        companyId: fixture.companyId,
-        status: "in_progress",
-      },
+      { id: fixture.issueId, companyId: fixture.companyId, status: "in_progress" },
       card!.id,
       { reason: "Use the canonical binding name" },
       { userId: "board-user" },
     );
 
-    expect(
-      await db
-        .select()
-        .from(companySecretProposals)
-        .where(eq(companySecretProposals.id, proposed.body.id)),
-    ).toEqual([
-      expect.objectContaining({
+    expect(await db.select().from(companySecretProposals)
+      .where(eq(companySecretProposals.id, proposed.body.id)))
+      .toEqual([expect.objectContaining({
         status: "rejected",
         resolutionReason: "Use the canonical binding name",
-      }),
-    ]);
+      })]);
   });
 
   it("settles an accepted card execution failure on both the card and proposal", async () => {
@@ -1262,8 +1519,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         justification: "Exercise atomic execution failure settlement",
       });
     expect(proposed.status).toBe(201);
-    await db
-      .update(issueThreadInteractions)
+    await db.update(issueThreadInteractions)
       .set({
         status: "accepted",
         result: { version: 1, outcome: "accepted" },
@@ -1272,9 +1528,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       })
       .where(eq(issueThreadInteractions.id, proposed.body.interactionId));
 
-    const card = await issueThreadInteractionService(
-      db,
-    ).recordSecretProposalExecutionResult(
+    const card = await issueThreadInteractionService(db).recordSecretProposalExecutionResult(
       { id: fixture.issueId, companyId: fixture.companyId },
       proposed.body.interactionId,
       proposed.body.id,
@@ -1288,18 +1542,13 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         secretProposal: { status: "failed", errorCode: "permission_denied" },
       },
     });
-    expect(
-      await db
-        .select()
-        .from(companySecretProposals)
-        .where(eq(companySecretProposals.id, proposed.body.id)),
-    ).toEqual([
-      expect.objectContaining({
+    expect(await db.select().from(companySecretProposals)
+      .where(eq(companySecretProposals.id, proposed.body.id)))
+      .toEqual([expect.objectContaining({
         status: "rejected",
         resolvedByUserId: "board-user",
         resolutionReason: "Interaction acceptance failed: permission_denied",
-      }),
-    ]);
+      })]);
   });
 
   it("waits on the issue before locking a linked proposal during card rejection", async () => {
@@ -1323,11 +1572,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     const releaseIssueLock = await holdIssueRowLock(fixture.issueId);
 
     const rejection = issueThreadInteractionService(db).rejectInteraction(
-      {
-        id: fixture.issueId,
-        companyId: fixture.companyId,
-        status: "in_progress",
-      },
+      { id: fixture.issueId, companyId: fixture.companyId, status: "in_progress" },
       proposed.body.interactionId,
       { reason: "Reject after the lock-order check" },
       { userId: "board-user" },
@@ -1338,9 +1583,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
 
       // Terminal issue transitions already hold the issue before expiring a
       // proposal. Rejection must wait there without taking the proposal first.
-      await expect(
-        lockProposalNowait(proposed.body.id),
-      ).resolves.toBeUndefined();
+      await expect(lockProposalNowait(proposed.body.id)).resolves.toBeUndefined();
     } finally {
       await releaseIssueLock();
     }
@@ -1365,8 +1608,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         justification: "Verify execution result lock ordering",
       });
     expect(proposed.status).toBe(201);
-    await db
-      .update(issueThreadInteractions)
+    await db.update(issueThreadInteractions)
       .set({
         status: "accepted",
         result: { version: 1, outcome: "accepted" },
@@ -1377,9 +1619,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
 
     const releaseIssueLock = await holdIssueRowLock(fixture.issueId);
 
-    const recording = issueThreadInteractionService(
-      db,
-    ).recordSecretProposalExecutionResult(
+    const recording = issueThreadInteractionService(db).recordSecretProposalExecutionResult(
       { id: fixture.issueId, companyId: fixture.companyId },
       proposed.body.interactionId,
       proposed.body.id,
@@ -1388,18 +1628,14 @@ describeEmbeddedPostgres("secret proposal routes", () => {
 
     try {
       expect(await waitForBlockedForUpdate("issues")).toBe(true);
-      await expect(
-        lockProposalNowait(proposed.body.id),
-      ).resolves.toBeUndefined();
+      await expect(lockProposalNowait(proposed.body.id)).resolves.toBeUndefined();
     } finally {
       await releaseIssueLock();
     }
 
     await expect(recording).resolves.toMatchObject({
       status: "accepted",
-      result: {
-        secretProposal: { status: "failed", errorCode: "permission_denied" },
-      },
+      result: { secretProposal: { status: "failed", errorCode: "permission_denied" } },
     });
   });
 
@@ -1423,16 +1659,10 @@ describeEmbeddedPostgres("secret proposal routes", () => {
 
     const [approval, rejection] = await Promise.allSettled([
       request(createBoardApp(fixture))
-        .post(
-          `/api/companies/${fixture.companyId}/secret-proposals/${proposed.body.id}/approve`,
-        )
+        .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposed.body.id}/approve`)
         .send({}),
       issueThreadInteractionService(db).rejectInteraction(
-        {
-          id: fixture.issueId,
-          companyId: fixture.companyId,
-          status: "in_progress",
-        },
+        { id: fixture.issueId, companyId: fixture.companyId, status: "in_progress" },
         proposed.body.interactionId,
         { reason: "Reject the racing request" },
         { userId: "board-user" },
@@ -1441,17 +1671,11 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(approval.status).toBe("fulfilled");
     if (approval.status !== "fulfilled") throw approval.reason;
     expect([200, 409]).toContain(approval.value.status);
-    expect(rejection.status).toBe(
-      approval.value.status === 200 ? "rejected" : "fulfilled",
-    );
+    expect(rejection.status).toBe(approval.value.status === 200 ? "rejected" : "fulfilled");
 
-    const [proposal] = await db
-      .select()
-      .from(companySecretProposals)
+    const [proposal] = await db.select().from(companySecretProposals)
       .where(eq(companySecretProposals.id, proposed.body.id));
-    const [card] = await db
-      .select()
-      .from(issueThreadInteractions)
+    const [card] = await db.select().from(issueThreadInteractions)
       .where(eq(issueThreadInteractions.id, proposed.body.interactionId));
     if (proposal!.status === "approved") {
       expect(card).toMatchObject({
@@ -1485,22 +1709,17 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         configPath: "env.EXPIRED_TOKEN",
         justification: "Inject the proposed secret",
       });
-    await db
-      .update(companySecretProposals)
+    await db.update(companySecretProposals)
       .set({ expiresAt: new Date(Date.now() - 1_000) })
       .where(eq(companySecretProposals.id, secretProposal.body.id));
 
     const directApproval = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${secretProposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${secretProposal.body.id}/approve`)
       .send({});
     expect(directApproval.status).toBe(409);
 
     const cascadeApproval = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`)
       .send({ cascade: true });
     expect(cascadeApproval.status).toBe(409);
     expect(await db.select().from(companySecrets)).toHaveLength(0);
@@ -1516,26 +1735,18 @@ describeEmbeddedPostgres("secret proposal routes", () => {
         value: "expiry-race-secret",
         justification: "Exercise the approval boundary",
       });
-    let approvalPromise: Promise<{
-      status: number;
-      body: Record<string, unknown>;
-    }> | null = null;
+    let approvalPromise = null as Promise<{ status: number; body: Record<string, unknown> }> | null;
 
     await db.transaction(async (tx) => {
-      await tx
-        .select()
-        .from(companySecretProposals)
+      await tx.select().from(companySecretProposals)
         .where(eq(companySecretProposals.id, proposal.body.id))
         .for("update");
       approvalPromise = request(createBoardApp(fixture))
-        .post(
-          `/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`,
-        )
+        .post(`/api/companies/${fixture.companyId}/secret-proposals/${proposal.body.id}/approve`)
         .send({})
         .then((response) => response);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      await tx
-        .update(companySecretProposals)
+      await tx.update(companySecretProposals)
         .set({ expiresAt: new Date(Date.now() - 1_000) })
         .where(eq(companySecretProposals.id, proposal.body.id));
     });
@@ -1564,12 +1775,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     });
     const secretProposal = await request(createAgentApp(fixture))
       .post("/api/agents/me/secret-proposals")
-      .send({
-        kind: "secret",
-        name: "dev/reorg/token",
-        value: "reorg-secret",
-        justification: "Needed by report",
-      });
+      .send({ kind: "secret", name: "dev/reorg/token", value: "reorg-secret", justification: "Needed by report" });
     const bindingProposal = await request(createAgentApp(fixture))
       .post("/api/agents/me/secret-proposals")
       .send({
@@ -1581,23 +1787,15 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
     expect(bindingProposal.status).toBe(201);
 
-    await db
-      .update(agents)
-      .set({ reportsTo: null })
-      .where(eq(agents.id, targetAgentId));
+    await db.update(agents).set({ reportsTo: null }).where(eq(agents.id, targetAgentId));
     const response = await request(createBoardApp(fixture))
-      .post(
-        `/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`,
-      )
+      .post(`/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`)
       .send({ cascade: true });
     expect(response.status).toBe(409);
     expect(await db.select().from(companySecrets)).toHaveLength(0);
-    expect(
-      (await db.select().from(companySecretProposals)).every(
-        (proposal) => proposal.status === "pending",
-      ),
-    ).toBe(true);
+    expect((await db.select().from(companySecretProposals)).every((proposal) => proposal.status === "pending")).toBe(true);
   });
+
 
   it("rejects bindings that reference terminal secret proposals", async () => {
     const fixture = await seedRun();
@@ -1611,9 +1809,8 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
     expect(secretProposal.status).toBe(201);
 
-    const withdrawn = await request(createAgentApp(fixture)).delete(
-      `/api/agents/me/secret-proposals/${secretProposal.body.id}`,
-    );
+    const withdrawn = await request(createAgentApp(fixture))
+      .delete(`/api/agents/me/secret-proposals/${secretProposal.body.id}`);
     expect(withdrawn.status).toBe(200);
     expect(withdrawn.body.status).toBe("withdrawn");
 
@@ -1628,10 +1825,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(bindingProposal.status).toBe(422);
     expect(bindingProposal.body.error).toContain("no longer pending");
     expect(await db.select().from(companySecretProposals)).toEqual([
-      expect.objectContaining({
-        id: secretProposal.body.id,
-        status: "withdrawn",
-      }),
+      expect.objectContaining({ id: secretProposal.body.id, status: "withdrawn" }),
     ]);
   });
 
@@ -1648,8 +1842,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(secretProposal.status).toBe(201);
 
     const advisoryLockKey = 147460186;
-    await db.execute(
-      sql.raw(`
+    await db.execute(sql.raw(`
       CREATE OR REPLACE FUNCTION taskcore_test_pause_binding_proposal()
       RETURNS trigger
       LANGUAGE plpgsql
@@ -1665,8 +1858,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       CREATE TRIGGER taskcore_test_pause_binding_proposal
       BEFORE INSERT ON company_secret_proposals
       FOR EACH ROW EXECUTE FUNCTION taskcore_test_pause_binding_proposal();
-    `),
-    );
+    `));
 
     try {
       const bindingPromise = request(createAgentApp(fixture))
@@ -1686,9 +1878,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
             sql`SELECT pg_try_advisory_lock(${advisoryLockKey}) AS acquired`,
           );
           if (result?.acquired) {
-            await tx.execute(
-              sql`SELECT pg_advisory_unlock(${advisoryLockKey})`,
-            );
+            await tx.execute(sql`SELECT pg_advisory_unlock(${advisoryLockKey})`);
           }
           return result?.acquired ?? false;
         });
@@ -1702,9 +1892,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
 
       let rejectionFinished = false;
       const rejectionPromise = request(createBoardApp(fixture))
-        .post(
-          `/api/companies/${fixture.companyId}/secret-proposals/${secretProposal.body.id}/reject`,
-        )
+        .post(`/api/companies/${fixture.companyId}/secret-proposals/${secretProposal.body.id}/reject`)
         .send({ reason: "Reject during binding creation" })
         .then((response) => {
           rejectionFinished = true;
@@ -1718,28 +1906,21 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       expect(binding.status).toBe(201);
       expect(rejection.status).toBe(200);
     } finally {
-      await db.execute(
-        sql.raw(`
+      await db.execute(sql.raw(`
         DROP TRIGGER IF EXISTS taskcore_test_pause_binding_proposal ON company_secret_proposals;
         DROP FUNCTION IF EXISTS taskcore_test_pause_binding_proposal();
-      `),
-      );
+      `));
     }
 
-    expect(await db.select().from(companySecretProposals)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: secretProposal.body.id,
-          status: "rejected",
-        }),
-        expect.objectContaining({
-          kind: "binding",
-          secretProposalId: secretProposal.body.id,
-          status: "rejected",
-          resolutionReason: `Dependent secret proposal ${secretProposal.body.id} was rejected`,
-        }),
-      ]),
-    );
+    expect(await db.select().from(companySecretProposals)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: secretProposal.body.id, status: "rejected" }),
+      expect.objectContaining({
+        kind: "binding",
+        secretProposalId: secretProposal.body.id,
+        status: "rejected",
+        resolutionReason: `Dependent secret proposal ${secretProposal.body.id} was rejected`,
+      }),
+    ]));
     expect(await db.select().from(issueThreadInteractions)).toEqual([
       expect.objectContaining({ status: "rejected" }),
     ]);
@@ -1765,27 +1946,21 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       });
     expect(bindingProposal.status).toBe(201);
 
-    const withdrawn = await request(createAgentApp(fixture)).delete(
-      `/api/agents/me/secret-proposals/${secretProposal.body.id}`,
-    );
+    const withdrawn = await request(createAgentApp(fixture))
+      .delete(`/api/agents/me/secret-proposals/${secretProposal.body.id}`);
     expect(withdrawn.status).toBe(200);
 
-    expect(await db.select().from(companySecretProposals)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: secretProposal.body.id,
-          status: "withdrawn",
-        }),
-        expect.objectContaining({
-          id: bindingProposal.body.id,
-          status: "rejected",
-          resolutionReason: `Dependent secret proposal ${secretProposal.body.id} was withdrawn`,
-        }),
-      ]),
-    );
+    expect(await db.select().from(companySecretProposals)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: secretProposal.body.id, status: "withdrawn" }),
+      expect.objectContaining({
+        id: bindingProposal.body.id,
+        status: "rejected",
+        resolutionReason: `Dependent secret proposal ${secretProposal.body.id} was withdrawn`,
+      }),
+    ]));
   });
 
-  it("holds the org graph stable until binding approval commits", async () => {
+  it("rechecks the org graph after secret approval commits", async () => {
     const fixture = await seedRun();
     const targetAgentId = randomUUID();
     await db.insert(agents).values({
@@ -1819,8 +1994,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
     expect(bindingProposal.status).toBe(201);
 
     const advisoryLockKey = 147460185;
-    await db.execute(
-      sql.raw(`
+    await db.execute(sql.raw(`
       CREATE OR REPLACE FUNCTION taskcore_test_pause_secret_approval()
       RETURNS trigger
       LANGUAGE plpgsql
@@ -1834,14 +2008,11 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       CREATE TRIGGER taskcore_test_pause_secret_approval
       BEFORE INSERT ON company_secrets
       FOR EACH ROW EXECUTE FUNCTION taskcore_test_pause_secret_approval();
-    `),
-    );
+    `));
 
     try {
       const approvalPromise = request(createBoardApp(fixture))
-        .post(
-          `/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`,
-        )
+        .post(`/api/companies/${fixture.companyId}/secret-proposals/${bindingProposal.body.id}/approve`)
         .send({ cascade: true })
         .then((response) => response);
 
@@ -1852,9 +2023,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
             sql`SELECT pg_try_advisory_lock(${advisoryLockKey}) AS acquired`,
           );
           if (result?.acquired) {
-            await tx.execute(
-              sql`SELECT pg_advisory_unlock(${advisoryLockKey})`,
-            );
+            await tx.execute(sql`SELECT pg_advisory_unlock(${advisoryLockKey})`);
           }
           return result?.acquired ?? false;
         });
@@ -1867,8 +2036,7 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       expect(approvalPaused).toBe(true);
 
       let reorgFinished = false;
-      const reorgPromise = db
-        .update(agents)
+      const reorgPromise = db.update(agents)
         .set({ reportsTo: null })
         .where(eq(agents.id, targetAgentId))
         .then(() => {
@@ -1878,28 +2046,23 @@ describeEmbeddedPostgres("secret proposal routes", () => {
       expect(reorgFinished).toBe(false);
 
       const approval = await approvalPromise;
-      expect(approval.status).toBe(200);
       await reorgPromise;
+      expect(approval.status).toBe(409);
+      expect(approval.body.error).toContain("chain-of-command policy");
     } finally {
-      await db.execute(
-        sql.raw(`
+      await db.execute(sql.raw(`
         DROP TRIGGER IF EXISTS taskcore_test_pause_secret_approval ON company_secrets;
         DROP FUNCTION IF EXISTS taskcore_test_pause_secret_approval();
-      `),
-      );
+      `));
     }
 
-    expect(await db.select().from(companySecretBindings)).toEqual([
-      expect.objectContaining({
-        targetId: targetAgentId,
-        configPath: "access.CONCURRENT_REORG_TOKEN",
-      }),
-    ]);
-    expect(
-      await db
-        .select({ reportsTo: agents.reportsTo })
-        .from(agents)
-        .where(eq(agents.id, targetAgentId)),
-    ).toEqual([{ reportsTo: null }]);
+    expect(await db.select().from(companySecretBindings)).toHaveLength(0);
+    expect(await db.select().from(companySecrets)).toHaveLength(1);
+    expect(await db.select().from(companySecretProposals)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: secretProposal.body.id, status: "approved", valueCiphertext: null }),
+      expect.objectContaining({ id: bindingProposal.body.id, status: "pending" }),
+    ]));
+    expect(await db.select({ reportsTo: agents.reportsTo }).from(agents).where(eq(agents.id, targetAgentId)))
+      .toEqual([{ reportsTo: null }]);
   });
 });
