@@ -8,10 +8,7 @@ import {
   runHealth,
 } from "./smoke-lab-matrix";
 
-function step(
-  overrides: Partial<SmokeRunStep> &
-    Pick<SmokeRunStep, "path" | "scenarioStep" | "status">,
-): SmokeRunStep {
+function step(overrides: Partial<SmokeRunStep> & Pick<SmokeRunStep, "path" | "scenarioStep" | "status">): SmokeRunStep {
   return {
     id: `${overrides.path}-${overrides.scenarioStep}`,
     companyId: "c1",
@@ -60,24 +57,9 @@ describe("matchLifecycleStage", () => {
 describe("buildSmokeMatrix", () => {
   it("keeps the latest status per (path, stage) cell", () => {
     const steps = [
-      step({
-        path: "P1",
-        scenarioStep: "connect",
-        status: "fail",
-        updatedAt: "2026-07-10T00:00:01Z",
-      }),
-      step({
-        path: "P1",
-        scenarioStep: "connect-retry",
-        status: "pass",
-        updatedAt: "2026-07-10T00:00:02Z",
-      }),
-      step({
-        path: "P2",
-        scenarioStep: "revoke",
-        status: "skipped",
-        updatedAt: "2026-07-10T00:00:03Z",
-      }),
+      step({ path: "P1", scenarioStep: "connect", status: "fail", updatedAt: "2026-07-10T00:00:01Z" }),
+      step({ path: "P1", scenarioStep: "connect-retry", status: "pass", updatedAt: "2026-07-10T00:00:02Z" }),
+      step({ path: "P2", scenarioStep: "revoke", status: "skipped", updatedAt: "2026-07-10T00:00:03Z" }),
     ];
     const matrix = buildSmokeMatrix(steps);
     expect(matrix.get(cellKey("P1", "connect"))?.status).toBe("pass");
@@ -88,27 +70,19 @@ describe("buildSmokeMatrix", () => {
 
 describe("runHealth + failingPaths", () => {
   it("is red when any step fails", () => {
-    const steps = [
-      step({ path: "P4", scenarioStep: "connect", status: "fail" }),
-    ];
+    const steps = [step({ path: "P4", scenarioStep: "connect", status: "fail" })];
     expect(runHealth(run(), steps)).toBe("red");
     expect(failingPaths(steps)).toEqual(["P4"]);
   });
 
   it("is green for a passed run with passing steps", () => {
-    const steps = [
-      step({ path: "P1", scenarioStep: "connect", status: "pass" }),
-    ];
+    const steps = [step({ path: "P1", scenarioStep: "connect", status: "pass" })];
     expect(runHealth(run({ status: "passed" }), steps)).toBe("green");
   });
 
   it("is amber for a passed partial-catalog run", () => {
-    const steps = [
-      step({ path: "P1", scenarioStep: "connect", status: "pass" }),
-    ];
-    expect(
-      runHealth(run({ status: "passed", summary: { partial: true } }), steps),
-    ).toBe("amber");
+    const steps = [step({ path: "P1", scenarioStep: "connect", status: "pass" })];
+    expect(runHealth(run({ status: "passed", summary: { partial: true } }), steps)).toBe("amber");
   });
 
   it("is amber for a running run or an empty run", () => {
