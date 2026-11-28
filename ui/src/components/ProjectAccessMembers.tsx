@@ -1,13 +1,7 @@
 import { AgentAvatar } from "./AgentAvatar";
 import { Identity } from "./Identity";
-import {
-  renderAccessIdentity,
-  type AccessSelectOption,
-} from "./AccessSelectIdentity";
-import {
-  agentVisibilityFromPermissions,
-  isSharedAgentVisibility,
-} from "@/lib/issuePrivacy";
+import { renderAccessIdentity, type AccessSelectOption } from "./AccessSelectIdentity";
+import { agentVisibilityFromPermissions, isSharedAgentVisibility } from "@/lib/issuePrivacy";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Trash2, UserPlus } from "lucide-react";
@@ -15,28 +9,15 @@ import type { Project } from "@taskcore/shared";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { projectsApi } from "@/api/projects";
+import { describeError } from "@/api/errors";
+import { useQueryView } from "@/components/QueryView";
 import { useToastActions } from "@/context/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  SearchableSelect,
-  type SearchableSelectGroup,
-} from "@/components/SearchableSelect";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SearchableSelect, type SearchableSelectGroup } from "@/components/SearchableSelect";
 
-export function ProjectAccessMembers({
-  project,
-  canManage,
-}: {
-  project: Project;
-  canManage: boolean;
-}) {
+export function ProjectAccessMembers({ project, canManage }: { project: Project; canManage: boolean }) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState("");
   const queryClient = useQueryClient();
@@ -57,18 +38,18 @@ export function ProjectAccessMembers({
     queryFn: () => agentsApi.list(project.companyId),
     enabled: open,
   });
+  // Read all three through the shared view: cached data stays usable during a
+  // transient refetch failure,and a no-data failure drops into readable copy.
+
+  const membersView = useQueryView(membersQuery);
+  const directoryView = useQueryView(directoryQuery);
+  const agentsView = useQueryView(agentsQuery);
+  const membersWaiting = ["loading", "reconnecting"].includes(membersView.kind);
   const activeKeys = useMemo(
-    () =>
-      new Set(
-        (membersQuery.data ?? []).map(
-          (member) => `${member.subjectType}:${member.subjectId}`,
-        ),
-      ),
+    () => new Set((membersQuery.data ?? []).map((member) => `${member.subjectType}:${member.subjectId}`)),
     [membersQuery.data],
   );
-  const groups = useMemo<
-    SearchableSelectGroup<string, AccessSelectOption>[]
-  >(() => {
+  const groups = useMemo<SearchableSelectGroup<string, AccessSelectOption>[]>(() => {
     const people = (directoryQuery.data?.users ?? [])
       .filter((entry) => entry.user && !activeKeys.has(`user:${entry.user.id}`))
       .map((entry) => ({
@@ -76,57 +57,24 @@ export function ProjectAccessMembers({
         value: `user:${entry.user!.id}`,
         label: entry.user!.name ?? entry.user!.email ?? "Unknown user",
         searchText: entry.user!.email ?? "",
-        identity: (
-          <Identity
-            name={entry.user!.name ?? entry.user!.email ?? "Unknown user"}
-            avatarUrl={entry.user!.image}
-            size="sm"
-          />
-        ),
+        identity: <Identity name={entry.user!.name ?? entry.user!.email ?? "Unknown user"} avatarUrl={entry.user!.image} size="sm" />,
       }));
     const agentOptions = (agentsQuery.data ?? [])
       .filter((agent) => !activeKeys.has(`agent:${agent.id}`))
-      .map((agent) => ({
-        key: `agent:${agent.id}`,
-        value: `agent:${agent.id}`,
-        label: agent.name,
-        identity: (
-          <>
-            <AgentAvatar agent={agent} size={24} />
-            <span className="truncate">{agent.name}</span>
-          </>
-        ),
-      }));
+      .map((agent) => ({ key: `agent:${agent.id}`, value: `agent:${agent.id}`, label: agent.name, identity: <><AgentAvatar agent={agent} size={24} /><span className="truncate">{agent.name}</span></> }));
     return [
-      ...(people.length
-        ? [{ id: "people", label: "People", options: people }]
-        : []),
-      ...(agentOptions.length
-        ? [{ id: "agents", label: "Agents", options: agentOptions }]
-        : []),
+      ...(people.length ? [{ id: "people", label: "People", options: people }] : []),
+      ...(agentOptions.length ? [{ id: "agents", label: "Agents", options: agentOptions }] : []),
     ];
   }, [activeKeys, agentsQuery.data, directoryQuery.data]);
   const selectedAgent = selection.startsWith("agent:")
-    ? agentsQuery.data?.find(
-        (agent) => agent.id === selection.slice("agent:".length),
-      )
-    : null;
-  const sharingWithSharedAgent =
-    selectedAgent &&
-    isSharedAgentVisibility(
-      agentVisibilityFromPermissions(selectedAgent.permissions),
-    );
+    ? agentsQuery.data?.find(agent => agent.id === selection.slice("agent:".length)) : null;
+  const sharingWithSharedAgent = selectedAgent
+    && isSharedAgentVisibility(agentVisibilityFromPermissions(selectedAgent.permissions));
   const addMember = useMutation({
     mutationFn: async () => {
-      const [subjectType, subjectId] = selection.split(/:(.+)/) as [
-        "user" | "agent",
-        string,
-      ];
-      return projectsApi.addAccessMember(
-        project.id,
-        { subjectType, subjectId },
-        project.companyId,
-      );
+      const [subjectType, subjectId] = selection.split(/:(.+)/) as ["user" | "agent", string];
+      return projectsApi.addAccessMember(project.id, { subjectType, subjectId }, project.companyId);
     },
     onSuccess: () => {
       setSelection("");
@@ -135,103 +83,68 @@ export function ProjectAccessMembers({
       queryClient.invalidateQueries({ queryKey: ["issues"] });
       pushToast({ title: "Project access added", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Couldn't add project access",
-        body: (error as Error).message,
-        tone: "error",
-      }),
+    onError: (error) => pushToast({ title: "Couldn't add project access", body: describeError(error).body, tone: "error" }),
   });
   const removeMember = useMutation({
-    mutationFn: (memberId: string) =>
-      projectsApi.removeAccessMember(project.id, memberId, project.companyId),
+    mutationFn: (memberId: string) => projectsApi.removeAccessMember(project.id, memberId, project.companyId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: membersKey });
       // Project membership changes task access, descendants and cached discovery.
       queryClient.invalidateQueries({ queryKey: ["issues"] });
       pushToast({ title: "Project access removed", tone: "success" });
     },
-    onError: (error) =>
-      pushToast({
-        title: "Couldn't remove project access",
-        body: (error as Error).message,
-        tone: "error",
-      }),
+    onError: (error) => pushToast({ title: "Couldn't remove project access", body: describeError(error).body, tone: "error" }),
   });
 
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        <Lock className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-        {canManage ? "Manage access" : "View access"}
+        <Lock className="h-3.5 w-3.5" aria-hidden="true" /> {canManage ? "Manage access" : "View access"}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Private project access</DialogTitle>
             <DialogDescription>
-              Members can discover this project and read every task in it. A
-              task can still be shared directly.
+              Members can discover this project and read every task in it. A task can still be shared directly.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            {directoryQuery.isError || agentsQuery.isError ? (
-              <p className="text-sm text-destructive">
-                Couldn&apos;t load the company access directory.
-              </p>
+            {directoryView.kind === "error" || agentsView.kind === "error" ? (
+              <p className="text-sm text-destructive">Couldn&apos;t load the company access directory.</p>
             ) : null}
             <div className="flex items-end gap-2">
               <SearchableSelect
                 value={selection}
                 groups={groups}
-                renderValue={(option) =>
-                  option
-                    ? renderAccessIdentity(option)
-                    : "Add a person or agent"
-                }
+                renderValue={(option) => option ? renderAccessIdentity(option) : "Add a person or agent"}
                 renderOption={renderAccessIdentity}
                 onValueChange={(value) => setSelection(value)}
                 placeholder="Add a person or agent"
                 searchPlaceholder="Search people and agents"
                 emptyMessage="No more company members to add"
-                loading={directoryQuery.isLoading || agentsQuery.isLoading}
+                loading={[directoryView.kind, agentsView.kind].some(kind => ["loading", "reconnecting"].includes(kind))}
                 className="min-w-0 flex-1"
               />
-              <Button
-                size="sm"
-                disabled={!canManage || !selection || addMember.isPending}
-                onClick={() => addMember.mutate()}
-              >
+              <Button size="sm" disabled={!canManage || !selection || addMember.isPending} onClick={() => addMember.mutate()}>
                 <UserPlus className="h-3.5 w-3.5" aria-hidden="true" /> Add
               </Button>
             </div>
             {sharingWithSharedAgent ? (
               <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
-                This agent can retain private project context in its memory and
-                workspace for later runs. Removing access cannot erase what it
-                has already learned.
+                This agent can retain private project context in its memory and workspace for later runs.
+                Removing access cannot erase what it has already learned.
               </p>
             ) : null}
             <div className="divide-y divide-border/60">
               {(membersQuery.data ?? []).map((member) => {
-                const isPersonalOwner =
-                  member.subjectType === "user" &&
-                  [
-                    project.personalOwnerUserId,
-                    project.privacyOwnerUserId,
-                  ].includes(member.subjectId);
+                const isPersonalOwner = member.subjectType === "user" && [project.personalOwnerUserId, project.privacyOwnerUserId].includes(member.subjectId);
                 return (
                   <div key={member.id} className="flex items-center gap-3 py-2">
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">
-                        {member.subjectDisplayName ?? "Unknown member"}
-                      </div>
+                      <div className="truncate text-sm font-medium">{member.subjectDisplayName ?? "Unknown member"}</div>
                       <div className="text-xs text-muted-foreground">
-                        {isPersonalOwner
-                          ? "Owner"
-                          : member.subjectType === "agent"
-                            ? "Agent"
-                            : "Person"}
+                        {isPersonalOwner ? "Owner" : member.subjectType === "agent" ? "Agent" : "Person"}
                       </div>
                     </div>
                     {!isPersonalOwner ? (
@@ -248,15 +161,9 @@ export function ProjectAccessMembers({
                   </div>
                 );
               })}
-              {membersQuery.isLoading ? (
-                <p className="py-3 text-sm text-muted-foreground">
-                  Loading access…
-                </p>
-              ) : null}
-              {membersQuery.isError ? (
-                <p className="py-3 text-sm text-destructive">
-                  Couldn&apos;t load project access members.
-                </p>
+              {membersWaiting ? <p className="py-3 text-sm text-muted-foreground">Loading access…</p> : null}
+              {membersView.kind === "error" ? (
+                <p className="py-3 text-sm text-destructive">Couldn&apos;t load project access members.</p>
               ) : null}
             </div>
           </div>
