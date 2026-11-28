@@ -1,3 +1,4 @@
+import type { AgentAppearance } from "@taskcore/shared";
 import {
   createContext,
   useCallback,
@@ -19,14 +20,24 @@ export interface ToastAction {
   onClick?: () => void;
 }
 
+export type ToastActor = {
+  type: "user" | "agent";
+  id: string;
+  name: string;
+  image?: string | null;
+  appearance?: AgentAppearance | null;
+};
+
 export interface ToastInput {
   id?: string;
+  dedupe?: boolean;
   dedupeKey?: string;
   title: string;
   body?: string;
   tone?: ToastTone;
   ttlMs?: number;
   action?: ToastAction;
+  actor?: ToastActor;
 }
 
 export interface ToastItem {
@@ -36,6 +47,7 @@ export interface ToastItem {
   tone: ToastTone;
   ttlMs: number;
   action?: ToastAction;
+  actor?: ToastActor;
   createdAt: number;
 }
 
@@ -62,9 +74,7 @@ const DEDUPE_WINDOW_MS = 3500;
 const DEDUPE_MAX_AGE_MS = 20000;
 
 const ToastStateContext = createContext<ToastItem[] | null>(null);
-const ToastActionsContext = createContext<ToastActionsContextValue | null>(
-  null,
-);
+const ToastActionsContext = createContext<ToastActionsContextValue | null>(null);
 
 function normalizeTtl(value: number | undefined, tone: ToastTone) {
   const fallback = DEFAULT_TTL_BY_TONE[tone];
@@ -111,9 +121,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const tone = input.tone ?? "info";
       const ttlMs = normalizeTtl(input.ttlMs, tone);
       const dedupeKey =
-        input.dedupeKey ??
-        input.id ??
-        `${tone}|${input.title}|${input.body ?? ""}|${input.action?.href ?? ""}`;
+        input.dedupeKey ?? input.id ?? `${tone}|${input.title}|${input.body ?? ""}|${input.action?.href ?? ""}`;
 
       for (const [key, ts] of dedupeRef.current.entries()) {
         if (now - ts > DEDUPE_MAX_AGE_MS) {
@@ -121,11 +129,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const lastSeen = dedupeRef.current.get(dedupeKey);
-      if (lastSeen && now - lastSeen < DEDUPE_WINDOW_MS) {
-        return null;
+      // Distinct events (two runs, two status changes) can render the same
+      // visible text. Showing it twice reads as a duplicate, so match on that too.
+      const contentKey = `content|${tone}|${input.title}|${input.body ?? ""}`;
+      const recentlyShown = [dedupeKey, contentKey].some((key) => {
+        const lastSeen = dedupeRef.current.get(key);
+        return lastSeen !== undefined && now - lastSeen < DEDUPE_WINDOW_MS;
+      });
+      if (input.dedupe !== false) {
+        if (recentlyShown) return null;
+        dedupeRef.current.set(dedupeKey, now);
+        dedupeRef.current.set(contentKey, now);
       }
-      dedupeRef.current.set(dedupeKey, now);
 
       const id = input.id ?? generateToastId();
       clearTimer(id);
@@ -138,6 +153,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           tone,
           ttlMs,
           action: input.action,
+          actor: input.actor,
           createdAt: now,
         };
 
@@ -154,15 +170,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [clearTimer, dismissToast],
   );
 
-  useEffect(
-    () => () => {
-      for (const handle of timersRef.current.values()) {
-        window.clearTimeout(handle);
-      }
-      timersRef.current.clear();
-    },
-    [],
-  );
+  useEffect(() => () => {
+    for (const handle of timersRef.current.values()) {
+      window.clearTimeout(handle);
+    }
+    timersRef.current.clear();
+  }, []);
 
   const actions = useMemo<ToastActionsContextValue>(
     () => ({
@@ -175,9 +188,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   return (
     <ToastActionsContext.Provider value={actions}>
-      <ToastStateContext.Provider value={toasts}>
-        {children}
-      </ToastStateContext.Provider>
+      <ToastStateContext.Provider value={toasts}>{children}</ToastStateContext.Provider>
     </ToastActionsContext.Provider>
   );
 }
@@ -209,8 +220,5 @@ export function useOptionalToastState() {
 export function useToast() {
   const toasts = useToastState();
   const actions = useToastActions();
-  return useMemo<ToastContextValue>(
-    () => ({ toasts, ...actions }),
-    [toasts, actions],
-  );
+  return useMemo<ToastContextValue>(() => ({ toasts, ...actions }), [toasts, actions]);
 }
