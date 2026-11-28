@@ -18,17 +18,13 @@ import { isDeepStrictEqual } from "node:util";
  * comment or multiline string can never qualify as the target assignment. */
 function editTrust(source: string, root: string, expected: TomlTable): string {
   const matches = (candidate: string) => {
-    try {
-      return isDeepStrictEqual(parse(candidate), expected);
-    } catch {
-      return false;
-    }
+    try { return isDeepStrictEqual(parse(candidate), expected); }
+    catch { return false; }
   };
   if (matches(source)) return source;
   const appended = `${source}\n[projects.${JSON.stringify(root)}]\ntrust_level = "trusted"\n`;
   if (matches(appended)) return appended;
-  const values =
-    /(?:"trust_level"|'trust_level'|\btrust_level)\s*=\s*("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'[^']*')/g;
+  const values = /(?:"trust_level"|'trust_level'|\btrust_level)\s*=\s*("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'[^']*')/g;
   for (const match of source.matchAll(values)) {
     const end = match.index! + match[0].length;
     const start = end - match[1]!.length;
@@ -36,26 +32,19 @@ function editTrust(source: string, root: string, expected: TomlTable): string {
     if (matches(candidate)) return candidate;
   }
   // An existing project table may not yet have a trust field.
-  for (const match of source.matchAll(
-    /^[ \t]*\[(?!\[)[^\r\n]*\][^\r\n]*(?:\r?\n|$)/gm,
-  )) {
+  for (const match of source.matchAll(/^[ \t]*\[(?!\[)[^\r\n]*\][^\r\n]*(?:\r?\n|$)/gm)) {
     const end = match.index! + match[0].length;
-    const candidate =
-      source.slice(0, end) + '\ntrust_level = "trusted"\n' + source.slice(end);
+    const candidate = source.slice(0, end) + '\ntrust_level = "trusted"\n' + source.slice(end);
     if (matches(candidate)) return candidate;
   }
   // Inline project tables are closed to appended table headers. Insert only
   // when reparsing proves this is the intended object, not a brace in text.
-  const fields = [
-    'trust_level = "trusted"',
-    `${JSON.stringify(root)} = { trust_level = "trusted" }`,
-  ];
+  const fields = ['trust_level = "trusted"', `${JSON.stringify(root)} = { trust_level = "trusted" }`];
   for (const match of source.matchAll(/\{/g)) {
     const end = match.index! + 1;
     for (const field of fields) {
-      for (const separator of [", ", ""]) {
-        const candidate =
-          source.slice(0, end) + field + separator + source.slice(end);
+      for (const separator of [', ', '']) {
+        const candidate = source.slice(0, end) + field + separator + source.slice(end);
         if (matches(candidate)) return candidate;
       }
     }
@@ -103,24 +92,23 @@ export function trustCodexStartupRoot(codexHome: string, cwd: string): void {
   const path = join(codexHome, "config.toml");
   const source = existsSync(path) ? readFileSync(path, "utf8") : "";
   const config = parse(source);
-  const projects = config.projects ?? {};
+  const projects = config.projects ?? parse("");
   if (
     typeof projects !== "object" ||
     Array.isArray(projects) ||
     projects instanceof Date
   )
     throw new Error("codex_startup_trust_invalid_projects");
-  const project = projects[root] ?? {};
+  const project = projects[root] ?? parse("");
   if (
     typeof project !== "object" ||
     Array.isArray(project) ||
     project instanceof Date
   )
     throw new Error("codex_startup_trust_invalid_project");
-  config.projects = {
-    ...projects,
-    [root]: { ...project, trust_level: "trusted" },
-  };
+  project.trust_level = "trusted";
+  projects[root] = project;
+  config.projects = projects;
   const updated = editTrust(source, root, config);
   if (updated === source) return;
   const temporary = resolve(codexHome, `config.toml.${randomUUID()}.tmp`);
