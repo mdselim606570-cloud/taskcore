@@ -109,8 +109,8 @@ This is the most important mechanical constraint.
 
 npm can move dist-tags, but it does not let you rename an already-published version. That means:
 
-- you can move `latest` to `taskcore@1.2.3`
-- you cannot turn `taskcore@2026.317.0-canary.8` into `taskcore@2026.317.0`
+- you can move `latest` to `khulnasoft@1.2.3`
+- you cannot turn `khulnasoft@2026.317.0-canary.8` into `khulnasoft@2026.317.0`
 
 So "promote canary to stable" really means:
 
