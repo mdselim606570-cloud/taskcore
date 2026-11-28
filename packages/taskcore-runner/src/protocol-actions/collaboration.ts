@@ -14,20 +14,18 @@ import { setDependenciesAction } from "./set-dependencies.js";
 import { deepFreezeProtocolAction } from "./freeze.js";
 
 /** Optional discovery, delegation, dependency, and governance actions. */
-export const TASKCORE_COLLABORATION_PROTOCOL_ACTIONS = deepFreezeProtocolAction(
-  [
-    commentOnApprovalAction,
-    createTaskAction,
-    decideApprovalAction,
-    getAgentAction,
-    getApprovalAction,
-    getApprovalContextAction,
-    listAgentsAction,
-    listApprovalsAction,
-    listGoalsAction,
-    listProjectsAction,
-    requestApprovalAction,
-    searchTasksAction,
-    setDependenciesAction,
-  ] as const,
-);
+export const TASKCORE_COLLABORATION_PROTOCOL_ACTIONS = deepFreezeProtocolAction([
+  commentOnApprovalAction,
+  createTaskAction,
+  decideApprovalAction,
+  getAgentAction,
+  getApprovalAction,
+  getApprovalContextAction,
+  listAgentsAction,
+  listApprovalsAction,
+  listGoalsAction,
+  listProjectsAction,
+  requestApprovalAction,
+  searchTasksAction,
+  setDependenciesAction,
+] as const);
