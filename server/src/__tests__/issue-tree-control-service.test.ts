@@ -6,6 +6,8 @@ import {
   agents,
   agentWakeupRequests,
   companies,
+  applyPendingMigrations,
+  closeRegisteredClients,
   createDb,
   heartbeatRuns,
   issueComments,
@@ -20,11 +22,11 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { issueTreeControlService } from "../services/issue-tree-control.js";
 import { issueService } from "../services/issues.js";
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
 
-const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const externalUrl = resolveExternalTestDatabaseUrl("TASKCORE_ISSUE_TREE_TEST_DATABASE_URL");
+const embeddedPostgresSupport = externalUrl ? { supported: true } : await getEmbeddedPostgresTestSupport();
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 if (!embeddedPostgresSupport.supported) {
   console.warn(
@@ -34,14 +36,15 @@ if (!embeddedPostgresSupport.supported) {
 
 describeEmbeddedPostgres("issueTreeControlService", () => {
   let db!: ReturnType<typeof createDb>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-issue-tree-control-",
-    );
+    if (externalUrl) {
+      await applyPendingMigrations(externalUrl);
+      db = createDb(externalUrl, { maxConnections: 6 });
+      return;
+    }
+    tempDb = await startEmbeddedPostgresTestDatabase("taskcore-issue-tree-control-");
     db = createDb(tempDb.connectionString);
   }, 20_000);
 
@@ -59,6 +62,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
   });
 
   afterAll(async () => {
+    if (externalUrl) await closeRegisteredClients(externalUrl);
     await tempDb?.cleanup();
   });
 
@@ -148,18 +152,9 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       },
     ]);
     const svc = issueTreeControlService(db);
-    const preview = await svc.preview(companyId, rootIssueId, {
-      mode: "pause",
-    });
+    const preview = await svc.preview(companyId, rootIssueId, { mode: "pause" });
 
-    expect(
-      preview.issues.map((issue) => [
-        issue.id,
-        issue.depth,
-        issue.skipped,
-        issue.skipReason,
-      ]),
-    ).toEqual([
+    expect(preview.issues.map((issue) => [issue.id, issue.depth, issue.skipped, issue.skipReason])).toEqual([
       [rootIssueId, 0, false, null],
       [runningChildId, 1, false, null],
       [doneChildId, 1, true, "terminal_status"],
@@ -173,23 +168,11 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       queuedRuns: 0,
       affectedAgents: 1,
     });
-    expect(preview.countsByStatus).toMatchObject({
-      todo: 1,
-      in_progress: 1,
-      done: 1,
-      cancelled: 1,
-    });
+    expect(preview.countsByStatus).toMatchObject({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
     expect(preview.activeRuns).toEqual([
-      expect.objectContaining({
-        id: runId,
-        issueId: runningChildId,
-        agentId,
-        status: "running",
-      }),
+      expect.objectContaining({ id: runId, issueId: runningChildId, agentId, status: "running" }),
     ]);
-    expect(preview.warnings.map((warning) => warning.code)).toContain(
-      "running_runs_present",
-    );
+    expect(preview.warnings.map((warning) => warning.code)).toContain("running_runs_present");
 
     const [runningChildAfterPreview] = await db
       .select()
@@ -197,9 +180,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       .where(eq(issues.id, runningChildId));
     expect(runningChildAfterPreview.status).toBe("in_progress");
 
-    await expect(
-      svc.preview(otherCompanyId, rootIssueId, { mode: "pause" }),
-    ).rejects.toMatchObject({
+    await expect(svc.preview(otherCompanyId, rootIssueId, { mode: "pause" })).rejects.toMatchObject({
       status: 404,
     });
   });
@@ -226,9 +207,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
     });
 
     const svc = issueTreeControlService(db);
-    const preview = await svc.preview(companyId, rootIssueId, {
-      mode: "pause",
-    });
+    const preview = await svc.preview(companyId, rootIssueId, { mode: "pause" });
 
     expect(preview.issues).toEqual([
       expect.objectContaining({
@@ -251,12 +230,8 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
     });
     expect(preview.activeRuns).toEqual([]);
     expect(preview.affectedAgents).toEqual([]);
-    expect(preview.warnings.map((warning) => warning.code)).not.toContain(
-      "running_runs_present",
-    );
-    expect(preview.warnings.map((warning) => warning.code)).not.toContain(
-      "queued_runs_present",
-    );
+    expect(preview.warnings.map((warning) => warning.code)).not.toContain("running_runs_present");
+    expect(preview.warnings.map((warning) => warning.code)).not.toContain("queued_runs_present");
   });
 
   it("creates and releases normalized hold snapshots", async () => {
@@ -292,19 +267,10 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       skipped: false,
     });
 
-    const released = await svc.releaseHold(
-      companyId,
-      rootIssueId,
-      created.hold.id,
-      {
-        reason: "operator resumed",
-        actor: {
-          actorType: "user",
-          actorId: "board-user",
-          userId: "board-user",
-        },
-      },
-    );
+    const released = await svc.releaseHold(companyId, rootIssueId, created.hold.id, {
+      reason: "operator resumed",
+      actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
+    });
 
     expect(released.status).toBe("released");
     expect(released.releaseReason).toBe("operator resumed");
@@ -361,17 +327,14 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
         createdAt: new Date("2026-04-21T10:03:00.000Z"),
       },
     ]);
-    const [pendingInteraction] = await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId,
-        issueId: runningChildId,
-        kind: "request_confirmation",
-        status: "pending",
-        continuationPolicy: "none",
-        payload: { version: 1, prompt: "Continue?" },
-      })
-      .returning();
+    const [pendingInteraction] = await db.insert(issueThreadInteractions).values({
+      companyId,
+      issueId: runningChildId,
+      kind: "request_confirmation",
+      status: "pending",
+      continuationPolicy: "none",
+      payload: { version: 1, prompt: "Continue?" },
+    }).returning();
 
     const svc = issueTreeControlService(db);
     const cancel = await svc.createHold(companyId, rootIssueId, {
@@ -379,35 +342,21 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       reason: "bad plan",
       actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
     });
-    expect(
-      cancel.preview.issues.map((issue) => [
-        issue.id,
-        issue.skipped,
-        issue.skipReason,
-      ]),
-    ).toEqual([
+    expect(cancel.preview.issues.map((issue) => [issue.id, issue.skipped, issue.skipReason])).toEqual([
       [rootIssueId, true, "terminal_status"],
       [runningChildId, false, null],
       [todoChildId, false, null],
       [doneChildId, true, "terminal_status"],
     ]);
 
-    const cancelled = await svc.cancelIssueStatusesForHold(
-      companyId,
-      rootIssueId,
-      cancel.hold.id,
-    );
-    expect(cancelled.updatedIssueIds.sort()).toEqual(
-      [runningChildId, todoChildId].sort(),
-    );
+    const cancelled = await svc.cancelIssueStatusesForHold(companyId, rootIssueId, cancel.hold.id);
+    expect(cancelled.updatedIssueIds.sort()).toEqual([runningChildId, todoChildId].sort());
 
     const afterCancel = await db
       .select({ id: issues.id, status: issues.status })
       .from(issues)
       .where(inArray(issues.id, [runningChildId, todoChildId, doneChildId]));
-    expect(
-      Object.fromEntries(afterCancel.map((issue) => [issue.id, issue.status])),
-    ).toMatchObject({
+    expect(Object.fromEntries(afterCancel.map((issue) => [issue.id, issue.status]))).toMatchObject({
       [runningChildId]: "cancelled",
       [todoChildId]: "cancelled",
       [doneChildId]: "done",
@@ -423,73 +372,41 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       .set({ status: "blocked", cancelledAt: null, updatedAt: new Date() })
       .where(eq(issues.id, todoChildId));
 
-    const restorePreview = await svc.preview(companyId, rootIssueId, {
-      mode: "restore",
-    });
-    expect(
-      restorePreview.issues.map((issue) => [
-        issue.id,
-        issue.skipped,
-        issue.skipReason,
-      ]),
-    ).toEqual([
+    const restorePreview = await svc.preview(companyId, rootIssueId, { mode: "restore" });
+    expect(restorePreview.issues.map((issue) => [issue.id, issue.skipped, issue.skipReason])).toEqual([
       [rootIssueId, true, "not_cancelled"],
       [runningChildId, false, null],
       [todoChildId, true, "changed_after_cancel"],
       [doneChildId, true, "not_cancelled"],
     ]);
-    expect(restorePreview.warnings.map((warning) => warning.code)).toContain(
-      "restore_conflicts_present",
-    );
+    expect(restorePreview.warnings.map((warning) => warning.code)).toContain("restore_conflicts_present");
 
     const restore = await svc.createHold(companyId, rootIssueId, {
       mode: "restore",
       reason: "resume useful work",
       actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
     });
-    const restored = await svc.restoreIssueStatusesForHold(
-      companyId,
-      rootIssueId,
-      restore.hold.id,
-      {
-        reason: "resume useful work",
-        actor: {
-          actorType: "user",
-          actorId: "board-user",
-          userId: "board-user",
-        },
-      },
-    );
+    const restored = await svc.restoreIssueStatusesForHold(companyId, rootIssueId, restore.hold.id, {
+      reason: "resume useful work",
+      actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
+    });
     expect(restored.updatedIssueIds).toEqual([runningChildId]);
 
     const afterRestore = await db
-      .select({
-        id: issues.id,
-        status: issues.status,
-        checkoutRunId: issues.checkoutRunId,
-        executionRunId: issues.executionRunId,
-      })
+      .select({ id: issues.id, status: issues.status, checkoutRunId: issues.checkoutRunId, executionRunId: issues.executionRunId })
       .from(issues)
       .where(inArray(issues.id, [runningChildId, todoChildId, doneChildId]));
-    expect(
-      Object.fromEntries(afterRestore.map((issue) => [issue.id, issue.status])),
-    ).toMatchObject({
+    expect(Object.fromEntries(afterRestore.map((issue) => [issue.id, issue.status]))).toMatchObject({
       [runningChildId]: "todo",
       [todoChildId]: "blocked",
       [doneChildId]: "done",
     });
 
     const holds = await db
-      .select({
-        id: issueTreeHolds.id,
-        mode: issueTreeHolds.mode,
-        status: issueTreeHolds.status,
-      })
+      .select({ id: issueTreeHolds.id, mode: issueTreeHolds.mode, status: issueTreeHolds.status })
       .from(issueTreeHolds)
       .where(inArray(issueTreeHolds.id, [cancel.hold.id, restore.hold.id]));
-    expect(
-      Object.fromEntries(holds.map((hold) => [hold.mode, hold.status])),
-    ).toMatchObject({
+    expect(Object.fromEntries(holds.map((hold) => [hold.mode, hold.status]))).toMatchObject({
       cancel: "released",
       restore: "released",
     });
@@ -575,10 +492,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
         source: "on_demand",
         triggerDetail: "manual",
         reason: "issue_commented",
-        payload: {
-          issueId: deepDescendantIssueId,
-          commentId: deepDescendantCommentId,
-        },
+        payload: { issueId: deepDescendantIssueId, commentId: deepDescendantCommentId },
         status: "queued",
         requestedByActorType: "agent",
         requestedByActorId: agentId,
@@ -591,10 +505,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
         source: "automation",
         triggerDetail: "system",
         reason: "issue_commented",
-        payload: {
-          issueId: deepDescendantIssueId,
-          commentId: deepDescendantCommentId,
-        },
+        payload: { issueId: deepDescendantIssueId, commentId: deepDescendantCommentId },
         status: "queued",
         requestedByActorType: "user",
         requestedByActorId: "board-user",
@@ -657,10 +568,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       reason: "operator requested pause",
       actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
     });
-    const deepDescendantGate = await treeSvc.getActivePauseHoldGate(
-      companyId,
-      deepDescendantIssueId,
-    );
+    const deepDescendantGate = await treeSvc.getActivePauseHoldGate(companyId, deepDescendantIssueId);
     expect(deepDescendantGate).toMatchObject({
       holdId: expect.any(String),
       rootIssueId,
@@ -689,46 +597,30 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       }),
     });
 
-    const checkedOutChild = await issueSvc.checkout(
-      deepDescendantIssueId,
-      agentId,
-      ["todo"],
-      deepDescendantRunId,
-    );
+    const checkedOutChild = await issueSvc.checkout(deepDescendantIssueId, agentId, ["todo"], deepDescendantRunId);
     expect(checkedOutChild.status).toBe("in_progress");
     expect(checkedOutChild.checkoutRunId).toBe(deepDescendantRunId);
 
-    const checkedOutRoot = await issueSvc.checkout(
-      rootIssueId,
-      agentId,
-      ["todo"],
-      rootRunId,
-    );
+    const checkedOutRoot = await issueSvc.checkout(rootIssueId, agentId, ["todo"], rootRunId);
     expect(checkedOutRoot.status).toBe("in_progress");
     expect(checkedOutRoot.checkoutRunId).toBe(rootRunId);
 
-    await db
-      .update(issues)
-      .set({
-        status: "todo",
-        checkoutRunId: null,
-        executionRunId: null,
-        executionAgentNameKey: null,
-        executionLockedAt: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(issues.id, rootIssueId));
-    await db
-      .update(issueTreeHolds)
-      .set({
-        status: "released",
-        releasedAt: new Date(),
-        releasedByActorType: "user",
-        releasedByUserId: "board-user",
-        releaseReason: "switch to full pause",
-        updatedAt: new Date(),
-      })
-      .where(eq(issueTreeHolds.rootIssueId, rootIssueId));
+    await db.update(issues).set({
+      status: "todo",
+      checkoutRunId: null,
+      executionRunId: null,
+      executionAgentNameKey: null,
+      executionLockedAt: null,
+      updatedAt: new Date(),
+    }).where(eq(issues.id, rootIssueId));
+    await db.update(issueTreeHolds).set({
+      status: "released",
+      releasedAt: new Date(),
+      releasedByActorType: "user",
+      releasedByUserId: "board-user",
+      releaseReason: "switch to full pause",
+      updatedAt: new Date(),
+    }).where(eq(issueTreeHolds.rootIssueId, rootIssueId));
     await treeSvc.createHold(companyId, rootIssueId, {
       mode: "pause",
       reason: "full pause",
@@ -736,14 +628,61 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
     });
 
-    const checkedOutLegacyFullPauseRoot = await issueSvc.checkout(
-      rootIssueId,
-      agentId,
-      ["todo"],
-      rootRunId,
-    );
+    const checkedOutLegacyFullPauseRoot = await issueSvc.checkout(rootIssueId, agentId, ["todo"], rootRunId);
     expect(checkedOutLegacyFullPauseRoot.status).toBe("in_progress");
     expect(checkedOutLegacyFullPauseRoot.checkoutRunId).toBe(rootRunId);
+  });
+
+  it("previews only executable current assignees as resume wake targets", async () => {
+    const companyId = randomUUID();
+    const rootId = randomUUID();
+    const readyAgentId = randomUUID();
+    const parkedAgentId = randomUUID();
+    const previousAgentId = randomUUID();
+    const runId = randomUUID();
+    await db.insert(companies).values({
+      id: companyId, name: "Resume preview", issuePrefix: "RESUME",
+    });
+    await db.insert(agents).values([readyAgentId, parkedAgentId, previousAgentId].map((id) => ({
+      id, companyId, name: id, role: "engineer", status: "idle", adapterType: "process",
+    })));
+    const children = ["todo", "in_progress", "in_review", "blocked", "backlog", "done"].map((status) => ({
+      id: randomUUID(), companyId, parentId: rootId, title: status, status,
+      assigneeAgentId: status === "blocked" || status === "backlog" ? parkedAgentId : readyAgentId,
+    }));
+    await db.insert(issues).values([
+      { id: rootId, companyId, title: "Unassigned root", status: "todo" },
+      ...children,
+    ]);
+    const svc = issueTreeControlService(db);
+    const pause = await svc.createHold(companyId, rootId, {
+      mode: "pause",
+      actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
+    });
+    expect(pause.hold.members?.find((member) => member.issueId === children[5].id)).toMatchObject({
+      skipped: true, skipReason: "terminal_status",
+    });
+    await db.update(issues).set({ status: "todo" }).where(eq(issues.id, children[5].id));
+    // A previous executor is observable while stopping, but is not the current assignee to wake.
+    await db.insert(heartbeatRuns).values({
+      id: runId, companyId, agentId: previousAgentId, invocationSource: "assignment",
+      status: "running", contextSnapshot: { issueId: children[0].id },
+    });
+    await db.update(issues).set({ executionRunId: runId }).where(eq(issues.id, children[0].id));
+
+    const preview = await svc.preview(companyId, rootId, { mode: "resume" });
+    expect(preview.totals.affectedIssues).toBe(7);
+    expect(preview.affectedAgents).toEqual([{ agentId: readyAgentId, issueCount: 4, activeRunCount: 0 }]);
+    expect(preview.totals.affectedAgents).toBe(1);
+    expect(preview.warnings).toContainEqual({
+      code: "resume_tasks_remain_idle",
+      message: "Blocked, backlog, and unassigned tasks will be unpaused but will not start.",
+      issueIds: [rootId, children[3].id, children[4].id].sort(),
+    });
+    const rows = await db.select().from(issues).where(eq(issues.companyId, companyId));
+    expect(rows.find((row) => row.id === children[3].id)?.status).toBe("blocked");
+    expect(rows.find((row) => row.id === children[4].id)?.status).toBe("backlog");
+    expect((await svc.getHold(companyId, pause.hold.id))?.status).toBe("active");
   });
 
   it("resumes subtree pauses by releasing matching pause holds", async () => {
@@ -789,19 +728,11 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
       reason: "pause child only",
       actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
     });
-    const nonSubtreePause = await treeSvc.createHold(
-      companyId,
-      nonSubtreeIssueId,
-      {
-        mode: "pause",
-        reason: "pause unrelated issue",
-        actor: {
-          actorType: "user",
-          actorId: "board-user",
-          userId: "board-user",
-        },
-      },
-    );
+    const nonSubtreePause = await treeSvc.createHold(companyId, nonSubtreeIssueId, {
+      mode: "pause",
+      reason: "pause unrelated issue",
+      actor: { actorType: "user", actorId: "board-user", userId: "board-user" },
+    });
 
     const resumed = await treeSvc.createHold(companyId, rootIssueId, {
       mode: "resume",
@@ -814,11 +745,7 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
     expect(resumed.resumedPauseHoldIds).toEqual([subtreePause.hold.id]);
 
     const rows = await db
-      .select({
-        id: issueTreeHolds.id,
-        status: issueTreeHolds.status,
-        releaseMetadata: issueTreeHolds.releaseMetadata,
-      })
+      .select({ id: issueTreeHolds.id, status: issueTreeHolds.status, releaseMetadata: issueTreeHolds.releaseMetadata })
       .from(issueTreeHolds)
       .where(eq(issueTreeHolds.companyId, companyId));
     const byId = new Map(rows.map((row) => [row.id, row] as const));
@@ -826,19 +753,15 @@ describeEmbeddedPostgres("issueTreeControlService", () => {
     expect(byId.get(nonSubtreePause.hold.id)?.status).toBe("active");
     expect(byId.get(resumed.hold.id)?.status).toBe("released");
 
-    const releaseMetadata = byId.get(subtreePause.hold.id)
-      ?.releaseMetadata as Record<string, unknown> | null;
+    const releaseMetadata = byId.get(subtreePause.hold.id)?.releaseMetadata as
+      | Record<string, unknown>
+      | null;
     expect(releaseMetadata).toMatchObject({
       resumedByResumeHoldId: resumed.hold.id,
       resumeHoldMode: "tree_resume",
       resumedPauseHoldId: subtreePause.hold.id,
     });
-    expect(
-      byId.get(resumed.hold.id)?.releaseMetadata as Record<
-        string,
-        unknown
-      > | null,
-    ).toMatchObject({
+    expect((byId.get(resumed.hold.id)?.releaseMetadata as Record<string, unknown> | null)).toMatchObject({
       resumedPauseHoldIds: [subtreePause.hold.id],
       resumeMode: "subtree",
     });
