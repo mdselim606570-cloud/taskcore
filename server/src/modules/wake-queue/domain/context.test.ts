@@ -78,10 +78,7 @@ describe("enrichPromotedWakeContext", () => {
       payload: { commentId: "comment-2" },
     });
 
-    expect(result.contextSnapshot.wakeCommentIds).toEqual([
-      "comment-1",
-      "comment-2",
-    ]);
+    expect(result.contextSnapshot.wakeCommentIds).toEqual(["comment-1", "comment-2"]);
     expect(result.contextSnapshot.commentId).toBe("comment-2");
     expect(result.contextSnapshot.wakeCommentId).toBe("comment-2");
     expect(result.contextSnapshot.taskcoreWakeComment).toBeUndefined();
@@ -98,9 +95,7 @@ describe("enrichPromotedWakeContext", () => {
       // should be cleared alongside the stale text projections.
       issueId: "issue-1",
       executionStage: { stage: "review" },
-      planReviewInteraction: {
-        acceptedTargetRevision: { revisionId: "revision-1" },
-      },
+      planReviewInteraction: { acceptedTargetRevision: { revisionId: "revision-1" } },
       acceptedPlanWakeRouting: { targetAgentId: "agent-1" },
       workspaceRefreshReason: "accepted_plan_confirmation",
     };
@@ -123,11 +118,40 @@ describe("enrichPromotedWakeContext", () => {
     expect(result.contextSnapshot.planReviewInteraction).toEqual({
       acceptedTargetRevision: { revisionId: "revision-1" },
     });
-    expect(result.contextSnapshot.acceptedPlanWakeRouting).toEqual({
-      targetAgentId: "agent-1",
+    expect(result.contextSnapshot.acceptedPlanWakeRouting).toEqual({ targetAgentId: "agent-1" });
+    expect(result.contextSnapshot.workspaceRefreshReason).toBe("accepted_plan_confirmation");
+  });
+
+  it("restores the issue scope of a payload-only receipt without overwriting a queued context", () => {
+    const payloadOnly = enrichPromotedWakeContext({
+      contextSnapshot: {},
+      reason: "task_retry",
+      source: "on_demand",
+      triggerDetail: "manual",
+      payload: { issueId: "issue-1", taskRetry: { schema: "taskcore.task-retry.v1" } },
     });
-    expect(result.contextSnapshot.workspaceRefreshReason).toBe(
-      "accepted_plan_confirmation",
-    );
+    expect(payloadOnly.contextSnapshot).toMatchObject({
+      issueId: "issue-1", taskId: "issue-1", taskKey: "issue-1", wakeReason: "task_retry",
+    });
+
+    const queued = enrichPromotedWakeContext({
+      contextSnapshot: { issueId: "issue-1", taskId: "task-1", taskKey: "TASK-1" },
+      reason: "issue_commented",
+      source: "automation",
+      triggerDetail: null,
+      payload: { issueId: "issue-2" },
+    });
+    expect(queued.contextSnapshot).toMatchObject({ issueId: "issue-1", taskId: "task-1", taskKey: "TASK-1" });
+  });
+});
+
+describe("context compaction wakes", () => {
+  it("never merge with ordinary wakes, in either order", async () => {
+    const { wakeMustNotJoinActiveRun } = await import("./context.js");
+    const compaction = { issueId: "issue-1", contextCompactionRequestId: "req-1" };
+    const comment = { issueId: "issue-1", wakeCommentId: "comment-1" };
+    expect(wakeMustNotJoinActiveRun(compaction, comment, false)).toBe(true);
+    expect(wakeMustNotJoinActiveRun(comment, compaction, false)).toBe(true);
+    expect(wakeMustNotJoinActiveRun(comment, { issueId: "issue-1", wakeCommentId: "comment-2" }, false)).toBe(false);
   });
 });
