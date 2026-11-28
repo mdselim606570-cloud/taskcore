@@ -1,8 +1,10 @@
+import { FILE_DROP_TARGET_ATTRIBUTE } from "../lib/file-drop-target";
 import { AgentAvatar } from "./AgentAvatar";
 import {
   Component,
   type ClipboardEvent,
   type ErrorInfo,
+  type KeyboardEvent,
   forwardRef,
   useCallback,
   useEffect,
@@ -46,15 +48,8 @@ import {
   buildUserMentionHref,
 } from "@taskcore/shared";
 import { Boxes, CalendarClock, Flag, Hash, User, X } from "lucide-react";
-import {
-  applyMentionChipDecoration,
-  clearMentionChipDecoration,
-  parseMentionChipHref,
-} from "../lib/mention-chips";
-import {
-  MentionAwareLinkNode,
-  mentionAwareLinkNodeReplacement,
-} from "../lib/mention-aware-link-node";
+import { applyMentionChipDecoration, clearMentionChipDecoration, parseMentionChipHref } from "../lib/mention-chips";
+import { MentionAwareLinkNode, mentionAwareLinkNodeReplacement } from "../lib/mention-aware-link-node";
 import { mentionDeletionPlugin } from "../lib/mention-deletion";
 import { looksLikeMarkdownPaste } from "../lib/markdownPaste";
 import { normalizeMarkdown } from "../lib/normalize-markdown";
@@ -63,12 +58,13 @@ import {
   unescapeAngleBracketEscapes,
 } from "../lib/angle-bracket-markdown";
 import { unescapeBlockquoteMarkers } from "../lib/blockquote-markdown";
+import { unescapeIntrawordUnderscores } from "../lib/underscore-markdown";
+import { unescapeEqualsSigns } from "../lib/equals-markdown";
+import { preserveTrailingMarkdownSpaces, restoreTrailingMarkdownSpaces } from "../lib/trailing-markdown-spaces";
 import { pasteNormalizationPlugin } from "../lib/paste-normalization";
 import { cn } from "../lib/utils";
-import {
-  useEditorAutocomplete,
-  type SlashCommandOption,
-} from "../context/EditorAutocompleteContext";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { useEditorAutocomplete, type SlashCommandOption } from "../context/EditorAutocompleteContext";
 
 /* ---- Mention types ---- */
 
@@ -92,6 +88,7 @@ export interface MentionOption {
 interface MarkdownEditorProps {
   value: string;
   onChange: (value: string) => void;
+  ariaLabel?: string;
   placeholder?: string;
   className?: string;
   contentClassName?: string;
@@ -106,8 +103,10 @@ interface MarkdownEditorProps {
   mentions?: MentionOption[];
   /** Capability-aware action commands supplied by the owning composer. */
   actionCommands?: SlashCommandOption[];
-  /** Called on Cmd/Ctrl+Enter */
+  /** Called on the configured submit shortcut. */
   onSubmit?: () => void;
+  /** Task composers use Enter; document editors retain Cmd/Ctrl+Enter by default. */
+  submitKey?: "enter" | "mod-enter";
   /** Render the rich editor without allowing edits. */
   readOnly?: boolean;
 }
@@ -143,10 +142,7 @@ class MarkdownEditorRichErrorBoundary extends Component<
 }
 
 function readHtmlAttribute(attrs: string, name: string): string | null {
-  const match = new RegExp(
-    `${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`,
-    "i",
-  ).exec(attrs);
+  const match = new RegExp(`${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs);
   return match?.[2] ?? match?.[3] ?? match?.[4] ?? null;
 }
 
@@ -177,9 +173,7 @@ function convertHtmlImagesToMarkdown(text: string): string {
  * rewrite has to match a bare `<img` tag before the escape hides it.
  */
 function prepareMarkdownForEditor(value: string): string {
-  const normalizedLineEndings = value
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n");
+  const normalizedLineEndings = value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   // Recover escaped blockquotes (`\>`) so `>`-prefixed content renders as a real
   // blockquote in the editor as well as on display (keeps import/export in sync).
   const withBlockquotes = unescapeBlockquoteMarkers(normalizedLineEndings);
@@ -188,7 +182,7 @@ function prepareMarkdownForEditor(value: string): string {
   // HTML construct would throw and drop the whole component to raw source.
   // Escaping those brackets keeps ordinary prose — `<name>`, `</close>` — in the
   // rich editor. `toStoredMarkdown` reverses it on the way out.
-  return escapeUnsupportedAngleBrackets(withImages);
+  return preserveTrailingMarkdownSpaces(escapeUnsupportedAngleBrackets(withImages));
 }
 
 /**
@@ -198,7 +192,10 @@ function prepareMarkdownForEditor(value: string): string {
  * feed agent prompts and must stay in the clean, human-authored form.
  */
 function toStoredMarkdown(markdown: string): string {
-  return unescapeAngleBracketEscapes(unescapeBlockquoteMarkers(markdown));
+  const withTrailingSpaces = restoreTrailingMarkdownSpaces(markdown);
+  // Unescape underscores and `=` first, on the exporter's exact text: removing `\<`
+  // or `\>` can turn following lines into HTML or blockquotes and move code ranges.
+  return unescapeAngleBracketEscapes(unescapeBlockquoteMarkers(unescapeEqualsSigns(unescapeIntrawordUnderscores(withTrailingSpaces))));
 }
 
 function escapeRegExp(value: string): string {
@@ -219,9 +216,7 @@ function hasMeaningfulEditorContent(node: Node | null): boolean {
     return true;
   }
 
-  return Array.from(element.childNodes).some((child) =>
-    hasMeaningfulEditorContent(child),
-  );
+  return Array.from(element.childNodes).some((child) => hasMeaningfulEditorContent(child));
 }
 
 function hasMarkdownImage(value: string): boolean {
@@ -240,16 +235,14 @@ function isRichEditorDomEmpty(
   const visibleText = (editable.textContent ?? "").trim();
   if (visibleText.length === 0) {
     if (expectedHasImage) return false;
-    return !Array.from(editable.childNodes).some((child) =>
-      hasMeaningfulEditorContent(child),
-    );
+    return !Array.from(editable.childNodes).some((child) => hasMeaningfulEditorContent(child));
   }
 
   const normalizedPlaceholder = placeholder?.trim();
   if (
-    normalizedPlaceholder &&
-    visibleText === normalizedPlaceholder &&
-    expectedText !== normalizedPlaceholder
+    normalizedPlaceholder
+    && visibleText === normalizedPlaceholder
+    && expectedText !== normalizedPlaceholder
   ) {
     if (expectedHasImage) return false;
     return true;
@@ -370,10 +363,7 @@ const FALLBACK_CODE_BLOCK_DESCRIPTOR: CodeBlockEditorDescriptor = {
 export function findMentionMatch(
   text: string,
   offset: number,
-): Pick<
-  MentionState,
-  "trigger" | "marker" | "query" | "atPos" | "endPos"
-> | null {
+): Pick<MentionState, "trigger" | "marker" | "query" | "atPos" | "endPos"> | null {
   let atPos = -1;
   let trigger: MentionState["trigger"] | null = null;
   let marker: MentionState["marker"] | null = null;
@@ -392,11 +382,7 @@ export function findMentionMatch(
 
   if (atPos === -1) return null;
   const query = text.slice(atPos + 1, offset);
-  if (
-    trigger === "skill" &&
-    /\s/.test(query) &&
-    !query.toLowerCase().startsWith("routine:")
-  ) {
+  if (trigger === "skill" && /\s/.test(query) && !query.toLowerCase().startsWith("routine:")) {
     return null;
   }
 
@@ -416,37 +402,26 @@ interface CaretRect {
   x: number;
 }
 
-function measureCaretRect(
-  textNode: Text,
-  offset: number,
-  atPos: number,
-): CaretRect {
+function measureCaretRect(textNode: Text, offset: number, atPos: number): CaretRect {
   const length = textNode.textContent?.length ?? 0;
-  const rectFromRange = (
-    start: number,
-    end: number,
-    side: "right" | "left",
-  ): CaretRect | null => {
+  const rectFromRange = (start: number, end: number, side: "right" | "left"): CaretRect | null => {
     if (start < 0 || end > length || end <= start) return null;
     const range = document.createRange();
     range.setStart(textNode, start);
     range.setEnd(textNode, end);
     const rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return null;
-    return {
-      top: rect.top,
-      bottom: rect.bottom,
-      x: side === "right" ? rect.right : rect.left,
-    };
+    return { top: rect.top, bottom: rect.bottom, x: side === "right" ? rect.right : rect.left };
   };
 
   // Prefer the character immediately before the caret — its right edge IS the caret X
   // and its top/bottom describe the active line. Falls back to the char after the caret
   // and finally the @ marker if nothing else gives us a valid rect.
   return (
-    rectFromRange(Math.max(0, offset - 1), offset, "right") ??
-    rectFromRange(offset, Math.min(length, offset + 1), "left") ??
-    rectFromRange(atPos, atPos + 1, "right") ?? { top: 0, bottom: 0, x: 0 }
+    rectFromRange(Math.max(0, offset - 1), offset, "right")
+    ?? rectFromRange(offset, Math.min(length, offset + 1), "left")
+    ?? rectFromRange(atPos, atPos + 1, "right")
+    ?? { top: 0, bottom: 0, x: 0 }
   );
 }
 
@@ -506,10 +481,7 @@ function getMentionMenuViewport(): MentionMenuViewport {
 export function computeMentionMenuPosition(
   anchor: Pick<MentionState, "viewportTop" | "viewportBottom" | "viewportLeft">,
   viewport: MentionMenuViewport,
-  menuSize: MentionMenuSize = {
-    width: MENTION_MENU_WIDTH,
-    height: MENTION_MENU_HEIGHT,
-  },
+  menuSize: MentionMenuSize = { width: MENTION_MENU_WIDTH, height: MENTION_MENU_HEIGHT },
 ) {
   const minLeft = viewport.offsetLeft + MENTION_MENU_PADDING;
   const maxLeft = viewport.offsetLeft + viewport.width - menuSize.width;
@@ -521,8 +493,7 @@ export function computeMentionMenuPosition(
   const desiredTop = viewport.offsetTop + anchor.viewportTop;
   let top: number;
   if (desiredTop > maxTop) {
-    const flipped =
-      viewport.offsetTop + anchor.viewportBottom - menuSize.height;
+    const flipped = viewport.offsetTop + anchor.viewportBottom - menuSize.height;
     top = Math.max(minTop, Math.min(flipped, maxTop));
   } else {
     top = Math.max(minTop, desiredTop);
@@ -530,40 +501,59 @@ export function computeMentionMenuPosition(
 
   // Place the menu's left edge a small gap to the right of the caret X so
   // there's roughly a space-width of breathing room between cursor and menu.
-  const desiredLeft =
-    viewport.offsetLeft + anchor.viewportLeft + MENTION_MENU_CARET_GAP;
+  const desiredLeft = viewport.offsetLeft + anchor.viewportLeft + MENTION_MENU_CARET_GAP;
   const left = Math.max(minLeft, Math.min(desiredLeft, maxLeft));
 
   // The menu can grow beyond its estimated width for long task names.
   // Constrain its actual layout to the space remaining beside the caret.
-  const maxWidth = Math.max(
-    0,
-    viewport.offsetLeft + viewport.width - MENTION_MENU_PADDING - left,
-  );
+  const maxWidth = Math.max(0, viewport.offsetLeft + viewport.width - MENTION_MENU_PADDING - left);
   return { top, left, maxWidth };
 }
 
-function getMentionMenuSize(optionCount: number): MentionMenuSize {
-  const visibleRows = Math.max(1, Math.min(optionCount, 8));
+function getMentionMenuSize(options: AutocompleteOption[]): MentionMenuSize {
+  const rowHeight = Math.min(options.length, 8) * MENTION_MENU_ROW_HEIGHT;
   return {
     width: MENTION_MENU_WIDTH,
     height: Math.min(
       MENTION_MENU_HEIGHT,
-      visibleRows * MENTION_MENU_ROW_HEIGHT + MENTION_MENU_CHROME_HEIGHT,
+      Math.max(MENTION_MENU_ROW_HEIGHT, rowHeight) + MENTION_MENU_CHROME_HEIGHT,
     ),
   };
 }
 
-function nodeInsideCodeLike(
-  container: HTMLElement,
-  node: Node | null,
-): boolean {
+function computeSlashMenuPosition(
+  composer: DOMRect,
+  viewport: MentionMenuViewport,
+  menuSize: MentionMenuSize,
+) {
+  const minLeft = viewport.offsetLeft + MENTION_MENU_PADDING;
+  const minTop = viewport.offsetTop + MENTION_MENU_PADDING;
+  const width = Math.min(composer.width, Math.max(0, viewport.width - MENTION_MENU_PADDING * 2));
+  const maxLeft = viewport.offsetLeft + viewport.width - MENTION_MENU_PADDING - width;
+  const left = Math.max(minLeft, Math.min(viewport.offsetLeft + composer.left, maxLeft));
+  const above = viewport.offsetTop + composer.top - menuSize.height - MENTION_MENU_PADDING;
+  const below = viewport.offsetTop + composer.bottom + MENTION_MENU_PADDING;
+  const maxTop = viewport.offsetTop + viewport.height - menuSize.height - MENTION_MENU_PADDING;
+  const top = Math.max(minTop, Math.min(above >= minTop ? above : below, maxTop));
+  return { top, left, width, maxWidth: width };
+}
+
+// CodeMirror's editable surface is `.cm-content`, not a `pre` or `code` node.
+// MDXEditor wraps that surface in a hashed `codeMirrorWrapper` class. A paste
+// that starts inside either of those belongs to the nested editor.
+const CODE_LIKE_SELECTOR = [
+  "pre",
+  "code",
+  ".cm-editor",
+  ".cm-content",
+  "[class*='codeMirrorWrapper']",
+  "[class*='codeBlockEditor']",
+].join(",");
+
+function nodeInsideCodeLike(container: HTMLElement, node: Node | null): boolean {
   if (!node || !container.contains(node)) return false;
-  const el =
-    node.nodeType === Node.ELEMENT_NODE
-      ? (node as HTMLElement)
-      : node.parentElement;
-  return Boolean(el?.closest("pre, code"));
+  const el = node instanceof Element ? node : node.parentElement;
+  return Boolean(el?.closest(CODE_LIKE_SELECTOR));
 }
 
 function isSelectionInsideCodeLikeElement(container: HTMLElement | null) {
@@ -574,6 +564,17 @@ function isSelectionInsideCodeLikeElement(container: HTMLElement | null) {
     if (nodeInsideCodeLike(container, node)) return true;
   }
   return false;
+}
+
+function isPasteInsideCodeLikeElement(
+  container: HTMLElement | null,
+  event: { target: EventTarget | null },
+): boolean {
+  if (!container) return false;
+  if (event.target instanceof Node && nodeInsideCodeLike(container, event.target)) return true;
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  if (active instanceof Node && nodeInsideCodeLike(container, active)) return true;
+  return isSelectionInsideCodeLikeElement(container);
 }
 
 /** The human title of an issue mention — `name` minus its leading identifier. */
@@ -591,16 +592,16 @@ function mentionMarkdown(option: MentionOption): string {
     // Insert a compact issue link (e.g. `[PAP-123](/issues/PAP-123)`). The chip
     // decorator recognizes this href as an `issue` mention and renders it as a
     // task chip; MarkdownBody linkifies the same href on display.
-    return `[${option.issueIdentifier}](${buildIssueReferenceHref(option.issueIdentifier)}) `;
+    return `[${option.issueIdentifier}](${buildIssueReferenceHref(option.issueIdentifier)})`;
   }
   if (option.kind === "project" && option.projectId) {
-    return `[@${option.name}](${buildProjectMentionHref(option.projectId, option.projectColor ?? null)}) `;
+    return `[@${option.name}](${buildProjectMentionHref(option.projectId, option.projectColor ?? null)})`;
   }
   if (option.kind === "user" && option.userId) {
-    return `[@${option.name}](${buildUserMentionHref(option.userId)}) `;
+    return `[@${option.name}](${buildUserMentionHref(option.userId)})`;
   }
   const agentId = option.agentId ?? option.id.replace(/^agent:/, "");
-  return `[@${option.name}](${buildAgentMentionHref(agentId, option.agentIcon ?? null)}) `;
+  return `[@${option.name}](${buildAgentMentionHref(agentId, option.agentIcon ?? null)})`;
 }
 
 function slashCommandLabel(option: SlashCommandOption): string {
@@ -610,22 +611,18 @@ function slashCommandLabel(option: SlashCommandOption): string {
 }
 
 function slashCommandMarkdown(option: SlashCommandOption): string {
-  // MDXEditor trims an ordinary trailing space when setMarkdown re-imports the
-  // command. Keep a non-breaking separator in the document so subsequent text
-  // is inserted as the command argument instead of being glued to the token.
-  if (option.kind === "action") return `/${option.command}\u00a0`;
+  if (option.kind === "action") return `/${option.command}`;
   if (option.kind === "routine") {
-    return `[${slashCommandLabel(option)}](${buildRoutineMentionHref(option.routineId)}) `;
+    return `[${slashCommandLabel(option)}](${buildRoutineMentionHref(option.routineId)})`;
   }
-  return `[/${option.slug}](${option.href}) `;
+  return `[/${option.slug}](${option.href})`;
 }
 
 function autocompleteMarkdown(option: AutocompleteOption): string {
-  return option.kind === "skill" ||
-    option.kind === "routine" ||
-    option.kind === "action"
+  const token = option.kind === "skill" || option.kind === "routine" || option.kind === "action"
     ? slashCommandMarkdown(option)
     : mentionMarkdown(option);
+  return `${token} `;
 }
 
 export function shouldAcceptAutocompleteKey(
@@ -639,30 +636,19 @@ export function shouldAcceptAutocompleteKey(
 }
 
 export function isSameAutocompleteSession(
-  left: Pick<
-    MentionState,
-    "trigger" | "marker" | "query" | "textNode" | "atPos" | "endPos"
-  > | null,
-  right: Pick<
-    MentionState,
-    "trigger" | "marker" | "query" | "textNode" | "atPos" | "endPos"
-  > | null,
+  left: Pick<MentionState, "trigger" | "marker" | "query" | "textNode" | "atPos" | "endPos"> | null,
+  right: Pick<MentionState, "trigger" | "marker" | "query" | "textNode" | "atPos" | "endPos"> | null,
 ): boolean {
   if (!left || !right) return false;
-  return (
-    left.trigger === right.trigger &&
-    left.marker === right.marker &&
-    left.query === right.query &&
-    left.textNode === right.textNode &&
-    left.atPos === right.atPos &&
-    left.endPos === right.endPos
-  );
+  return left.trigger === right.trigger
+    && left.marker === right.marker
+    && left.query === right.query
+    && left.textNode === right.textNode
+    && left.atPos === right.atPos
+    && left.endPos === right.endPos;
 }
 
-function autocompleteOptionMatchesLink(
-  option: AutocompleteOption,
-  href: string,
-): boolean {
+function autocompleteOptionMatchesLink(option: AutocompleteOption, href: string): boolean {
   if (option.kind === "action") return false;
   const parsed = parseMentionChipHref(href);
   if (!parsed) return false;
@@ -675,9 +661,7 @@ function autocompleteOptionMatchesLink(
   }
 
   if (option.kind === "issue" && option.issueIdentifier) {
-    return (
-      parsed.kind === "issue" && parsed.identifier === option.issueIdentifier
-    );
+    return parsed.kind === "issue" && parsed.identifier === option.issueIdentifier;
   }
   if (option.kind === "project" && option.projectId) {
     return parsed.kind === "project" && parsed.projectId === option.projectId;
@@ -696,51 +680,46 @@ export function findClosestAutocompleteAnchor(
   origin?: Pick<MentionState, "left" | "top"> | null,
 ): HTMLAnchorElement | null {
   const matchingMentions = Array.from(editable.querySelectorAll("a"))
-    .filter(
-      (node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement,
-    )
-    .filter((link) =>
-      autocompleteOptionMatchesLink(option, link.getAttribute("href") ?? ""),
-    );
+    .filter((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement)
+    .filter((link) => autocompleteOptionMatchesLink(option, link.getAttribute("href") ?? ""));
 
   if (matchingMentions.length === 0) return null;
   if (!origin) return matchingMentions[0] ?? null;
 
   const containerRect = editable.getBoundingClientRect();
-  return (
-    matchingMentions.sort((a, b) => {
-      const rectA = a.getBoundingClientRect();
-      const rectB = b.getBoundingClientRect();
-      const leftA = rectA.left - containerRect.left;
-      const topA = rectA.top - containerRect.top;
-      const leftB = rectB.left - containerRect.left;
-      const topB = rectB.top - containerRect.top;
-      const distA = Math.hypot(leftA - origin.left, topA - origin.top);
-      const distB = Math.hypot(leftB - origin.left, topB - origin.top);
-      return distA - distB;
-    })[0] ?? null
-  );
+  return matchingMentions.sort((a, b) => {
+    const rectA = a.getBoundingClientRect();
+    const rectB = b.getBoundingClientRect();
+    const leftA = rectA.left - containerRect.left;
+    const topA = rectA.top - containerRect.top;
+    const leftB = rectB.left - containerRect.left;
+    const topB = rectB.top - containerRect.top;
+    const distA = Math.hypot(leftA - origin.left, topA - origin.top);
+    const distB = Math.hypot(leftB - origin.left, topB - origin.top);
+    return distA - distB;
+  })[0] ?? null;
 }
 
-export function placeCaretAfterMentionAnchor(
-  target: HTMLAnchorElement,
-): boolean {
+export function placeCaretAfterMentionAnchor(target: HTMLAnchorElement): boolean {
   const selection = window.getSelection();
   if (!selection) return false;
 
   const range = document.createRange();
   const nextSibling = target.nextSibling;
-  if (nextSibling?.nodeType === Node.TEXT_NODE) {
-    const text = nextSibling.textContent ?? "";
-    if (text.startsWith(" ")) {
-      range.setStart(nextSibling, 1);
+  const nextText = nextSibling instanceof HTMLElement && nextSibling.hasAttribute("data-lexical-text")
+    ? nextSibling.firstChild
+    : nextSibling;
+  if (nextText?.nodeType === Node.TEXT_NODE) {
+    const text = nextText.textContent ?? "";
+    if (text.startsWith(" ") || text.startsWith("\u00a0")) {
+      range.setStart(nextText, 1);
       range.collapse(true);
       selection.removeAllRanges();
       selection.addRange(range);
       return true;
     }
     if (text.length > 0) {
-      range.setStart(nextSibling, 0);
+      range.setStart(nextText, 0);
       range.collapse(true);
       selection.removeAllRanges();
       selection.addRange(range);
@@ -759,7 +738,9 @@ export function placeCaretAtEditableEnd(target: HTMLElement): boolean {
   const selection = window.getSelection();
   if (!selection) return false;
   const range = document.createRange();
-  range.selectNodeContents(target);
+  let end: Node = target;
+  while (end.lastChild) end = end.lastChild;
+  range.selectNodeContents(end.nodeType === Node.TEXT_NODE ? end : target);
   range.collapse(false);
   selection.removeAllRanges();
   selection.addRange(range);
@@ -767,45 +748,45 @@ export function placeCaretAtEditableEnd(target: HTMLElement): boolean {
 }
 
 /** Replace the active autocomplete token in the markdown string with the selected token. */
-function applyMention(
-  markdown: string,
-  state: MentionState,
-  option: AutocompleteOption,
-): string {
+function applyMention(markdown: string, state: MentionState, option: AutocompleteOption): string {
+  const source = restoreTrailingMarkdownSpaces(markdown);
   const search = `${state.marker}${state.query}`;
   const replacement = autocompleteMarkdown(option);
-  const idx = markdown.lastIndexOf(search);
+  const idx = source.lastIndexOf(search);
   if (idx === -1) return markdown;
-  return (
-    markdown.slice(0, idx) + replacement + markdown.slice(idx + search.length)
-  );
+  return source.slice(0, idx) + replacement + source.slice(idx + search.length);
 }
 
 /* ---- Component ---- */
 
-export const MarkdownEditor = forwardRef<
-  MarkdownEditorRef,
-  MarkdownEditorProps
->(function MarkdownEditor(
-  {
-    value,
-    onChange,
-    placeholder,
-    className,
-    contentClassName,
-    onBlur,
-    imageUploadHandler,
-    onDropFile,
-    fileDropTarget = "editor",
-    bordered = true,
-    mentions,
-    actionCommands = [],
-    onSubmit,
-    readOnly = false,
-  }: MarkdownEditorProps,
-  forwardedRef,
-) {
+export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>(function MarkdownEditor({
+  value,
+  onChange,
+  ariaLabel,
+  placeholder,
+  className,
+  contentClassName,
+  onBlur,
+  imageUploadHandler,
+  onDropFile,
+  fileDropTarget = "editor",
+  bordered = true,
+  mentions,
+  actionCommands = [],
+  onSubmit,
+  submitKey = "mod-enter",
+  readOnly = false,
+}: MarkdownEditorProps, forwardedRef) {
   const editorValue = useMemo(() => prepareMarkdownForEditor(value), [value]);
+  function isSubmitShortcut(event: KeyboardEvent<HTMLElement>): boolean {
+    return !readOnly
+      && event.key === "Enter"
+      && !event.nativeEvent.isComposing
+      && event.keyCode !== 229
+      && !event.shiftKey
+      && !event.altKey
+      && (submitKey === "enter" || event.metaKey || event.ctrlKey);
+  }
   const { slashCommands: sharedSlashCommands } = useEditorAutocomplete();
   const slashCommands = useMemo(
     () => [...actionCommands, ...sharedSlashCommands],
@@ -826,8 +807,7 @@ export const MarkdownEditor = forwardRef<
   const echoIgnoreMarkdownRef = useRef<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [richEditorError, setRichEditorError] =
-    useState<RichEditorError | null>(null);
+  const [richEditorError, setRichEditorError] = useState<RichEditorError | null>(null);
   const dragDepthRef = useRef(0);
 
   // Stable ref for imageUploadHandler so plugins don't recreate on every render
@@ -841,10 +821,10 @@ export const MarkdownEditor = forwardRef<
   const autocompleteOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const skillEnterArmedRef = useRef(false);
   const autocompleteSelectionHandledRef = useRef(false);
-  const mentionActive =
-    mentionState !== null &&
-    ((mentionState.trigger === "mention" && Boolean(mentions?.length)) ||
-      (mentionState.trigger === "skill" && slashCommands.length > 0));
+  const mentionActive = mentionState !== null && (
+    (mentionState.trigger === "mention" && Boolean(mentions?.length))
+    || (mentionState.trigger === "skill" && slashCommands.length > 0)
+  );
   const mentionOptionByKey = useMemo(() => {
     const map = new Map<string, MentionOption>();
     for (const mention of mentions ?? []) {
@@ -882,9 +862,7 @@ export const MarkdownEditor = forwardRef<
       return slashCommands
         .filter((command) => {
           if (!q) return true;
-          return command.aliases.some((alias) =>
-            alias.toLowerCase().includes(q),
-          );
+          return command.aliases.some((alias) => alias.toLowerCase().includes(q));
         })
         .slice(0, MAX_AUTOCOMPLETE_OPTIONS);
     }
@@ -894,69 +872,57 @@ export const MarkdownEditor = forwardRef<
       .slice(0, MAX_AUTOCOMPLETE_OPTIONS);
   }, [mentionState, mentions, slashCommands]);
 
-  const insertMarkdown = useCallback(
-    (markdown: string) => {
-      if (readOnly) return;
-      if (!richEditorError && ref.current) {
-        // MDXEditor's insertMarkdown silently no-ops without a Lexical selection
-        // (an editor that was never focused). Focus first — the callback runs
-        // once focus (and a selection: caret kept, else rootEnd) is in place.
-        const editor = ref.current;
-        // Inserted markdown reaches the same importer as the mounted document, so
-        // it needs the same angle-bracket escaping to survive it.
-        const editorMarkdown = escapeUnsupportedAngleBrackets(markdown);
-        editor.focus(() => editor.insertMarkdown(editorMarkdown), {
-          defaultSelection: "rootEnd",
-        });
+  const insertMarkdown = useCallback((markdown: string) => {
+    if (readOnly) return;
+    if (!richEditorError && ref.current) {
+      // MDXEditor's insertMarkdown silently no-ops without a Lexical selection
+      // (an editor that was never focused). Focus first — the callback runs
+      // once focus (and a selection: caret kept, else rootEnd) is in place.
+      const editor = ref.current;
+      // Inserted markdown reaches the same importer as the mounted document, so
+      // it needs the same angle-bracket escaping to survive it.
+      const editorMarkdown = escapeUnsupportedAngleBrackets(markdown);
+      editor.focus(() => editor.insertMarkdown(editorMarkdown), { defaultSelection: "rootEnd" });
+      return;
+    }
+    const textarea = fallbackTextareaRef.current;
+    if (!textarea) {
+      onChange(`${value}${markdown}`);
+      return;
+    }
+    const start = textarea.selectionStart ?? value.length;
+    const end = textarea.selectionEnd ?? value.length;
+    const next = `${value.slice(0, start)}${markdown}${value.slice(end)}`;
+    onChange(next);
+    requestAnimationFrame(() => {
+      textarea.focus();
+      const cursor = start + markdown.length;
+      textarea.setSelectionRange(cursor, cursor);
+    });
+  }, [onChange, readOnly, richEditorError, value]);
+
+  useImperativeHandle(forwardedRef, () => ({
+    focus: () => {
+      if (richEditorError) {
+        fallbackTextareaRef.current?.focus();
         return;
       }
-      const textarea = fallbackTextareaRef.current;
-      if (!textarea) {
-        onChange(`${value}${markdown}`);
-        return;
-      }
-      const start = textarea.selectionStart ?? value.length;
-      const end = textarea.selectionEnd ?? value.length;
-      const next = `${value.slice(0, start)}${markdown}${value.slice(end)}`;
-      onChange(next);
-      requestAnimationFrame(() => {
-        textarea.focus();
-        const cursor = start + markdown.length;
-        textarea.setSelectionRange(cursor, cursor);
-      });
+      ref.current?.focus(undefined, { defaultSelection: "rootEnd" });
     },
-    [onChange, readOnly, richEditorError, value],
-  );
-
-  useImperativeHandle(
-    forwardedRef,
-    () => ({
-      focus: () => {
-        if (richEditorError) {
-          fallbackTextareaRef.current?.focus();
-          return;
-        }
-        ref.current?.focus(undefined, { defaultSelection: "rootEnd" });
-      },
-      insertMarkdown,
-      clear: () => {
-        latestValueRef.current = "";
-        echoIgnoreMarkdownRef.current = "";
-        ref.current?.setMarkdown("");
-        if (fallbackTextareaRef.current) fallbackTextareaRef.current.value = "";
-      },
-    }),
-    [insertMarkdown, richEditorError],
-  );
-
-  const autoSizeFallbackTextarea = useCallback(
-    (element: HTMLTextAreaElement | null) => {
-      if (!element) return;
-      element.style.height = "auto";
-      element.style.height = `${element.scrollHeight}px`;
+    insertMarkdown,
+    clear: () => {
+      latestValueRef.current = "";
+      echoIgnoreMarkdownRef.current = "";
+      ref.current?.setMarkdown("");
+      if (fallbackTextareaRef.current) fallbackTextareaRef.current.value = "";
     },
-    [],
-  );
+  }), [insertMarkdown, richEditorError]);
+
+  const autoSizeFallbackTextarea = useCallback((element: HTMLTextAreaElement | null) => {
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, []);
 
   useEffect(() => {
     if (!richEditorError) return;
@@ -977,8 +943,7 @@ export const MarkdownEditor = forwardRef<
       if (!(editable instanceof HTMLElement)) return false;
       const activeElement = document.activeElement;
       // A focused editor is the user's, not ours to second-guess.
-      if (activeElement === editable || editable.contains(activeElement))
-        return false;
+      if (activeElement === editable || editable.contains(activeElement)) return false;
       return isRichEditorDomEmpty(editable, editorValue, placeholder);
     };
 
@@ -1022,8 +987,6 @@ export const MarkdownEditor = forwardRef<
     };
   }, [editorValue, placeholder, richEditorError]);
 
-  // Whether the image plugin should be included (boolean is stable across renders
-  // as long as the handler presence doesn't toggle)
   const hasImageUpload = Boolean(imageUploadHandler);
 
   const plugins = useMemo<RealmPlugin[]>(() => {
@@ -1040,10 +1003,7 @@ export const MarkdownEditor = forwardRef<
               const current = latestValueRef.current;
               const escapedSrc = escapeRegExp(src);
               const updated = current.replace(
-                new RegExp(
-                  `(!\\[[^\\]]*\\]\\(${escapedSrc}\\))(?!\\n\\n)`,
-                  "g",
-                ),
+                new RegExp(`(!\\[[^\\]]*\\]\\(${escapedSrc}\\))(?!\\n\\n)`, "g"),
                 "$1\n\n",
               );
               if (updated !== current) {
@@ -1054,16 +1014,13 @@ export const MarkdownEditor = forwardRef<
                 // space; the parent only ever sees stored space.
                 onChange(toStoredMarkdown(updated));
                 requestAnimationFrame(() => {
-                  ref.current?.focus(undefined, {
-                    defaultSelection: "rootEnd",
-                  });
+                  ref.current?.focus(undefined, { defaultSelection: "rootEnd" });
                 });
               }
             }, 100);
             return src;
           } catch (err) {
-            const message =
-              err instanceof Error ? err.message : "Image upload failed";
+            const message = err instanceof Error ? err.message : "Image upload failed";
             setUploadError(message);
             throw err;
           }
@@ -1086,16 +1043,7 @@ export const MarkdownEditor = forwardRef<
       codeMirrorPlugin({ codeBlockLanguages: CODE_BLOCK_LANGUAGES }),
       markdownShortcutPlugin(),
     ];
-    if (imageHandler) {
-      // The inline image chip keeps only its remove affordance — no settings
-      // dialog, and the X glyph instead of MDXEditor's default trash can.
-      all.push(
-        imagePlugin({
-          imageUploadHandler: imageHandler,
-          disableImageSettingsButton: true,
-        }),
-      );
-    }
+    all.push(imagePlugin({ imageUploadHandler: imageHandler, disableImageSettingsButton: true }));
     return all;
   }, [hasImageUpload]);
 
@@ -1111,9 +1059,7 @@ export const MarkdownEditor = forwardRef<
   }, [editorValue]);
 
   const decorateProjectMentions = useCallback(() => {
-    const editable = containerRef.current?.querySelector(
-      '[contenteditable="true"]',
-    );
+    const editable = containerRef.current?.querySelector('[contenteditable="true"]');
     if (!editable) return;
     const links = editable.querySelectorAll("a");
     for (const node of links) {
@@ -1153,10 +1099,7 @@ export const MarkdownEditor = forwardRef<
 
   // Mention detection: listen for selection changes and input events
   const checkMention = useCallback(() => {
-    if (
-      !containerRef.current ||
-      isSelectionInsideCodeLikeElement(containerRef.current)
-    ) {
+    if (!containerRef.current || isSelectionInsideCodeLikeElement(containerRef.current)) {
       mentionStateRef.current = null;
       skillEnterArmedRef.current = false;
       setMentionState(null);
@@ -1164,16 +1107,20 @@ export const MarkdownEditor = forwardRef<
     }
     const result = detectMention(containerRef.current);
     if (
-      result &&
-      result.trigger === "mention" &&
-      (!mentions || mentions.length === 0)
+      result
+      && result.trigger === "mention"
+      && (!mentions || mentions.length === 0)
     ) {
       mentionStateRef.current = null;
       skillEnterArmedRef.current = false;
       setMentionState(null);
       return;
     }
-    if (result && result.trigger === "skill" && slashCommands.length === 0) {
+    if (
+      result
+      && result.trigger === "skill"
+      && slashCommands.length === 0
+    ) {
       mentionStateRef.current = null;
       skillEnterArmedRef.current = false;
       setMentionState(null);
@@ -1190,8 +1137,7 @@ export const MarkdownEditor = forwardRef<
   }, [mentions, slashCommands.length]);
 
   useEffect(() => {
-    if ((!mentions || mentions.length === 0) && slashCommands.length === 0)
-      return;
+    if ((!mentions || mentions.length === 0) && slashCommands.length === 0) return;
 
     const el = containerRef.current;
     // Listen for input events on the container so mention detection
@@ -1216,12 +1162,16 @@ export const MarkdownEditor = forwardRef<
     viewport?.addEventListener("scroll", updatePosition);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
+    const anchor = containerRef.current?.closest("[data-editor-autocomplete-anchor]") ?? containerRef.current;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePosition) : null;
+    if (anchor) observer?.observe(anchor);
 
     return () => {
       viewport?.removeEventListener("resize", updatePosition);
       viewport?.removeEventListener("scroll", updatePosition);
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
+      observer?.disconnect();
     };
   }, [checkMention, mentionActive]);
 
@@ -1233,8 +1183,7 @@ export const MarkdownEditor = forwardRef<
       return;
     }
     const activeOption = autocompleteOptionRefs.current[mentionIndex];
-    if (!activeOption || typeof activeOption.scrollIntoView !== "function")
-      return;
+    if (!activeOption || typeof activeOption.scrollIntoView !== "function") return;
     activeOption.scrollIntoView({ block: "nearest" });
   }, [filteredMentions.length, mentionActive, mentionIndex]);
 
@@ -1244,9 +1193,7 @@ export const MarkdownEditor = forwardRef<
   }, [mentionActive]);
 
   useEffect(() => {
-    const editable = containerRef.current?.querySelector(
-      '[contenteditable="true"]',
-    );
+    const editable = containerRef.current?.querySelector('[contenteditable="true"]');
     if (!editable) return;
     let frameId: number | null = null;
     let disposed = false;
@@ -1290,7 +1237,7 @@ export const MarkdownEditor = forwardRef<
       if (!state) return false;
       if (option.kind === "action" && option.disabled) return false;
       const current = latestValueRef.current;
-      const next = applyMention(current, state, option);
+      const next = preserveTrailingMarkdownSpaces(applyMention(current, state, option));
       if (next !== current) {
         latestValueRef.current = next;
         echoIgnoreMarkdownRef.current = next;
@@ -1301,9 +1248,7 @@ export const MarkdownEditor = forwardRef<
       }
 
       const restoreSelection = (attemptsRemaining: number) => {
-        const editable = containerRef.current?.querySelector(
-          '[contenteditable="true"]',
-        );
+        const editable = containerRef.current?.querySelector('[contenteditable="true"]');
         if (!(editable instanceof HTMLElement)) return;
 
         decorateProjectMentions();
@@ -1317,9 +1262,7 @@ export const MarkdownEditor = forwardRef<
         const target = findClosestAutocompleteAnchor(editable, option, state);
         if (!target) {
           if (attemptsRemaining > 0) {
-            requestAnimationFrame(() =>
-              restoreSelection(attemptsRemaining - 1),
-            );
+            requestAnimationFrame(() => restoreSelection(attemptsRemaining - 1));
           }
           return;
         }
@@ -1337,24 +1280,18 @@ export const MarkdownEditor = forwardRef<
     [decorateProjectMentions, onChange],
   );
 
-  const handleAutocompletePress = useCallback(
-    (
-      event:
-        | ReactMouseEvent<HTMLButtonElement>
-        | ReactPointerEvent<HTMLButtonElement>
-        | ReactTouchEvent<HTMLButtonElement>,
-      option: AutocompleteOption,
-    ) => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (autocompleteSelectionHandledRef.current) return;
-      const handled = selectMention(option);
-      if (handled) {
-        autocompleteSelectionHandledRef.current = true;
-      }
-    },
-    [selectMention],
-  );
+  const handleAutocompletePress = useCallback((
+    event: ReactMouseEvent<HTMLButtonElement> | ReactPointerEvent<HTMLButtonElement> | ReactTouchEvent<HTMLButtonElement>,
+    option: AutocompleteOption,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (autocompleteSelectionHandledRef.current) return;
+    const handled = selectMention(option);
+    if (handled) {
+      autocompleteSelectionHandledRef.current = true;
+    }
+  }, [selectMention]);
 
   // Touch handling for the mention menu. We deliberately do NOT preventDefault
   // on touchstart so the browser can still scroll the menu vertically; instead
@@ -1363,94 +1300,72 @@ export const MarkdownEditor = forwardRef<
   const touchStartPointRef = useRef<{ x: number; y: number } | null>(null);
   const TOUCH_TAP_THRESHOLD_PX = 8;
 
-  const handleAutocompleteTouchStart = useCallback(
-    (event: ReactTouchEvent<HTMLButtonElement>) => {
-      const touch = event.touches[0];
-      if (!touch) return;
-      touchStartPointRef.current = { x: touch.clientX, y: touch.clientY };
-    },
-    [],
-  );
+  const handleAutocompleteTouchStart = useCallback((event: ReactTouchEvent<HTMLButtonElement>) => {
+    const touch = event.touches[0];
+    if (!touch) return;
+    touchStartPointRef.current = { x: touch.clientX, y: touch.clientY };
+  }, []);
 
-  const handleAutocompleteTouchMove = useCallback(
-    (event: ReactTouchEvent<HTMLButtonElement>) => {
-      const start = touchStartPointRef.current;
-      if (!start) return;
-      const touch = event.touches[0];
-      if (!touch) return;
-      if (
-        Math.hypot(touch.clientX - start.x, touch.clientY - start.y) >
-        TOUCH_TAP_THRESHOLD_PX
-      ) {
-        touchStartPointRef.current = null;
-      }
-    },
-    [],
-  );
-
-  const handleAutocompleteTouchEnd = useCallback(
-    (event: ReactTouchEvent<HTMLButtonElement>, option: AutocompleteOption) => {
-      const start = touchStartPointRef.current;
+  const handleAutocompleteTouchMove = useCallback((event: ReactTouchEvent<HTMLButtonElement>) => {
+    const start = touchStartPointRef.current;
+    if (!start) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TOUCH_TAP_THRESHOLD_PX) {
       touchStartPointRef.current = null;
-      if (!start) return;
-      const touch = event.changedTouches[0];
-      if (!touch) return;
-      if (
-        Math.hypot(touch.clientX - start.x, touch.clientY - start.y) >
-        TOUCH_TAP_THRESHOLD_PX
-      ) {
-        return;
-      }
-      handleAutocompletePress(event, option);
-    },
-    [handleAutocompletePress],
-  );
+    }
+  }, []);
+
+  const handleAutocompleteTouchEnd = useCallback((
+    event: ReactTouchEvent<HTMLButtonElement>,
+    option: AutocompleteOption,
+  ) => {
+    const start = touchStartPointRef.current;
+    touchStartPointRef.current = null;
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TOUCH_TAP_THRESHOLD_PX) {
+      return;
+    }
+    handleAutocompletePress(event, option);
+  }, [handleAutocompletePress]);
 
   function hasFilePayload(evt: DragEvent<HTMLDivElement>) {
     return Array.from(evt.dataTransfer?.types ?? []).includes("Files");
   }
 
-  const canDropFile =
-    fileDropTarget === "editor" && Boolean(imageUploadHandler || onDropFile);
-  const handlePasteCapture = useCallback(
-    (event: ClipboardEvent<HTMLDivElement>) => {
-      const clipboard = event.clipboardData;
-      if (!clipboard || !ref.current) return;
-      const types = new Set(Array.from(clipboard.types));
-      if (types.has("Files") || types.has("text/html")) return;
-      if (isSelectionInsideCodeLikeElement(containerRef.current)) return;
+  const canDropFile = fileDropTarget === "editor" && Boolean(imageUploadHandler || onDropFile);
+  const handlePasteCapture = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
+    const clipboard = event.clipboardData;
+    if (!clipboard || !ref.current) return;
+    const types = new Set(Array.from(clipboard.types));
+    if (types.has("Files") || types.has("text/html")) return;
+    if (isPasteInsideCodeLikeElement(containerRef.current, event)) return;
 
-      const rawText = clipboard.getData("text/plain");
-      if (!looksLikeMarkdownPaste(rawText)) return;
+    const rawText = clipboard.getData("text/plain");
+    if (!looksLikeMarkdownPaste(rawText)) return;
 
-      event.preventDefault();
-      ref.current.insertMarkdown(
-        escapeUnsupportedAngleBrackets(normalizeMarkdown(rawText)),
-      );
-    },
-    [],
-  );
+    event.preventDefault();
+    // Lexical also handles paste on the editable element. Once Markdown is
+    // inserted here, prevent that handler from inserting the plain text again.
+    event.stopPropagation();
+    ref.current.insertMarkdown(escapeUnsupportedAngleBrackets(normalizeMarkdown(rawText)));
+  }, []);
 
   const handleRichEditorRenderError = useCallback((error: unknown) => {
-    setRichEditorError({
-      code: "MDE-RENDER",
-      message: richEditorErrorMessage(error),
-    });
+    setRichEditorError({ code: "MDE-RENDER", message: richEditorErrorMessage(error) });
   }, []);
 
   const handleRichEditorParseError = useCallback((error: unknown) => {
-    setRichEditorError({
-      code: "MDE-PARSE",
-      message: richEditorErrorMessage(error),
-    });
+    setRichEditorError({ code: "MDE-PARSE", message: richEditorErrorMessage(error) });
   }, []);
 
-  const mentionMenuPosition = mentionState
-    ? computeMentionMenuPosition(
-        mentionState,
-        getMentionMenuViewport(),
-        getMentionMenuSize(filteredMentions.length),
-      )
+  const autocompleteAnchor = containerRef.current?.closest("[data-editor-autocomplete-anchor]") ?? containerRef.current;
+  const mentionMenuPosition: { top: number; left: number; maxWidth: number; width?: number } | null = mentionState && autocompleteAnchor
+    ? mentionState.trigger === "skill"
+      ? computeSlashMenuPosition(autocompleteAnchor.getBoundingClientRect(), getMentionMenuViewport(), getMentionMenuSize(filteredMentions))
+      : computeMentionMenuPosition(mentionState, getMentionMenuViewport(), getMentionMenuSize(filteredMentions))
     : null;
 
   if (richEditorError) {
@@ -1459,20 +1374,14 @@ export const MarkdownEditor = forwardRef<
         ref={containerRef}
         className={cn(
           "relative taskcore-mdxeditor-scope",
-          bordered
-            ? "rounded-md border border-border bg-transparent"
-            : "bg-transparent",
+          bordered ? "rounded-md border border-border bg-transparent" : "bg-transparent",
           className,
         )}
       >
         <div className="flex items-start justify-between gap-3 px-3 pt-2 text-xs text-muted-foreground">
           <p>
-            Rich editor unavailable for this markdown. Showing raw source
-            instead.{" "}
-            <span
-              data-testid="markdown-editor-fallback-code"
-              className="font-mono"
-            >
+            Rich editor unavailable for this markdown. Showing raw source instead.{" "}
+            <span data-testid="markdown-editor-fallback-code" className="font-mono">
               {richEditorError.code}
             </span>
           </p>
@@ -1492,6 +1401,7 @@ export const MarkdownEditor = forwardRef<
         </div>
         <textarea
           ref={fallbackTextareaRef}
+          aria-label={ariaLabel}
           value={value}
           placeholder={placeholder}
           readOnly={readOnly}
@@ -1502,12 +1412,9 @@ export const MarkdownEditor = forwardRef<
           }}
           onBlur={() => onBlur?.()}
           onKeyDown={(event) => {
-            if (
-              onSubmit &&
-              event.key === "Enter" &&
-              (event.metaKey || event.ctrlKey)
-            ) {
+            if (onSubmit && isSubmitShortcut(event)) {
               event.preventDefault();
+              event.stopPropagation();
               onSubmit();
             }
           }}
@@ -1523,18 +1430,39 @@ export const MarkdownEditor = forwardRef<
   return (
     <div
       ref={containerRef}
+      {...(canDropFile && !readOnly ? { [FILE_DROP_TARGET_ATTRIBUTE]: "" } : {})}
       className={cn(
         "relative taskcore-mdxeditor-scope",
-        bordered
-          ? "rounded-md border border-border bg-transparent"
-          : "bg-transparent",
+        // Customer content: masked in session replay, skipped by autocapture.
+        ANALYTICS_MASK_CLASS,
+        bordered ? "rounded-md border border-border bg-transparent" : "bg-transparent",
         isDragOver && "ring-1 ring-primary/60 bg-accent/20",
         className,
       )}
+      onInputCapture={(event) => {
+        if (
+          !readOnly
+          && event.target instanceof HTMLElement
+          && event.target.closest('[contenteditable="true"]')
+        ) {
+          // Actual input may be the editor's first change. An intentional clear
+          // must not be mistaken for its programmatic empty mount reset.
+          initialChildOnChangeRef.current = false;
+        }
+      }}
       onKeyDownCapture={(e) => {
-        if (readOnly) return;
-        // Cmd/Ctrl+Enter to submit
-        if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        if (readOnly || e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter" && (e.shiftKey || e.altKey)) return;
+        if (
+          (e.key === "Backspace" || e.key === "Delete")
+          && e.target instanceof HTMLElement
+          && e.target.closest('[contenteditable="true"]')
+        ) {
+          // Lexical handles deletion on keydown and may suppress DOM input.
+          initialChildOnChangeRef.current = false;
+        }
+        // An explicit Cmd/Ctrl+Enter sends even while autocomplete is open.
+        if (onSubmit && isSubmitShortcut(e) && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           e.stopPropagation();
           onSubmit();
@@ -1563,18 +1491,14 @@ export const MarkdownEditor = forwardRef<
             if (e.key === "ArrowDown") {
               e.preventDefault();
               e.stopPropagation();
-              skillEnterArmedRef.current =
-                mentionStateRef.current?.trigger === "skill";
-              setMentionIndex((prev) =>
-                Math.min(prev + 1, filteredMentions.length - 1),
-              );
+              skillEnterArmedRef.current = mentionStateRef.current?.trigger === "skill";
+              setMentionIndex((prev) => Math.min(prev + 1, filteredMentions.length - 1));
               return;
             }
             if (e.key === "ArrowUp") {
               e.preventDefault();
               e.stopPropagation();
-              skillEnterArmedRef.current =
-                mentionStateRef.current?.trigger === "skill";
+              skillEnterArmedRef.current = mentionStateRef.current?.trigger === "skill";
               setMentionIndex((prev) => Math.max(prev - 1, 0));
               return;
             }
@@ -1591,6 +1515,18 @@ export const MarkdownEditor = forwardRef<
               return;
             }
           }
+        }
+
+        // Leave an unselected slash menu's Enter with the editor.
+        if (
+          onSubmit && isSubmitShortcut(e)
+          && !(mentionActive && filteredMentions.length > 0)
+          && e.target instanceof HTMLElement
+          && e.target.closest('[contenteditable="true"]')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          onSubmit();
         }
       }}
       onDragEnter={(evt) => {
@@ -1639,12 +1575,20 @@ export const MarkdownEditor = forwardRef<
       <MarkdownEditorRichErrorBoundary onError={handleRichEditorRenderError}>
         <MDXEditor
           ref={setEditorRef}
+          translation={(key, fallback, interpolations = {}) =>
+            key === "contentArea.editableMarkdown" && ariaLabel
+              ? ariaLabel
+              : Object.entries(interpolations).reduce(
+                  (text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
+                  fallback,
+                )
+          }
           markdown={editorValue}
           iconComponentFor={editorIconFor}
           suppressHtmlProcessing
           placeholder={placeholder}
           readOnly={readOnly}
-          onChange={(rawNext) => {
+          onChange={(rawNext, initialMarkdownNormalize) => {
             if (readOnly) return;
             // Reverse the editor-only rewrites: blockquotes the exporter escaped
             // as `\>` (so a `>`-prefixed line the user typed survives even when
@@ -1672,6 +1616,13 @@ export const MarkdownEditor = forwardRef<
                 return;
               }
             }
+            // MDXEditor re-serialises the initial markdown on load (bullet
+            // markers, escapes, blank lines) and flags that emission. It is not
+            // a user edit: forwarding it marks every controlled parent with
+            // dirty tracking as unsaved before any keystroke. `latestValueRef`
+            // stays on the parent's value, so the prop-sync effect does not
+            // push the original back over the editor.
+            if (initialMarkdownNormalize) return;
             // `latestValueRef` is compared against `editorValue`, so it has to
             // hold editor space; storing `next` would make every edit containing
             // an escaped bracket look like a pending prop sync and trigger a
@@ -1683,32 +1634,28 @@ export const MarkdownEditor = forwardRef<
           onError={(payload) => {
             handleRichEditorParseError(payload.error);
           }}
-          className={cn(
-            "taskcore-mdxeditor",
-            !bordered && "taskcore-mdxeditor--borderless",
-          )}
+          className={cn("taskcore-mdxeditor", !bordered && "taskcore-mdxeditor--borderless")}
           contentEditableClassName={cn(
             "taskcore-mdxeditor-content focus:outline-none [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:list-item",
             contentClassName,
           )}
-          additionalLexicalNodes={[
-            MentionAwareLinkNode,
-            mentionAwareLinkNodeReplacement,
-          ]}
+          additionalLexicalNodes={[MentionAwareLinkNode, mentionAwareLinkNodeReplacement]}
           plugins={plugins}
         />
       </MarkdownEditorRichErrorBoundary>
 
       {/* Mention dropdown — rendered via portal so it isn't clipped by overflow containers */}
-      {mentionActive &&
-        filteredMentions.length > 0 &&
-        mentionMenuPosition &&
+      {mentionActive && filteredMentions.length > 0 && mentionMenuPosition &&
         createPortal(
           <div
             data-taskcore-floating-ui=""
             data-testid="mention-autocomplete-menu"
-            className="pointer-events-auto fixed z-(--z-9999) min-w-(--sz-180px) max-w-(--sz-calc-15) max-h-(--sz-208px) overflow-y-auto overscroll-contain rounded-md border border-border bg-popover shadow-md"
+            className={cn(
+              "pointer-events-auto fixed z-(--z-9999) max-w-(--sz-calc-15) max-h-(--sz-208px) overflow-y-auto overscroll-contain rounded-md border border-border bg-popover shadow-md",
+              mentionState?.trigger === "skill" ? "min-w-0" : "min-w-(--sz-180px)",
+            )}
             style={{
+              width: mentionMenuPosition.width,
               top: mentionMenuPosition.top,
               left: mentionMenuPosition.left,
               maxWidth: mentionMenuPosition.maxWidth,
@@ -1732,23 +1679,15 @@ export const MarkdownEditor = forwardRef<
                 type="button"
                 tabIndex={-1}
                 disabled={option.kind === "action" && option.disabled === true}
-                aria-disabled={
-                  option.kind === "action" && option.disabled === true
-                }
-                title={
-                  option.kind === "action" && option.disabled
-                    ? (option.disabledReason ?? undefined)
-                    : undefined
-                }
+                aria-disabled={option.kind === "action" && option.disabled === true}
+                title={option.kind === "action" && option.disabled ? option.disabledReason ?? undefined : undefined}
                 ref={(node) => {
                   autocompleteOptionRefs.current[i] = node;
                 }}
                 className={cn(
                   "flex items-center gap-2 w-full px-3 py-1.5 text-sm text-left hover:bg-accent/50 transition-colors",
                   i === mentionIndex && "bg-accent",
-                  option.kind === "action" &&
-                    option.disabled &&
-                    "cursor-not-allowed opacity-60 hover:bg-transparent",
+                  option.kind === "action" && option.disabled && "cursor-not-allowed opacity-60 hover:bg-transparent",
                 )}
                 onPointerDown={(e) => {
                   // Touch is handled via onTouchStart/onTouchEnd so vertical scrolling
@@ -1772,43 +1711,38 @@ export const MarkdownEditor = forwardRef<
                 ) : option.kind === "action" ? (
                   <Flag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 ) : option.kind === "skill" ? (
-                  <Boxes className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <Boxes className="h-3.5 w-3.5 shrink-0 text-(--skill-mention-foreground)" />
                 ) : option.kind === "issue" ? (
                   <Hash className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 ) : option.kind === "project" && option.projectId ? (
                   <span
                     className="inline-flex h-2 w-2 rounded-full border border-border/50"
-                    style={{
-                      backgroundColor:
-                        option.projectColor ?? "var(--project-none)",
-                    }}
+                    style={{ backgroundColor: option.projectColor ?? "var(--project-none)" }}
                   />
                 ) : option.kind === "user" ? (
                   <User className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 ) : (
-                  <AgentAvatar
-                    agent={{
-                      id: option.agentId ?? option.id,
-                      name: option.name,
-                      appearance: option.agentAppearance,
-                    }}
-                    size={16}
-                  />
+                  <AgentAvatar agent={{ id: option.agentId ?? option.id, name: option.name, appearance: option.agentAppearance }} size={16} />
                 )}
                 {option.kind === "issue" && option.issueIdentifier ? (
                   <span className="flex min-w-0 items-baseline gap-1.5">
                     <span className="shrink-0 font-mono text-(length:--text-micro) text-muted-foreground">
                       {option.issueIdentifier}
                     </span>
-                    <span className="truncate">
-                      {issueMentionTitle(option)}
-                    </span>
+                    <span className="truncate">{issueMentionTitle(option)}</span>
+                  </span>
+                ) : option.kind === "skill" ? (
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className={cn("shrink-0 truncate", option.description ? "max-w-1/2" : "max-w-full")}>{slashCommandLabel(option)}</span>
+                    {option.description && (
+                      <span className="min-w-0 flex-1 truncate text-xs text-popover-foreground/70" title={option.description}>
+                        {option.description}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <span className="truncate">
-                    {option.kind === "skill" ||
-                    option.kind === "routine" ||
-                    option.kind === "action"
+                    {option.kind === "routine" || option.kind === "action"
                       ? slashCommandLabel(option)
                       : option.name}
                   </span>
@@ -1829,7 +1763,7 @@ export const MarkdownEditor = forwardRef<
                   </span>
                 )}
                 {option.kind === "skill" && (
-                  <span className="ml-auto text-(length:--text-nano) uppercase tracking-wide text-muted-foreground">
+                  <span className="ml-auto shrink-0 text-(length:--text-nano) uppercase tracking-wide text-popover-foreground/70">
                     Skill
                   </span>
                 )}
@@ -1839,10 +1773,8 @@ export const MarkdownEditor = forwardRef<
                   </span>
                 )}
                 {option.kind === "action" && (
-                  <span className="ml-auto max-w-28 truncate text-(length:--text-nano) text-muted-foreground">
-                    {option.disabled
-                      ? option.disabledReason
-                      : option.description}
+                  <span className="ml-auto max-w-28 truncate text-(length:--text-nano) text-popover-foreground/70">
+                    {option.disabled ? option.disabledReason : option.description}
                   </span>
                 )}
               </button>
