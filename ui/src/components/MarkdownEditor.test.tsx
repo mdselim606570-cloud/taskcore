@@ -1,22 +1,14 @@
 // @vitest-environment jsdom
 
 import { flushSync } from "react-dom";
+import { LinkExtension, LinkNode, $isLinkNode, registerLink, TOGGLE_LINK_COMMAND } from "@lexical/link";
+import { createEditor, $createParagraphNode, $createTextNode, $createLineBreakNode, $getRoot, $getSelection,
+  $isRangeSelection, $isElementNode, $createNodeSelection, $setSelection, DecoratorNode,
+  PASTE_COMMAND, COMMAND_PRIORITY_HIGH, type LexicalEditor } from "lexical";
+import { registerRichText } from "@lexical/rich-text";
 import { createRoot } from "react-dom/client";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-  type Mock,
-} from "vitest";
-import {
-  buildIssueReferenceHref,
-  buildProjectMentionHref,
-  buildRoutineMentionHref,
-  buildSkillMentionHref,
-} from "@taskcore/shared";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { buildIssueReferenceHref, buildProjectMentionHref, buildRoutineMentionHref, buildSkillMentionHref } from "@taskcore/shared";
 import {
   computeMentionMenuPosition,
   findClosestAutocompleteAnchor,
@@ -33,12 +25,16 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 const mdxEditorMockState = vi.hoisted(() => ({
+  linkValidator: null as ((url: string) => boolean) | null,
+  pluginDefinitions: [] as unknown[],
   emitMountEmptyReset: false,
   emitMountParseError: false,
   emitMountSilentEmptyState: false,
   throwOnRender: false,
   /** Markdown the mock emits through `onChange` once mounted, as the real editor would export it. */
   emitMountChange: null as string | null,
+  /** Markdown the mock emits once mounted with MDXEditor's `initialMarkdownNormalize` flag set. */
+  emitMountNormalizedMarkdown: null as string | null,
   /** Milliseconds the mock waits before painting its content, to model a slow import. */
   populateDelayMs: 0,
   markdownValues: [] as string[],
@@ -64,10 +60,7 @@ function containsUnescapedHtmlLikeTag(markdown: string) {
 vi.mock("@mdxeditor/editor", async () => {
   const React = await import("react");
 
-  function setForwardedRef<T>(
-    ref: React.ForwardedRef<T | null>,
-    value: T | null,
-  ) {
+  function setForwardedRef<T>(ref: React.ForwardedRef<T | null>, value: T | null) {
     if (typeof ref === "function") {
       ref(value);
       return;
@@ -85,12 +78,14 @@ vi.mock("@mdxeditor/editor", async () => {
       onError,
       className,
       suppressHtmlProcessing,
+      plugins,
     }: {
       markdown: string;
       placeholder?: string;
-      onChange?: (value: string) => void;
+      onChange?: (value: string, initialMarkdownNormalize?: boolean) => void;
       onError?: (error: unknown) => void;
       suppressHtmlProcessing?: boolean;
+      plugins?: unknown[];
       className?: string;
     },
     forwardedRef: React.ForwardedRef<{
@@ -102,38 +97,31 @@ vi.mock("@mdxeditor/editor", async () => {
     if (mdxEditorMockState.throwOnRender) {
       throw new Error("Rich editor render crashed");
     }
+    mdxEditorMockState.pluginDefinitions = plugins ?? [];
     mdxEditorMockState.markdownValues.push(markdown);
-    mdxEditorMockState.suppressHtmlProcessingValues.push(
-      Boolean(suppressHtmlProcessing),
-    );
+    mdxEditorMockState.suppressHtmlProcessingValues.push(Boolean(suppressHtmlProcessing));
     const [content, setContent] = React.useState(markdown);
     const editableRef = React.useRef<HTMLDivElement>(null);
     const onErrorRef = React.useRef(onError);
     onErrorRef.current = onError;
-    const handle = React.useMemo(
-      () => ({
-        setMarkdown: (value: string) => setContent(value),
-        insertMarkdown: (value: string) => {
-          mdxEditorMockState.insertedMarkdownValues.push(value);
-          // Inserted markdown goes through the same importer as the mounted
-          // document, so an unescaped tag fails here in exactly the same way.
-          if (containsUnescapedHtmlLikeTag(value)) {
-            onErrorRef.current?.({
-              error: "Unrecognized markdown construct: html",
-              source: value,
-            });
-            return;
-          }
-          setContent((previous) => `${previous}${value}`);
-        },
-        // The real `focus` runs its callback once a selection exists.
-        focus: (callback?: () => void) => {
-          editableRef.current?.focus();
-          callback?.();
-        },
-      }),
-      [],
-    );
+    const handle = React.useMemo(() => ({
+      setMarkdown: (value: string) => setContent(value),
+      insertMarkdown: (value: string) => {
+        mdxEditorMockState.insertedMarkdownValues.push(value);
+        // Inserted markdown goes through the same importer as the mounted
+        // document, so an unescaped tag fails here in exactly the same way.
+        if (containsUnescapedHtmlLikeTag(value)) {
+          onErrorRef.current?.({ error: "Unrecognized markdown construct: html", source: value });
+          return;
+        }
+        setContent((previous) => `${previous}${value}`);
+      },
+      // The real `focus` runs its callback once a selection exists.
+      focus: (callback?: () => void) => {
+        editableRef.current?.focus();
+        callback?.();
+      },
+    }), []);
 
     React.useEffect(() => {
       if (containsUnescapedHtmlLikeTag(markdown)) {
@@ -147,10 +135,7 @@ vi.mock("@mdxeditor/editor", async () => {
       if (mdxEditorMockState.populateDelayMs > 0) {
         // Model an import that paints its content some time after mount.
         setContent("");
-        const timer = window.setTimeout(
-          () => setContent(markdown),
-          mdxEditorMockState.populateDelayMs,
-        );
+        const timer = window.setTimeout(() => setContent(markdown), mdxEditorMockState.populateDelayMs);
         return () => window.clearTimeout(timer);
       }
       setContent(markdown);
@@ -177,6 +162,10 @@ vi.mock("@mdxeditor/editor", async () => {
         if (mdxEditorMockState.emitMountChange !== null) {
           onChange?.(mdxEditorMockState.emitMountChange);
         }
+        if (mdxEditorMockState.emitMountNormalizedMarkdown !== null) {
+          setContent(mdxEditorMockState.emitMountNormalizedMarkdown);
+          onChange?.(mdxEditorMockState.emitMountNormalizedMarkdown, true);
+        }
       }, 0);
       return () => {
         window.clearTimeout(timer);
@@ -191,9 +180,20 @@ vi.mock("@mdxeditor/editor", async () => {
         className={className}
         contentEditable
         suppressContentEditableWarning
+        onKeyDown={(event) => {
+          if (event.key === "Delete" || event.key === "Backspace") {
+            setContent("");
+            onChange?.("");
+          }
+        }}
+        onInput={(event) => {
+          const next = event.currentTarget.textContent ?? "";
+          setContent(next);
+          onChange?.(next);
+        }}
       >
         {/* The real editor paints resolved text, never the escapes that carried it in. */}
-        {content.replace(/\\</g, "<") || placeholder || ""}
+        {content.replace(/\\</g, "<").replace(/(?:&#x20;)+$/, (suffix) => " ".repeat(suffix.length / 6)) || placeholder || ""}
       </div>
     );
   });
@@ -207,11 +207,14 @@ vi.mock("@mdxeditor/editor", async () => {
     headingsPlugin: () => ({}),
     imagePlugin: () => ({}),
     linkDialogPlugin: () => ({}),
-    linkPlugin: () => ({}),
+    linkPlugin: (options: { validateUrl: (url: string) => boolean }) => {
+      mdxEditorMockState.linkValidator = options.validateUrl;
+      return {};
+    },
     listsPlugin: () => ({}),
     markdownShortcutPlugin: () => ({}),
     quotePlugin: () => ({}),
-    realmPlugin: (plugin: unknown) => plugin,
+    realmPlugin: (plugin: unknown) => () => plugin,
     tablePlugin: () => ({}),
     thematicBreakPlugin: () => ({}),
   };
@@ -219,10 +222,6 @@ vi.mock("@mdxeditor/editor", async () => {
 
 vi.mock("../lib/mention-deletion", () => ({
   mentionDeletionPlugin: () => ({}),
-}));
-
-vi.mock("../lib/paste-normalization", () => ({
-  pasteNormalizationPlugin: () => ({}),
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -243,16 +242,15 @@ async function flush() {
 }
 
 function clickRetryRichEditor(scope: HTMLElement) {
-  const button = Array.from(scope.querySelectorAll("button")).find(
-    (candidate) => candidate.textContent?.includes("Retry rich editor"),
+  const button = Array.from(scope.querySelectorAll("button")).find((candidate) =>
+    candidate.textContent?.includes("Retry rich editor"),
   );
   if (!button) throw new Error('"Retry rich editor" button not found');
   button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 }
 
 function fallbackCode(scope: HTMLElement) {
-  return scope.querySelector('[data-testid="markdown-editor-fallback-code"]')
-    ?.textContent;
+  return scope.querySelector('[data-testid="markdown-editor-fallback-code"]')?.textContent;
 }
 
 /**
@@ -338,15 +336,57 @@ describe("MarkdownEditor", () => {
     container.remove();
     Range.prototype.getBoundingClientRect = originalRangeRect;
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    mdxEditorMockState.linkValidator = null;
+    mdxEditorMockState.pluginDefinitions = [];
     mdxEditorMockState.emitMountEmptyReset = false;
     mdxEditorMockState.emitMountParseError = false;
     mdxEditorMockState.emitMountSilentEmptyState = false;
     mdxEditorMockState.throwOnRender = false;
     mdxEditorMockState.emitMountChange = null;
+    mdxEditorMockState.emitMountNormalizedMarkdown = null;
     mdxEditorMockState.populateDelayMs = 0;
     mdxEditorMockState.markdownValues = [];
     mdxEditorMockState.insertedMarkdownValues = [];
     mdxEditorMockState.suppressHtmlProcessingValues = [];
+  });
+
+  it.each([false, true])("handles submission, newlines, and IME confirmation (raw fallback=%s)", async (fallback) => {
+    mdxEditorMockState.emitMountParseError = fallback;
+    const onSubmit = vi.fn();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<MarkdownEditor value="hello" onChange={() => {}} onSubmit={onSubmit} submitKey="enter" />);
+    });
+    await flush();
+    if (fallback) {
+      await vi.waitFor(() => expect(container.querySelector("textarea")).not.toBeNull());
+    }
+    const input = container.querySelector(fallback ? "textarea" : '[contenteditable="true"]')!;
+    for (const modifiers of [{ shiftKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...modifiers });
+      await act(() => { input.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(onSubmit).not.toHaveBeenCalled();
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(() => { input.dispatchEvent(enter); });
+    expect(enter.defaultPrevented).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(() => root.unmount());
+  });
+
+  it("keeps ordinary document editors on Command/Ctrl+Enter", async () => {
+    const onSubmit = vi.fn();
+    const root = createRoot(container);
+    await act(async () => { root.render(<MarkdownEditor value="hello" onChange={() => {}} onSubmit={onSubmit} />); });
+    await flush();
+    const input = container.querySelector('[contenteditable="true"]')!;
+    await act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(onSubmit).not.toHaveBeenCalled();
+    await act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, metaKey: true })); });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(() => root.unmount());
   });
 
   it("applies async external value updates once the editor ref becomes ready", async () => {
@@ -404,6 +444,220 @@ describe("MarkdownEditor", () => {
     });
   });
 
+  async function createSelectedTextPasteHarness() {
+    class ClipboardData {
+      private data = new Map<string, string>();
+      get types() { return [...this.data.keys()]; }
+      setData(type: string, value: string) { this.data.set(type === "text" ? "text/plain" : type, value); }
+      getData(type: string) { return this.data.get(type === "text" ? "text/plain" : type) ?? ""; }
+    }
+    class ClipboardEvent extends Event {
+      readonly clipboardData: DataTransfer | null;
+      constructor(type: string, options: ClipboardEventInit = {}) {
+        super(type, options);
+        this.clipboardData = options.clipboardData ?? null;
+      }
+    }
+    vi.stubGlobal("ClipboardEvent", ClipboardEvent);
+    vi.stubGlobal("DataTransfer", ClipboardData);
+    const root = createRoot(container);
+    await act(async () => root.render(<MarkdownEditor value={'{"status":"pending"}'} onChange={vi.fn()} />));
+    await flush();
+    const validator = mdxEditorMockState.linkValidator;
+    if (!validator || !LinkExtension.build) throw new Error("Production link policy was not registered");
+    class InlineMediaNode extends DecoratorNode<null> {
+      static getType() { return "test-inline-media"; }
+      static clone(node: InlineMediaNode) { return new InlineMediaNode(node.getKey()); }
+      createDOM() { return document.createElement("img"); }
+      updateDOM() { return false; }
+      decorate() { return null; }
+      isInline() { return true; }
+    }
+    const editor = createEditor({ namespace: "selected-text-paste", nodes: [LinkNode, InlineMediaNode], onError(error) { throw error; } });
+    const stores = LinkExtension.build(editor, { validateUrl: validator, attributes: undefined }, undefined as never);
+    const unregister = [registerLink(editor, stores)];
+    for (const definition of mdxEditorMockState.pluginDefinitions) {
+      const plugin = definition as { init?: (realm: { pub: (signal: unknown, subscriptions: Array<(editor: LexicalEditor) => () => void>) => void }) => void };
+      plugin.init?.({ pub: (_signal, subscriptions) => {
+        for (const subscription of subscriptions) unregister.push(subscription(editor));
+      } });
+    }
+    unregister.push(registerRichText(editor));
+    return {
+      editor,
+      paste(text: string, softBreak = false, html?: string) {
+        const data = new DataTransfer(); data.setData("text/plain", text);
+        if (html) data.setData("text/html", html);
+        const event = new ClipboardEvent("paste", { clipboardData: data, cancelable: true });
+        editor.update(() => {
+          const node = $createTextNode('{"status":"pending"}');
+          $getRoot().clear().append($createParagraphNode().append(node));
+          node.select(0, node.getTextContentSize());
+          if (softBreak) {
+            const ending = $createTextNode("second line");
+            node.getParentOrThrow().append($createLineBreakNode(), ending);
+            const selection = $getSelection();
+            if (!$isRangeSelection(selection)) throw new Error("Expected range");
+            selection.focus.set(ending.getKey(), ending.getTextContentSize(), "text");
+          }
+          editor.dispatchCommand(PASTE_COMMAND, event);
+        }, { discrete: true });
+        return editor.getEditorState().read(() => ({ text: $getRoot().getTextContent(),
+          links: $getRoot().getAllTextNodes().map(node => node.getParent()).filter($isLinkNode).map(node => node.getURL()) }));
+      },
+      formats() { return editor.getEditorState().read(() => $getRoot().getAllTextNodes().map(node => ({ text: node.getTextContent(), bold: node.hasFormat("bold") }))); },
+      yieldsPaste(kind: "files" | "collapsed" | "token" | "decorator") {
+        const data = new DataTransfer(); data.setData("text/plain", "replacement words");
+        if (kind === "files") data.setData("Files", "image.png");
+        const event = new ClipboardEvent("paste", { clipboardData: data, cancelable: true });
+        let forwarded = false;
+        const remove = editor.registerCommand(PASTE_COMMAND, received => {
+          forwarded = received === event;
+          return true;
+        }, COMMAND_PRIORITY_HIGH);
+        try {
+          editor.update(() => {
+            const node = kind === "decorator" ? new InlineMediaNode() : $createTextNode("keep this");
+            $getRoot().clear().append($createParagraphNode().append(node));
+            if (node instanceof InlineMediaNode) {
+              const selection = $createNodeSelection(); selection.add(node.getKey()); $setSelection(selection);
+            } else {
+              if (kind === "token") node.setMode("token");
+              node.select(0, kind === "collapsed" ? 0 : node.getTextContentSize());
+            }
+            editor.dispatchCommand(PASTE_COMMAND, event);
+          }, { discrete: true });
+          return { forwarded, prevented: event.defaultPrevented };
+        } finally { remove(); }
+      },
+      link(url: string, payload: "string" | "object", decorator: boolean) {
+        let handled = false;
+        editor.update(() => {
+          const node = decorator ? new InlineMediaNode() : $createTextNode("link label");
+          $getRoot().clear().append($createParagraphNode().append(node));
+          if (decorator) {
+            const selection = $createNodeSelection(); selection.add(node.getKey()); $setSelection(selection);
+          } else if (node instanceof InlineMediaNode) throw new Error("Expected text");
+          else node.select(0, node.getTextContentSize());
+          handled = editor.dispatchCommand(TOGGLE_LINK_COMMAND, payload === "string" ? url : { url, title: "Report" });
+        }, { discrete: true });
+        return editor.getEditorState().read(() => {
+          const paragraph = $getRoot().getFirstChildOrThrow();
+          const links = $isElementNode(paragraph) ? paragraph.getChildren().filter($isLinkNode) : [];
+          return { handled, links: links.map(node => ({ url: node.getURL(), href: node.sanitizeUrl(node.getURL()) })) };
+        });
+      },
+      async close() {
+        for (const cleanup of unregister.reverse()) cleanup();
+        await act(async () => root.unmount());
+        vi.unstubAllGlobals();
+      },
+    };
+  }
+
+  it.each(['{"status":"ready","items":[1,2]}', '{"email":"user@example.test"}', "replacement words", "first line\nsecond line", "/workspace/report.json", "reports/status.md", "#document-report", "v1.2.3", "https://", "www."])(
+    "replaces selected text through the real paste command for %j", async replacement => {
+      const harness = await createSelectedTextPasteHarness();
+      try { expect(harness.paste(replacement)).toEqual({ text: replacement, links: [] }); }
+      finally { await harness.close(); }
+    },
+  );
+
+  it("replaces selected text across a soft line break", async () => {
+    const harness = await createSelectedTextPasteHarness();
+    try { expect(harness.paste('{"status":"ready"}', true)).toEqual({ text: '{"status":"ready"}', links: [] }); }
+    finally { await harness.close(); }
+  });
+
+  it("replaces selected text with rich HTML through the native paste owner", async () => {
+    const harness = await createSelectedTextPasteHarness();
+    const replacement = '{"email":"user@example.test"}';
+    try {
+      expect(harness.paste(replacement, false, `<strong>${replacement}</strong>`)).toEqual({ text: replacement, links: [] });
+      expect(harness.formats()).toEqual([{ text: replacement, bold: true }]);
+    } finally { await harness.close(); }
+  });
+
+  it("keeps a genuine URL from an HTML clipboard as an intentional link", async () => {
+    const harness = await createSelectedTextPasteHarness();
+    const url = "https://example.test/report";
+    try { expect(harness.paste(url, false, `<a href="${url}">${url}</a>`)).toEqual({ text: '{"status":"pending"}', links: [url] }); }
+    finally { await harness.close(); }
+  });
+
+  it.each(["https://example.test/report?q=1#section", "http://example.test", "//cdn.example.test/image.png", "www.example.test", "mailto:user@example.test", "user@example.test", "user+updates@sub.example.test", "user@bücher.de", "josé@example.test"])(
+    "keeps selected-text URL paste as an intentional link (%s)", async url => {
+      const harness = await createSelectedTextPasteHarness();
+      try { expect(harness.paste(url)).toEqual({ text: '{"status":"pending"}', links: [url] }); }
+      finally { await harness.close(); }
+    },
+  );
+
+  it.each(["files", "collapsed", "token", "decorator"] as const)(
+    "leaves %s paste with its existing handler", async kind => {
+      const harness = await createSelectedTextPasteHarness();
+      try { expect(harness.yieldsPaste(kind)).toEqual({ forwarded: true, prevented: false }); }
+      finally { await harness.close(); }
+    },
+  );
+
+  it.each(["/issues/TEST-1#document-report", "reports/status.md", "../report.md", "#document-report", "mailto:user@example.test"])(
+    "preserves manual and decorator link destination %s", async url => {
+      const harness = await createSelectedTextPasteHarness();
+      try {
+        expect(harness.link(url, "object", false)).toEqual({ handled: true, links: [{ url, href: url === "reports/status.md" ? "https://reports/status.md" : url }] });
+        expect(harness.link(url, "string", true)).toEqual({ handled: true, links: [{ url, href: url === "reports/status.md" ? "https://reports/status.md" : url }] });
+      } finally { await harness.close(); }
+    },
+  );
+
+  it.each(["javascript:alert(1)", "data:text/html,unsafe", "vbscript:unsafe"])(
+    "preserves executable link guards for %s", async url => {
+      const harness = await createSelectedTextPasteHarness();
+      try {
+        expect(harness.link(url, "string", true)).toEqual({ handled: false, links: [] });
+        expect(harness.link(url, "object", false)).toEqual({ handled: true, links: [{ url, href: "about:blank" }] });
+      } finally { await harness.close(); }
+    },
+  );
+
+  it("allows a user to clear loaded text as the first editor change", async () => {
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<MarkdownEditor value="Loaded draft" onChange={handleChange} />);
+    });
+    await flush();
+    expect(handleChange).not.toHaveBeenCalled();
+
+    const editor = container.querySelector('[contenteditable="true"]')!;
+    await act(async () => {
+      editor.textContent = "";
+      editor.dispatchEvent(new InputEvent("input", {
+        bubbles: true,
+        inputType: "deleteContentBackward",
+      }));
+    });
+    expect(handleChange).toHaveBeenCalledExactlyOnceWith("");
+
+    await act(async () => root.unmount());
+  });
+
+  it.each(["Delete", "Backspace"])("allows first-change clearing when Lexical handles %s without an input event", async (key) => {
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<MarkdownEditor value="Loaded draft" onChange={handleChange} />);
+    });
+    await flush();
+    const editor = container.querySelector('[contenteditable="true"]')!;
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key }));
+    });
+    expect(handleChange).toHaveBeenCalledExactlyOnceWith("");
+    await act(async () => root.unmount());
+  });
+
   it("does not recreate the mention decoration observer when the external value changes", async () => {
     const originalMutationObserver = globalThis.MutationObserver;
 
@@ -436,10 +690,9 @@ describe("MarkdownEditor", () => {
       await flush();
       const editable = container.querySelector('[contenteditable="true"]');
       expect(editable).not.toBeNull();
-      const mentionObserverCountAfterInitialRender =
-        MockMutationObserver.instances.filter((observer) =>
-          observer.observe.mock.calls.some(([target]) => target === editable),
-        ).length;
+      const mentionObserverCountAfterInitialRender = MockMutationObserver.instances.filter(
+        (observer) => observer.observe.mock.calls.some(([target]) => target === editable),
+      ).length;
 
       await act(async () => {
         root.render(
@@ -457,8 +710,8 @@ describe("MarkdownEditor", () => {
       // controlled value changes. This assertion only covers the mention
       // decoration observer that attaches to the editable element itself.
       expect(
-        MockMutationObserver.instances.filter((observer) =>
-          observer.observe.mock.calls.some(([target]) => target === editable),
+        MockMutationObserver.instances.filter(
+          (observer) => observer.observe.mock.calls.some(([target]) => target === editable),
         ),
       ).toHaveLength(mentionObserverCountAfterInitialRender);
     } finally {
@@ -483,9 +736,7 @@ describe("MarkdownEditor", () => {
     });
 
     await flush();
-    expect(mdxEditorMockState.markdownValues.at(-1)).toContain(
-      "![image](https://example.com/test.png)",
-    );
+    expect(mdxEditorMockState.markdownValues.at(-1)).toContain("![image](https://example.com/test.png)");
     expect(mdxEditorMockState.markdownValues.at(-1)).not.toContain("<img");
     expect(mdxEditorMockState.suppressHtmlProcessingValues).toContain(true);
     expect(container.textContent).toContain("Before");
@@ -502,9 +753,7 @@ describe("MarkdownEditor", () => {
     await act(async () => {
       root.render(
         <MarkdownEditor
-          value={
-            '<section data-source="paste">\n## My take\n\n<p>Benchmark notes</p>\n</section>'
-          }
+          value={'<section data-source="paste">\n## My take\n\n<p>Benchmark notes</p>\n</section>'}
           onChange={() => {}}
           placeholder="Markdown body"
         />,
@@ -515,9 +764,7 @@ describe("MarkdownEditor", () => {
     expect(mdxEditorMockState.suppressHtmlProcessingValues).toContain(true);
     expect(container.querySelector("textarea")).toBeNull();
     expect(container.textContent).toContain("Benchmark notes");
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
 
     await act(async () => {
       root.unmount();
@@ -530,9 +777,7 @@ describe("MarkdownEditor", () => {
     await act(async () => {
       root.render(
         <MarkdownEditor
-          value={
-            '<script>fetch("/api/secrets")</script>\n<iframe src="https://example.com"></iframe>\n<p onclick="steal()">Plain text</p>'
-          }
+          value={'<script>fetch("/api/secrets")</script>\n<iframe src="https://example.com"></iframe>\n<p onclick="steal()">Plain text</p>'}
           onChange={() => {}}
           placeholder="Markdown body"
         />,
@@ -573,9 +818,7 @@ describe("MarkdownEditor", () => {
     const textarea = container.querySelector("textarea");
     expect(textarea).not.toBeNull();
     expect(textarea?.value).toBe("Affected versions: <= v0.3.1");
-    expect(container.textContent).toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).toContain("Rich editor unavailable for this markdown");
     expect(fallbackCode(container)).toBe("MDE-PARSE");
     expect(handleChange).not.toHaveBeenCalled();
 
@@ -586,9 +829,7 @@ describe("MarkdownEditor", () => {
 
   it("falls back to a raw textarea when the rich editor crashes during render", async () => {
     mdxEditorMockState.throwOnRender = true;
-    const consoleError = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const handleChange = vi.fn();
     const root = createRoot(container);
 
@@ -607,12 +848,8 @@ describe("MarkdownEditor", () => {
     });
     const textarea = container.querySelector("textarea");
     expect(textarea).not.toBeNull();
-    expect(textarea?.value).toBe(
-      "5. python3 circleback/sync_insights.py --input <tmp> -- writes insights/<group>/*.md",
-    );
-    expect(container.textContent).toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(textarea?.value).toBe("5. python3 circleback/sync_insights.py --input <tmp> -- writes insights/<group>/*.md");
+    expect(container.textContent).toContain("Rich editor unavailable for this markdown");
     expect(fallbackCode(container)).toBe("MDE-RENDER");
     expect(consoleError).toHaveBeenCalledWith(
       "Markdown rich editor failed; falling back to raw textarea",
@@ -651,9 +888,7 @@ describe("MarkdownEditor", () => {
     const textarea = container.querySelector("textarea");
     expect(textarea).not.toBeNull();
     expect(textarea?.value).toBe("Affected versions: <= v0.3.1");
-    expect(container.textContent).toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).toContain("Rich editor unavailable for this markdown");
     expect(fallbackCode(container)).toBe("MDE-EMPTY");
     expect(handleChange).not.toHaveBeenCalled();
 
@@ -663,18 +898,13 @@ describe("MarkdownEditor", () => {
   });
 
   it("keeps prose with bare angle brackets in the rich editor", async () => {
-    const value =
-      "Affected versions: <= v0.3.1\n\nRename <name> to the real name.";
+    const value = "Affected versions: <= v0.3.1\n\nRename <name> to the real name.";
     const handleChange = vi.fn();
     const root = createRoot(container);
 
     await act(async () => {
       root.render(
-        <MarkdownEditor
-          value={value}
-          onChange={handleChange}
-          placeholder="Markdown body"
-        />,
+        <MarkdownEditor value={value} onChange={handleChange} placeholder="Markdown body" />,
       );
     });
 
@@ -682,9 +912,7 @@ describe("MarkdownEditor", () => {
     await waitPastEmptyHeuristic();
 
     expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
 
     // The editor is handed the escaped form: the placeholder is hidden from the
     // HTML tokenizer, while `<=` cannot open a tag and is left exactly as typed.
@@ -701,9 +929,33 @@ describe("MarkdownEditor", () => {
     });
   });
 
+  it("does not report MDXEditor's initial markdown normalization as a change", async () => {
+    // MDXEditor rewrites `-` bullets to `*` on load and flags it as normalization.
+    mdxEditorMockState.emitMountNormalizedMarkdown = "* first\n* second";
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MarkdownEditor value={"- first\n- second"} onChange={handleChange} placeholder="Markdown body" />,
+      );
+    });
+
+    await flush();
+    await waitPastEmptyHeuristic();
+
+    expect(handleChange).not.toHaveBeenCalled();
+    // The editor keeps its normalized document; nothing pushes the original back.
+    expect(container.textContent).toContain("* first");
+    expect(container.querySelector("textarea")).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it("returns editor output to the parent with the transport escaping removed", async () => {
-    const value =
-      "Affected versions: <= v0.3.1\n\nRename <name> to the real name.";
+    const value = "Affected versions: <= v0.3.1\n\nRename <name> to the real name.";
     // What the real exporter emits for this document: `<` re-escaped, `<=` bare.
     mdxEditorMockState.emitMountChange =
       "Affected versions: <= v0.3.1\n\nRename \\<name> to the real name.";
@@ -712,11 +964,7 @@ describe("MarkdownEditor", () => {
 
     await act(async () => {
       root.render(
-        <MarkdownEditor
-          value={value}
-          onChange={handleChange}
-          placeholder="Markdown body"
-        />,
+        <MarkdownEditor value={value} onChange={handleChange} placeholder="Markdown body" />,
       );
     });
 
@@ -725,9 +973,121 @@ describe("MarkdownEditor", () => {
     // The parent stores the clean form — these fields feed agent prompts, so a
     // stray `\<` would leak into a prompt.
     expect(handleChange).toHaveBeenCalledWith(value);
-    expect(
-      handleChange.mock.calls.every(([next]) => !String(next).includes("\\<")),
-    ).toBe(true);
+    expect(handleChange.mock.calls.every(([next]) => !String(next).includes("\\<"))).toBe(true);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it.each([
+    ["Steer the current turn&#x20;", "Steer the current turn "],
+    ["Steer the current turn &#x20;\n", "Steer the current turn  \n"],
+    ["Use `&#x20;`&#x20;", "Use `&#x20;` "],
+    ["First line&#x20;\nsecond&#x20;\n", "First line&#x20;\nsecond \n"],
+    ["**bold&#x20;**&#x20;\n", "**bold&#x20;** \n"],
+    ["First line&#x20;\nsecond", "First line&#x20;\nsecond"],
+    ["**bold&#x20;**\n", "**bold&#x20;**\n"],
+    ["Use \\&#x20;", "Use \\&#x20;"],
+    ["```text\n&#x20;", "```text\n&#x20;"],
+    ["    &#x20;", "    &#x20;"],
+  ])("stores trailing editor spaces without changing literal entities: %s", async (exported, stored) => {
+    mdxEditorMockState.emitMountChange = exported;
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<MarkdownEditor value="Draft" onChange={handleChange} />);
+    });
+    await flush();
+
+    expect(handleChange).toHaveBeenCalledWith(stored);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("stores intraword underscores as typed instead of the exporter's escaped form", async () => {
+    const value = "Your final answer must be exactly E2E_ASK_12_journey_1793913565974_507b01b8.";
+    // The real exporter escapes every literal underscore, including inside words.
+    mdxEditorMockState.emitMountChange =
+      "Your final answer must be exactly E2E\\_ASK\\_12\\_journey\\_1793913565974\\_507b01b8.";
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MarkdownEditor value={value} onChange={handleChange} placeholder="Markdown body" />,
+      );
+    });
+
+    await flush();
+
+    expect(handleChange).toHaveBeenCalledWith(value);
+    expect(handleChange.mock.calls.every(([next]) => !String(next).includes("\\_"))).toBe(true);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("round-trips code with its backslashes while storing prose underscores as typed", async () => {
+    const stored = "Run snake_case:\n\n```py\nprint('a\\_b')\n```\n\nThen `keep\\_this` and \\_\\_init\\_\\_.";
+    // The exporter escapes the prose underscore; code and the boundary run are as typed.
+    mdxEditorMockState.emitMountChange =
+      "Run snake\\_case:\n\n```py\nprint('a\\_b')\n```\n\nThen `keep\\_this` and \\_\\_init\\_\\_.";
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<MarkdownEditor value={stored} onChange={handleChange} placeholder="Markdown body" />);
+    });
+
+    await flush();
+
+    expect(handleChange).toHaveBeenCalledWith(stored);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("stores a pasted command's `=` as typed instead of the highlight exporter's escaped form", async () => {
+    const value = "Run node -e 'const fs=require(\"fs\");x.map(a=>a)' then check a == b.\n\n```js\nconst keep\\=1\n```";
+    // MDXEditor's highlight extension escapes every prose `=`; code is exported as typed.
+    mdxEditorMockState.emitMountChange =
+      "Run node -e 'const fs\\=require(\"fs\");x.map(a\\=>a)' then check a \\=\\= b.\n\n```js\nconst keep\\=1\n```";
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<MarkdownEditor value={value} onChange={handleChange} placeholder="Markdown body" />);
+    });
+
+    await flush();
+
+    expect(handleChange).toHaveBeenCalledWith(value);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("keeps a code span after an escaped HTML-like tag byte-identical", async () => {
+    const stored = "<div>\n`a\\_b` and snake_case";
+    // The exporter escapes the `<` (reversed on storage) and the prose underscore.
+    mdxEditorMockState.emitMountChange = "\\<div>\n`a\\_b` and snake\\_case";
+    const handleChange = vi.fn();
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<MarkdownEditor value={stored} onChange={handleChange} placeholder="Markdown body" />);
+    });
+
+    await flush();
+
+    expect(handleChange).toHaveBeenCalledWith(stored);
 
     await act(async () => {
       root.unmount();
@@ -740,11 +1100,7 @@ describe("MarkdownEditor", () => {
 
     await act(async () => {
       root.render(
-        <MarkdownEditor
-          value=""
-          onChange={handleChange}
-          placeholder="Markdown body"
-        />,
+        <MarkdownEditor value="" onChange={handleChange} placeholder="Markdown body" />,
       );
     });
 
@@ -804,9 +1160,7 @@ describe("MarkdownEditor", () => {
     await waitPastEmptyHeuristic();
 
     expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
     expect(container.textContent).toContain("Rename <name> to the real name.");
     expect(handleChange).not.toHaveBeenCalledWith("");
 
@@ -890,9 +1244,7 @@ describe("MarkdownEditor", () => {
     await waitPastEmptyHeuristic();
 
     expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
     expect(container.textContent).toContain("Rename <name> to the real name.");
 
     await act(async () => {
@@ -926,9 +1278,95 @@ describe("MarkdownEditor", () => {
       "\n\nRename \\<name> to the real name.",
     ]);
     expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("handles Markdown paste once before the inner editor receives it", async () => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<MarkdownEditor value="" onChange={() => {}} />);
+    });
+    await flush();
+    const editable = container.querySelector('[data-testid="mdx-editor"]')!;
+    const innerPaste = vi.fn();
+    editable.addEventListener("paste", innerPaste);
+    const pasted = '```json\n{"content":"nonce\\n"}\n```';
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { types: ["text/plain"], getData: () => pasted },
+    });
+    await act(async () => { editable.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(mdxEditorMockState.insertedMarkdownValues).toEqual([pasted]);
+    expect(innerPaste).not.toHaveBeenCalled();
+
+    const dashed = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(dashed, "clipboardData", {
+      value: { types: ["text/plain"], getData: () => "- a single dashed line" },
+    });
+    await act(async () => { editable.dispatchEvent(dashed); });
+    expect(dashed.defaultPrevented).toBe(true);
+    expect(mdxEditorMockState.insertedMarkdownValues).toEqual([
+      pasted,
+      "- a single dashed line",
+    ]);
+
+    const plain = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(plain, "clipboardData", {
+      value: { types: ["text/plain"], getData: () => "ordinary text" },
+    });
+    await act(async () => { editable.dispatchEvent(plain); });
+    expect(plain.defaultPrevented).toBe(false);
+    expect(innerPaste).toHaveBeenCalledOnce();
+    await act(async () => { root.unmount(); });
+  });
+
+  it("leaves a markdown paste inside a nested code block", async () => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<MarkdownEditor value="```txt\n\n```" onChange={() => {}} />);
+    });
+    await flush();
+
+    const editable = container.querySelector('[data-testid="mdx-editor"]') as HTMLDivElement;
+    const code = document.createElement("div");
+    code.className = "cm-content";
+    code.setAttribute("contenteditable", "true");
+    const text = document.createTextNode("");
+    code.appendChild(text);
+    editable.appendChild(code);
+
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    code.focus();
+
+    const pasted = "- keep this line in the code block\n- and this one";
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      configurable: true,
+      value: {
+        types: ["text/plain"],
+        getData: (type: string) => (type === "text/plain" ? pasted : ""),
+      },
+    });
+    const innerPaste = vi.fn();
+    code.addEventListener("paste", innerPaste);
+
+    await act(async () => {
+      code.dispatchEvent(event);
+    });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(mdxEditorMockState.insertedMarkdownValues).toEqual([]);
+    expect(innerPaste).toHaveBeenCalledOnce();
 
     await act(async () => {
       root.unmount();
@@ -940,18 +1378,12 @@ describe("MarkdownEditor", () => {
 
     await act(async () => {
       root.render(
-        <MarkdownEditor
-          value="Intro."
-          onChange={() => {}}
-          placeholder="Markdown body"
-        />,
+        <MarkdownEditor value="Intro." onChange={() => {}} placeholder="Markdown body" />,
       );
     });
     await flush();
 
-    const scope = container.querySelector(
-      '[data-testid="mdx-editor"]',
-    )?.parentElement;
+    const scope = container.querySelector('[data-testid="mdx-editor"]')?.parentElement;
     const pasted = "## Setup\n\n- Rename <name> to the real name\n";
     const event = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", {
@@ -972,9 +1404,7 @@ describe("MarkdownEditor", () => {
       "## Setup\n\n- Rename \\<name> to the real name\n",
     ]);
     expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
 
     await act(async () => {
       root.unmount();
@@ -997,8 +1427,7 @@ describe("MarkdownEditor", () => {
 
     await flush();
 
-    const scope = container.querySelector('[data-testid="mdx-editor"]')
-      ?.parentElement as HTMLDivElement | null;
+    const scope = container.querySelector('[data-testid="mdx-editor"]')?.parentElement as HTMLDivElement | null;
     expect(scope).not.toBeNull();
 
     await act(async () => {
@@ -1038,8 +1467,7 @@ describe("MarkdownEditor", () => {
 
     await flush();
 
-    const scope = container.querySelector('[data-testid="mdx-editor"]')
-      ?.parentElement as HTMLDivElement | null;
+    const scope = container.querySelector('[data-testid="mdx-editor"]')?.parentElement as HTMLDivElement | null;
     expect(scope).not.toBeNull();
 
     act(() => {
@@ -1072,9 +1500,7 @@ describe("MarkdownEditor", () => {
     await flush();
 
     expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).not.toContain(
-      "Rich editor unavailable for this markdown",
-    );
+    expect(container.textContent).not.toContain("Rich editor unavailable for this markdown");
 
     await act(async () => {
       root.unmount();
@@ -1148,9 +1574,7 @@ describe("MarkdownEditor", () => {
   });
 
   it("keeps mention queries active across spaces", () => {
-    expect(
-      findMentionMatch("Ping @Taskcore App", "Ping @Taskcore App".length),
-    ).toEqual({
+    expect(findMentionMatch("Ping @Taskcore App", "Ping @Taskcore App".length)).toEqual({
       trigger: "mention",
       marker: "@",
       query: "Taskcore App",
@@ -1164,12 +1588,7 @@ describe("MarkdownEditor", () => {
   });
 
   it("keeps routine slash queries active across spaces", () => {
-    expect(
-      findMentionMatch(
-        "/routine:Weekly release review",
-        "/routine:Weekly release review".length,
-      ),
-    ).toEqual({
+    expect(findMentionMatch("/routine:Weekly release review", "/routine:Weekly release review".length)).toEqual({
       trigger: "skill",
       marker: "/",
       query: "routine:Weekly release review",
@@ -1187,56 +1606,49 @@ describe("MarkdownEditor", () => {
 
   it("keeps the same autocomplete session active while the slash query is unchanged", () => {
     const textNode = document.createTextNode("/agent");
-    expect(
-      isSameAutocompleteSession(
-        {
-          trigger: "skill",
-          marker: "/",
-          query: "agent",
-          textNode,
-          atPos: 0,
-          endPos: 6,
-        },
-        {
-          trigger: "skill",
-          marker: "/",
-          query: "agent",
-          textNode,
-          atPos: 0,
-          endPos: 6,
-        },
-      ),
-    ).toBe(true);
+    expect(isSameAutocompleteSession(
+      {
+        trigger: "skill",
+        marker: "/",
+        query: "agent",
+        textNode,
+        atPos: 0,
+        endPos: 6,
+      },
+      {
+        trigger: "skill",
+        marker: "/",
+        query: "agent",
+        textNode,
+        atPos: 0,
+        endPos: 6,
+      },
+    )).toBe(true);
 
-    expect(
-      isSameAutocompleteSession(
-        {
-          trigger: "skill",
-          marker: "/",
-          query: "agent",
-          textNode,
-          atPos: 0,
-          endPos: 6,
-        },
-        {
-          trigger: "skill",
-          marker: "/",
-          query: "agent-browser",
-          textNode,
-          atPos: 0,
-          endPos: 14,
-        },
-      ),
-    ).toBe(false);
+    expect(isSameAutocompleteSession(
+      {
+        trigger: "skill",
+        marker: "/",
+        query: "agent",
+        textNode,
+        atPos: 0,
+        endPos: 6,
+      },
+      {
+        trigger: "skill",
+        marker: "/",
+        query: "agent-browser",
+        textNode,
+        atPos: 0,
+        endPos: 14,
+      },
+    )).toBe(false);
   });
 
   it("finds skill anchors by mention metadata instead of visible text", () => {
     const editable = document.createElement("div");
     const skillLink = document.createElement("a");
-    skillLink.setAttribute(
-      "href",
-      buildSkillMentionHref("skill-123", "agent-browser"),
-    );
+    skillLink.setAttribute("href", buildSkillMentionHref("skill-123", "agent-browser"));
     skillLink.textContent = "/agent-browser ";
     editable.appendChild(skillLink);
 
@@ -1281,10 +1693,7 @@ describe("MarkdownEditor", () => {
     document.body.appendChild(editable);
 
     const skillLink = document.createElement("a");
-    skillLink.setAttribute(
-      "href",
-      buildSkillMentionHref("skill-123", "agent-browser"),
-    );
+    skillLink.setAttribute("href", buildSkillMentionHref("skill-123", "agent-browser"));
     skillLink.textContent = "/agent-browser";
     const trailingSpace = document.createTextNode(" ");
     editable.append(skillLink, trailingSpace);
@@ -1301,14 +1710,14 @@ describe("MarkdownEditor", () => {
   it("places the caret after a plain action command", () => {
     const editable = document.createElement("div");
     editable.contentEditable = "true";
-    editable.textContent = "/goal\u00a0";
+    editable.innerHTML = '<p><span data-lexical-text="true">/goal </span></p>';
     document.body.appendChild(editable);
 
     expect(placeCaretAtEditableEnd(editable)).toBe(true);
 
     const selection = window.getSelection();
-    expect(selection?.anchorNode).toBe(editable);
-    expect(selection?.anchorOffset).toBe(1);
+    expect(selection?.anchorNode).toBe(editable.querySelector("span")?.firstChild);
+    expect(selection?.anchorOffset).toBe("/goal ".length);
 
     editable.remove();
   });
@@ -1319,9 +1728,7 @@ describe("MarkdownEditor", () => {
   ) {
     const event = new Event(type, { bubbles: true, cancelable: true });
     const list = touches as unknown as TouchList;
-    Object.defineProperty(event, "touches", {
-      value: type === "touchend" ? [] : list,
-    });
+    Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : list });
     Object.defineProperty(event, "changedTouches", { value: list });
     return event;
   }
@@ -1338,11 +1745,8 @@ describe("MarkdownEditor", () => {
       },
     ],
     matchText = "Taskcore App",
-  ): Promise<{
-    option: HTMLButtonElement;
-    root: ReturnType<typeof createRoot>;
-    menu: HTMLElement;
-  }> {
+    onSubmit?: () => void,
+  ): Promise<{ option: HTMLButtonElement; root: ReturnType<typeof createRoot>; menu: HTMLElement }> {
     const root = createRoot(container);
 
     await act(async () => {
@@ -1351,6 +1755,8 @@ describe("MarkdownEditor", () => {
           value="@Pap"
           onChange={handleChange}
           mentions={mentions}
+          onSubmit={onSubmit}
+          submitKey="enter"
         />,
       );
     });
@@ -1374,17 +1780,28 @@ describe("MarkdownEditor", () => {
     });
     await flush();
 
-    const option = Array.from(
-      document.body.querySelectorAll('button[type="button"]'),
-    ).find((node) => node.textContent?.includes(matchText)) as
-      HTMLButtonElement | undefined;
+    const option = Array.from(document.body.querySelectorAll('button[type="button"]'))
+      .find((node) => node.textContent?.includes(matchText)) as HTMLButtonElement | undefined;
     expect(option).toBeTruthy();
-    const menu = document.body.querySelector(
-      '[data-testid="mention-autocomplete-menu"]',
-    ) as HTMLElement | null;
+    const menu = document.body.querySelector('[data-testid="mention-autocomplete-menu"]') as HTMLElement | null;
     expect(menu).toBeTruthy();
     return { option: option!, root, menu: menu! };
   }
+
+  it("accepts a mention on Enter before submitting the message", async () => {
+    const onSubmit = vi.fn();
+    const handleChange = vi.fn();
+    const { root } = await openMentionMenuFor(handleChange, undefined, undefined, onSubmit);
+    const editable = container.querySelector('[contenteditable="true"]')!;
+    const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
+    await act(() => { editable.dispatchEvent(shiftEnter); });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(handleChange).not.toHaveBeenCalled();
+    await act(() => { editable.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(handleChange).toHaveBeenCalled();
+    await act(() => { root.unmount(); });
+  });
 
   it("accepts mention selection from a touch tap", async () => {
     const handleChange = vi.fn();
@@ -1482,9 +1899,7 @@ describe("MarkdownEditor", () => {
     const handleChange = vi.fn();
     const { option, root } = await openMentionMenuFor(handleChange);
 
-    const touchstart = createTouchEvent("touchstart", [
-      { clientX: 100, clientY: 50 },
-    ]);
+    const touchstart = createTouchEvent("touchstart", [{ clientX: 100, clientY: 50 }]);
     act(() => {
       option.dispatchEvent(touchstart);
     });
@@ -1514,11 +1929,7 @@ describe("MarkdownEditor", () => {
     expect(menu.className).toContain("overflow-y-auto");
     expect(menu.style.touchAction).toBe("pan-y");
 
-    const wheel = new WheelEvent("wheel", {
-      bubbles: true,
-      cancelable: true,
-      deltaY: 80,
-    });
+    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 80 });
     act(() => {
       menu.dispatchEvent(wheel);
     });
@@ -1544,11 +1955,7 @@ describe("MarkdownEditor", () => {
         <Dialog open>
           <DialogContent>
             <DialogTitle>Create task</DialogTitle>
-            <MarkdownEditor
-              value="@Pap"
-              onChange={() => {}}
-              mentions={mentions}
-            />
+            <MarkdownEditor value="@Pap" onChange={() => {}} mentions={mentions} />
           </DialogContent>
         </Dialog>,
       );
@@ -1571,24 +1978,16 @@ describe("MarkdownEditor", () => {
     });
     await flush();
 
-    const menu = document.body.querySelector(
-      '[data-testid="mention-autocomplete-menu"]',
-    );
+    const menu = document.body.querySelector('[data-testid="mention-autocomplete-menu"]');
     expect(menu).toBeTruthy();
 
-    const wheel = new WheelEvent("wheel", {
-      bubbles: true,
-      cancelable: true,
-      deltaY: 80,
-    });
+    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 80 });
     act(() => {
       menu?.dispatchEvent(wheel);
     });
     expect(wheel.defaultPrevented).toBe(false);
 
-    const touchMove = createTouchEvent("touchmove", [
-      { clientX: 100, clientY: 90 },
-    ]);
+    const touchMove = createTouchEvent("touchmove", [{ clientX: 100, clientY: 90 }]);
     act(() => {
       menu?.firstElementChild?.dispatchEvent(touchMove);
     });
@@ -1637,19 +2036,15 @@ describe("MarkdownEditor", () => {
     const { root } = await openMentionMenuFor(handleChange, mentions);
     scrollIntoView.mockClear();
 
-    const editorScope = container.querySelector(
-      '[data-testid="mdx-editor"]',
-    )?.parentElement;
+    const editorScope = container.querySelector('[data-testid="mdx-editor"]')?.parentElement;
     expect(editorScope).toBeTruthy();
 
     act(() => {
-      editorScope?.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "ArrowDown",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      editorScope?.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }));
     });
     await flush();
 
@@ -1664,8 +2059,7 @@ describe("MarkdownEditor", () => {
         value: originalScrollIntoView,
       });
     } else {
-      delete (HTMLElement.prototype as unknown as { scrollIntoView?: unknown })
-        .scrollIntoView;
+      delete (HTMLElement.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
 
