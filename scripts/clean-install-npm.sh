@@ -17,20 +17,20 @@ export npm_config_userconfig="$PC_HOME/.npmrc"
 export PATH="$PC_HOME/.local/bin:$PATH"
 
 if [ "$PC_INSTALL_DRIVER" = "published" ]; then
-  (cd "$PC_TEST_ROOT" && npx --yes --registry https://registry.npmjs.org taskcore install)
+  (cd "$PC_TEST_ROOT" && npx --yes --registry https://registry.npmjs.org khulnasoft install)
 else
-  (cd "$REPO_ROOT" && pnpm taskcore install --yes)
+  (cd "$REPO_ROOT" && pnpm khulnasoft install --yes)
 fi
 
-test -x "$PC_HOME/.local/bin/taskcore"
+test -x "$PC_HOME/.local/bin/khulnasoft"
 test -L "$TASKCORE_HOME/cli/current"
 test -f "$TASKCORE_HOME/cli/install.json"
-taskcore --version
+khulnasoft --version
 
 mkdir -p "$TASKCORE_HOME/instances/default"
 touch "$TASKCORE_HOME/instances/default/user-data-marker"
-(cd "$REPO_ROOT" && pnpm taskcore uninstall)
+(cd "$REPO_ROOT" && pnpm khulnasoft uninstall)
 
 test ! -e "$TASKCORE_HOME/cli"
-test ! -e "$PC_HOME/.local/bin/taskcore"
+test ! -e "$PC_HOME/.local/bin/khulnasoft"
 test -f "$TASKCORE_HOME/instances/default/user-data-marker"
