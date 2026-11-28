@@ -1,12 +1,33 @@
+import { isUniqueViolation } from "../../db-errors.js";
+import { skillPackageStore, skillVersionMetadataColumns } from "../skill-package-store.js";
+import { skillAccessService } from "../skill-access.js";
+import { buildReviewPathRecoveryDisposition } from "../recovery/review-path-recovery.js";
+import { readByEarlierTurnCommentIds } from "../queued-comment-delivery.js";
+import type { AuthorizationActor } from "../authorization.js";
+import { spekoToolsForSession } from "../voice/speko-agent-tools.js";
+import { githubConfiguredInstructionSources } from "../chat-github-review-policy.js";
+import { resolveGitHubReviewInstructions } from "../chat-channels/github/review-instructions.js";
 import { CONFIGURED_ENVIRONMENT_KEYS } from "../../vendor/taskcore-runner/index.js";
 import { ASSIGNED_MCP_SERVER_NAME } from "../mcp-tool-names.js";
 import { externalConversationStateSql } from "../slack-conversation-state.js";
 import { githubBotConnectionIdsForRun } from "../chat-github-tools.js";
+import { boundRunIssueIdSql } from "../run-task-binding.js";
 import { isBrowserUseConnection } from "../browser-use-client.js";
+import { restConnectorFor } from "../connectors/rest-registry.js";
 import { explicitOperatorRunIdentity } from "../run-identity.js";
-import { type DurableChatWakeupRequest } from "../durable-chat-wakeup.js";
+import {
+  type DurableChatWakeupRequest,
+} from "../durable-chat-wakeup.js";
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import type { Db } from "@taskcore/db";
 import {
   CHAT_PROVIDERS,
@@ -50,6 +71,8 @@ import {
   toolProfiles,
 } from "@taskcore/db";
 import { HttpError } from "../../errors.js";
+import { isAiConnectionIncompatible } from "../ai-connection-runtime.js";
+import { ReviewedChatBindingNotReadyError, type ReviewedChatBindingDenialReason } from "../reviewed-chat-binding-diagnostics.js";
 import { filterResolvedGitHubConnectionsForRun } from "../git-credentials.js";
 import type {
   AdapterRuntimeMcpAccess,
@@ -66,7 +89,10 @@ import {
   EXTERNAL_CHAT_QUESTION_RESPONSE_KEY,
   resolveExternalChatQuestionResponse,
 } from "../native-runtime/external-chat-question-response.js";
-import { secretService, type MissingRuntimeBinding } from "../secrets.js";
+import {
+  secretService,
+  type MissingRuntimeBinding,
+} from "../secrets.js";
 import { createToolGatewayService } from "../tool-gateway.js";
 import { toolAccessService } from "../tool-access.js";
 import {
@@ -93,7 +119,10 @@ import {
   readTaskcoreSkillSyncPreference,
   writeTaskcoreSkillSyncPreference,
 } from "@taskcore/adapter-utils/server-utils";
-import { extractSkillMentionIds, isUuidLike } from "@taskcore/shared";
+import {
+  extractSkillMentionIds,
+  isUuidLike,
+} from "@taskcore/shared";
 import { evaluateCodexCredentialReadiness } from "@taskcore/adapter-codex-local/server";
 import type { TrustPresetResolution } from "../trust-preset-resolver.js";
 
@@ -136,6 +165,13 @@ export class ConfigurationIncompleteFailure extends Error {
   }
 }
 
+export function classifyManagedProjectAuthFailure(error: unknown, agentId: string): unknown {
+  if (!isAiConnectionIncompatible(error)) return error;
+  return new ConfigurationIncompleteFailure(error.message, {
+    configurationIncomplete: { reason: "ai_connection_incompatible", actionUrl: `/agents/${agentId}/runtime` },
+  });
+}
+
 const ISSUE_RESPONSIBLE_USER_WAKE_REASONS = new Set([
   "issue_assigned",
   "issue_checked_out",
@@ -144,6 +180,7 @@ const ISSUE_RESPONSIBLE_USER_WAKE_REASONS = new Set([
   "issue_reopened_via_comment",
   "issue_blockers_resolved",
   "issue_children_completed",
+  "issue_blocker_stalled",
   "issue_status_changed",
   "issue_tree_restored",
   "issue_recovery_action_restored",
@@ -202,12 +239,12 @@ const LOW_TRUST_SENSITIVE_ENV_KEY_RE =
 // 3. Any other TASKCORE_*-named binding is user data and flows through to
 //    the run env like any non-prefixed binding.
 const FORBIDDEN_ENV_BINDING_KEYS = new Set([
+  "BASH_ENV", "ZDOTDIR", "GH_CONFIG_DIR",
   CONFIGURED_ENVIRONMENT_KEYS,
-  "TASKCORE_AGENT_KEY_ID",
-  "TASKCORE_AGENT_PUBLIC_KEY",
-  "TASKCORE_AGENT_PRIVATE_KEY",
+  "TASKCORE_AGENT_KEY_ID", "TASKCORE_AGENT_PUBLIC_KEY", "TASKCORE_AGENT_PRIVATE_KEY",
   "TASKCORE_RUNNER_NETWORK_ACCESS",
   "TASKCORE_RUNNER_NETWORK_ROOTS",
+  "TASKCORE_RUNNER_PREPARED_HARNESS_HOME",
   "TASKCORE_API_KEY",
   "TASKCORE_GITHUB_AUTH_MODE",
   "TASKCORE_GITHUB_HOST_HOME",
@@ -369,76 +406,31 @@ export async function resolveExecutionRunAdapterConfig(input: {
   // no binding before resolving any secret value. Missing bindings short-circuit
   // to a configuration-incomplete blocker routed to a human owner instead of a
   // dispatched-then-failed run (which previously surfaced as opaque setup_failed).
-  if (typeof input.secretsSvc.collectMissingRuntimeBindings === "function") {
-    const missingBindings: MissingRuntimeBinding[] = [];
-    if (environmentEnv && input.environmentId) {
-      missingBindings.push(
-        ...(await input.secretsSvc.collectMissingRuntimeBindings(
-          input.companyId,
-          environmentEnv,
-          {
-            consumerType: "environment",
-            consumerId: input.environmentId,
-            responsibleUserId: input.responsibleUserId ?? null,
-          },
-        )),
-      );
-    }
+  const collectMissing = input.secretsSvc.collectMissingRuntimeBindings;
+  if (typeof collectMissing === "function") {
+    const checks: Array<() => Promise<MissingRuntimeBinding[]>> = [];
+    const checkEnv = (env: unknown, consumerType: "environment" | "agent" | "project" | "routine", consumerId: string) => {
+      checks.push(() => collectMissing(input.companyId, env, {
+        consumerType, consumerId, responsibleUserId: input.responsibleUserId ?? null,
+      }));
+    };
+    if (environmentEnv && input.environmentId) checkEnv(environmentEnv, "environment", input.environmentId);
     if (input.agentId) {
-      missingBindings.push(
-        ...(await input.secretsSvc.collectMissingRuntimeBindings(
-          input.companyId,
-          parseObject(executionRunConfig.env),
-          {
-            consumerType: "agent",
-            consumerId: input.agentId,
-            responsibleUserId: input.responsibleUserId ?? null,
-          },
-        )),
-      );
-      if (
-        typeof input.secretsSvc.collectMissingAdapterConfigRuntimeBindings ===
-        "function"
-      ) {
-        missingBindings.push(
-          ...(await input.secretsSvc.collectMissingAdapterConfigRuntimeBindings(
-            input.companyId,
-            executionRunConfig,
-            input.adapterType ?? null,
-            {
-              consumerType: "agent",
-              consumerId: input.agentId,
-              responsibleUserId: input.responsibleUserId ?? null,
-            },
-          )),
-        );
+      checkEnv(parseObject(executionRunConfig.env), "agent", input.agentId);
+      const collectAdapterMissing = input.secretsSvc.collectMissingAdapterConfigRuntimeBindings;
+      if (typeof collectAdapterMissing === "function") {
+        checks.push(() => collectAdapterMissing(input.companyId, executionRunConfig, input.adapterType ?? null, {
+          consumerType: "agent", consumerId: input.agentId!, responsibleUserId: input.responsibleUserId ?? null,
+        }));
       }
     }
-    if (projectEnv && input.projectId) {
-      missingBindings.push(
-        ...(await input.secretsSvc.collectMissingRuntimeBindings(
-          input.companyId,
-          projectEnv,
-          {
-            consumerType: "project",
-            consumerId: input.projectId,
-            responsibleUserId: input.responsibleUserId ?? null,
-          },
-        )),
-      );
-    }
-    if (routineEnv && input.routineId) {
-      missingBindings.push(
-        ...(await input.secretsSvc.collectMissingRuntimeBindings(
-          input.companyId,
-          routineEnv,
-          {
-            consumerType: "routine",
-            consumerId: input.routineId,
-            responsibleUserId: input.responsibleUserId ?? null,
-          },
-        )),
-      );
+    if (projectEnv && input.projectId) checkEnv(projectEnv, "project", input.projectId);
+    if (routineEnv && input.routineId) checkEnv(routineEnv, "routine", input.routineId);
+    const results = await Promise.allSettled(checks.map(check => Promise.resolve().then(check)));
+    const missingBindings: MissingRuntimeBinding[] = [];
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+      missingBindings.push(...result.value);
     }
     if (requiredScopedEnvBinding) {
       const requiredEnvKeys = new Set(requiredScopedEnvBinding.keys);
@@ -627,8 +619,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
   // host-side login never exists at all. The adapter's execute-time gate
   // remains the authority there; it probes the sandbox before failing.
   if (
-    !input.managedAiCredentials &&
-    (input.adapterType ?? null) === "codex_local" &&
+    !input.managedAiCredentials && (input.adapterType ?? null) === "codex_local" &&
     (input.environmentDriver ?? null) !== "sandbox"
   ) {
     const resolvedEnv = parseObject(resolvedConfig.env);
@@ -665,9 +656,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
     // Capture resolved task values before provider credential injection or host
     // inheritance. Native-only launch limits are checked at native dispatch.
     configuredTaskEnvironment: Object.fromEntries(
-      Object.entries(parseObject(resolvedConfig.env)).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
+      Object.entries(parseObject(resolvedConfig.env)).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
     ),
     secretKeys,
     secretManifest: [
@@ -713,6 +702,8 @@ export async function resolveRunScopedMentionedSkillKeys(input: {
   db: Db;
   companyId: string;
   issueId: string | null;
+  commentIds?: string[];
+  actor?: AuthorizationActor;
 }): Promise<string[]> {
   if (!input.issueId) return [];
 
@@ -728,21 +719,51 @@ export async function resolveRunScopedMentionedSkillKeys(input: {
     .then((rows) => rows[0] ?? null);
   if (!issue) return [];
 
-  const comments = await input.db
-    .select({ body: issueComments.body })
-    .from(issueComments)
-    .where(
-      and(
+  let sources: string[];
+  const githubConversations = await input.db.select({ id: chatConversations.id })
+    .from(chatConversations)
+    .innerJoin(chatEndpoints, and(
+      eq(chatEndpoints.companyId, chatConversations.companyId),
+      eq(chatEndpoints.id, chatConversations.endpointId),
+    ))
+    .where(and(
+      eq(chatConversations.companyId, input.companyId),
+      eq(chatConversations.issueId, input.issueId),
+      eq(chatEndpoints.provider, "github"),
+    ));
+  if (githubConversations.length) {
+    const binding = and(
+      eq(chatDeliveries.companyId, input.companyId),
+      inArray(chatDeliveries.conversationId, githubConversations.map((row) => row.id)),
+      eq(chatDeliveries.state, "processed"),
+    );
+    const admitted = () => input.db.select({ event: chatDeliveries.normalizedEvent })
+      .from(chatDeliveries)
+      .innerJoin(chatMessageLinks, and(
+        eq(chatMessageLinks.companyId, chatDeliveries.companyId),
+        eq(chatMessageLinks.endpointId, chatDeliveries.endpointId),
+        eq(chatMessageLinks.deliveryId, chatDeliveries.id),
+        eq(chatMessageLinks.conversationId, chatDeliveries.conversationId),
+        eq(chatMessageLinks.direction, "inbound"),
+      ));
+    const forComments = input.commentIds?.length
+      ? await admitted().where(and(binding, inArray(chatMessageLinks.commentId, input.commentIds)))
+      : [];
+    // Interaction continuations and board wakes have no inbound comment id.
+    // Retain the latest admitted configuration, never provider-derived text.
+    const rows = forComments.length ? forComments : await admitted().where(binding)
+      .orderBy(desc(chatDeliveries.createdAt), desc(chatDeliveries.id)).limit(1);
+    sources = rows.flatMap((row) => githubConfiguredInstructionSources(row.event));
+  } else {
+    const comments = await input.db.select({ body: issueComments.body }).from(issueComments)
+      .where(and(
         eq(issueComments.issueId, input.issueId),
         eq(issueComments.companyId, input.companyId),
         isNull(issueComments.deletedAt),
-      ),
-    );
-  const mentionedSkillIds = extractMentionedSkillIdsFromSources([
-    issue.title,
-    issue.description ?? "",
-    ...comments.map((comment) => comment.body),
-  ]);
+      ));
+    sources = [issue.title, issue.description ?? "", ...comments.map((comment) => comment.body)];
+  }
+  const mentionedSkillIds = extractMentionedSkillIdsFromSources(sources);
   if (mentionedSkillIds.length === 0) return [];
 
   const skillRows = await input.db
@@ -757,19 +778,34 @@ export async function resolveRunScopedMentionedSkillKeys(input: {
         inArray(companySkillsTable.id, mentionedSkillIds),
       ),
     );
+  for (const skillId of mentionedSkillIds) {
+    try { await skillAccessService(input.db, input.actor).assertSkill(input.companyId, skillId); }
+    catch {
+      throw new ConfigurationIncompleteFailure("A referenced skill is unavailable or you do not have project access. Update the task's skill reference or project access.", {
+        configurationIncomplete: { reason: "skill_unavailable", companyId: input.companyId, actionUrl: "/skills" },
+      });
+    }
+  }
   const skillKeyById = new Map(skillRows.map((row) => [row.id, row.key]));
   return mentionedSkillIds
     .map((skillId) => skillKeyById.get(skillId) ?? null)
     .filter((skillKey): skillKey is string => Boolean(skillKey));
 }
 
+
 export interface WakeupOptions {
+  /** Internal durable case assignment receipt. Never accepted from public wake payloads. */
+  durableCaseHandoffRequest?: { handoffId: string; wakeupRequestId: string; issueId: string; expectedIssueStatusVersion: number };
   /** Set only by authenticated board wake routes; never copied from caller payloads. */
   manualUserWake?: boolean;
+  /** Optional observer called with the exact skip reason when this wake is skipped. */
+  onSkip?: (reason: string) => void;
   /** Internal resume of a queue with persisted board interruption intent. */
   queuedCommentInterruptId?: string;
   /** Internal delivery of an existing undelivered user comment. */
   queuedCommentRequestId?: string;
+  /** Internal delivery of the authenticated task-level Retry receipt. */
+  taskRetryRequestId?: string;
   /** Exact failed run selected by an authenticated board Retry request. */
   failedRunId?: string | null;
   durableChatRequest?: DurableChatWakeupRequest;
@@ -783,6 +819,12 @@ export interface WakeupOptions {
     idempotencyKey: string;
     requestedAt: Date;
   };
+  /** Server-owned Muse admission receipt; never accepted from API payloads. */
+  durableMuseRequest?: NonNullable<WakeupOptions["durableDotRequest"]> & {
+    bindingId: string;
+    bindingGeneration: number;
+    requestDigest: string;
+  };
   source?: "timer" | "assignment" | "on_demand" | "automation";
   triggerDetail?: "manual" | "ping" | "callback" | "system";
   reason?: string | null;
@@ -790,6 +832,7 @@ export interface WakeupOptions {
   idempotencyKey?: string | null;
   requestedByActorType?: "user" | "agent" | "system";
   requestedByActorId?: string | null;
+  requestedByActorCompanyId?: string;
   contextSnapshot?: Record<string, unknown>;
   issueStateGuard?: {
     statuses: string[];
@@ -797,9 +840,15 @@ export interface WakeupOptions {
     statusVersion?: number;
     monitorNextCheckAt?: string;
     monitorWakeRequestedAt?: string;
+    /** Skip when a wake or run that continues this run already exists. */
+    withoutSuccessorOfRunId?: string;
+    /** Internal diagnostic only; the callback cannot grant admission. */
+    onExecutionDeferred?: (blockerCause: string, recoveryActionId?: string | null) => void;
   };
   /** Keep causally distinct external chat continuations out of an existing run. */
   allowRunCoalescing?: boolean;
+  /** Durable deferred wake request already saved with the triggering domain write. */
+  executionWaitRequestId?: string;
 }
 
 function sanitizeAgentSessionMessageText(value: unknown): string | null {
@@ -867,12 +916,13 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
   expectedAssignmentDigest?: string | null;
 }): Promise<AdapterRuntimeMcpServer[]> {
   const access = toolAccessService(input.db);
-  const effective = await access.getEffectiveProfilesForAgent(
+  const effective = await access.getEffectiveToolAssignmentsForAgent(
     input.agent.companyId,
     input.agent.id,
   );
   const [runIdentity] = await input.db
     .select({
+      issueId: boundRunIssueIdSql(),
       responsibleUserId: heartbeatRuns.responsibleUserId,
       activeIdentityContextId: heartbeatRuns.activeIdentityContextId,
     })
@@ -924,18 +974,21 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
     .filter(
       (connection) =>
         (connection.transport === "mcp_remote" ||
-          connection.transport === "local_stdio" ||
-          isBrowserUseConnection(connection)) &&
+          connection.transport === "local_stdio" || connection.transport === "plugin" || isBrowserUseConnection(connection) || restConnectorFor(connection)) &&
         !allInstalledConnectionIds.has(connection.id),
     )
     .map(({ id, name }) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const githubBotConnectionIds = await githubBotConnectionIdsForRun(
-    input.db,
-    input.agent.companyId,
-    input.agent.id,
-    input.runId,
-  );
+  const githubBotConnectionIds = await githubBotConnectionIdsForRun(input.db, input.agent.companyId, input.agent.id, input.runId);
+  const spekoConnectionIds = effective.installedConnections.some(connection => connection.transport === "voice")
+    ? new Set((await spekoToolsForSession(input.db, {
+        companyId: input.agent.companyId,
+        agentId: input.agent.id,
+        runId: input.runId,
+        issueId: runIdentity?.issueId ?? null,
+        identityContextId: runIdentity?.activeIdentityContextId,
+      })).map(tool => tool.connectionId))
+    : new Set<string>();
   const assignedConnections = resolvedInstalledConnections.filter(
     (connection) =>
       permittedConnectionIds.has(connection.id) &&
@@ -945,11 +998,15 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
         (connection.config?.sourceTemplateKey === "github" ||
           connection.transportConfig?.sourceTemplateKey === "github")) ||
         connection.credentialPolicy === "per_user" ||
+        // A plugin connection's health mostly reflects its worker, which the
+        // host restarts; calls fail retryably while it is down. Match the
+        // gateway, which keeps these tools discoverable.
+        connection.transport === "plugin" ||
         !isToolConnectionAttentionHealth(connection.healthStatus)) &&
+      // Keep this transport list equal to the native runtime assignment
+      // digest in native-runtime/runtime-context.ts.
       (connection.transport === "mcp_remote" ||
-        connection.transport === "local_stdio" ||
-        isBrowserUseConnection(connection) ||
-        githubBotConnectionIds.has(connection.id)),
+        connection.transport === "local_stdio" || connection.transport === "plugin" || isBrowserUseConnection(connection) || restConnectorFor(connection) || githubBotConnectionIds.has(connection.id) || spekoConnectionIds.has(connection.id)),
   );
   const assignedConnectionIds = new Set(
     assignedConnections.map((connection) => connection.id),
@@ -985,7 +1042,7 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
     return [];
   }
   const profileKey = `native:${input.agent.id}:${assignmentDigest}`;
-  let [profile] = await input.db
+  const findProfile = () => input.db
     .select()
     .from(toolProfiles)
     .where(
@@ -995,6 +1052,7 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
       ),
     )
     .limit(1);
+  let [profile] = await findProfile();
 
   if (!profile) {
     const fullConnectionIds = new Set(
@@ -1031,7 +1089,7 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
     // selector here: truncating or replacing them with connection-wide grants
     // would either lose assigned tools or authorize tools outside this snapshot.
     try {
-      const created = await access.createProfile(input.agent.companyId, {
+      profile = await access.createProfileRow(input.agent.companyId, {
         profileKey,
         name: `Native ${input.agent.id.slice(0, 8)} ${assignmentDigest.slice(0, 12)}`,
         description: "Immutable Taskcore Runner MCP assignment profile.",
@@ -1044,31 +1102,16 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
         },
         entries,
       });
-      [profile] = await input.db
-        .select()
-        .from(toolProfiles)
-        .where(eq(toolProfiles.id, created.id))
-        .limit(1);
     } catch (error) {
-      [profile] = await input.db
-        .select()
-        .from(toolProfiles)
-        .where(
-          and(
-            eq(toolProfiles.companyId, input.agent.companyId),
-            eq(toolProfiles.profileKey, profileKey),
-          ),
-        )
-        .limit(1);
+      if (!isUniqueViolation(error, "tool_profiles_company_key_uq") &&
+          !isUniqueViolation(error, "tool_profiles_company_name_uq")) throw error;
+      [profile] = await findProfile();
       if (!profile) throw error;
     }
   }
 
-  if (
-    profile!.metadata?.source !== "taskcore_runner" ||
-    profile!.metadata?.agentId !== input.agent.id ||
-    profile!.metadata?.assignmentDigest !== assignmentDigest
-  ) {
+  if (profile!.metadata?.source !== "taskcore_runner" || profile!.metadata?.agentId !== input.agent.id ||
+      profile!.metadata?.assignmentDigest !== assignmentDigest) {
     throw new Error("Invalid native runtime profile provenance");
   }
 
@@ -1097,12 +1140,7 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
   if (gateway && !gateway.agentId) {
     await input.db
       .update(toolMcpGateways)
-      .set({
-        agentId: input.agent.id,
-        contextScopeType: "agent",
-        contextScopeId: input.agent.id,
-        updatedAt: new Date(),
-      })
+      .set({ agentId: input.agent.id, contextScopeType: "agent", contextScopeId: input.agent.id, updatedAt: new Date() })
       .where(
         and(
           eq(toolMcpGateways.id, gateway.id),
@@ -1157,12 +1195,9 @@ export async function buildTaskcoreRuntimeMcpServers(input: {
     }
   }
 
-  if (
-    gateway!.agentId !== input.agent.id ||
-    gateway!.profileId !== profile!.id ||
-    gateway!.metadata?.agentId !== input.agent.id ||
-    gateway!.metadata?.nativeRuntimeAssignmentDigest !== assignmentDigest
-  ) {
+  if (gateway!.agentId !== input.agent.id || gateway!.profileId !== profile!.id ||
+      gateway!.metadata?.agentId !== input.agent.id ||
+      gateway!.metadata?.nativeRuntimeAssignmentDigest !== assignmentDigest) {
     throw new Error("Invalid native runtime gateway provenance");
   }
 
@@ -1452,17 +1487,15 @@ export async function createManagedMcpRunConfig(input: {
     resolvedAvailableInstalls.map((install) => install.id),
   );
 
-  const applicableGateways = rows.filter(
-    (gateway) =>
-      // The immutable native assignment is delivered separately. Including any
-      // historical native gateway here duplicates and broadens that assignment.
-      !Object.hasOwn(gateway.metadata ?? {}, "nativeRuntimeAssignmentDigest") &&
-      gatewayAppliesToRun({
-        gateway,
-        agentId: input.agent.id,
-        projectId: input.projectId,
-        issueId: input.issueId,
-      }),
+  const applicableGateways = rows.filter((gateway) =>
+    // The immutable native assignment is delivered separately. Including any
+    // historical native gateway here duplicates and broadens that assignment.
+    !Object.hasOwn(gateway.metadata ?? {}, "nativeRuntimeAssignmentDigest") && gatewayAppliesToRun({
+      gateway,
+      agentId: input.agent.id,
+      projectId: input.projectId,
+      issueId: input.issueId,
+    }),
   );
   const gateways = (
     await Promise.all(
@@ -1740,7 +1773,12 @@ function normalizeInteractionContinuationWakeContext(
   contextSnapshot: Record<string, unknown>,
   payload: Record<string, unknown> | null | undefined,
 ) {
-  if (isInteractionResolutionWakePayload(payload)) return;
+  if (isInteractionResolutionWakePayload(payload)) {
+    if (contextSnapshot.interactionKind === "ask_user_questions") {
+      contextSnapshot.mutation = "interaction";
+    }
+    return;
+  }
   clearInteractionContinuationWakeContext(contextSnapshot);
 }
 
@@ -1988,6 +2026,15 @@ export async function resolveExternalChatWakeProvider(input: {
 }
 
 /** Bind an already-claimed chat/reply turn without checking out or approving it. */
+const CHAT_ATTACHMENT_DENIAL_REASONS: ReadonlyMap<
+  string,
+  ReviewedChatBindingDenialReason
+> = new Map<string, ReviewedChatBindingDenialReason>([
+  ["taskcore_runner_chat_attachment_binding_denied", "binding_denied"],
+  ["taskcore_runner_chat_attachment_destination_denied", "destination_denied"],
+  ["taskcore_runner_chat_attachment_principal_denied", "principal_denied"],
+]);
+
 export async function attestReviewedExternalChatRun(input: {
   db: Db;
   companyId: string;
@@ -1997,12 +2044,19 @@ export async function attestReviewedExternalChatRun(input: {
   contextSnapshot: Record<string, unknown>;
   /** Diagnostic-only value from the committed, authorized answer; never a wake field. */
   onQuestionResponseAttested?: (answeredAtMs: number) => void;
+  /** Receives the closed label of the first failed check when attestation is denied. */
+  onDenied?: (reason: ReviewedChatBindingDenialReason) => void;
 }): Promise<boolean> {
   const attempt = () =>
     input.db.transaction(
       async (
         transaction,
-      ): Promise<boolean | "pending_delivery" | { answeredAtMs: number }> => {
+      ): Promise<
+        | true
+        | { denied: ReviewedChatBindingDenialReason }
+        | "pending_delivery"
+        | { answeredAtMs: number }
+      > => {
         const tx = transaction as unknown as Db;
         const [issue] = await tx
           .select()
@@ -2038,25 +2092,27 @@ export async function attestReviewedExternalChatRun(input: {
           )
           .for("update", { noWait: true })
           .limit(1);
+        if (!issue || !run || !actor) return { denied: "binding_missing" };
         if (
-          !issue ||
-          !run ||
-          !actor ||
           !(
             issue.status === "in_review" ||
             (input.contextSnapshot.source === "issue.interaction.respond" &&
               issue.status === "in_progress")
-          ) ||
-          issue.assigneeAgentId !== input.agentId ||
-          issue.executionRunId !== input.runId ||
-          run.status !== "running" ||
-          (run.nativeIssueId !== null && run.nativeIssueId !== input.issueId) ||
-          // This attestation precedes execution-start's transition to running.
-          // A prior run's error projection is invokable, unlike an operator
-          // pause, termination, or pending approval; all binding checks remain.
-          DIRECT_NON_INVOKABLE_STATUSES.has(actor.status)
+          )
         )
-          return false;
+          return { denied: "issue_status" };
+        if (issue.assigneeAgentId !== input.agentId)
+          return { denied: "assignee_mismatch" };
+        if (issue.executionRunId !== input.runId)
+          return { denied: "owner_mismatch" };
+        if (run.status !== "running") return { denied: "run_not_running" };
+        if (run.nativeIssueId !== null && run.nativeIssueId !== input.issueId)
+          return { denied: "native_issue_mismatch" };
+        // This attestation precedes execution-start's transition to running.
+        // A prior run's error projection is invokable, unlike an operator
+        // pause, termination, or pending approval; all binding checks remain.
+        if (DIRECT_NON_INVOKABLE_STATUSES.has(actor.status))
+          return { denied: "agent_not_invokable" };
         const admittedContext = parseObject(run.contextSnapshot);
         const admittedIds = extractWakeCommentIds(admittedContext);
         const suppliedIds = extractWakeCommentIds(input.contextSnapshot);
@@ -2068,8 +2124,8 @@ export async function attestReviewedExternalChatRun(input: {
           admittedIds.length !== suppliedIds.length ||
           admittedIds.some((id, index) => id !== suppliedIds[index])
         )
-          return false;
-        try {
+          return { denied: "context_mismatch" };
+        const authorize = async (): Promise<true | { answeredAtMs: number } | { denied: "question_response_missing" }> => {
           const answer =
             admittedContext.source === "issue.interaction.respond"
               ? await resolveExternalChatQuestionResponse(
@@ -2081,7 +2137,7 @@ export async function attestReviewedExternalChatRun(input: {
                 )
               : null;
           if (admittedContext.source === "issue.interaction.respond" && !answer)
-            return false;
+            return { denied: "question_response_missing" };
           // The marker is built here only after proving the real execution owner.
           // The shared boundary then verifies current provider/resource/principal
           // access for every admitted message; no lifecycle state is mutated.
@@ -2099,7 +2155,11 @@ export async function attestReviewedExternalChatRun(input: {
             input.contextSnapshot[EXTERNAL_CHAT_QUESTION_RESPONSE_KEY] =
               answer.marker;
           return answer ? { answeredAtMs: answer.answeredAtMs } : true;
+        };
+        try {
+          return await authorize();
         } catch (error) {
+          let authorizationError = error;
           if (
             error instanceof Error &&
             error.message === "taskcore_runner_chat_attachment_binding_denied"
@@ -2144,17 +2204,25 @@ export async function attestReviewedExternalChatRun(input: {
             ) {
               return "pending_delivery";
             }
+            if (
+              admittedIds.every((id) =>
+                links.some((link) => link.commentId === id),
+              ) &&
+              links.every((link) => link.state === "processed")
+            ) {
+              try {
+                return await authorize();
+              } catch (retryError) {
+                authorizationError = retryError;
+              }
+            }
           }
-          if (
-            error instanceof Error &&
-            [
-              "taskcore_runner_chat_attachment_binding_denied",
-              "taskcore_runner_chat_attachment_destination_denied",
-              "taskcore_runner_chat_attachment_principal_denied",
-            ].includes(error.message)
-          )
-            return false;
-          throw error;
+          const denied =
+            authorizationError instanceof Error
+              ? CHAT_ATTACHMENT_DENIAL_REASONS.get(authorizationError.message)
+              : undefined;
+          if (denied) return { denied };
+          throw authorizationError;
         }
       },
     );
@@ -2164,6 +2232,10 @@ export async function attestReviewedExternalChatRun(input: {
   for (let attemptNumber = 0; attemptNumber < 51; attemptNumber += 1) {
     try {
       const result = await attempt();
+      if (typeof result === "object" && "denied" in result) {
+        input.onDenied?.(result.denied);
+        return false;
+      }
       if (typeof result === "object") {
         // The transaction (including COMMIT) must succeed before any attempt-
         // local timing is accepted. A retry/rollback cannot publish this value.
@@ -2177,7 +2249,39 @@ export async function attestReviewedExternalChatRun(input: {
     if (attemptNumber < 50)
       await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error("reviewed_chat_execution_binding_not_ready");
+  throw new ReviewedChatBindingNotReadyError();
+}
+
+export async function readHeartbeatWakeComments(db: Db, companyId: string, issueId: string | null, commentIds: string[]) {
+  if (commentIds.length === 0) return [];
+  return db
+    .select({
+      id: issueComments.id,
+      companyId: issueComments.companyId,
+      issueId: issueComments.issueId,
+      body: issueComments.body,
+      origin: issueComments.origin,
+      authorType: issueComments.authorType,
+      authorAgentId: issueComments.authorAgentId,
+      authorUserId: issueComments.authorUserId,
+      presentation: issueComments.presentation,
+      metadata: issueComments.metadata,
+      deletedAt: issueComments.deletedAt,
+      deletedByType: issueComments.deletedByType,
+      deletedByAgentId: issueComments.deletedByAgentId,
+      deletedByUserId: issueComments.deletedByUserId,
+      deletedByRunId: issueComments.deletedByRunId,
+      sourceTrust: issueComments.sourceTrust,
+      createdAt: issueComments.createdAt,
+    })
+    .from(issueComments)
+    .where(
+      and(
+        eq(issueComments.companyId, companyId),
+        issueId ? eq(issueComments.issueId, issueId) : undefined,
+        inArray(issueComments.id, commentIds),
+      ),
+    );
 }
 
 export async function buildTaskcoreWakePayload(input: {
@@ -2186,6 +2290,7 @@ export async function buildTaskcoreWakePayload(input: {
   agentId?: string | null;
   runId?: string | null;
   contextSnapshot: Record<string, unknown>;
+  wakeCommentRows?: Awaited<ReturnType<typeof readHeartbeatWakeComments>>;
   continuationSummary?: {
     key: string;
     title: string | null;
@@ -2202,6 +2307,7 @@ export async function buildTaskcoreWakePayload(input: {
     priority: string;
     workMode: string;
     projectId?: string | null;
+    originKind?: string | null;
     executionPolicy?: unknown;
   } | null;
   exposeLowTrustRaw?: boolean;
@@ -2214,11 +2320,18 @@ export async function buildTaskcoreWakePayload(input: {
   const annotationCommentId = readNonEmptyString(
     input.contextSnapshot.annotationCommentId,
   );
+  const annotationReaction = readNonEmptyString(
+    input.contextSnapshot.annotationReaction,
+  );
+  const annotationReactionUserId = readNonEmptyString(
+    input.contextSnapshot.annotationReactionUserId,
+  );
+  const annotationReactionAuthor = annotationReactionUserId
+    ? { type: "user", id: annotationReactionUserId }
+    : null;
   const issueId = readNonEmptyString(input.contextSnapshot.issueId);
   const conversationMode = input.contextSnapshot.conversationMode === true;
-  const continuationSummary = conversationMode
-    ? null
-    : (input.continuationSummary ?? null);
+  const continuationSummary = conversationMode ? null : input.continuationSummary ?? null;
   const agentMessage = parseObject(
     input.contextSnapshot[TASKCORE_AGENT_MESSAGE_KEY],
   );
@@ -2235,6 +2348,7 @@ export async function buildTaskcoreWakePayload(input: {
             status: issues.status,
             priority: issues.priority,
             workMode: issues.workMode,
+            originKind: issues.originKind,
           })
           .from(issues)
           .where(
@@ -2250,42 +2364,19 @@ export async function buildTaskcoreWakePayload(input: {
   )
     return null;
 
-  const commentRows =
-    commentIds.length === 0
-      ? []
-      : await input.db
-          .select({
-            id: issueComments.id,
-            issueId: issueComments.issueId,
-            body: issueComments.body,
-            authorType: issueComments.authorType,
-            authorAgentId: issueComments.authorAgentId,
-            authorUserId: issueComments.authorUserId,
-            presentation: issueComments.presentation,
-            metadata: issueComments.metadata,
-            deletedAt: issueComments.deletedAt,
-            deletedByType: issueComments.deletedByType,
-            deletedByAgentId: issueComments.deletedByAgentId,
-            deletedByUserId: issueComments.deletedByUserId,
-            deletedByRunId: issueComments.deletedByRunId,
-            sourceTrust: issueComments.sourceTrust,
-            createdAt: issueComments.createdAt,
-          })
-          .from(issueComments)
-          .where(
-            and(
-              eq(issueComments.companyId, input.companyId),
-              issueId ? eq(issueComments.issueId, issueId) : undefined,
-              inArray(issueComments.id, commentIds),
-            ),
-          );
+  const commentRows = input.wakeCommentRows
+    ? input.wakeCommentRows.filter(row => row.companyId === input.companyId && (!issueId || row.issueId === issueId) && commentIds.includes(row.id))
+    : await readHeartbeatWakeComments(input.db, input.companyId, issueId, commentIds);
 
   const commentsById = new Map(
     commentRows.map((comment) => [comment.id, comment]),
   );
-  const issueDescription = conversationMode
-    ? null
-    : (issueSummary?.description ?? null);
+  const readByEarlierTurn = issueId && input.agentId
+    ? await readByEarlierTurnCommentIds(input.db, { companyId: input.companyId, issueId, agentId: input.agentId,
+      commentIds: commentRows.filter(row => !row.deletedAt).map(row => row.id), currentRunId: input.runId ?? null })
+      .catch(() => new Set<string>())
+    : new Set<string>();
+  const issueDescription = conversationMode ? null : issueSummary?.description ?? null;
   const issueDescriptionTruncated =
     issueDescription !== null &&
     issueDescription.length > MAX_INLINE_WAKE_ISSUE_DESCRIPTION_CHARS;
@@ -2318,7 +2409,7 @@ export async function buildTaskcoreWakePayload(input: {
       deletedAt || input.exposeLowTrustRaw
         ? row
         : sanitizeQuarantinedCommentForHigherTrust(row);
-    const fullBody = deletedAt ? "" : safeRow.body;
+    const fullBody = deletedAt ? "" : row.origin === "fast_response" ? `[Taskcore acknowledgement; not agent work] ${safeRow.body}` : safeRow.body;
     const allowedBodyChars = Math.min(
       MAX_INLINE_WAKE_COMMENT_BODY_CHARS,
       remainingBodyChars,
@@ -2353,6 +2444,7 @@ export async function buildTaskcoreWakePayload(input: {
       deletedByRunId: deletedAt ? (row.deletedByRunId ?? null) : null,
       sourceTrust: row.sourceTrust ?? null,
       createdAt: row.createdAt.toISOString(),
+      ...(readByEarlierTurn.has(row.id) ? { readByEarlierTurn: true } : {}),
       author: row.authorAgentId
         ? { type: "agent", id: row.authorAgentId }
         : row.authorUserId
@@ -2494,6 +2586,9 @@ export async function buildTaskcoreWakePayload(input: {
                 : row.authorUserId
                   ? { type: "user", id: row.authorUserId }
                   : { type: row.authorType, id: null },
+              reaction: annotationReaction
+                ? { name: annotationReaction, author: annotationReactionAuthor }
+                : null,
             })),
           )
       : [];
@@ -2516,35 +2611,28 @@ export async function buildTaskcoreWakePayload(input: {
   );
   // A resolved plan review is new user input, including in chat. Ordinary chat
   // wakes must still exclude historical plan context across /new boundaries.
-  const resolvedPlanInteraction =
-    interactionId &&
-    interactionKind === "request_confirmation" &&
+  const resolvedPlanInteraction = interactionId && interactionKind === "request_confirmation" &&
     (interactionStatus === "accepted" || interactionStatus === "rejected");
-  const planReviewContext =
-    issueId && (!conversationMode || resolvedPlanInteraction)
-      ? await buildPlanReviewContext({
-          db: input.db,
-          companyId: input.companyId,
-          issueId,
-          issueWorkMode: conversationMode
-            ? null
-            : (issueSummary?.workMode ?? null),
-          includeForIssueComment: !conversationMode && commentIds.length > 0,
-          includeForAnnotationDelta:
-            !conversationMode && annotationDeltas.length > 0,
-          interactionId,
-        })
-      : null;
-  const documentReviewContext =
-    issueId && !conversationMode
-      ? await buildDocumentReviewContext({
-          db: input.db,
-          companyId: input.companyId,
-          issueId,
-          includeForIssueComment: commentIds.length > 0,
-          includeForAnnotationDelta: annotationDeltas.length > 0,
-        })
-      : null;
+  const planReviewContext = issueId && (!conversationMode || resolvedPlanInteraction)
+    ? await buildPlanReviewContext({
+        db: input.db,
+        companyId: input.companyId,
+        issueId,
+        issueWorkMode: conversationMode ? null : issueSummary?.workMode ?? null,
+        includeForIssueComment: !conversationMode && commentIds.length > 0,
+        includeForAnnotationDelta: !conversationMode && annotationDeltas.length > 0,
+        interactionId,
+      })
+    : null;
+  const documentReviewContext = issueId && !conversationMode
+    ? await buildDocumentReviewContext({
+        db: input.db,
+        companyId: input.companyId,
+        issueId,
+        includeForIssueComment: commentIds.length > 0,
+        includeForAnnotationDelta: annotationDeltas.length > 0,
+      })
+    : null;
   const payloadTruncated =
     truncated ||
     issueDescriptionTruncated ||
@@ -2614,23 +2702,28 @@ export async function buildTaskcoreWakePayload(input: {
     chatCompletionUpdates: input.contextSnapshot.chatCompletionUpdates ?? null,
     attachmentOmissions,
     externalChatProvider,
-    recovery: recoveryStillActive
-      ? {
-          cause: recoveryAction?.cause ?? recoveryCause,
-          failureSummary: readNonEmptyString(recoveryEvidence.failureSummary),
-          originalAssignee: originalAssignee
-            ? { id: originalAssignee.id, name: originalAssignee.name }
-            : originalAssigneeId
-              ? { id: originalAssigneeId, name: null }
-              : null,
-          attemptCount: recoveryAction?.attemptCount ?? null,
-          maxAttempts: recoveryAction?.maxAttempts ?? null,
-          nextAction: recoveryAction?.nextAction ?? null,
-          routingFallbackReason: readNonEmptyString(
-            recoveryEvidence.routingFallbackReason,
-          ),
-        }
-      : null,
+    githubReviewConfigurations: (externalChatProvider === "github" || issueSummary?.originKind === "chat_channel") && issueId && input.agentId
+      ? await resolveGitHubReviewInstructions({ db: input.db, companyId: input.companyId, agentId: input.agentId, issueId,
+          commentIds: externalChatProvider === "github" ? commentIds : [] })
+      : [],
+    recovery:
+      recoveryStillActive
+        ? {
+            cause: recoveryAction?.cause ?? recoveryCause,
+            failureSummary: readNonEmptyString(recoveryEvidence.failureSummary),
+            originalAssignee: originalAssignee
+              ? { id: originalAssignee.id, name: originalAssignee.name }
+              : originalAssigneeId
+                ? { id: originalAssigneeId, name: null }
+                : null,
+            attemptCount: recoveryAction?.attemptCount ?? null,
+            maxAttempts: recoveryAction?.maxAttempts ?? null,
+            nextAction: recoveryAction?.nextAction ?? null,
+            routingFallbackReason: readNonEmptyString(
+              recoveryEvidence.routingFallbackReason,
+            ),
+          }
+        : null,
     issue: issueSummary
       ? {
           id: issueSummary.id,
@@ -2682,14 +2775,15 @@ export async function buildTaskcoreWakePayload(input: {
       : [],
     childIssueSummaryTruncated:
       input.contextSnapshot.childIssueSummaryTruncated === true,
-    dispositionRepair: input.contextSnapshot.legacyDispositionEpisode
-      ? {
-          attempt: input.contextSnapshot.dispositionRepairAttempt,
-          maxAttempts: input.contextSnapshot.dispositionRepairMaxAttempts,
-          sourceRunId: input.contextSnapshot.retryOfRunId,
-          instruction: input.contextSnapshot.dispositionRepairInstruction,
-        }
-      : null,
+    blockerStall: input.contextSnapshot.blockerStall ?? null,
+    dispositionRepair:
+      buildReviewPathRecoveryDisposition(input.contextSnapshot) ??
+      (input.contextSnapshot.legacyDispositionEpisode ? {
+        attempt: input.contextSnapshot.dispositionRepairAttempt,
+        maxAttempts: input.contextSnapshot.dispositionRepairMaxAttempts,
+        sourceRunId: input.contextSnapshot.retryOfRunId,
+        instruction: input.contextSnapshot.dispositionRepairInstruction,
+      } : null),
     livenessContinuation:
       readNonEmptyString(input.contextSnapshot.livenessContinuationState) ||
       readNonEmptyString(
@@ -2843,10 +2937,9 @@ export function createHeartbeatRunPreparation(db: Db) {
       .select({
         chatCommunicationGuidance: chatConversations.communicationGuidance,
         chatAssignedAgentId: chatEndpoints.assignedAgentId,
+        chatProvider: chatEndpoints.provider,
         // Select only the public command, never the rest of setup state.
-        chatSlackCommand: sql<
-          string | null
-        >`case when ${chatEndpoints.status} in ('active', 'verifying') then ${chatEndpoints.setup}->>'command' end`,
+        chatSlackCommand: sql<string | null>`case when ${chatEndpoints.provider} = 'slack' and ${chatEndpoints.status} in ('active', 'verifying') then ${chatEndpoints.setup}->>'command' end`,
         externalConversationState: externalConversationStateSql(),
         conversationAgentId: issues.conversationAgentId,
         conversationUserId: issues.conversationUserId,
@@ -2882,21 +2975,14 @@ export function createHeartbeatRunPreparation(db: Db) {
         updatedAt: issues.updatedAt,
       })
       .from(issues)
-      .leftJoin(
-        chatConversations,
-        and(
-          eq(chatConversations.companyId, issues.companyId),
-          eq(chatConversations.issueId, issues.id),
-        ),
-      )
-      .leftJoin(
-        chatEndpoints,
-        and(
-          eq(chatEndpoints.companyId, chatConversations.companyId),
-          eq(chatEndpoints.id, chatConversations.endpointId),
-          eq(chatEndpoints.provider, "slack"),
-        ),
-      )
+      .leftJoin(chatConversations, and(
+        eq(chatConversations.companyId, issues.companyId),
+        eq(chatConversations.issueId, issues.id),
+      ))
+      .leftJoin(chatEndpoints, and(
+        eq(chatEndpoints.companyId, chatConversations.companyId),
+        eq(chatEndpoints.id, chatConversations.endpointId),
+      ))
       .where(and(eq(issues.id, issueId), eq(issues.companyId, companyId)))
       .then((rows) => rows[0] ?? null);
   }
@@ -2906,10 +2992,11 @@ export function createHeartbeatRunPreparation(db: Db) {
       .select({
         testRunId: companySkillTestRuns.id,
         skillId: companySkillTestRuns.skillId,
+        skillKey: companySkillsTable.key,
         inputId: companySkillTestRuns.inputId,
         skillVersionId: companySkillTestRuns.skillVersionId,
         outputDocumentKey: companySkillTestRuns.outputDocumentKey,
-        fileInventory: companySkillVersions.fileInventory,
+        version: skillVersionMetadataColumns,
         revisionNumber: companySkillVersions.revisionNumber,
         label: companySkillVersions.label,
       })
@@ -2919,8 +3006,13 @@ export function createHeartbeatRunPreparation(db: Db) {
         and(
           eq(companySkillVersions.id, companySkillTestRuns.skillVersionId),
           eq(companySkillVersions.companyId, companySkillTestRuns.companyId),
+          eq(companySkillVersions.companySkillId, companySkillTestRuns.skillId),
         ),
       )
+      .innerJoin(companySkillsTable, and(
+        eq(companySkillsTable.id, companySkillTestRuns.skillId),
+        eq(companySkillsTable.companyId, companySkillTestRuns.companyId),
+      ))
       .where(
         and(
           eq(companySkillTestRuns.companyId, companyId),
@@ -2929,8 +3021,9 @@ export function createHeartbeatRunPreparation(db: Db) {
       )
       .then((rows) => rows[0] ?? null);
     if (!row) return null;
-    const fileInventory = Array.isArray(row.fileInventory)
-      ? row.fileInventory.flatMap((entry) => {
+    const savedFiles = await skillPackageStore(db).versionFiles(row.version);
+    const fileInventory = Array.isArray(savedFiles)
+      ? savedFiles.flatMap((entry) => {
           if (!entry || typeof entry !== "object" || Array.isArray(entry))
             return [];
           const record = entry as unknown as Record<string, unknown>;
@@ -2948,6 +3041,7 @@ export function createHeartbeatRunPreparation(db: Db) {
     return {
       testRunId: row.testRunId,
       skillId: row.skillId,
+      skillKey: row.skillKey,
       inputId: row.inputId ?? null,
       skillVersionId: row.skillVersionId,
       revisionNumber: row.revisionNumber,
@@ -2959,11 +3053,7 @@ export function createHeartbeatRunPreparation(db: Db) {
 
   async function getRoutineEnvForExecutionIssue(
     companyId: string,
-    issueContext: {
-      originKind: string | null;
-      originId: string | null;
-      originRunId: string | null;
-    } | null,
+    issueContext: { originKind: string | null; originId: string | null; originRunId: string | null } | null,
   ) {
     if (
       !issueContext ||
@@ -3116,11 +3206,7 @@ export function createHeartbeatRunPreparation(db: Db) {
   async function resolveResponsibleUserIdForRunSeed(input: {
     companyId: string;
     contextSnapshot: Record<string, unknown>;
-    issueContext: {
-      id: string;
-      responsibleUserId: string | null;
-      parentId: string | null;
-    } | null;
+    issueContext: { id: string; responsibleUserId: string | null; parentId: string | null } | null;
     routineEnvContext: Awaited<
       ReturnType<typeof getRoutineEnvForExecutionIssue>
     >;
@@ -3212,18 +3298,15 @@ export function createHeartbeatRunPreparation(db: Db) {
     >;
   }) {
     const operatorIdentity = await explicitOperatorRunIdentity(db, input.run);
-    const responsibleUserId =
-      operatorIdentity?.actorId ??
-      (await resolveResponsibleUserIdForRunSeed({
-        companyId: input.run.companyId,
-        contextSnapshot: input.contextSnapshot,
-        issueContext: input.issueContext,
-        routineEnvContext: input.routineEnvContext,
-        existingRunResponsibleUserId: input.run.responsibleUserId,
-        source: input.run.invocationSource as WakeupOptions["source"],
-        triggerDetail: input.run
-          .triggerDetail as WakeupOptions["triggerDetail"],
-      }));
+    const responsibleUserId = operatorIdentity?.actorId ?? await resolveResponsibleUserIdForRunSeed({
+      companyId: input.run.companyId,
+      contextSnapshot: input.contextSnapshot,
+      issueContext: input.issueContext,
+      routineEnvContext: input.routineEnvContext,
+      existingRunResponsibleUserId: input.run.responsibleUserId,
+      source: input.run.invocationSource as WakeupOptions["source"],
+      triggerDetail: input.run.triggerDetail as WakeupOptions["triggerDetail"],
+    });
     if (!responsibleUserId) {
       throw new HttpError(
         422,
