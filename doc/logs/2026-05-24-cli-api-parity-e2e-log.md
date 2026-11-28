@@ -6,18 +6,18 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ## Isolation Contract
 
-- Repo: `/Users/aronprins/Documents/taskcore/taskcore`
-- Scratch root: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity`
-- `TASKCORE_HOME`: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home`
+- Repo: `/Users/aronprins/Documents/khulnasoft/taskcore`
+- Scratch root: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity`
+- `TASKCORE_HOME`: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home`
 - `TASKCORE_INSTANCE_ID`: `cli-api-parity`
-- `TASKCORE_CONFIG`: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`
-- `TASKCORE_CONTEXT`: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/context.json`
-- `TASKCORE_AUTH_STORE`: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/auth.json`
+- `TASKCORE_CONFIG`: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`
+- `TASKCORE_CONTEXT`: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/context.json`
+- `TASKCORE_AUTH_STORE`: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/auth.json`
 - `TASKCORE_API_URL`: `http://127.0.0.1:3197`
 - `TASKCORE_SERVER_PORT`: `3197`
 - `PORT`: `3197`
-- `CODEX_HOME`: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/codex-home`
-- `CLAUDE_HOME`: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/claude-home`
+- `CODEX_HOME`: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/codex-home`
+- `CLAUDE_HOME`: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/claude-home`
 - `DATABASE_URL`: unset
 - `DATABASE_MIGRATION_URL`: unset
 
@@ -42,7 +42,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 - Purpose: Establish the required isolated local-dev workflow and CLI/API parity reference.
 - Prerequisites/IDs used: none.
 - Expected result: Docs confirm scratch home, non-default port, embedded DB, and CLI command shapes.
-- Actual result: Runbook requires explicit scratch paths, port `3197`, unset database env vars, `pnpm taskcore onboard --yes --run --bind loopback`, and pre-test isolation checks.
+- Actual result: Runbook requires explicit scratch paths, port `3197`, unset database env vars, `pnpm khulnasoft onboard --yes --run --bind loopback`, and pre-test isolation checks.
 - Status: PASS.
 - Output summary: No destructive command run yet. `doc/bugs` did not exist, so this file defines the log format.
 - Follow-up: Start isolated instance only after environment verification.
@@ -52,7 +52,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 - Command: `env -u DATABASE_URL -u DATABASE_MIGRATION_URL ... zsh -lc 'printf ...'`; `lsof -nP -iTCP:3197 -sTCP:LISTEN || true`
 - Purpose: Confirm all required environment variables resolve to the scratch instance and the non-default server port is free.
 - Prerequisites/IDs used: none.
-- Expected result: All Taskcore/Codex/Claude paths point under `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity`; `DATABASE_URL` and `DATABASE_MIGRATION_URL` are unset; port `3197` has no listener.
+- Expected result: All Taskcore/Codex/Claude paths point under `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity`; `DATABASE_URL` and `DATABASE_MIGRATION_URL` are unset; port `3197` has no listener.
 - Actual result: All required variables matched the isolation contract, database URLs were `<unset>`, and no listener was present on `3197`.
 - Status: PASS.
 - Output summary: No references to `~/.taskcore`, `~/.codex`, `~/.claude`, or `localhost:3100`.
@@ -60,29 +60,29 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T11:06:45+02:00 - Start isolated instance
 
-- Command: `env -u DATABASE_URL -u DATABASE_MIGRATION_URL ... pnpm taskcore onboard --yes --run --bind loopback`
+- Command: `env -u DATABASE_URL -u DATABASE_MIGRATION_URL ... pnpm khulnasoft onboard --yes --run --bind loopback`
 - Purpose: Create and start the disposable source-tree Taskcore instance.
 - Prerequisites/IDs used: scratch env from Isolation Contract.
 - Expected result: Onboarding writes config, `.env`, secrets key, logs, storage, and embedded DB under the scratch instance; server listens on `127.0.0.1:3197`.
-- Actual result: Server started in `local_trusted/private` mode on `127.0.0.1:3197`, with embedded PostgreSQL data at `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/db`.
+- Actual result: Server started in `local_trusted/private` mode on `127.0.0.1:3197`, with embedded PostgreSQL data at `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/db`.
 - Status: PASS.
 - Output summary: Doctor passed 9 checks. Server selected embedded PostgreSQL port `54330` after `54329` was already in use. Health URL: `http://127.0.0.1:3197/api/health`.
 - Follow-up: Run second-shell isolation checks before parity mutations.
 
 ### 2026-05-24T11:07:15+02:00 - Verify started instance isolation
 
-- Command: `pnpm taskcore env`; `pnpm taskcore context show --json`; `curl -sS http://127.0.0.1:3197/api/health`; `find tmp/cli-api-parity/home -maxdepth 4 -type d`
+- Command: `pnpm khulnasoft env`; `pnpm khulnasoft context show --json`; `curl -sS http://127.0.0.1:3197/api/health`; `find tmp/cli-api-parity/home -maxdepth 4 -type d`
 - Purpose: Confirm the CLI and API target the disposable instance.
 - Prerequisites/IDs used: isolated env; server session from previous step.
 - Expected result: Config/context/auth paths are scratch paths; context path is scratch; health succeeds on `127.0.0.1:3197`; DB directory is under scratch home.
-- Actual result: Config path, context path, storage path, secrets key path, and DB directory all resolve under `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity`; health returned `status: ok`, version `0.3.1`, `deploymentMode: local_trusted`, `companyDeletionEnabled: true`.
+- Actual result: Config path, context path, storage path, secrets key path, and DB directory all resolve under `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity`; health returned `status: ok`, version `0.3.1`, `deploymentMode: local_trusted`, `companyDeletionEnabled: true`.
 - Status: PASS.
-- Output summary: `taskcore env` redacted here because it prints the generated `TASKCORE_AGENT_JWT_SECRET`. Context existed at the scratch path with an empty `default` profile.
+- Output summary: `khulnasoft env` redacted here because it prints the generated `TASKCORE_AGENT_JWT_SECRET`. Context existed at the scratch path with an empty `default` profile.
 - Follow-up: Set API context and begin CLI parity checks.
 
 ### 2026-05-24T11:08:20+02:00 - Basic context/auth/connectivity
 
-- Command: `pnpm taskcore context set --api-base http://127.0.0.1:3197 --use --json`; `pnpm taskcore whoami --json`; `pnpm taskcore company list --json`; `pnpm taskcore access whoami --json`
+- Command: `pnpm khulnasoft context set --api-base http://127.0.0.1:3197 --use --json`; `pnpm khulnasoft whoami --json`; `pnpm khulnasoft company list --json`; `pnpm khulnasoft access whoami --json`
 - Purpose: Exercise context setup/show, auth/access identity, and initial company listing.
 - Prerequisites/IDs used: isolated env; no company ID yet.
 - Expected result: Context stores non-default API base; `whoami` reports the implicit local board; company list is empty; documented `access whoami` either works or reveals current command drift.
@@ -93,7 +93,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T11:09:14+02:00 - Company create/get/update/context
 
-- Command: `pnpm taskcore company create --payload-json '{"name":"CLI API Parity Test","description":"Disposable company for CLI API parity testing","goal":"Exercise the CLI API surface end to end"}' --json`; `pnpm taskcore context set --company-id 12e9db4b-f66c-459b-959e-d645002240fb --use --json`; `pnpm taskcore company get 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm taskcore company update 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{"description":"Updated by CLI API parity test","budgetMonthlyCents":12345}' --json`
+- Command: `pnpm khulnasoft company create --payload-json '{"name":"CLI API Parity Test","description":"Disposable company for CLI API parity testing","goal":"Exercise the CLI API surface end to end"}' --json`; `pnpm khulnasoft context set --company-id 12e9db4b-f66c-459b-959e-d645002240fb --use --json`; `pnpm khulnasoft company get 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm khulnasoft company update 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{"description":"Updated by CLI API parity test","budgetMonthlyCents":12345}' --json`
 - Purpose: Exercise company creation, retrieval, update, and default company context.
 - Prerequisites/IDs used: board identity; API base context.
 - Expected result: Company is created, can be fetched, update persists, and context keeps both `apiBase` and `companyId`.
@@ -104,7 +104,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T11:11:00+02:00 - Fix and verify context profile merge
 
-- Command: edited `cli/src/commands/client/context.ts`, `cli/src/client/context.ts`, and `cli/src/__tests__/context.test.ts`; `pnpm exec vitest run cli/src/__tests__/context.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore context set --api-base http://127.0.0.1:3197 --company-id 12e9db4b-f66c-459b-959e-d645002240fb --use --json`; `pnpm taskcore context show --json`
+- Command: edited `cli/src/commands/client/context.ts`, `cli/src/client/context.ts`, and `cli/src/__tests__/context.test.ts`; `pnpm exec vitest run cli/src/__tests__/context.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft context set --api-base http://127.0.0.1:3197 --company-id 12e9db4b-f66c-459b-959e-d645002240fb --use --json`; `pnpm khulnasoft context show --json`
 - Purpose: Preserve existing context profile fields when setting a subset of fields.
 - Prerequisites/IDs used: company `12e9db4b-f66c-459b-959e-d645002240fb`.
 - Expected result: Undefined patch fields do not erase existing profile values; context keeps both `apiBase` and `companyId`.
@@ -163,7 +163,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 - Purpose: Exercise portability and destructive operations only in the isolated instance.
 - Prerequisites/IDs used: original company `12e9db4b-f66c-459b-959e-d645002240fb`.
 - Expected result: Export writes a package under scratch; import creates a new company; company delete removes the imported company; object delete commands remove disposable records.
-- Actual result: Export wrote `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/exports/company-package`; import created company `0bdc6f69-733d-4b1c-b5c6-2246f9582598` named `Imported Company`; company delete returned `ok: true`; final list checks confirmed the imported company and disposable goal/project/issue were absent.
+- Actual result: Export wrote `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/exports/company-package`; import created company `0bdc6f69-733d-4b1c-b5c6-2246f9582598` named `Imported Company`; company delete returned `ok: true`; final list checks confirmed the imported company and disposable goal/project/issue were absent.
 - Status: PASS.
 - Output summary: Goal/project/issue delete commands return the deleted object rather than `{ ok: true }`, so success was verified by final absence from list commands.
 - Follow-up: Run final lifecycle and verification checks.
@@ -280,7 +280,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T11:50:09+02:00 - Restart isolated server after committed fixes
 
-- Command: `kill <taskcore pid on 3197>`; `pnpm taskcore onboard --yes --run --bind loopback`; `curl http://127.0.0.1:3197/api/health`; `issue tree-hold:get <issue-id> null --json`
+- Command: `kill <taskcore pid on 3197>`; `pnpm khulnasoft onboard --yes --run --bind loopback`; `curl http://127.0.0.1:3197/api/health`; `issue tree-hold:get <issue-id> null --json`
 - Purpose: Restart the disposable server so the committed server-side malformed hold ID fix is active in the running instance.
 - Prerequisites/IDs used: scratch env from Isolation Contract; committed fix `73997628`.
 - Expected result: Server restarts with the same scratch home/config/DB and returns 400 for malformed hold IDs.
@@ -335,18 +335,18 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:10:10+02:00 - Adapter, environment, project workspace, plugin coverage
 
-- Command: `curl -sf http://127.0.0.1:3197/api/health`; `pnpm taskcore health --json`; `pnpm taskcore adapter list/get/config-schema/ui-parser/models/model-profiles/detect-model/test-environment ... --json`; `pnpm taskcore environment list/capabilities/probe-config/create ... --json`; `pnpm taskcore project-workspace create/list/update/delete ... --json`; `pnpm taskcore workspace list --company-id ... --json`; `pnpm taskcore plugin list/examples/ui-contributions/tools/init ... --json`
+- Command: `curl -sf http://127.0.0.1:3197/api/health`; `pnpm khulnasoft health --json`; `pnpm khulnasoft adapter list/get/config-schema/ui-parser/models/model-profiles/detect-model/test-environment ... --json`; `pnpm khulnasoft environment list/capabilities/probe-config/create ... --json`; `pnpm khulnasoft project-workspace create/list/update/delete ... --json`; `pnpm khulnasoft workspace list --company-id ... --json`; `pnpm khulnasoft plugin list/examples/ui-contributions/tools/init ... --json`
 - Purpose: Cover remaining adapter, environment/workspace, and plugin command families with safe disposable state.
 - Prerequisites/IDs used: Company `12e9db4b-f66c-459b-959e-d645002240fb`; project `d32032ce-d95e-4c4e-a942-dd98498025fb`; isolated API `http://127.0.0.1:3197`.
 - Expected result: API health passes; registered CLI commands map to supported routes; disposable project workspace can be created, updated, and deleted; plugin read-only routes and scaffold init work.
-- Actual result: API health passed. `taskcore health` is not registered. Adapter list/get/model commands passed for `process`; `process` config schema and UI parser returned expected unsupported 404s. `adapter test-environment process` returned a structured failure because no process command was supplied. Environment list/capabilities/probe-config passed, but creating a second local environment returned a 500 due to the unique `environments_company_driver_idx` constraint. Project workspace create/list passed; the first update/delete attempt failed because my shell ID extraction broke, then the workspace was recovered from `project-workspace list` and deleted successfully with `project-workspace delete d32032ce-d95e-4c4e-a942-dd98498025fb e271b6bc-368e-4a89-9824-d9e2b2bedb66 --json`. Workspace list passed. Plugin list/examples/ui-contributions/tools passed; `plugin init` scaffolded a disposable plugin under `tmp/cli-api-parity/artifacts/cli-parity-plugin`.
+- Actual result: API health passed. `khulnasoft health` is not registered. Adapter list/get/model commands passed for `process`; `process` config schema and UI parser returned expected unsupported 404s. `adapter test-environment process` returned a structured failure because no process command was supplied. Environment list/capabilities/probe-config passed, but creating a second local environment returned a 500 due to the unique `environments_company_driver_idx` constraint. Project workspace create/list passed; the first update/delete attempt failed because my shell ID extraction broke, then the workspace was recovered from `project-workspace list` and deleted successfully with `project-workspace delete d32032ce-d95e-4c4e-a942-dd98498025fb e271b6bc-368e-4a89-9824-d9e2b2bedb66 --json`. Workspace list passed. Plugin list/examples/ui-contributions/tools passed; `plugin init` scaffolded a disposable plugin under `tmp/cli-api-parity/artifacts/cli-parity-plugin`.
 - Status: MIXED.
 - Output summary: New mismatches/bugs recorded as `MISMATCH-008` and `BUG-004`. No external plugin install was attempted; no built-in adapter delete/reinstall was attempted.
 - Follow-up: Fix the duplicate local environment 500 and restart the isolated server before rerunning the failing CLI command against live code.
 
 ### 2026-05-24T12:12:50+02:00 - Asset and company skill coverage
 
-- Command: `pnpm taskcore asset image:upload --company-id <company-id> --file doc/assets/avatars/zinc.png --namespace cli-parity --alt ... --title ... --json`; `pnpm taskcore asset content <asset-id> --out tmp/cli-api-parity/artifacts/asset-download.png --json`; `pnpm taskcore asset logo:upload --company-id <company-id> --file ui/public/favicon-32x32.png --json`; `pnpm taskcore skill list/create/get/file/file:update/update-status/install-update/delete/scan-projects ... --json`
+- Command: `pnpm khulnasoft asset image:upload --company-id <company-id> --file doc/assets/avatars/zinc.png --namespace cli-parity --alt ... --title ... --json`; `pnpm khulnasoft asset content <asset-id> --out tmp/cli-api-parity/artifacts/asset-download.png --json`; `pnpm khulnasoft asset logo:upload --company-id <company-id> --file ui/public/favicon-32x32.png --json`; `pnpm khulnasoft skill list/create/get/file/file:update/update-status/install-update/delete/scan-projects ... --json`
 - Purpose: Cover asset upload/download/logo and company skill CRUD/file commands with disposable resources.
 - Prerequisites/IDs used: Company `12e9db4b-f66c-459b-959e-d645002240fb`; image asset `829fbd86-cd5c-4aaa-ad17-276faac7888b`; logo asset `1b3e7979-1359-4361-b3f5-c8a845e11659`; temporary skill `126ad416-864b-4136-8f48-f5adcf324f20`.
 - Expected result: Image upload returns an asset ID; content download writes bytes; logo upload succeeds; local skill create/get/file/update/delete works; update check reports unsupported for local skills.
@@ -368,9 +368,9 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:16:05+02:00 - Rerun duplicate local environment create on restarted server
 
-- Command: `env -u DATABASE_URL -u DATABASE_MIGRATION_URL ... pnpm taskcore environment create --company-id 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{"name":"CLI parity local env","description":"Disposable CLI parity environment","driver":"local","config":{"cwd":"/Users/aronprins/Documents/taskcore/taskcore"}}' --json`
+- Command: `env -u DATABASE_URL -u DATABASE_MIGRATION_URL ... pnpm khulnasoft environment create --company-id 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{"name":"CLI parity local env","description":"Disposable CLI parity environment","driver":"local","config":{"cwd":"/Users/aronprins/Documents/khulnasoft/taskcore"}}' --json`
 - Purpose: Verify `BUG-004` against the restarted isolated source-tree server.
-- Prerequisites/IDs used: Same scratch env; server restarted with `pnpm taskcore onboard --yes --run --bind loopback`; company `12e9db4b-f66c-459b-959e-d645002240fb`.
+- Prerequisites/IDs used: Same scratch env; server restarted with `pnpm khulnasoft onboard --yes --run --bind loopback`; company `12e9db4b-f66c-459b-959e-d645002240fb`.
 - Expected result: Controlled conflict instead of internal server error.
 - Actual result: CLI returned `API error 409: A local environment already exists for this company.`
 - Status: PASS.
@@ -379,9 +379,9 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:17:05+02:00 - Environment, plugin, and secrets lifecycle coverage
 
-- Command: `pnpm taskcore environment create/get/leases/probe/update/delete ... --json`; `pnpm taskcore plugin install/list/inspect/health/config/jobs/local-folders/ui-contributions/disable/enable/uninstall ... --json`; `pnpm taskcore secrets list/create/link/declarations/migrate-inline-env ... --json`
+- Command: `pnpm khulnasoft environment create/get/leases/probe/update/delete ... --json`; `pnpm khulnasoft plugin install/list/inspect/health/config/jobs/local-folders/ui-contributions/disable/enable/uninstall ... --json`; `pnpm khulnasoft secrets list/create/link/declarations/migrate-inline-env ... --json`
 - Purpose: Add positive non-local environment coverage, plugin lifecycle coverage, and deeper secrets coverage.
-- Prerequisites/IDs used: Company `12e9db4b-f66c-459b-959e-d645002240fb`; bundled plugin path `/Users/aronprins/Documents/taskcore/taskcore/packages/plugins/plugin-workspace-diff`; temporary SSH environment `cc5ae311-13f5-42b8-8044-11065b4e1af0`; temporary plugin install `e8421ed5-c103-4950-afb7-1463a0fbb9c5`; temporary secret `20c74546-7bec-4766-80cd-0b6c57545f7d`.
+- Prerequisites/IDs used: Company `12e9db4b-f66c-459b-959e-d645002240fb`; bundled plugin path `/Users/aronprins/Documents/khulnasoft/taskcore/packages/plugins/plugin-workspace-diff`; temporary SSH environment `cc5ae311-13f5-42b8-8044-11065b4e1af0`; temporary plugin install `e8421ed5-c103-4950-afb7-1463a0fbb9c5`; temporary secret `20c74546-7bec-4766-80cd-0b6c57545f7d`.
 - Expected result: SSH environment can be created, read, updated, and deleted; SSH probe can fail gracefully when local SSH is unavailable; bundled plugin can install and uninstall in the isolated instance; managed secret can be created and inspected through supported CLI flows.
 - Actual result: SSH environment create/get/leases/update/delete passed; probe returned structured `ok: false` with connection refused, as expected on this host. Plugin install/list/inspect/health/config/jobs/local-folders/ui-contributions/disable/enable/uninstall passed; final plugin list returned `[]`. Secret create/list/declarations/migrate-inline-env dry-run passed. `secrets link --provider local_encrypted --external-ref ...` returned `400: local_encrypted does not support external reference secrets`, which is expected provider behavior. The batch exposed missing CLI wrappers for secret update/rotate/usage/access-events/delete.
 - Status: MIXED.
@@ -401,7 +401,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:20:20+02:00 - Live-verify new secret lifecycle commands
 
-- Command: `pnpm taskcore secrets update 20c74546-7bec-4766-80cd-0b6c57545f7d --payload-json ... --json`; `pnpm taskcore secrets rotate 20c74546-7bec-4766-80cd-0b6c57545f7d --value ... --json`; `pnpm taskcore secrets usage 20c74546-7bec-4766-80cd-0b6c57545f7d --json`; `pnpm taskcore secrets access-events 20c74546-7bec-4766-80cd-0b6c57545f7d --json`; `pnpm taskcore secrets delete 20c74546-7bec-4766-80cd-0b6c57545f7d --yes --confirm 20c74546-7bec-4766-80cd-0b6c57545f7d --json`; `pnpm taskcore secrets list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`
+- Command: `pnpm khulnasoft secrets update 20c74546-7bec-4766-80cd-0b6c57545f7d --payload-json ... --json`; `pnpm khulnasoft secrets rotate 20c74546-7bec-4766-80cd-0b6c57545f7d --value ... --json`; `pnpm khulnasoft secrets usage 20c74546-7bec-4766-80cd-0b6c57545f7d --json`; `pnpm khulnasoft secrets access-events 20c74546-7bec-4766-80cd-0b6c57545f7d --json`; `pnpm khulnasoft secrets delete 20c74546-7bec-4766-80cd-0b6c57545f7d --yes --confirm 20c74546-7bec-4766-80cd-0b6c57545f7d --json`; `pnpm khulnasoft secrets list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`
 - Purpose: Verify fixed commands against the live disposable instance and clean up the temporary managed secret.
 - Prerequisites/IDs used: Temporary secret `20c74546-7bec-4766-80cd-0b6c57545f7d`.
 - Expected result: Update/rotate/usage/access-events/delete all succeed; final list is empty.
@@ -415,7 +415,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 - Command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts cli/src/__tests__/issue-subresources.test.ts`; `pnpm --dir cli typecheck`
 - Purpose: Verify CLI fixes for `MISMATCH-001`, `MISMATCH-002`, `MISMATCH-003`, `MISMATCH-005`, `MISMATCH-006`, and `MISMATCH-008`.
 - Prerequisites/IDs used: Mismatches from earlier E2E batches.
-- Expected result: `taskcore health` exists; `taskcore access whoami` works; `invite test-resolution` has a URL option; `join list --status pending` maps to `pending_approval`; issue help text no longer overstates valid cancel/recovery inputs.
+- Expected result: `khulnasoft health` exists; `khulnasoft access whoami` works; `invite test-resolution` has a URL option; `join list --status pending` maps to `pending_approval`; issue help text no longer overstates valid cancel/recovery inputs.
 - Actual result: Focused tests passed with 6 tests; CLI typecheck passed.
 - Status: PASS.
 - Output summary: Added a top-level health command, an `access whoami` alias, `invite test-resolution --url`, pending status normalization, and more precise issue command descriptions.
@@ -423,7 +423,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:23:25+02:00 - Live-verify access/health/invite/join fixes
 
-- Command: `pnpm taskcore health --json`; `pnpm taskcore access whoami --json`; `pnpm taskcore join list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --status pending --request-type agent --json`; `pnpm taskcore invite create --company-id 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{}' --json`; `pnpm taskcore invite test-resolution <token> --url https://example.com/invite/<token> --json`; `pnpm taskcore invite revoke <invite-id> --json`; `pnpm taskcore issue recovery:resolve --help`; `pnpm taskcore issue interaction:cancel --help`
+- Command: `pnpm khulnasoft health --json`; `pnpm khulnasoft access whoami --json`; `pnpm khulnasoft join list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --status pending --request-type agent --json`; `pnpm khulnasoft invite create --company-id 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{}' --json`; `pnpm khulnasoft invite test-resolution <token> --url https://example.com/invite/<token> --json`; `pnpm khulnasoft invite revoke <invite-id> --json`; `pnpm khulnasoft issue recovery:resolve --help`; `pnpm khulnasoft issue interaction:cancel --help`
 - Purpose: Verify fixed commands on the disposable instance and confirm help text updates.
 - Prerequisites/IDs used: Company `12e9db4b-f66c-459b-959e-d645002240fb`; disposable invite `57d7fb29-e29e-4327-9d11-7be325831da6` revoked after test. A first test-resolution attempt against `http://127.0.0.1:3197/...` intentionally hit the server's private-address guard and was replaced with a public HTTPS URL.
 - Expected result: Health and alias commands pass; pending alias is accepted; invite test-resolution sends the URL query and returns route data; help text mentions the narrower constraints.
@@ -436,7 +436,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 - Command: `pnpm exec vitest run server/src/__tests__/llms-routes.test.ts cli/src/__tests__/access-parity.test.ts`; `pnpm --dir server typecheck`; `pnpm --dir cli typecheck`
 - Purpose: Fix the docs/catalog subset of `MISMATCH-007` that was straightforward and isolation-sensitive.
-- Prerequisites/IDs used: Isolated `CLAUDE_HOME=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/claude-home`.
+- Prerequisites/IDs used: Isolated `CLAUDE_HOME=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/claude-home`.
 - Expected result: CLI LLM commands reach mounted routes, and available skill discovery does not read the real `~/.claude/skills` when `CLAUDE_HOME` is set.
 - Actual result: Focused tests passed; server and CLI typechecks passed.
 - Status: PASS.
@@ -445,7 +445,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:30:05+02:00 - Live-verify LLM docs and available skill catalog isolation
 
-- Command: `pnpm taskcore llm agent-configuration --json`; `pnpm taskcore llm agent-icons --json`; `pnpm taskcore llm agent-configuration:adapter process --json`; `pnpm taskcore available-skill list --json`; `pnpm taskcore available-skill get taskcore --json`; `pnpm taskcore available-skill get cmux --json`; `pnpm taskcore openapi --json`
+- Command: `pnpm khulnasoft llm agent-configuration --json`; `pnpm khulnasoft llm agent-icons --json`; `pnpm khulnasoft llm agent-configuration:adapter process --json`; `pnpm khulnasoft available-skill list --json`; `pnpm khulnasoft available-skill get taskcore --json`; `pnpm khulnasoft available-skill get cmux --json`; `pnpm khulnasoft openapi --json`
 - Purpose: Verify docs/catalog fixes on the restarted disposable source-tree server.
 - Prerequisites/IDs used: Same isolated env; server restarted after code changes.
 - Expected result: LLM docs commands pass; built-in Taskcore skills are listed and fetchable; real-user `~/.claude` skills are not listed; `openapi` still documents the unresolved gap if no route exists.
@@ -456,7 +456,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:32:12+02:00 - Final cleanup and isolation verification
 
-- Command: environment echo; `pnpm taskcore health --json`; `pnpm taskcore token board list --json`; `pnpm taskcore token board revoke <redacted-board-token-id> --json`; `pnpm taskcore token agent list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --agent 1dd601a1-031a-4225-b005-419427fd059f --json`; `pnpm taskcore plugin list --json`; `pnpm taskcore secrets list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm taskcore environment list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm taskcore project-workspace list d32032ce-d95e-4c4e-a942-dd98498025fb --json`; `pnpm taskcore openapi --json`
+- Command: environment echo; `pnpm khulnasoft health --json`; `pnpm khulnasoft token board list --json`; `pnpm khulnasoft token board revoke <redacted-board-token-id> --json`; `pnpm khulnasoft token agent list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --agent 1dd601a1-031a-4225-b005-419427fd059f --json`; `pnpm khulnasoft plugin list --json`; `pnpm khulnasoft secrets list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm khulnasoft environment list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm khulnasoft project-workspace list d32032ce-d95e-4c4e-a942-dd98498025fb --json`; `pnpm khulnasoft openapi --json`
 - Purpose: Confirm the disposable instance remains isolated, clean up leftover tokens, and record final known gap.
 - Prerequisites/IDs used: Isolated env from the Isolation Contract; board token `<redacted-board-token-id>`; main agent `1dd601a1-031a-4225-b005-419427fd059f`.
 - Expected result: All env vars point under `tmp/cli-api-parity`; database env vars remain unset; health passes; no active disposable tokens, plugins, secrets, project workspaces, or non-default environments remain; OpenAPI still fails as the documented unresolved gap.
@@ -467,9 +467,9 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:45:40+02:00 - Root setup and local maintenance command coverage
 
-- Command: `pnpm taskcore doctor --config <scratch-config>`; `pnpm taskcore doctor --config <scratch-config> --repair --yes`; `pnpm taskcore env --config <scratch-config>`; `pnpm taskcore db:backup --config <scratch-config> --dir tmp/cli-api-parity/artifacts/root-setup/backups --retention-days 1 --filename-prefix cli-parity --json`; `pnpm taskcore allowed-hostname cli-parity.test --config <scratch-config>`; `pnpm taskcore auth bootstrap-ceo --config <scratch-config> --force --base-url http://127.0.0.1:3197`; `pnpm taskcore auth whoami --json`; `pnpm taskcore routines disable-all --config <scratch-config> --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm taskcore env-lab doctor --instance cli-api-parity --json`; `pnpm taskcore env-lab status --instance cli-api-parity --json`
+- Command: `pnpm khulnasoft doctor --config <scratch-config>`; `pnpm khulnasoft doctor --config <scratch-config> --repair --yes`; `pnpm khulnasoft env --config <scratch-config>`; `pnpm khulnasoft db:backup --config <scratch-config> --dir tmp/cli-api-parity/artifacts/root-setup/backups --retention-days 1 --filename-prefix cli-parity --json`; `pnpm khulnasoft allowed-hostname cli-parity.test --config <scratch-config>`; `pnpm khulnasoft auth bootstrap-ceo --config <scratch-config> --force --base-url http://127.0.0.1:3197`; `pnpm khulnasoft auth whoami --json`; `pnpm khulnasoft routines disable-all --config <scratch-config> --company-id 12e9db4b-f66c-459b-959e-d645002240fb --json`; `pnpm khulnasoft env-lab doctor --instance cli-api-parity --json`; `pnpm khulnasoft env-lab status --instance cli-api-parity --json`
 - Purpose: Cover root/setup commands and local maintenance utilities against the disposable instance without touching real home state.
-- Prerequisites/IDs used: Scratch config `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`; company `12e9db4b-f66c-459b-959e-d645002240fb`.
+- Prerequisites/IDs used: Scratch config `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`; company `12e9db4b-f66c-459b-959e-d645002240fb`.
 - Expected result: Doctor and env introspection use scratch config; DB backup writes under scratch artifacts; allowed-hostname mutates only scratch config; bootstrap CEO is a no-op in `local_trusted`; routines disable-all is harmless with no routines; env-lab reports host capability/status without starting services.
 - Actual result: All commands passed. `doctor` and `doctor --repair --yes` completed. `env` printed scratch deployment variables; the generated agent JWT secret is not copied here. `db:backup` created a one-off backup under `tmp/cli-api-parity/artifacts/root-setup/backups`. `allowed-hostname` added `cli-parity.test` to the scratch config and noted a restart is required for it to take effect. `auth bootstrap-ceo` correctly reported that bootstrap CEO invites are only required in authenticated mode. `auth whoami` returned the local implicit board identity. `routines disable-all` reported zero routines. `env-lab doctor` reported SSH env-lab is disabled on macOS unless explicitly opted in, and `env-lab status` reported no running fixture.
 - Status: PASS.
@@ -478,24 +478,24 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T12:47:54+02:00 - Worktree and cloud command gated coverage
 
-- Command: `TASKCORE_WORKTREES_DIR=tmp/cli-api-parity/worktrees-home pnpm taskcore worktree:list --json`; `pnpm taskcore worktree env --config <scratch-config> --json`; `pnpm taskcore worktree:merge-history --from current --to current --company CLI --dry`; `pnpm taskcore cloud push --company 12e9db4b-f66c-459b-959e-d645002240fb --dry-run --json`
+- Command: `TASKCORE_WORKTREES_DIR=tmp/cli-api-parity/worktrees-home pnpm khulnasoft worktree:list --json`; `pnpm khulnasoft worktree env --config <scratch-config> --json`; `pnpm khulnasoft worktree:merge-history --from current --to current --company CLI --dry`; `pnpm khulnasoft cloud push --company 12e9db4b-f66c-459b-959e-d645002240fb --dry-run --json`
 - Purpose: Start worktree/cloud parity coverage with read-only or dry-run commands before attempting any lifecycle command that creates branches, worktrees, or external cloud connections.
-- Prerequisites/IDs used: Scratch config `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`; scratch worktree root `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/worktrees-home`; company `12e9db4b-f66c-459b-959e-d645002240fb`.
+- Prerequisites/IDs used: Scratch config `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`; scratch worktree root `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/worktrees-home`; company `12e9db4b-f66c-459b-959e-d645002240fb`.
 - Expected result: Worktree list and env introspection should use scratch config/environment; merge-history should reject identical source/target configs without mutating state; cloud push should fail safely if cloud sync is not enabled/configured.
-- Actual result: `worktree:list` passed and showed the current repo branch `improvement/cli-api-parity` with no Taskcore worktree config. `worktree env --config <scratch-config> --json` passed and printed the scratch `TASKCORE_CONFIG` plus generated env values; the generated JWT secret is intentionally not copied into this log. `worktree:merge-history --from current --to current --company CLI --dry` failed as expected with `Source and target Taskcore configs are the same. Choose different --from/--to worktrees.` `cloud push --dry-run` failed as expected with `Cloud sync is disabled. Enable the cloud sync experimental setting before running taskcore cloud push.`
+- Actual result: `worktree:list` passed and showed the current repo branch `improvement/cli-api-parity` with no Taskcore worktree config. `worktree env --config <scratch-config> --json` passed and printed the scratch `TASKCORE_CONFIG` plus generated env values; the generated JWT secret is intentionally not copied into this log. `worktree:merge-history --from current --to current --company CLI --dry` failed as expected with `Source and target Taskcore configs are the same. Choose different --from/--to worktrees.` `cloud push --dry-run` failed as expected with `Cloud sync is disabled. Enable the cloud sync experimental setting before running khulnasoft cloud push.`
 - Status: PASS for safe/gated coverage.
 - Output summary: Worktree read-only/dry-run paths behaved safely. Cloud push was not attempted against a real upstream and remained blocked by scratch instance settings.
 - Follow-up: Continue with a scratch-only worktree lifecycle test. Cloud requires an experimental setting plus a configured upstream; keep it gated unless a disposable fake upstream can be wired without touching the real install.
 
 ### 2026-05-24T12:55:45+02:00 - Scratch worktree lifecycle and fix verification
 
-- Command: `HOME=tmp/cli-api-parity/shell-home TASKCORE_WORKTREES_DIR=tmp/cli-api-parity/worktree-instances pnpm taskcore worktree:make cli-parity-wt --home <scratch-worktree-home> --from-config <scratch-config> --server-port 3198 --db-port 54331 --seed-mode minimal`; `pkill` only for the runaway scratch install attempt; edited `cli/src/commands/worktree.ts` and `cli/src/__tests__/worktree.test.ts`; `pnpm exec vitest run cli/src/__tests__/worktree.test.ts`; `pnpm --dir cli typecheck`; `taskcore worktree:cleanup cli-parity-wt --home <scratch-worktree-home> --force`; reran `taskcore worktree:make ...`; `taskcore worktree:list --json`; `taskcore worktree env --config <scratch-worktree-config> --json`; `taskcore worktree:merge-history --from taskcore-cli-parity-wt --to current --company CLI --dry`
+- Command: `HOME=tmp/cli-api-parity/shell-home TASKCORE_WORKTREES_DIR=tmp/cli-api-parity/worktree-instances pnpm khulnasoft worktree:make cli-parity-wt --home <scratch-worktree-home> --from-config <scratch-config> --server-port 3198 --db-port 54331 --seed-mode minimal`; `pkill` only for the runaway scratch install attempt; edited `cli/src/commands/worktree.ts` and `cli/src/__tests__/worktree.test.ts`; `pnpm exec vitest run cli/src/__tests__/worktree.test.ts`; `pnpm --dir cli typecheck`; `khulnasoft worktree:cleanup cli-parity-wt --home <scratch-worktree-home> --force`; reran `khulnasoft worktree:make ...`; `khulnasoft worktree:list --json`; `khulnasoft worktree env --config <scratch-worktree-config> --json`; `khulnasoft worktree:merge-history --from taskcore-cli-parity-wt --to current --company CLI --dry`
 - Purpose: Exercise scratch-only worktree creation, initialization, dependency install, minimal DB seed, list/env introspection, dry-run merge history, and cleanup behavior without touching the real home or default instance.
-- Prerequisites/IDs used: Scratch `HOME` `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/shell-home`; scratch worktree instance home `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/worktree-instances`; source config `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`; worktree branch/path `taskcore-cli-parity-wt`.
-- Expected result: `worktree:make` creates `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/shell-home/taskcore-cli-parity-wt`, installs dependencies once, writes repo-local `.taskcore/config.json` and `.taskcore/.env`, seeds a minimal isolated DB on ports `3198`/`54331`, and leaves normal `worktree:list`, `worktree env`, and `worktree:merge-history --dry` usable.
+- Prerequisites/IDs used: Scratch `HOME` `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/shell-home`; scratch worktree instance home `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/worktree-instances`; source config `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`; worktree branch/path `taskcore-cli-parity-wt`.
+- Expected result: `worktree:make` creates `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/shell-home/taskcore-cli-parity-wt`, installs dependencies once, writes repo-local `.taskcore/config.json` and `.taskcore/.env`, seeds a minimal isolated DB on ports `3198`/`54331`, and leaves normal `worktree:list`, `worktree env`, and `worktree:merge-history --dry` usable.
 - Actual result: The first live attempt exposed BUG-007: dependency installation recursively invoked the user pnpm shim when `HOME` was overridden. After the fix, focused worktree tests and CLI typecheck passed. `worktree:cleanup --force` removed the partial scratch branch/worktree. The rerun completed successfully: dependencies installed, minimal DB seed succeeded, repo config/env were written under the scratch worktree, instance data was written under scratch worktree home, `worktree:list` showed the new worktree with `hasTaskcoreConfig: true`, `worktree env --json` printed the scratch worktree env, and `worktree:merge-history --dry` previewed zero inserts with existing company history already present. The generated worktree JWT secret is intentionally not copied here.
 - Status: PASS after BUG-007 fix.
-- Output summary: One disposable worktree remains for manual continuation at `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/shell-home/taskcore-cli-parity-wt`; its isolated config is `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/shell-home/taskcore-cli-parity-wt/.taskcore/config.json`.
+- Output summary: One disposable worktree remains for manual continuation at `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/shell-home/taskcore-cli-parity-wt`; its isolated config is `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/shell-home/taskcore-cli-parity-wt/.taskcore/config.json`.
 - Follow-up: Commit BUG-007 fix, then continue remaining non-worktree command families. Cloud still requires a configured upstream or fake upstream harness for deeper coverage.
 
 ### 2026-05-24T13:06:21+02:00 - Agent prompt, heartbeat, feedback, board claim, OpenClaw, and configure coverage
@@ -555,10 +555,10 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T13:25:20+02:00 - OpenAPI route fix verification
 
-- Command: Generated `server/src/routes/openapi.ts` from the route inventory in `doc/plans/2026-05-23-cli-api-parity-openapi-reference.ts`; mounted `openApiRoutes()` under `/api`; added `server/src/__tests__/openapi-routes.test.ts`; ran `pnpm exec vitest run server/src/__tests__/openapi-routes.test.ts`; `pnpm --dir server typecheck`; restarted the isolated runbook server with the scratch environment; `curl -fsS http://127.0.0.1:3197/api/openapi.json | jq '{openapi, pathCount:(.paths|keys|length)}'`; `pnpm --silent taskcore openapi --json > tmp/cli-api-parity/artifacts/openapi-live-after-fix.json`.
+- Command: Generated `server/src/routes/openapi.ts` from the route inventory in `doc/plans/2026-05-23-cli-api-parity-openapi-reference.ts`; mounted `openApiRoutes()` under `/api`; added `server/src/__tests__/openapi-routes.test.ts`; ran `pnpm exec vitest run server/src/__tests__/openapi-routes.test.ts`; `pnpm --dir server typecheck`; restarted the isolated runbook server with the scratch environment; `curl -fsS http://127.0.0.1:3197/api/openapi.json | jq '{openapi, pathCount:(.paths|keys|length)}'`; `pnpm --silent khulnasoft openapi --json > tmp/cli-api-parity/artifacts/openapi-live-after-fix.json`.
 - Purpose: Close the remaining documented `openapi` CLI/API parity gap without introducing a new generator dependency during the live parity run.
 - Prerequisites/IDs used: Same scratch env, API URL `http://127.0.0.1:3197`, and local source-tree install.
-- Expected result: `/api/openapi.json` and `taskcore openapi --json` return a valid OpenAPI 3.0 document with the reference route inventory, including representative CLI/API parity paths such as `/api/companies/{companyId}/agents` and `/api/agents/{id}/keys`.
+- Expected result: `/api/openapi.json` and `khulnasoft openapi --json` return a valid OpenAPI 3.0 document with the reference route inventory, including representative CLI/API parity paths such as `/api/companies/{companyId}/agents` and `/api/agents/{id}/keys`.
 - Actual result: Focused test and `server` typecheck passed. After restart, direct curl returned `{"openapi":"3.0.0","pathCount":247}`. The CLI command returned `openapi: "3.0.0"`, title `Taskcore API`, `247` paths, `/api/openapi.json` summary `Get the generated OpenAPI document`, and `/api/agents/{id}/keys` POST summary `Create an agent API key`.
 - Status: PASS after MISMATCH-007 OpenAPI fix.
 - Output summary: Live OpenAPI artifact is `tmp/cli-api-parity/artifacts/openapi-live-after-fix.json`. The route exposes operation inventory, tags, summaries, and standard responses from the parity reference; it intentionally does not yet include full request/response schemas.
@@ -566,7 +566,7 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 
 ### 2026-05-24T13:31:50+02:00 - Instructions path help fix verification
 
-- Command: Edited `cli/src/commands/client/agent.ts`; ran `pnpm exec vitest run cli/src/__tests__/agent-lifecycle.test.ts`; `pnpm --dir cli typecheck`; `pnpm --silent taskcore agent instructions-path:update --help`.
+- Command: Edited `cli/src/commands/client/agent.ts`; ran `pnpm exec vitest run cli/src/__tests__/agent-lifecycle.test.ts`; `pnpm --dir cli typecheck`; `pnpm --silent khulnasoft agent instructions-path:update --help`.
 - Purpose: Close the remaining logged UX mismatch where process-adapter instructions path requirements were only discoverable through failing API calls.
 - Prerequisites/IDs used: Local source-tree CLI; no live server mutation required.
 - Expected result: Help text explains that process adapters require `adapterConfigKey`, relative paths require `adapterConfig.cwd`, and the JSON payload option includes a concrete example.
@@ -657,11 +657,11 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 ```
 
 - Final paths:
-  - Scratch home: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home`
-  - Config: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`
-  - Context: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/context.json`
-  - Auth store: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/auth.json`
-  - Embedded DB: `/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/db`, active on pg port `54330`
+  - Scratch home: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home`
+  - Config: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json`
+  - Context: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/context.json`
+  - Auth store: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/auth.json`
+  - Embedded DB: `/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/db`, active on pg port `54330`
   - API URL: `http://127.0.0.1:3197`
   - Log: `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`
 - Commands covered: health; context; auth/access/profile/session/invite/join/member/admin/sidebar/inbox/openclaw; company CRUD/export/import/raw portability/stats/branding/archive; goals; projects; agents; tokens; issues and subresources; approvals; feedback; dashboard/activity/cost/finance/budget; secrets lifecycle; adapters; environments; workspaces/project-workspaces; assets; skills/import; routines/triggers; prompt/wake/run/heartbeat; cloud fake upstream; worktree helpers; setup/doctor/env/db backup/env-lab; OpenAPI; advanced plugin lifecycle/tool/job/webhook/bridge/config surfaces.
@@ -687,18 +687,18 @@ Full Taskcore CLI/API parity smoke pass against a disposable local source-tree i
 - Manual continuation:
 
 ```sh
-export TASKCORE_HOME=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home
+export TASKCORE_HOME=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home
 export TASKCORE_INSTANCE_ID=cli-api-parity
-export TASKCORE_CONFIG=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json
-export TASKCORE_CONTEXT=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/context.json
-export TASKCORE_AUTH_STORE=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/auth.json
+export TASKCORE_CONFIG=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json
+export TASKCORE_CONTEXT=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/context.json
+export TASKCORE_AUTH_STORE=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/auth.json
 export TASKCORE_API_URL=http://127.0.0.1:3197
 export TASKCORE_SERVER_PORT=3197
 export PORT=3197
-export CODEX_HOME=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/codex-home
-export CLAUDE_HOME=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/claude-home
+export CODEX_HOME=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/codex-home
+export CLAUDE_HOME=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/claude-home
 unset DATABASE_URL DATABASE_MIGRATION_URL
-pnpm taskcore health --json
+pnpm khulnasoft health --json
 ```
 
 - Follow-up: Commit this log-only update so the final handoff is preserved in git history.
@@ -716,10 +716,10 @@ pnpm taskcore health --json
 
 ### 2026-05-24T14:12:30+02:00 - Full OpenAPI generator implementation
 
-- Command: `pnpm add @asteasolutions/zod-to-openapi@7.3.4 --filter @taskcore/server`; replaced `server/src/routes/openapi.ts` inventory stub with the schema-backed generator from `doc/plans/2026-05-23-cli-api-parity-openapi-reference.ts`; added route wrapper exports; tightened `server/src/__tests__/openapi-routes.test.ts`; `pnpm exec vitest run server/src/__tests__/openapi-routes.test.ts`; `pnpm --dir server typecheck`; restarted isolated server with the scratch env; `pnpm taskcore openapi --json`.
+- Command: `pnpm add @asteasolutions/zod-to-openapi@7.3.4 --filter @taskcore/server`; replaced `server/src/routes/openapi.ts` inventory stub with the schema-backed generator from `doc/plans/2026-05-23-cli-api-parity-openapi-reference.ts`; added route wrapper exports; tightened `server/src/__tests__/openapi-routes.test.ts`; `pnpm exec vitest run server/src/__tests__/openapi-routes.test.ts`; `pnpm --dir server typecheck`; restarted isolated server with the scratch env; `pnpm khulnasoft openapi --json`.
 - Purpose: Resolve the final OpenAPI caveat by serving a proper generated OpenAPI document with shared Zod request schemas, auth/security metadata, and response status fixups.
 - Prerequisites/IDs used: Isolated scratch server restarted on `127.0.0.1:3197`; `DATABASE_URL` and `DATABASE_MIGRATION_URL` unset; `TASKCORE_HOME`, `TASKCORE_CONFIG`, `TASKCORE_CONTEXT`, `TASKCORE_AUTH_STORE`, `CODEX_HOME`, and `CLAUDE_HOME` all under `tmp/cli-api-parity`.
-- Expected result: `/api/openapi.json` and `taskcore openapi --json` return OpenAPI 3.0 with schema-backed request bodies, security schemes, public-operation security overrides, and create-operation `201` responses.
+- Expected result: `/api/openapi.json` and `khulnasoft openapi --json` return OpenAPI 3.0 with schema-backed request bodies, security schemes, public-operation security overrides, and create-operation `201` responses.
 - Actual result: Focused OpenAPI test passed and asserts `BoardSessionAuth`, `BoardApiKeyAuth`, `AgentBearerAuth`, public `/api/health` security `[]`, `POST /api/companies` request body schema, `POST /api/companies` `201` response, and `POST /api/agents/{id}/keys` request body schema. Server typecheck passed. Live CLI returned `{openapi:"3.0.0", pathCount:259, security:["BoardSessionAuth","BoardApiKeyAuth","AgentBearerAuth"], companyCreateRequest:{type:"string",minLength:1}, companyCreateStatus:["201","400","401","403"], agentKeyRequest:{type:"string",minLength:1,default:"default"}}`.
 - Status: PASS after OpenAPI caveat fix.
 - Output summary: Live schema-backed OpenAPI artifact is `tmp/cli-api-parity/artifacts/caveat-followup/openapi-live-schema-backed.json`.
@@ -749,7 +749,7 @@ pnpm taskcore health --json
 
 ### 2026-05-24T14:19:04+02:00 - Caveat follow-up final status
 
-- Command: `pnpm taskcore health --json`; `pnpm taskcore openapi --json`; `lsof -nP -iTCP:3197 -sTCP:LISTEN`; `git status --short --branch`, all with the scratch `TASKCORE_*`, `CODEX_HOME`, and `CLAUDE_HOME` environment and with `DATABASE_URL`/`DATABASE_MIGRATION_URL` unset.
+- Command: `pnpm khulnasoft health --json`; `pnpm khulnasoft openapi --json`; `lsof -nP -iTCP:3197 -sTCP:LISTEN`; `git status --short --branch`, all with the scratch `TASKCORE_*`, `CODEX_HOME`, and `CLAUDE_HOME` environment and with `DATABASE_URL`/`DATABASE_MIGRATION_URL` unset.
 - Purpose: Confirm the three caveats are no longer unresolved after the follow-up fixes and coverage.
 - Prerequisites/IDs used: Isolated scratch server restarted from local source on `127.0.0.1:3197`; PID `84908`; same `tmp/cli-api-parity` home/config/context/auth paths.
 - Expected result: Scratch server is healthy; OpenAPI is schema-backed; git has no code changes before this final log entry; the only remaining difference is this log update.
@@ -760,7 +760,7 @@ pnpm taskcore health --json
 
 ### 2026-05-24T14:22:00+02:00 - Detached scratch server continuation
 
-- Command: Stopped the foreground scratch server process; started the same runbook command in detached screen session `taskcore-cli-parity`; verified `pnpm taskcore health --json`; checked `lsof -nP -iTCP:3197 -sTCP:LISTEN`; checked `screen -ls`.
+- Command: Stopped the foreground scratch server process; started the same runbook command in detached screen session `taskcore-cli-parity`; verified `pnpm khulnasoft health --json`; checked `lsof -nP -iTCP:3197 -sTCP:LISTEN`; checked `screen -ls`.
 - Purpose: Leave the disposable instance running without tying it to the active tool session.
 - Prerequisites/IDs used: Same scratch env and unset database variables; detached screen session `91568.taskcore-cli-parity`.
 - Expected result: Server continues running on non-default port `3197` with the same isolated home/config/context/auth paths.
@@ -799,7 +799,7 @@ pnpm taskcore health --json
 
 - Status: Fixed and live-verified.
 - Severity: Medium plugin CLI/API parity bug.
-- Reproduction command: Install `packages/plugins/examples/plugin-kitchen-sink-example`, then run `pnpm taskcore plugin tool:execute --payload-json '{"tool":"taskcore-kitchen-sink-example:echo","parameters":{"message":"CLI parity tool"},"runContext":{"companyId":"<company-id>","projectId":"<project-id>","agentId":"<agent-id>","runId":"<run-id>"}}' --json`.
+- Reproduction command: Install `packages/plugins/examples/plugin-kitchen-sink-example`, then run `pnpm khulnasoft plugin tool:execute --payload-json '{"tool":"taskcore-kitchen-sink-example:echo","parameters":{"message":"CLI parity tool"},"runContext":{"companyId":"<company-id>","projectId":"<project-id>","agentId":"<agent-id>","runId":"<run-id>"}}' --json`.
 - Expected result: The listed tool dispatches to the running kitchen-sink worker and returns a `ToolResult`.
 - Actual result: `plugin tools` listed `taskcore-kitchen-sink-example:echo`, and bridge data/action calls to the same plugin worker succeeded, but `tool:execute` returned `502: Cannot execute tool ... worker for plugin "taskcore-kitchen-sink-example" is not running`.
 - Suspected cause: `plugin-loader` registered tools with only the plugin key, so `RegisteredTool.pluginDbId` defaulted to the plugin key. `plugin-worker-manager` tracks running workers by database plugin UUID, so the dispatcher looked up the wrong worker ID.
@@ -812,7 +812,7 @@ pnpm taskcore health --json
 
 - Status: Fixed and live-verified.
 - Severity: Low CLI argument parity bug.
-- Reproduction command: `pnpm taskcore token agent list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --agent 1dd601a1-031a-4225-b005-419427fd059f --json`.
+- Reproduction command: `pnpm khulnasoft token agent list --company-id 12e9db4b-f66c-459b-959e-d645002240fb --agent 1dd601a1-031a-4225-b005-419427fd059f --json`.
 - Expected result: `--agent` accepts the documented agent ID, shortname, or unambiguous name.
 - Actual result: The command returned `404: Agent not found` for the ID form; the name form worked.
 - Suspected cause: The token command always called the reference lookup route `/api/agents/:ref?companyId=...`; the server route did not resolve the UUID ref in that lookup mode.
@@ -825,7 +825,7 @@ pnpm taskcore health --json
 
 - Status: Fixed and live-verified.
 - Severity: Medium local-dev/worktree reliability bug.
-- Reproduction command: `HOME=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/shell-home pnpm taskcore worktree:make cli-parity-wt --home /Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/worktree-instances --from-config /Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json --server-port 3198 --db-port 54331 --seed-mode minimal`.
+- Reproduction command: `HOME=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/shell-home pnpm khulnasoft worktree:make cli-parity-wt --home /Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/worktree-instances --from-config /Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json --server-port 3198 --db-port 54331 --seed-mode minimal`.
 - Expected result: The command creates the scratch git worktree and runs one dependency install inside it.
 - Actual result: After creating the git worktree, `installDependenciesBestEffort()` executed bare `pnpm install`. With `HOME` redirected for isolation, the user's pnpm shim repeatedly spawned `pnpm add pnpm@9.15.4` under the scratch home and the command did not reach worktree initialization until the runaway process tree was stopped.
 - Suspected cause: The CLI did not reuse the pnpm executable that launched the current Taskcore command, so dependency installation was subject to PATH/shim behavior under an overridden `HOME`.
@@ -838,7 +838,7 @@ pnpm taskcore health --json
 
 - Status: Fixed and live-verified.
 - Severity: Low command UX/scripting bug.
-- Reproduction command: `pnpm taskcore configure --config /Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json --section invalid-section`.
+- Reproduction command: `pnpm khulnasoft configure --config /Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/home/instances/cli-api-parity/config.json --section invalid-section`.
 - Expected result: Invalid non-interactive configuration input should produce a failing process exit code so scripts can detect the error.
 - Actual result: CLI printed `Unknown section: invalid-section...` but exited with status `0`.
 - Suspected cause: `configure()` logged and returned without setting `process.exitCode`.
@@ -851,33 +851,33 @@ pnpm taskcore health --json
 
 - Status: Fixed.
 - Severity: High for isolated CLI testing; a non-default `apiBase` can be silently removed and later commands may fall back to `http://localhost:3100` if `TASKCORE_API_URL` is absent.
-- Reproduction command: `pnpm taskcore context set --api-base http://127.0.0.1:3197 --use --json`; then `pnpm taskcore context set --company-id <company-id> --use --json`; then `pnpm taskcore context show --json`.
+- Reproduction command: `pnpm khulnasoft context set --api-base http://127.0.0.1:3197 --use --json`; then `pnpm khulnasoft context set --company-id <company-id> --use --json`; then `pnpm khulnasoft context show --json`.
 - Expected result: Profile preserves existing `apiBase` while adding `companyId`.
 - Actual result: Profile only contained `companyId`; `apiBase` was removed.
 - Suspected cause: `context set` passed an object containing keys with `undefined` values into `upsertProfile`, and the merge spread those undefined values over existing properties.
 - Files changed: `cli/src/commands/client/context.ts`; `cli/src/client/context.ts`; `cli/src/__tests__/context.test.ts`.
 - Fix summary: Build context command patches from provided fields only, and make `upsertProfile` ignore undefined values while still allowing empty strings to delete fields.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/context.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore context show --json`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/context.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft context show --json`.
 - Remaining risk: Low; behavior is covered at the context store layer and typechecked.
 
 ### MISMATCH-001 - Documented `access whoami` command is not registered
 
 - Status: Fixed and live-verified.
 - Severity: Low command UX/docs drift.
-- Reproduction command: `pnpm taskcore access whoami --json`.
+- Reproduction command: `pnpm khulnasoft access whoami --json`.
 - Expected result: Access identity command succeeds as documented in the runbook.
 - Actual result: CLI exits with `unknown command 'access'`.
 - Suspected cause: `registerAccessCommands` registers `whoami` as a top-level command, not under an `access` group.
 - Files changed: `cli/src/commands/client/access.ts`, `cli/src/__tests__/access-parity.test.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
-- Fix summary: Added `taskcore access whoami` as an alias for the existing top-level `whoami` command.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore access whoami --json`.
+- Fix summary: Added `khulnasoft access whoami` as an alias for the existing top-level `whoami` command.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft access whoami --json`.
 - Remaining risk: Low.
 
 ### BUG-002 - `issue interaction:accept` rejected omitted optional selected keys
 
 - Status: Fixed.
 - Severity: Medium CLI/API parity bug; the command help marks `--selected-client-keys` optional, but omitting it made the CLI fail before calling the API.
-- Reproduction command: `pnpm taskcore issue interaction:accept <issue-id> <request-confirmation-interaction-id> --json`.
+- Reproduction command: `pnpm khulnasoft issue interaction:accept <issue-id> <request-confirmation-interaction-id> --json`.
 - Expected result: The CLI sends `{}` and the API accepts the pending request confirmation.
 - Actual result: CLI validation failed with `selectedClientKeys` too small because omitted input was converted to `[]`.
 - Suspected cause: `parseCsv(undefined)` returns `[]`, and `interaction:accept` always included that value in the payload.
@@ -890,7 +890,7 @@ pnpm taskcore health --json
 
 - Status: Fixed.
 - Severity: Medium API robustness bug; malformed user input reached a UUID database comparison and surfaced as a 500.
-- Reproduction command: `pnpm taskcore issue tree-hold:get <issue-id> null --json` or `pnpm taskcore issue tree-hold:release <issue-id> null --json`.
+- Reproduction command: `pnpm khulnasoft issue tree-hold:get <issue-id> null --json` or `pnpm khulnasoft issue tree-hold:release <issue-id> null --json`.
 - Expected result: Invalid hold IDs return a 400 client error without querying the tree hold service.
 - Actual result: Server returned `API error 500: Internal server error`; server log showed `invalid input syntax for type uuid: "null"`.
 - Suspected cause: Tree hold routes did not validate `holdId` before passing it to service/database code.
@@ -903,85 +903,85 @@ pnpm taskcore health --json
 
 - Status: Fixed help text.
 - Severity: Low command UX drift.
-- Reproduction command: `pnpm taskcore issue interaction:cancel <issue-id> <request-confirmation-interaction-id> --reason "..." --json`.
+- Reproduction command: `pnpm khulnasoft issue interaction:cancel <issue-id> <request-confirmation-interaction-id> --reason "..." --json`.
 - Expected result: Either the command help states it only applies to `ask_user_questions`, or request confirmations expose a cancel/supersede flow.
 - Actual result: API returns `422: Only ask_user_questions interactions can be cancelled`.
 - Suspected cause: CLI command name/help is generic while server service method is `cancelQuestions`.
 - Files changed: `cli/src/commands/client/issue.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: Updated command description to say it cancels an `ask_user_questions` interaction.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/issue-subresources.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore issue interaction:cancel --help`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/issue-subresources.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft issue interaction:cancel --help`.
 - Remaining risk: Low; server still enforces the interaction kind.
 
 ### MISMATCH-003 - `issue recovery:resolve` help overstates valid restored statuses
 
 - Status: Fixed help text.
 - Severity: Low command UX drift.
-- Reproduction command: `pnpm taskcore issue recovery:resolve <issue-id> --action-id <action-id> --outcome restored --source-issue-status blocked --json`.
+- Reproduction command: `pnpm khulnasoft issue recovery:resolve <issue-id> --action-id <action-id> --outcome restored --source-issue-status blocked --json`.
 - Expected result: Help text and validation agree on valid source statuses for `restored` outcomes.
 - Actual result: Help says `--source-issue-status` accepts `todo, done, in_review, or blocked`; validator rejects `blocked` for `--outcome restored` with `Restored recovery actions must move the source issue to todo, done, or in_review`.
 - Suspected cause: CLI option description lists the broad enum rather than outcome-specific constraints.
 - Files changed: `cli/src/commands/client/issue.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: Updated option description to state `blocked` is only valid for blocked outcomes.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/issue-subresources.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore issue recovery:resolve --help`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/issue-subresources.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft issue recovery:resolve --help`.
 - Remaining risk: Low; validation remains server-side/schema-driven.
 
 ### MISMATCH-004 - `agent instructions-path:update` help does not expose process adapter requirements
 
 - Status: Fixed and verified.
 - Severity: Low command UX drift.
-- Reproduction command: `pnpm taskcore agent instructions-path:update <process-agent-id> --payload-json '{"path":"docs/cli-parity.md"}' --json`.
+- Reproduction command: `pnpm khulnasoft agent instructions-path:update <process-agent-id> --payload-json '{"path":"docs/cli-parity.md"}' --json`.
 - Expected result: Help or validation guidance makes clear that process adapters need an explicit `adapterConfigKey`, and relative paths need `adapterConfig.cwd`.
 - Actual result: First attempt failed with `No default instructions path key for adapter type 'process'. Provide adapterConfigKey.` A second attempt with a relative path and `adapterConfigKey` failed with `Relative instructions path requires adapterConfig.cwd to be set to an absolute path`.
 - Suspected cause: CLI help only describes the JSON payload type; adapter-specific path requirements are enforced server-side.
 - Files changed: `cli/src/commands/client/agent.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: Updated the command description and `--payload-json` help to call out process-adapter `adapterConfigKey`, relative path `adapterConfig.cwd`, and an example payload.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/agent-lifecycle.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore agent instructions-path:update --help`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/agent-lifecycle.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft agent instructions-path:update --help`.
 - Remaining risk: Low; this is help text only and server-side validation remains authoritative.
 
 ### MISMATCH-005 - `invite test-resolution` omits required URL query
 
 - Status: Fixed and live-verified.
 - Severity: Low command/API parity bug.
-- Reproduction command: `pnpm taskcore invite test-resolution <invite-token> --json`.
+- Reproduction command: `pnpm khulnasoft invite test-resolution <invite-token> --json`.
 - Expected result: Command either supplies a documented URL option or the API accepts token-only resolution testing.
 - Actual result: API returns `400: url query parameter is required`.
 - Suspected cause: CLI wrapper maps `invite test-resolution <token>` directly to `/api/invites/:token/test-resolution` without any `url` query option.
 - Files changed: `cli/src/commands/client/access.ts`, `cli/src/__tests__/access-parity.test.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: Added required `--url <url>` option and forwards it as the `url` query parameter.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore invite test-resolution <token> --url https://example.com/invite/<token> --json`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft invite test-resolution <token> --url https://example.com/invite/<token> --json`.
 - Remaining risk: Low; local/private URLs are still rejected by the API guard as intended.
 
 ### MISMATCH-006 - `join list --status pending` is rejected; API expects `pending_approval`
 
 - Status: Fixed and live-verified.
 - Severity: Low command UX drift.
-- Reproduction command: `pnpm taskcore join list --company-id <company-id> --status pending --request-type agent --json`.
+- Reproduction command: `pnpm khulnasoft join list --company-id <company-id> --status pending --request-type agent --json`.
 - Expected result: Help or docs clarify valid join statuses, or common alias `pending` is accepted.
 - Actual result: API validation rejects `pending`; valid values include `pending_approval`, `approved`, and `rejected`.
 - Suspected cause: CLI exposes a free-form status string with no enum guidance.
 - Files changed: `cli/src/commands/client/access.ts`, `cli/src/__tests__/access-parity.test.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: `join list --status pending` now normalizes to `pending_approval`; help lists canonical statuses.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore join list --company-id <company-id> --status pending --request-type agent --json`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft join list --company-id <company-id> --status pending --request-type agent --json`.
 - Remaining risk: Low.
 
 ### MISMATCH-007 - Public docs/catalog CLI routes missing or inconsistent
 
 - Status: Fixed and live-verified.
 - Severity: Medium CLI/API parity gap.
-- Reproduction command: `pnpm taskcore openapi --json`; `pnpm taskcore available-skill get cmux --json`; `pnpm taskcore llm agent-configuration --json`; `pnpm taskcore llm agent-icons --json`; `pnpm taskcore llm agent-configuration:adapter process --json`.
+- Reproduction command: `pnpm khulnasoft openapi --json`; `pnpm khulnasoft available-skill get cmux --json`; `pnpm khulnasoft llm agent-configuration --json`; `pnpm khulnasoft llm agent-icons --json`; `pnpm khulnasoft llm agent-configuration:adapter process --json`.
 - Expected result: Registered CLI commands map to available API routes and return the OpenAPI document, skill markdown, and LLM prompt docs.
 - Actual result: Initially, `openapi` and all tested `llm` commands returned `404: API route not found`. `available-skill list` returned `cmux` from the real Claude home, but `available-skill get cmux` returned `404: Skill not found`.
 - Suspected cause: LLM routes were mounted at root while the CLI calls `/api/llms`; available-skill discovery used `HOME/.claude/skills` instead of `CLAUDE_HOME`; OpenAPI generation was referenced by CLI/docs but no route was mounted.
 - Files changed: `server/src/app.ts`, `server/src/routes/access.ts`, `server/src/routes/openapi.ts`, `server/src/__tests__/openapi-routes.test.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: Mounted LLM docs routes under `/api`; made available-skill discovery honor `CLAUDE_HOME`, include built-in Taskcore repo skills, and fetch safe skill markdown consistently; added `/api/openapi.json`, then upgraded it from the initial path inventory to the schema-backed `OpenAPIRegistry`/`OpenApiGeneratorV3` implementation from the parity reference.
-- Verification command: `pnpm exec vitest run server/src/__tests__/llms-routes.test.ts cli/src/__tests__/access-parity.test.ts`; `pnpm --dir server typecheck`; `pnpm --dir cli typecheck`; live `llm` and `available-skill` commands after restart; `pnpm exec vitest run server/src/__tests__/openapi-routes.test.ts`; live `curl http://127.0.0.1:3197/api/openapi.json`; live `pnpm taskcore openapi --json`; follow-up live schema-backed `taskcore openapi --json`.
+- Verification command: `pnpm exec vitest run server/src/__tests__/llms-routes.test.ts cli/src/__tests__/access-parity.test.ts`; `pnpm --dir server typecheck`; `pnpm --dir cli typecheck`; live `llm` and `available-skill` commands after restart; `pnpm exec vitest run server/src/__tests__/openapi-routes.test.ts`; live `curl http://127.0.0.1:3197/api/openapi.json`; live `pnpm khulnasoft openapi --json`; follow-up live schema-backed `khulnasoft openapi --json`.
 - Remaining risk: Medium-low; the generator now includes shared Zod request schemas and security metadata, but response schemas remain intentionally generic for most endpoints until the API exports reusable response schemas.
 
 ### BUG-006 - Available skill catalog ignored isolated `CLAUDE_HOME`
 
 - Status: Fixed and live-verified.
 - Severity: Medium isolation bug for local E2E runs.
-- Reproduction command: `CLAUDE_HOME=/Users/aronprins/Documents/taskcore/taskcore/tmp/cli-api-parity/claude-home pnpm taskcore available-skill list --json`.
+- Reproduction command: `CLAUDE_HOME=/Users/aronprins/Documents/khulnasoft/taskcore/tmp/cli-api-parity/claude-home pnpm khulnasoft available-skill list --json`.
 - Expected result: Skill discovery uses the isolated Claude home or built-in repo skills only.
 - Actual result: Before the fix, the list included `cmux` from the real user Claude skills home, and `available-skill get cmux` failed because only a hardcoded Taskcore subset was fetchable.
 - Suspected cause: Server code read `HOME/.claude/skills` directly and did not add built-in Taskcore skills unless they were present in Claude's skills directory.
@@ -990,24 +990,24 @@ pnpm taskcore health --json
 - Verification command: live `available-skill list`, `available-skill get taskcore`, and `available-skill get cmux` after restarting the isolated server.
 - Remaining risk: Low; this is runtime environment-sensitive and covered by live isolated verification.
 
-### MISMATCH-008 - `taskcore health` is not registered
+### MISMATCH-008 - `khulnasoft health` is not registered
 
 - Status: Fixed and live-verified.
 - Severity: Low command/API parity gap.
-- Reproduction command: `pnpm taskcore health --json`.
+- Reproduction command: `pnpm khulnasoft health --json`.
 - Expected result: The CLI has a documented health command, or docs consistently direct users to `curl <api-url>/api/health`.
 - Actual result: Commander returned `unknown command 'health'`.
 - Suspected cause: Health checking exists as an API endpoint and setup/doctor workflow, but not as a CLI client command.
 - Files changed: `cli/src/commands/client/access.ts`, `cli/src/__tests__/access-parity.test.ts`, `doc/bugs/2026-05-24-cli-api-parity-e2e-log.md`.
 - Fix summary: Added a top-level `health` command that calls `/api/health`.
-- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm taskcore health --json`.
+- Verification command: `pnpm exec vitest run cli/src/__tests__/access-parity.test.ts`; `pnpm --dir cli typecheck`; `pnpm khulnasoft health --json`.
 - Remaining risk: Low.
 
 ### BUG-004 - Creating a second local environment returned 500 instead of conflict
 
 - Status: Fixed and live-verified.
 - Severity: Medium API error handling bug.
-- Reproduction command: `pnpm taskcore environment create --company-id 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{"name":"CLI parity local env","description":"Disposable CLI parity environment","driver":"local","config":{"cwd":"/Users/aronprins/Documents/taskcore/taskcore"}}' --json`.
+- Reproduction command: `pnpm khulnasoft environment create --company-id 12e9db4b-f66c-459b-959e-d645002240fb --payload-json '{"name":"CLI parity local env","description":"Disposable CLI parity environment","driver":"local","config":{"cwd":"/Users/aronprins/Documents/khulnasoft/taskcore"}}' --json`.
 - Expected result: Controlled `409` or other user-facing validation error because a default local environment already exists for the company.
 - Actual result: API returned `500: Internal server error`; server log showed duplicate key violation for `environments_company_driver_idx`.
 - Suspected cause: The route attempted the insert without checking the partial unique constraint on `(company_id, driver)` for `driver = 'local'`.
@@ -1020,7 +1020,7 @@ pnpm taskcore health --json
 
 - Status: Fixed and live-verified.
 - Severity: Medium CLI/API parity gap.
-- Reproduction command: `pnpm taskcore secrets --help` did not expose commands for `PATCH /api/secrets/:id`, `POST /api/secrets/:id/rotate`, `GET /api/secrets/:id/usage`, `GET /api/secrets/:id/access-events`, or `DELETE /api/secrets/:id`.
+- Reproduction command: `pnpm khulnasoft secrets --help` did not expose commands for `PATCH /api/secrets/:id`, `POST /api/secrets/:id/rotate`, `GET /api/secrets/:id/usage`, `GET /api/secrets/:id/access-events`, or `DELETE /api/secrets/:id`.
 - Expected result: CLI can update, rotate, inspect usage/access events, and delete a secret, matching the OpenAPI parity reference.
 - Actual result: CLI only supported list/create/link/provider/import/declaration/migration commands; a disposable managed secret could be created but not cleaned up through CLI.
 - Suspected cause: Secret provider/import commands were added without completing the single-secret lifecycle wrapper set.
