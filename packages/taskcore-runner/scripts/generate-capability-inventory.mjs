@@ -15,21 +15,12 @@ const evalCandidates = [
   resolve(repoRoot, "../taskcore-evals/taskcore-skill-optimization"),
   resolve(repoRoot, "../../../../taskcore-evals/taskcore-skill-optimization"),
 ];
-const evalRoot =
-  process.env.TASKCORE_EVALS_ROOT ??
-  (await (async () => {
+const evalRoot = process.env.TASKCORE_EVALS_ROOT
+  ?? (await (async () => {
     for (const candidate of evalCandidates) {
-      if (
-        await access(candidate).then(
-          () => true,
-          () => false,
-        )
-      )
-        return candidate;
+      if (await access(candidate).then(() => true, () => false)) return candidate;
     }
-    throw new Error(
-      `Taskcore eval corpus not found. Set TASKCORE_EVALS_ROOT. Checked:\n${evalCandidates.join("\n")}`,
-    );
+    throw new Error(`Taskcore eval corpus not found. Set TASKCORE_EVALS_ROOT. Checked:\n${evalCandidates.join("\n")}`);
   })());
 const outputPaths = {
   capabilities: resolve(packageRoot, "spec/capability/capabilities.yaml"),
@@ -40,20 +31,12 @@ const outputPaths = {
 };
 
 const inventories = await buildInventories({ repoRoot, evalRoot });
-const inventorySchema = JSON.parse(
-  await readFile(
-    resolve(packageRoot, "spec/capability/inventory.schema.json"),
-    "utf8",
-  ),
-);
+const inventorySchema = JSON.parse(await readFile(resolve(packageRoot, "spec/capability/inventory.schema.json"), "utf8"));
 const errors = [
   ...validateInventorySchema(inventories, inventorySchema),
   ...validateInventories(inventories),
 ];
-if (errors.length > 0)
-  throw new Error(
-    `Capability inventory generation failed:\n${errors.join("\n")}`,
-  );
+if (errors.length > 0) throw new Error(`Capability inventory generation failed:\n${errors.join("\n")}`);
 
 const outputs = {
   [outputPaths.capabilities]: encodeInventory(inventories.capabilities),
@@ -66,24 +49,14 @@ const outputs = {
 if (process.argv.includes("--check")) {
   const stale = [];
   for (const [path, content] of Object.entries(outputs)) {
-    if ((await readFile(path, "utf8").catch(() => "")) !== content)
-      stale.push(path);
+    if (await readFile(path, "utf8").catch(() => "") !== content) stale.push(path);
   }
-  if (stale.length > 0)
-    throw new Error(
-      `Capability generated outputs are stale:\n${stale.join("\n")}`,
-    );
-  process.stdout.write(
-    "Capability inventories and generated contract match the canonical baselines.\n",
-  );
+  if (stale.length > 0) throw new Error(`Capability generated outputs are stale:\n${stale.join("\n")}`);
+  process.stdout.write("Capability inventories and generated contract match the canonical baselines.\n");
 } else {
-  await Promise.all(
-    Object.entries(outputs).map(async ([path, content]) => {
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, content);
-    }),
-  );
-  process.stdout.write(
-    "Generated Capability inventories, TypeScript contract, and documentation.\n",
-  );
+  await Promise.all(Object.entries(outputs).map(async ([path, content]) => {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
+  }));
+  process.stdout.write("Generated Capability inventories, TypeScript contract, and documentation.\n");
 }
