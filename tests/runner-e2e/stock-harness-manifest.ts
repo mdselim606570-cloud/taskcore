@@ -6,24 +6,13 @@ import { buildContract } from "../../packages/taskcore-runner/scripts/generate-c
 /** Canonical derived metadata must match the instruction sources before providers. */
 export async function verifyCapabilityManifest(
   read = (path: string) => readFileSync(path, "utf8"),
-  checkInventory = () =>
-    execFileSync(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL(
-            "../../packages/taskcore-runner/scripts/check-capability-inventory.mjs",
-            import.meta.url,
-          ),
-        ),
-      ],
-      { stdio: "pipe" },
-    ),
+  checkInventory = () => execFileSync(process.execPath, [fileURLToPath(new URL(
+    "../../packages/taskcore-runner/scripts/check-capability-inventory.mjs", import.meta.url,
+  ))], { stdio: "pipe" }),
 ) {
   const expected = await buildContract();
   for (const [path, content] of Object.entries(expected)) {
-    if (read(path) !== content)
-      throw new Error(`Generated capability manifest drift: ${path}`);
+    if (read(path) !== content) throw new Error(`Generated capability manifest drift: ${path}`);
   }
   checkInventory();
   return true;
