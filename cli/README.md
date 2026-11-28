@@ -4,17 +4,17 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> &middot;
-  <a href="https://docs.taskcore.ing"><strong>Docs</strong></a> &middot;
+  <a href="https://docs.taskcore.taskcore.com"><strong>Docs</strong></a> &middot;
   <a href="https://github.com/khulnasoft/taskcore"><strong>GitHub</strong></a> &middot;
-  <a href="https://discord.gg/m4HZY7xNG3"><strong>Discord</strong></a> &middot;
-  <a href="https://x.com/taskcoreing"><strong>Twitter</strong></a> &middot;
-  <a href="https://taskcore.ing"><strong>Website</strong></a>
+  <a href="https://discord.gg/taskcore"><strong>Discord</strong></a> &middot;
+  <a href="https://x.com/taskcore"><strong>Twitter</strong></a> &middot;
+  <a href="https://taskcore.taskcore.com"><strong>Website</strong></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/khulnasoft/taskcore/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
-  <a href="https://github.com/khulnasoft/taskcore/stargazers"><img src="https://img.shields.io/github/stars/khulnasoft/taskcore?style=flat" alt="Stars" /></a>
-  <a href="https://discord.gg/m4HZY7xNG3"><img src="https://img.shields.io/discord/000000000?label=discord" alt="Discord" /></a>
+  <a href="https://github.com/khulnasoft/taskcore/stargazers"><img src="https://img.shields.io/github/stars/taskcore/taskcore?style=flat" alt="Stars" /></a>
+  <a href="https://discord.gg/taskcore"><img src="https://img.shields.io/discord/000000000?label=discord" alt="Discord" /></a>
 </p>
 
 <br/>
@@ -25,7 +25,7 @@
 
 <br/>
 
-# TaskCore is the app people use to manage AI agents for work.
+# Taskcore is the app people use to manage AI agents for work.
 
 Open-source orchestration for teams of AI agents.
 
@@ -64,7 +64,7 @@ It looks like a task manager. Under the hood: org charts, budgets, governance, g
 
 <br/>
 
-## TaskCore is right for you if
+## Taskcore is right for you if
 
 - ✅ You want to build **autonomous AI companies**
 - ✅ You **coordinate many different agents** (OpenClaw, Codex, Claude, Cursor) toward a common goal
@@ -127,13 +127,13 @@ Monitor and manage your autonomous businesses from anywhere.
 
 ## Problems Taskcore solves
 
-| Without Taskcore                                                                                                                      | With Taskcore                                                                                                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| ❌ You have 20 Claude Code tabs open and can't track which one does what. On reboot you lose everything.                              | ✅ Tasks are ticket-based, conversations are threaded, sessions persist across reboots.                                               |
-| ❌ You manually gather context from several places to remind your bot what you're actually doing.                                     | ✅ Context flows from the task up through the project and company goals — your agent always knows what to do and why.                 |
+| Without Taskcore                                                                                                                     | With Taskcore                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| ❌ You have 20 Claude Code tabs open and can't track which one does what. On reboot you lose everything.                              | ✅ Tasks are ticket-based, conversations are threaded, sessions persist across reboots.                                                |
+| ❌ You manually gather context from several places to remind your bot what you're actually doing.                                     | ✅ Context flows from the task up through the project and company goals — your agent always knows what to do and why.                  |
 | ❌ Folders of agent configs are disorganized and you're re-inventing task management, communication, and coordination between agents. | ✅ Taskcore gives you org charts, ticketing, delegation, and governance out of the box — so you run a company, not a pile of scripts. |
-| ❌ Runaway loops waste hundreds of dollars of tokens and max your quota before you even know what happened.                           | ✅ Cost tracking surfaces token budgets and throttles agents when they're out. Management prioritizes with budgets.                   |
-| ❌ You have recurring jobs (customer support, social, reports) and have to remember to manually kick them off.                        | ✅ Heartbeats handle regular work on a schedule. Management supervises.                                                               |
+| ❌ Runaway loops waste hundreds of dollars of tokens and max your quota before you even know what happened.                           | ✅ Cost tracking surfaces token budgets and throttles agents when they're out. Management prioritizes with budgets.                    |
+| ❌ You have recurring jobs (customer support, social, reports) and have to remember to manually kick them off.                        | ✅ Heartbeats handle regular work on a schedule. Management supervises.                                                                |
 | ❌ You have an idea, you have to find your repo, fire up Claude Code, keep a tab open, and babysit it.                                | ✅ Add a task in Taskcore. Your coding agent works on it until it's done. Management reviews their work.                              |
 
 <br/>
@@ -146,7 +146,7 @@ Taskcore handles the hard orchestration details correctly.
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | **Atomic execution.**             | Task checkout and budget enforcement are atomic, so no double-work and no runaway spend.                      |
 | **Persistent agent state.**       | Agents resume the same task context across heartbeats instead of restarting from scratch.                     |
-| **Runtime skill injection.**      | Agents can learn Taskcore workflows and project context at runtime, without retraining.                       |
+| **Runtime skill injection.**      | Agents can learn Taskcore workflows and project context at runtime, without retraining.                      |
 | **Governance with rollback.**     | Approval gates are enforced, config changes are revisioned, and bad changes can be rolled back safely.        |
 | **Goal-aware execution.**         | Tasks carry full goal ancestry so agents consistently see the "why," not just a title.                        |
 | **Portable company templates.**   | Export/import orgs, agents, and skills with secret scrubbing and collision handling.                          |
@@ -265,10 +265,10 @@ Taskcore is a full control plane, not a wrapper. Before you build any of this yo
 
 ## What Taskcore is not
 
-|                              |                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Not a chatbot.**           | Agents have jobs, not chat windows.                                                                                 |
-| **Not an agent framework.**  | We don't tell you how to build agents. We tell you how to run a company made of them.                               |
+|                              |                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Not a chatbot.**           | Agents have jobs, not chat windows.                                                                                  |
+| **Not an agent framework.**  | We don't tell you how to build agents. We tell you how to run a company made of them.                                |
 | **Not a workflow builder.**  | No drag-and-drop pipelines. Taskcore models companies — with org charts, goals, budgets, and governance.            |
 | **Not a prompt manager.**    | Agents bring their own prompts, models, and runtimes. Taskcore manages the organization they work in.               |
 | **Not a single-agent tool.** | This is for teams. If you have one agent, you probably don't need Taskcore. If you have twenty — you definitely do. |
@@ -403,11 +403,11 @@ Taskcore collects anonymous usage telemetry to help us understand how the produc
 
 Telemetry is **enabled by default** and can be disabled with any of the following:
 
-| Method               | How                                                    |
-| -------------------- | ------------------------------------------------------ |
+| Method               | How                                                     |
+| -------------------- | ------------------------------------------------------- |
 | Environment variable | `TASKCORE_TELEMETRY_DISABLED=1`                        |
-| Standard convention  | `DO_NOT_TRACK=1`                                       |
-| CI environments      | Automatically disabled when `CI=true`                  |
+| Standard convention  | `DO_NOT_TRACK=1`                                        |
+| CI environments      | Automatically disabled when `CI=true`                   |
 | Config file          | Set `telemetry.enabled: false` in your Taskcore config |
 
 ## Contributing
@@ -418,8 +418,8 @@ We welcome contributions. See the [contributing guide](https://github.com/khulna
 
 ## Community
 
-- [Discord](https://discord.gg/m4HZY7xNG3) — Join the community
-- [Twitter / X](https://x.com/taskcoreing) — Follow updates and announcements
+- [Discord](https://discord.gg/taskcore) — Join the community
+- [Twitter / X](https://x.com/taskcore) — Follow updates and announcements
 - [GitHub Issues](https://github.com/khulnasoft/taskcore/issues) — bugs and feature requests
 - [GitHub Discussions](https://github.com/khulnasoft/taskcore/discussions) — ideas and RFC
 
@@ -427,11 +427,11 @@ We welcome contributions. See the [contributing guide](https://github.com/khulna
 
 ## License
 
-MIT &copy; 2026 [Taskcore Labs, Inc](https://taskcore.ing)
+MIT &copy; 2026 [Taskcore Labs, Inc](https://taskcore.taskcore.com)
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/image?repos=khulnasoft/taskcore&type=date&legend=top-left)](https://www.star-history.com/?repos=taskcore%2Ftaskcore&type=date&legend=top-left)
+[![Star History Chart](https://api.star-history.com/image?repos=taskcore/taskcore&type=date&legend=top-left)](https://www.star-history.com/?repos=taskcore%2Ftaskcore&type=date&legend=top-left)
 
 <br/>
 
