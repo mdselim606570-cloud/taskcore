@@ -1,5 +1,6 @@
+import { issueDisplayStatusSql } from "../services/issue-display-status.js";
 import { Router } from "express";
-import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, or, sql, type SQLWrapper } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
 import {
   activityLog,
@@ -61,38 +62,57 @@ function userSlugCandidates(row: CompanyUserRow) {
   return [...candidates];
 }
 
-async function resolveCompanyUser(
-  db: Db,
-  companyId: string,
-  rawSlug: string,
-): Promise<CompanyUserRow | null> {
+function userSlugSql(value: SQLWrapper) {
+  // Match JavaScript's ASCII slug after Unicode lowercasing, independently of
+  // the database locale. Only İ and K lowercase to ASCII from outside ASCII;
+  // İ also leaves a combining dot, which becomes a separator. Replace whole
+  // multibyte strings before ASCII-only translate so SQL_ASCII databases do
+  // not translate individual UTF-8 bytes. translate also drops both quotes.
+  return sql<string>`btrim(regexp_replace(translate(replace(replace(${value}, 'İ', 'i-'), 'K', 'k'),
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ''"', 'abcdefghijklmnopqrstuvwxyz') collate "C",
+    '[^a-z0-9]+', '-', 'g'), '-')`;
+}
+
+async function resolveCompanyUser(db: Db, companyId: string, rawSlug: string): Promise<CompanyUserRow | null> {
   const slug = slugifyUserPart(rawSlug);
   if (!slug) return null;
 
-  const rows = await db
-    .select({
-      id: companyMemberships.id,
-      principalId: companyMemberships.principalId,
-      status: companyMemberships.status,
-      membershipRole: companyMemberships.membershipRole,
-      createdAt: companyMemberships.createdAt,
-      userId: authUsers.id,
-      name: authUsers.name,
-      email: authUsers.email,
-      image: authUsers.image,
-    })
-    .from(companyMemberships)
-    .leftJoin(authUsers, eq(authUsers.id, companyMemberships.principalId))
-    .where(
-      and(
-        eq(companyMemberships.companyId, companyId),
-        eq(companyMemberships.principalType, "user"),
-      ),
-    )
-    .orderBy(desc(companyMemberships.updatedAt))
-    .limit(200);
+  const select = () => db.select({
+    id: companyMemberships.id,
+    principalId: companyMemberships.principalId,
+    status: companyMemberships.status,
+    membershipRole: companyMemberships.membershipRole,
+    createdAt: companyMemberships.createdAt,
+    userId: authUsers.id,
+    name: authUsers.name,
+    email: authUsers.email,
+    image: authUsers.image,
+  })
+      .from(companyMemberships)
+      .leftJoin(authUsers, eq(authUsers.id, companyMemberships.principalId));
+  const scope = and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"));
+  const order = [desc(companyMemberships.updatedAt), desc(companyMemberships.id)];
 
-  return rows.find((row) => userSlugCandidates(row).includes(slug)) ?? null;
+  // Known-user links use principal IDs. Prefer an indexed exact identity over
+  // a namesake's display slug, including older memberships beyond row 200.
+  const [exact] = await select()
+    .where(and(scope, inArray(companyMemberships.principalId, [...new Set([rawSlug, slug])])))
+    .orderBy(desc(sql`${companyMemberships.principalId} = ${rawSlug}`), ...order)
+    .limit(1);
+  if (exact) return exact;
+
+  // A normalized non-UUID ID cannot be reversed. Search all supported aliases
+  // in one bounded result instead of fetching/sorting successive member pages.
+  const [match] = await select()
+    .where(and(scope, or(
+      eq(userSlugSql(authUsers.name), slug),
+      eq(userSlugSql(sql`split_part(${authUsers.email}, '@', 1)`), slug),
+      eq(userSlugSql(authUsers.email), slug),
+      eq(userSlugSql(companyMemberships.principalId), slug),
+    )))
+    .orderBy(...order)
+    .limit(1);
+  return match ?? null;
 }
 
 function userIssueInvolvementSql(companyId: string, userId: string) {
@@ -117,9 +137,7 @@ function windowStart(days: number | null) {
 }
 
 function startOfUtcDay(date: Date) {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
-  );
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
 function isoDay(date: Date) {
@@ -130,13 +148,7 @@ function dayKeyExpr(dateSql: ReturnType<typeof sql>) {
   return sql<string>`to_char(date_trunc('day', ${dateSql}), 'YYYY-MM-DD')`;
 }
 
-function sumNumber(
-  column:
-    | typeof costEvents.costCents
-    | typeof costEvents.inputTokens
-    | typeof costEvents.cachedInputTokens
-    | typeof costEvents.outputTokens,
-) {
+function sumNumber(column: typeof costEvents.costCents | typeof costEvents.inputTokens | typeof costEvents.cachedInputTokens | typeof costEvents.outputTokens) {
   return sql<number>`coalesce(sum(${column}), 0)::double precision`;
 }
 
@@ -149,13 +161,7 @@ async function loadWindowStats(
   from: Date | null,
 ): Promise<UserProfileWindowStats> {
   const involvement = userIssueInvolvementSql(companyId, userId);
-  const openStatuses = [
-    "backlog",
-    "todo",
-    "in_progress",
-    "in_review",
-    "blocked",
-  ];
+  const openStatuses = ["backlog", "todo", "in_progress", "in_review", "blocked"];
   const fromIso = from?.toISOString();
 
   const [issueStats] = await db
@@ -163,10 +169,7 @@ async function loadWindowStats(
       touchedIssues: sql<number>`count(distinct case when ${involvement} ${fromIso ? sql`and ${issues.updatedAt} >= ${fromIso}` : sql``} then ${issues.id} end)::int`,
       createdIssues: sql<number>`count(distinct case when ${issues.createdByUserId} = ${userId} ${fromIso ? sql`and ${issues.createdAt} >= ${fromIso}` : sql``} then ${issues.id} end)::int`,
       completedIssues: sql<number>`count(distinct case when ${involvement} and ${issues.status} = 'done' ${fromIso ? sql`and ${issues.completedAt} >= ${fromIso}` : sql``} then ${issues.id} end)::int`,
-      assignedOpenIssues: sql<number>`count(distinct case when ${issues.assigneeUserId} = ${userId} and ${issues.status} in (${sql.join(
-        openStatuses.map((status) => sql`${status}`),
-        sql`, `,
-      )}) then ${issues.id} end)::int`,
+      assignedOpenIssues: sql<number>`count(distinct case when ${issues.assigneeUserId} = ${userId} and ${issues.status} in (${sql.join(openStatuses.map((status) => sql`${status}`), sql`, `)}) then ${issues.id} end)::int`,
     })
     .from(issues)
     .where(and(eq(issues.companyId, companyId), visibleIssueCondition()));
@@ -206,13 +209,7 @@ async function loadWindowStats(
       costEventCount: sql<number>`count(${costEvents.id})::int`,
     })
     .from(costEvents)
-    .innerJoin(
-      issues,
-      and(
-        eq(issues.id, costEvents.issueId),
-        eq(issues.companyId, costEvents.companyId),
-      ),
-    )
+    .innerJoin(issues, and(eq(issues.id, costEvents.issueId), eq(issues.companyId, costEvents.companyId)))
     .where(and(...costConditions));
 
   return {
@@ -232,14 +229,8 @@ async function loadWindowStats(
   };
 }
 
-async function loadDailyStats(
-  db: Db,
-  companyId: string,
-  userId: string,
-): Promise<UserProfileDailyPoint[]> {
-  const firstDay = startOfUtcDay(
-    new Date(Date.now() - 13 * 24 * 60 * 60 * 1000),
-  );
+async function loadDailyStats(db: Db, companyId: string, userId: string): Promise<UserProfileDailyPoint[]> {
+  const firstDay = startOfUtcDay(new Date(Date.now() - 13 * 24 * 60 * 60 * 1000));
   const points = new Map<string, UserProfileDailyPoint>();
   for (let index = 0; index < 14; index += 1) {
     const date = new Date(firstDay.getTime() + index * 24 * 60 * 60 * 1000);
@@ -309,13 +300,7 @@ async function loadDailyStats(
       outputTokens: sumNumber(costEvents.outputTokens),
     })
     .from(costEvents)
-    .innerJoin(
-      issues,
-      and(
-        eq(issues.id, costEvents.issueId),
-        eq(issues.companyId, costEvents.companyId),
-      ),
-    )
+    .innerJoin(issues, and(eq(issues.id, costEvents.issueId), eq(issues.companyId, costEvents.companyId)))
     .where(
       and(
         eq(costEvents.companyId, companyId),
@@ -340,178 +325,138 @@ async function loadDailyStats(
 export function userProfileRoutes(db: Db) {
   const router = Router();
 
-  router.get(
-    "/companies/:companyId/users/:userSlug/profile",
-    async (req, res) => {
-      const companyId = req.params.companyId as string;
-      const userSlug = req.params.userSlug as string;
-      assertCompanyAccess(req, companyId);
+  router.get("/companies/:companyId/users/:userSlug/profile", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userSlug = req.params.userSlug as string;
+    assertCompanyAccess(req, companyId);
 
-      const row = await resolveCompanyUser(db, companyId, userSlug);
-      if (!row) throw notFound("User not found");
-      const canonicalSlug = userSlugCandidates(row)[0] ?? row.principalId;
-      const userId = row.userId ?? row.principalId;
+    const row = await resolveCompanyUser(db, companyId, userSlug);
+    if (!row) throw notFound("User not found");
+    const canonicalSlug = userSlugCandidates(row)[0] ?? row.principalId;
+    const userId = row.userId ?? row.principalId;
 
-      const [
-        stats,
-        daily,
-        recentIssues,
-        recentActivity,
-        topAgents,
-        topProviders,
-      ] = await Promise.all([
-        Promise.all(
-          PROFILE_WINDOWS.map((entry) =>
-            loadWindowStats(
-              db,
-              companyId,
-              userId,
-              entry.key,
-              entry.label,
-              windowStart(entry.days),
-            ),
-          ),
+    const [stats, daily, recentIssues, recentActivity, topAgents, topProviders] = await Promise.all([
+      Promise.all(
+        PROFILE_WINDOWS.map((entry) =>
+          loadWindowStats(db, companyId, userId, entry.key, entry.label, windowStart(entry.days)),
         ),
-        loadDailyStats(db, companyId, userId),
-        db
-          .select({
-            id: issues.id,
-            identifier: issues.identifier,
-            title: issues.title,
-            status: issues.status,
-            priority: issues.priority,
-            assigneeAgentId: issues.assigneeAgentId,
-            assigneeUserId: issues.assigneeUserId,
-            updatedAt: issues.updatedAt,
-            completedAt: issues.completedAt,
-          })
-          .from(issues)
-          .where(
-            and(
-              eq(issues.companyId, companyId),
-              visibleIssueCondition(),
-              userIssueInvolvementSql(companyId, userId),
-            ),
-          )
-          .orderBy(desc(issues.updatedAt))
-          .limit(8),
-        db
-          .select({
-            id: activityLog.id,
-            action: activityLog.action,
-            entityType: activityLog.entityType,
-            entityId: activityLog.entityId,
-            details: activityLog.details,
-            createdAt: activityLog.createdAt,
-          })
-          .from(activityLog)
-          .where(
-            and(
-              eq(activityLog.companyId, companyId),
-              eq(activityLog.actorType, "user"),
-              eq(activityLog.actorId, userId),
-            ),
-          )
-          .orderBy(desc(activityLog.createdAt))
-          .limit(12),
-        db
-          .select({
-            agentId: costEvents.agentId,
-            agentName: agents.name,
-            costCents: sumNumber(costEvents.costCents),
-            inputTokens: sumNumber(costEvents.inputTokens),
-            cachedInputTokens: sumNumber(costEvents.cachedInputTokens),
-            outputTokens: sumNumber(costEvents.outputTokens),
-          })
-          .from(costEvents)
-          .innerJoin(
-            issues,
-            and(
-              eq(issues.id, costEvents.issueId),
-              eq(issues.companyId, costEvents.companyId),
-            ),
-          )
-          .leftJoin(agents, eq(agents.id, costEvents.agentId))
-          .where(
-            and(
-              eq(costEvents.companyId, companyId),
-              userIssueInvolvementSql(companyId, userId),
-            ),
-          )
-          .groupBy(costEvents.agentId, agents.name)
-          .orderBy(desc(sumNumber(costEvents.costCents)))
-          .limit(5),
-        db
-          .select({
-            provider: costEvents.provider,
-            biller: costEvents.biller,
-            model: costEvents.model,
-            costCents: sumNumber(costEvents.costCents),
-            inputTokens: sumNumber(costEvents.inputTokens),
-            cachedInputTokens: sumNumber(costEvents.cachedInputTokens),
-            outputTokens: sumNumber(costEvents.outputTokens),
-          })
-          .from(costEvents)
-          .innerJoin(
-            issues,
-            and(
-              eq(issues.id, costEvents.issueId),
-              eq(issues.companyId, costEvents.companyId),
-            ),
-          )
-          .where(
-            and(
-              eq(costEvents.companyId, companyId),
-              userIssueInvolvementSql(companyId, userId),
-            ),
-          )
-          .groupBy(costEvents.provider, costEvents.biller, costEvents.model)
-          .orderBy(desc(sumNumber(costEvents.costCents)))
-          .limit(5),
-      ]);
+      ),
+      loadDailyStats(db, companyId, userId),
+      db
+        .select({
+          id: issues.id,
+          identifier: issues.identifier,
+          title: issues.title,
+          status: issues.status,
+          displayStatus: issueDisplayStatusSql(),
+          priority: issues.priority,
+          assigneeAgentId: issues.assigneeAgentId,
+          assigneeUserId: issues.assigneeUserId,
+          updatedAt: issues.updatedAt,
+          completedAt: issues.completedAt,
+        })
+        .from(issues)
+        .where(
+          and(
+            eq(issues.companyId, companyId),
+            visibleIssueCondition(),
+            userIssueInvolvementSql(companyId, userId),
+          ),
+        )
+        .orderBy(desc(issues.updatedAt))
+        .limit(8),
+      db
+        .select({
+          id: activityLog.id,
+          action: activityLog.action,
+          entityType: activityLog.entityType,
+          entityId: activityLog.entityId,
+          details: activityLog.details,
+          createdAt: activityLog.createdAt,
+        })
+        .from(activityLog)
+        .where(
+          and(
+            eq(activityLog.companyId, companyId),
+            eq(activityLog.actorType, "user"),
+            eq(activityLog.actorId, userId),
+          ),
+        )
+        .orderBy(desc(activityLog.createdAt))
+        .limit(12),
+      db
+        .select({
+          agentId: costEvents.agentId,
+          agentName: agents.name,
+          costCents: sumNumber(costEvents.costCents),
+          inputTokens: sumNumber(costEvents.inputTokens),
+          cachedInputTokens: sumNumber(costEvents.cachedInputTokens),
+          outputTokens: sumNumber(costEvents.outputTokens),
+        })
+        .from(costEvents)
+        .innerJoin(issues, and(eq(issues.id, costEvents.issueId), eq(issues.companyId, costEvents.companyId)))
+        .leftJoin(agents, eq(agents.id, costEvents.agentId))
+        .where(and(eq(costEvents.companyId, companyId), userIssueInvolvementSql(companyId, userId)))
+        .groupBy(costEvents.agentId, agents.name)
+        .orderBy(desc(sumNumber(costEvents.costCents)))
+        .limit(5),
+      db
+        .select({
+          provider: costEvents.provider,
+          biller: costEvents.biller,
+          model: costEvents.model,
+          costCents: sumNumber(costEvents.costCents),
+          inputTokens: sumNumber(costEvents.inputTokens),
+          cachedInputTokens: sumNumber(costEvents.cachedInputTokens),
+          outputTokens: sumNumber(costEvents.outputTokens),
+        })
+        .from(costEvents)
+        .innerJoin(issues, and(eq(issues.id, costEvents.issueId), eq(issues.companyId, costEvents.companyId)))
+        .where(and(eq(costEvents.companyId, companyId), userIssueInvolvementSql(companyId, userId)))
+        .groupBy(costEvents.provider, costEvents.biller, costEvents.model)
+        .orderBy(desc(sumNumber(costEvents.costCents)))
+        .limit(5),
+    ]);
 
-      const user: UserProfileIdentity = {
-        id: userId,
-        slug: canonicalSlug,
-        name: row.name,
-        email: row.email,
-        image: row.image,
-        membershipRole: row.membershipRole,
-        membershipStatus: row.status,
-        joinedAt: row.createdAt,
-      };
+    const user: UserProfileIdentity = {
+      id: userId,
+      slug: canonicalSlug,
+      name: row.name,
+      email: row.email,
+      image: row.image,
+      membershipRole: row.membershipRole,
+      membershipStatus: row.status,
+      joinedAt: row.createdAt,
+    };
 
-      const payload: UserProfileResponse = {
-        user,
-        stats,
-        daily,
-        recentIssues: recentIssues.map((issue) => ({
-          ...issue,
-          status:
-            issue.status as UserProfileResponse["recentIssues"][number]["status"],
-          priority:
-            issue.priority as UserProfileResponse["recentIssues"][number]["priority"],
-        })),
-        recentActivity,
-        topAgents: topAgents.map((entry) => ({
-          ...entry,
-          costCents: Number(entry.costCents),
-          inputTokens: Number(entry.inputTokens),
-          cachedInputTokens: Number(entry.cachedInputTokens),
-          outputTokens: Number(entry.outputTokens),
-        })),
-        topProviders: topProviders.map((entry) => ({
-          ...entry,
-          costCents: Number(entry.costCents),
-          inputTokens: Number(entry.inputTokens),
-          cachedInputTokens: Number(entry.cachedInputTokens),
-          outputTokens: Number(entry.outputTokens),
-        })),
-      };
+    const payload: UserProfileResponse = {
+      user,
+      stats,
+      daily,
+      recentIssues: recentIssues.map((issue) => ({
+        ...issue,
+        status: issue.status as UserProfileResponse["recentIssues"][number]["status"],
+        priority: issue.priority as UserProfileResponse["recentIssues"][number]["priority"],
+      })),
+      recentActivity,
+      topAgents: topAgents.map((entry) => ({
+        ...entry,
+        costCents: Number(entry.costCents),
+        inputTokens: Number(entry.inputTokens),
+        cachedInputTokens: Number(entry.cachedInputTokens),
+        outputTokens: Number(entry.outputTokens),
+      })),
+      topProviders: topProviders.map((entry) => ({
+        ...entry,
+        costCents: Number(entry.costCents),
+        inputTokens: Number(entry.inputTokens),
+        cachedInputTokens: Number(entry.cachedInputTokens),
+        outputTokens: Number(entry.outputTokens),
+      })),
+    };
 
-      res.json(payload);
-    },
-  );
+    res.json(payload);
+  });
 
   return router;
 }
