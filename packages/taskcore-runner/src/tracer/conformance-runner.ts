@@ -5,8 +5,7 @@ import {
   type ConformanceFixture,
 } from "../protocol/conformance-fixture.js";
 
-export const CONFORMANCE_OUTPUT_SCHEMA =
-  "taskcore.runner.conformance.output.v1";
+export const CONFORMANCE_OUTPUT_SCHEMA = "taskcore.runner.conformance.output.v1";
 
 export interface ConformanceTracerOutput {
   schemaVersion: typeof CONFORMANCE_OUTPUT_SCHEMA;
