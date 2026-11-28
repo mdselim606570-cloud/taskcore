@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,15 +22,13 @@ import { openCodeProxyTaskEnvelope } from "./opencode-proxy-task-envelope.js";
 describe("OpenCode runnerd proxy executable", () => {
   it("uses the runner-owned inherited executable descriptor", () => {
     if (process.platform !== "linux") return;
-    expect(
-      trustedOpenCodeLaunchBinding([
-        TRUSTED_OPENCODE_EXECUTABLE_ARG,
-        "/proc/self/fd/7",
-      ]),
-    ).toEqual({ command: "/proc/self/fd/7", commandFd: 7 });
+    expect(trustedOpenCodeLaunchBinding([
+      TRUSTED_OPENCODE_EXECUTABLE_ARG,
+      "/proc/self/fd/7",
+    ])).toEqual({ command: "/proc/self/fd/7", commandFd: 7 });
   });
 
-  it("executes the inherited artifact through the nested child fd mapping", () => {
+  it("executes the inherited artifact through the nested child fd mapping", async () => {
     if (process.platform === "win32") return;
     if (process.platform === "darwin") {
       const root = mkdtempSync(join(tmpdir(), "taskcore-opencode-nested-"));
@@ -47,24 +45,27 @@ describe("OpenCode runnerd proxy executable", () => {
           TRUSTED_OPENCODE_EXECUTABLE_ARG,
           command,
         ]);
-        binding.commandLifecycle?.beforeSpawn();
-        const child = spawnSync(binding.command, [], { encoding: "utf8" });
-        expect(child.error).toBeUndefined();
-        expect(child.status).toBe(0);
-        expect(child.stdout).toBe("verified-nested-spawn");
-        binding.commandLifecycle?.afterSpawn();
-        expect(() => lstatSync(command)).toThrow();
-        expect(() => lstatSync(directory)).toThrow();
-        binding.commandLifecycle?.beforeSpawn();
-        const retriedChild = spawnSync(binding.command, [], {
-          encoding: "utf8",
-        });
-        expect(retriedChild.error).toBeUndefined();
-        expect(retriedChild.status).toBe(0);
-        expect(retriedChild.stdout).toBe("verified-nested-spawn");
-        binding.commandLifecycle?.afterSpawn();
-        expect(() => lstatSync(command)).toThrow();
-        expect(() => lstatSync(directory)).toThrow();
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          binding.commandLifecycle!.beforeSpawn();
+          const child = spawn(binding.command, [], { stdio: ["ignore", "pipe", "pipe"] });
+          let stdout = "";
+          child.stdout!.on("data", chunk => { stdout += chunk; });
+          const exited = new Promise<number | null>((resolve, reject) => {
+            child.once("error", reject);
+            child.once("close", resolve);
+          });
+          binding.commandLifecycle!.afterSpawn();
+          // Exercise the production async boundary, not spawnSync followed by
+          // cleanup after the executable has already finished.
+          expect(lstatSync(command).isFile()).toBe(true);
+          expect(() => binding.commandLifecycle!.beforeSpawn()).toThrow("still in use");
+          expect(await exited).toBe(0);
+          expect(stdout).toBe("verified-nested-spawn");
+          binding.commandLifecycle!.afterExit();
+          binding.commandLifecycle!.afterExit();
+          expect(() => lstatSync(command)).toThrow();
+          expect(() => lstatSync(directory)).toThrow();
+        }
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -100,22 +101,17 @@ describe("OpenCode runnerd proxy executable", () => {
   });
 
   it("fails closed instead of accepting an ambient command fallback", () => {
-    expect(() => trustedOpenCodeLaunchBinding([])).toThrow(
-      "refusing ambient PATH or TASKCORE_OPENCODE_COMMAND fallback",
-    );
-    expect(() =>
-      trustedOpenCodeLaunchBinding([
-        TRUSTED_OPENCODE_EXECUTABLE_ARG,
-        "/tmp/unqualified-opencode",
-      ]),
-    ).toThrow("runner-owned executable binding is unavailable");
-    expect(() =>
-      trustedOpenCodeLaunchBinding([
-        TRUSTED_OPENCODE_EXECUTABLE_ARG,
-        "/proc/self/fd/7",
-        "unexpected",
-      ]),
-    ).toThrow("runner-owned executable binding is unavailable");
+    expect(() => trustedOpenCodeLaunchBinding([]))
+      .toThrow("refusing ambient PATH or TASKCORE_OPENCODE_COMMAND fallback");
+    expect(() => trustedOpenCodeLaunchBinding([
+      TRUSTED_OPENCODE_EXECUTABLE_ARG,
+      "/tmp/unqualified-opencode",
+    ])).toThrow("runner-owned executable binding is unavailable");
+    expect(() => trustedOpenCodeLaunchBinding([
+      TRUSTED_OPENCODE_EXECUTABLE_ARG,
+      "/proc/self/fd/7",
+      "unexpected",
+    ])).toThrow("runner-owned executable binding is unavailable");
   });
 
   it("removes the ambient override from the launched provider environment", () => {
@@ -127,26 +123,26 @@ describe("OpenCode runnerd proxy executable", () => {
     expect(withoutAmbientOpenCodeCommand(original)).toEqual({
       OPENROUTER_API_KEY: "secret",
     });
-    expect(original.TASKCORE_OPENCODE_COMMAND).toBe(
-      "/tmp/unqualified-opencode",
-    );
+    expect(original.TASKCORE_OPENCODE_COMMAND).toBe("/tmp/unqualified-opencode");
   });
 });
 
 describe("OpenCode runnerd proxy task envelope", () => {
   it("uses the durable completion-contract binding instead of a demo revision", () => {
-    expect(
-      openCodeProxyTaskEnvelope({
-        baseInstructions: "Complete only this task.",
-        completionContract: {
-          revision: "17",
-          criterionIds: ["objective", "verification"],
-        },
-      }),
-    ).toMatchObject({
+    expect(openCodeProxyTaskEnvelope({
+      baseInstructions: "Complete only this task.",
       completionContract: {
         revision: "17",
-        criteria: [{ id: "objective" }, { id: "verification" }],
+        criterionIds: ["objective", "verification"],
+      },
+    })).toMatchObject({
+      constraints: ["Use Taskcore MCP tools for semantic operations."],
+      completionContract: {
+        revision: "17",
+        criteria: [
+          { id: "objective" },
+          { id: "verification" },
+        ],
       },
     });
   });
