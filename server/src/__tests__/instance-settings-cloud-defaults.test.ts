@@ -9,9 +9,7 @@ import {
 } from "../services/instance-settings.js";
 import type { ManagedInstanceConfig } from "../services/managed-config.js";
 
-function managedConfig(
-  features: ManagedInstanceConfig["features"] = {},
-): ManagedInstanceConfig {
+function managedConfig(features: ManagedInstanceConfig["features"] = {}): ManagedInstanceConfig {
   return {
     v: 1,
     mode: "cloud",
@@ -19,28 +17,30 @@ function managedConfig(
     features,
     plugins: { autoInstall: [] },
     environments: [],
+    pluginEnvironments: [],
   };
 }
+
+describe("Artifacts V1 defaults", () => {
+  it("is on for self-hosted and Cloud instances that never stored it", () => {
+    expect(INSTANCE_FEATURE_CATALOG.enableArtifactsV1).toMatchObject({ cloudDefault: true, selfHostedDefault: true });
+    expect(applyCloudCatalogDefaults(normalizeExperimentalSettings({}), {}, null).enableArtifactsV1).toBe(true);
+    expect(applyCloudCatalogDefaults(normalizeExperimentalSettings({}), {}, managedConfig()).enableArtifactsV1).toBe(true);
+  });
+});
 
 describe("applyCloudCatalogDefaults", () => {
   it("pins the catalog so this rule has something to guard", () => {
     // The rule exists for flags that default on for self-hosted and off for
     // Cloud. If that set ever empties, the helper is dead code and should go.
     const guarded = Object.entries(INSTANCE_FEATURE_CATALOG)
-      .filter(
-        ([, entry]) =>
-          entry.selfHostedDefault === true && entry.cloudDefault === false,
-      )
+      .filter(([, entry]) => entry.selfHostedDefault === true && entry.cloudDefault === false)
       .map(([key]) => key);
     expect(guarded).toContain("enableNativeRunner");
   });
 
   it("leaves self-hosted instances on the schema default", () => {
-    const experimental = applyCloudCatalogDefaults(
-      normalizeExperimentalSettings({}),
-      {},
-      null,
-    );
+    const experimental = applyCloudCatalogDefaults(normalizeExperimentalSettings({}), {}, null);
     expect(experimental.enableNativeRunner).toBe(true);
   });
 
@@ -88,11 +88,7 @@ describe("applyCloudCatalogDefaults", () => {
 
 describe("stripCloudCatalogDefaultEchoes", () => {
   /** What `updateExperimental` would persist for a given row and patch. */
-  function persisted(
-    rawStored: unknown,
-    patch: Record<string, unknown>,
-    config: ManagedInstanceConfig | null,
-  ) {
+  function persisted(rawStored: unknown, patch: Record<string, unknown>, config: ManagedInstanceConfig | null) {
     return stripCloudCatalogDefaultEchoes(
       rawStored,
       patch,
@@ -102,24 +98,17 @@ describe("stripCloudCatalogDefaultEchoes", () => {
   }
 
   /** What a later read of that persisted row shows. */
-  function readBack(
-    stored: Record<string, unknown>,
-    config: ManagedInstanceConfig | null,
-  ) {
+  function readBack(stored: Record<string, unknown>, config: ManagedInstanceConfig | null) {
     return applyManagedExperimentalOverlay(
-      applyCloudCatalogDefaults(
-        normalizeExperimentalSettings(stored),
-        stored,
-        config,
-      ),
+      applyCloudCatalogDefaults(normalizeExperimentalSettings(stored), stored, config),
       config,
     ).experimental;
   }
 
   it("does not persist the self-hosted default on Cloud during an unrelated write", () => {
     const config = managedConfig();
-    const stored = persisted({}, { enablePipelines: true }, config);
-    expect(stored.enablePipelines).toBe(true);
+    const stored = persisted({}, { enableStatusCards: true }, config);
+    expect(stored.enableStatusCards).toBe(true);
     expect("enableNativeRunner" in stored).toBe(false);
     // The Cloud default still applies on the next read.
     expect(readBack(stored, config).enableNativeRunner).toBe(false);
@@ -127,11 +116,7 @@ describe("stripCloudCatalogDefaultEchoes", () => {
 
   it("treats a full-GET echo of the Cloud default as no choice", () => {
     const config = managedConfig();
-    const stored = persisted(
-      {},
-      { enableNativeRunner: false, enablePipelines: true },
-      config,
-    );
+    const stored = persisted({}, { enableNativeRunner: false, enableStatusCards: true }, config);
     expect("enableNativeRunner" in stored).toBe(false);
     expect(readBack(stored, config).enableNativeRunner).toBe(false);
   });
@@ -145,20 +130,14 @@ describe("stripCloudCatalogDefaultEchoes", () => {
 
   it("keeps a stored tenant value across unrelated writes", () => {
     const config = managedConfig();
-    const stored = persisted(
-      { enableNativeRunner: true },
-      { enablePipelines: true },
-      config,
-    );
+    const stored = persisted({ enableNativeRunner: true }, { enableStatusCards: true }, config);
     expect(stored.enableNativeRunner).toBe(true);
     expect(readBack(stored, config).enableNativeRunner).toBe(true);
   });
 
   it("leaves the whole normalized object in place for self-hosted rows", () => {
-    const stored = persisted({}, { enablePipelines: true }, null);
+    const stored = persisted({}, { enableStatusCards: true }, null);
     expect(stored.enableNativeRunner).toBe(true);
-    expect(stored).toEqual(
-      applyExperimentalSettingsPatch({}, { enablePipelines: true }),
-    );
+    expect(stored).toEqual(applyExperimentalSettingsPatch({}, { enableStatusCards: true }));
   });
 });
