@@ -28,10 +28,7 @@ function buildInstallSimulationCommand(commandPath: string): string {
   ].join("\n");
 }
 
-function createSandboxRunner(options: {
-  homeDir: string;
-  installCommandPath: string;
-}) {
+function createSandboxRunner(options: { homeDir: string; installCommandPath: string }) {
   let counter = 0;
   const installCommands: string[] = [];
   const systemPath = "/usr/bin:/bin";
@@ -53,82 +50,52 @@ function createSandboxRunner(options: {
         installCommands.push(args[1]);
         args[1] = buildInstallSimulationCommand(options.installCommandPath);
       }
-      return await runChildProcess(
-        `cursor-envtest-runner-${counter}`,
-        input.command,
-        args,
-        {
-          cwd: input.cwd ?? process.cwd(),
-          env: {
-            ...(input.env ?? {}),
-            HOME: input.env?.HOME ?? options.homeDir,
-            PATH: input.env?.PATH ?? systemPath,
-          },
-          stdin: input.stdin,
-          timeoutSec: Math.max(
-            1,
-            Math.ceil((input.timeoutMs ?? 30_000) / 1000),
-          ),
-          graceSec: 5,
-          onLog: input.onLog ?? (async () => {}),
-          onSpawn: input.onSpawn
-            ? async (meta) =>
-                input.onSpawn?.({ pid: meta.pid, startedAt: meta.startedAt })
-            : undefined,
+      return await runChildProcess(`cursor-envtest-runner-${counter}`, input.command, args, {
+        cwd: input.cwd ?? process.cwd(),
+        env: {
+          ...(input.env ?? {}),
+          HOME: input.env?.HOME ?? options.homeDir,
+          PATH: input.env?.PATH ?? systemPath,
         },
-      );
+        stdin: input.stdin,
+        timeoutSec: Math.max(1, Math.ceil((input.timeoutMs ?? 30_000) / 1000)),
+        graceSec: 5,
+        onLog: input.onLog ?? (async () => {}),
+        onSpawn: input.onSpawn
+          ? async (meta) => input.onSpawn?.({ pid: meta.pid, startedAt: meta.startedAt })
+          : undefined,
+      });
     },
   };
 }
 
 describe("cursor testEnvironment", () => {
   it("shows the probe failure after an informational retrieval trace notice", async () => {
-    const root = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-cursor-probe-diagnostic-"),
-    );
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-cursor-probe-diagnostic-"));
     const command = path.join(root, "agent");
-    await fs.writeFile(
-      command,
-      `#!/bin/sh
+    await fs.writeFile(command, `#!/bin/sh
 if [ "$1" = "--version" ]; then
   printf '%s\\n' 'Cursor Agent 1.2.3'
   exit 0
 fi
 printf '%s\\n' "cursor-retrieval: tracing to '/tmp/fixture.log'" 'Provider connection failed' >&2
 exit 7
-`,
-      { mode: 0o755 },
-    );
+`, { mode: 0o755 });
     try {
       const result = await testEnvironment({
-        companyId: "company-1",
-        adapterType: "cursor",
-        config: {
-          command: "agent",
-          cwd: root,
-          env: {
-            PATH: `${root}${path.delimiter}${process.env.PATH ?? ""}`,
-            CURSOR_API_KEY: "fixture-cursor-key",
-          },
-        },
+        companyId: "company-1", adapterType: "cursor",
+        config: { command: "agent", cwd: root, env: { PATH: `${root}${path.delimiter}${process.env.PATH ?? ""}`, CURSOR_API_KEY: "fixture-cursor-key" } },
       });
-      expect(result.checks).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            code: "cursor_hello_probe_failed",
-            detail: "Provider connection failed",
-          }),
-        ]),
-      );
+      expect(result.checks).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: "cursor_hello_probe_failed", detail: "Provider connection failed" }),
+      ]));
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
 
   it("re-resolves the installed agent under ~/.cursor/bin and verifies --version before the hello probe", async () => {
-    const root = await fs.mkdtemp(
-      path.join(os.tmpdir(), "taskcore-cursor-envtest-"),
-    );
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-cursor-envtest-"));
     const homeDir = path.join(root, "home");
     const workspace = path.join(root, "workspace");
     const remoteWorkspace = path.join(root, "remote-workspace");
