@@ -4,11 +4,7 @@ import type { Duplex } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.js";
 import { logger } from "../middleware/logger.js";
-import {
-  idleWorkSnapshot,
-  startTaskDrain,
-  stopTaskDrain,
-} from "../services/task-admission.js";
+import { idleWorkSnapshot, startTaskDrain, stopTaskDrain } from "../services/task-admission.js";
 import { readIdleSleepSafety } from "../services/idle-sleep-safety.js";
 
 vi.mock("../middleware/logger.js", () => ({
@@ -73,74 +69,49 @@ describe("setupLiveEventsWebSocketServer", () => {
     vi.clearAllMocks();
   });
 
-  it.each([false, true])(
-    "counts accepted upgrade authentication after disconnect (failure=%s)",
-    async (fail) => {
-      const server = new EventEmitter();
-      const socket = new FakeUpgradeSocket();
-      let finishAuth!: () => void;
-      const pending = new Promise<void>((resolve) => {
-        finishAuth = resolve;
-      });
-      setupLiveEventsWebSocketServer(server as never, {} as never, {
-        deploymentMode: "authenticated",
-        resolveCloudActor: async () => {
-          await pending;
-          if (fail) throw new Error("fixture authentication write failed");
-          return { userId: "fixture-user", companyIds: ["company-1"] };
-        },
-      });
-      server.emit(
-        "upgrade",
-        createUpgradeRequest(),
-        socket as unknown as Duplex,
-        Buffer.alloc(0),
-      );
-      const hold = startTaskDrain({ purpose: "idle", ttlMs: 60_000 });
-      const emptyDb = {
-        transaction: async (run: (tx: unknown) => Promise<unknown>) =>
-          run({ execute: async () => [{ blocked: false }] }),
-      };
-      const report = () =>
-        readIdleSleepSafety(
-          emptyDb as never,
-          () => ({ ...hold, draining: true, activeRuns: 0, pendingWakes: 0 }),
-          Date.now,
-          hold.ownerId,
-          async () => "none",
-        );
-      try {
-        socket.destroy();
-        await flushPromises();
-        expect(idleWorkSnapshot().active).toBe(1);
-        expect((await report()).backgroundWork).toBe("unknown");
-        finishAuth();
-        await flushPromises();
-        expect(idleWorkSnapshot().active).toBe(0);
-        expect((await report()).backgroundWork).toBe("none");
-        expect(socket.endedChunks).toEqual([]);
-      } finally {
-        finishAuth();
-        await flushPromises();
-        stopTaskDrain();
-        server.emit("close");
-      }
-    },
-  );
+  it.each([false, true])("counts accepted upgrade authentication after disconnect (failure=%s)", async (fail) => {
+    const server = new EventEmitter();
+    const socket = new FakeUpgradeSocket();
+    let finishAuth!: () => void;
+    const pending = new Promise<void>(resolve => { finishAuth = resolve; });
+    setupLiveEventsWebSocketServer(server as never, {} as never, {
+      deploymentMode: "authenticated",
+      resolveCloudActor: async () => {
+        await pending;
+        if (fail) throw new Error("fixture authentication write failed");
+        return { userId: "fixture-user", companyIds: ["company-1"] };
+      },
+    });
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
+    const hold = startTaskDrain({ purpose: "idle", ttlMs: 60_000 });
+    const emptyDb = { transaction: async (run: (tx: unknown) => Promise<unknown>) =>
+      run({ select: () => ({ from: () => ({ where: async () => [] }) }), execute: async () => [{ blocked: false }] }) };
+    const report = () => readIdleSleepSafety(emptyDb as never,
+      () => ({ ...hold, draining: true, activeRuns: 0, pendingWakes: 0 }), Date.now, hold.ownerId, async () => "none");
+    try {
+      socket.destroy();
+      await flushPromises();
+      expect(idleWorkSnapshot().active).toBe(1);
+      expect((await report()).backgroundWork).toBe("unknown");
+      finishAuth();
+      await flushPromises();
+      expect(idleWorkSnapshot().active).toBe(0);
+      expect((await report()).backgroundWork).toBe("none");
+      expect(socket.endedChunks).toEqual([]);
+    } finally {
+      finishAuth();
+      await flushPromises();
+      stopTaskDrain();
+      server.emit("close");
+    }
+  });
 
   it("does not write a rejection response after the raw upgrade socket is already closed", async () => {
     const server = new EventEmitter();
-    setupLiveEventsWebSocketServer(server as never, {} as never, {
-      deploymentMode: "authenticated",
-    });
+    setupLiveEventsWebSocketServer(server as never, {} as never, { deploymentMode: "authenticated" });
     const socket = new FakeUpgradeSocket();
 
-    server.emit(
-      "upgrade",
-      createUpgradeRequest(),
-      socket as unknown as Duplex,
-      Buffer.alloc(0),
-    );
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
     socket.destroy();
     await flushPromises();
 
@@ -160,23 +131,13 @@ describe("setupLiveEventsWebSocketServer", () => {
     });
     const socket = new FakeUpgradeSocket();
 
-    server.emit(
-      "upgrade",
-      createUpgradeRequest(),
-      socket as unknown as Duplex,
-      Buffer.alloc(0),
-    );
-    expect(() =>
-      socket.emitSocketError(new Error("write EPIPE")),
-    ).not.toThrow();
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
+    expect(() => socket.emitSocketError(new Error("write EPIPE"))).not.toThrow();
     resolveSession(null);
     await flushPromises();
 
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        err: expect.any(Error),
-        path: "/api/companies/company-1/events/ws",
-      }),
+      expect.objectContaining({ err: expect.any(Error), path: "/api/companies/company-1/events/ws" }),
       "live websocket upgrade socket error",
     );
     expect(socket.endedChunks).toEqual([]);
@@ -185,17 +146,10 @@ describe("setupLiveEventsWebSocketServer", () => {
 
   it("destroys and cleans up listeners after flushing a rejection response", async () => {
     const server = new EventEmitter();
-    setupLiveEventsWebSocketServer(server as never, {} as never, {
-      deploymentMode: "authenticated",
-    });
+    setupLiveEventsWebSocketServer(server as never, {} as never, { deploymentMode: "authenticated" });
     const socket = new FakeUpgradeSocket();
 
-    server.emit(
-      "upgrade",
-      createUpgradeRequest(),
-      socket as unknown as Duplex,
-      Buffer.alloc(0),
-    );
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
     await flushPromises();
     await flushPromises();
 
@@ -217,19 +171,11 @@ describe("setupLiveEventsWebSocketServer", () => {
         // Stop before the ws handshake writes to the fake socket; the
         // assertion is that authorization passed without any rejection.
         socket.writable = false;
-        return {
-          userId: "cloud-user-1",
-          companyIds: ["company-1", "company-2"],
-        };
+        return { userId: "cloud-user-1", companyIds: ["company-1", "company-2"] };
       },
     });
 
-    server.emit(
-      "upgrade",
-      createUpgradeRequest(),
-      socket as unknown as Duplex,
-      Buffer.alloc(0),
-    );
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
     await flushPromises();
     await flushPromises();
 
@@ -243,19 +189,11 @@ describe("setupLiveEventsWebSocketServer", () => {
     setupLiveEventsWebSocketServer(server as never, {} as never, {
       deploymentMode: "authenticated",
       resolveSessionFromHeaders,
-      resolveCloudActor: async () => ({
-        userId: "cloud-user-1",
-        companyIds: ["company-other"],
-      }),
+      resolveCloudActor: async () => ({ userId: "cloud-user-1", companyIds: ["company-other"] }),
     });
     const socket = new FakeUpgradeSocket();
 
-    server.emit(
-      "upgrade",
-      createUpgradeRequest(),
-      socket as unknown as Duplex,
-      Buffer.alloc(0),
-    );
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
     await flushPromises();
     await flushPromises();
 
@@ -274,12 +212,7 @@ describe("setupLiveEventsWebSocketServer", () => {
     });
     const socket = new FakeUpgradeSocket();
 
-    server.emit(
-      "upgrade",
-      createUpgradeRequest(),
-      socket as unknown as Duplex,
-      Buffer.alloc(0),
-    );
+    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
     await flushPromises();
     await flushPromises();
 
