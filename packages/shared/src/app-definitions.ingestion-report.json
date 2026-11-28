@@ -19,7 +19,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -37,7 +39,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -69,7 +73,9 @@
           "label": "initial (manual/BYO only — no managed setup offered)",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 5
@@ -85,7 +91,9 @@
           "label": "initial — Step 2 Configure — Select Connection Type (OAuth 2.0 card open with Company Domain; API Key card collapsed)",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 1,
           "linkCount": 0
@@ -94,7 +102,9 @@
           "label": "Step 2 Configure — after clicking \"API Key\" connection-type card",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 3
@@ -128,7 +138,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 9,
           "linkCount": 4
@@ -146,7 +158,9 @@
           "label": "Step 3 Configure — path: API — auth: API Key",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 3
@@ -174,7 +188,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -192,7 +208,9 @@
           "label": "initial (manual/BYO only — no managed setup offered)",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 5
@@ -217,7 +235,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -253,7 +273,9 @@
           "label": "API Key selected",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -280,7 +302,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -314,7 +338,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -330,7 +356,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -355,7 +383,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -391,7 +421,9 @@
           "label": "API Key selected",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -418,7 +450,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -445,7 +479,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -472,7 +508,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -490,7 +528,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -506,7 +546,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -556,7 +598,9 @@
           "label": "API Key selected",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -574,7 +618,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -590,7 +636,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -622,7 +670,9 @@
           "label": "initial — Step 2 Configure (API Key; only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -663,7 +713,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -681,7 +733,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -706,7 +760,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -740,7 +796,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -756,7 +814,9 @@
           "label": "initial (manual/BYO only — no managed setup offered)",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 5
@@ -781,7 +841,9 @@
           "label": "Step 2 Configure — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 2
@@ -799,7 +861,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -815,7 +879,9 @@
           "label": "initial (API Key form, only state)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 0
@@ -872,7 +938,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -924,7 +992,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -970,7 +1040,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -979,7 +1051,9 @@
           "label": "Step 3 Configure — path: API — auth: API Key (only auth option; captured in a fresh dialog, name fuchsia-ribbon)",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 9,
           "linkCount": 4
@@ -1007,7 +1081,9 @@
           "label": "Step 2 Configure — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 2
@@ -1050,7 +1126,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 2
@@ -1068,7 +1146,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 2
@@ -1093,7 +1173,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 2
@@ -1120,7 +1202,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -1147,7 +1231,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -1174,7 +1260,9 @@
           "label": "manual (after \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 2
@@ -1201,7 +1289,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 0
@@ -1237,7 +1327,9 @@
           "label": "API Key selected",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1255,7 +1347,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1280,7 +1374,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1298,7 +1394,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1332,7 +1430,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -1350,7 +1450,9 @@
           "label": "Step 3 Configure — path: API — auth: API Key",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 4
@@ -1369,7 +1471,9 @@
           "label": "initial — Step 2 Configure (managed/auto-discover view)",
           "transport": "rest_api",
           "auth": "oauth",
-          "ownershipModes": ["dcr"],
+          "ownershipModes": [
+            "dcr"
+          ],
           "externalCredentialCustody": "vercel_connect",
           "fieldCount": 1,
           "linkCount": 2
@@ -1378,7 +1482,9 @@
           "label": "Step 2 Configure — \"enter details manually\" view, Advanced expanded",
           "transport": "rest_api",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 2
@@ -1412,7 +1518,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1428,7 +1536,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1453,7 +1563,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1471,7 +1583,9 @@
           "label": "initial (opens directly in manual OAuth-app mode; no managed option)",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1487,7 +1601,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1503,7 +1619,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1528,7 +1646,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 0
@@ -1555,7 +1675,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1582,7 +1704,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1600,7 +1724,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1625,7 +1751,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1643,7 +1771,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1659,7 +1789,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1693,7 +1825,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 9,
           "linkCount": 4
@@ -1711,7 +1845,9 @@
           "label": "Step 3 Configure — path: API — auth: OAuth 2.0 — after \"enter details manually\"",
           "transport": "rest_api",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 4
@@ -1720,7 +1856,9 @@
           "label": "Step 3 Configure — path: API — auth: API Key",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 4
@@ -1757,7 +1895,9 @@
           "label": "Step 2 Configure — \"enter details manually\" view",
           "transport": "mcp_remote",
           "auth": null,
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 1,
           "linkCount": 0
@@ -1795,7 +1935,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -1813,7 +1955,9 @@
           "label": "Step 3 Configure — path: API — auth: API Key",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 4
@@ -1832,7 +1976,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1848,7 +1994,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -1873,7 +2021,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1916,7 +2066,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -1943,7 +2095,9 @@
           "label": "Step 2 Configure — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 9,
           "linkCount": 2
@@ -2023,7 +2177,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2050,7 +2206,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2068,7 +2226,9 @@
           "label": "initial (API Key configure — only state)",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -2093,7 +2253,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2120,7 +2282,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 7,
           "linkCount": 0
@@ -2147,7 +2311,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2183,7 +2349,9 @@
           "label": "API Key selected",
           "transport": "mcp_remote",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 6,
           "linkCount": 4
@@ -2210,7 +2378,9 @@
           "label": "Step 2 Configure — after clicking \"enter details manually\"",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 2
@@ -2246,7 +2416,9 @@
           "label": "Step 3 Configure — path: MCP — tab: Your own credentials",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 9,
           "linkCount": 4
@@ -2264,7 +2436,9 @@
           "label": "Step 3 Configure — path: API — auth: API Key",
           "transport": "rest_api",
           "auth": "api_key",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 10,
           "linkCount": 3
@@ -2292,7 +2466,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2328,7 +2504,9 @@
           "label": "initial (opens directly in manual OAuth-app mode; no managed option)",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2353,7 +2531,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
@@ -2396,7 +2576,9 @@
           "label": "manual (after clicking \"enter details manually\")",
           "transport": "mcp_remote",
           "auth": "oauth",
-          "ownershipModes": ["customer"],
+          "ownershipModes": [
+            "customer"
+          ],
           "externalCredentialCustody": null,
           "fieldCount": 8,
           "linkCount": 0
