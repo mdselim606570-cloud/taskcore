@@ -1,9 +1,5 @@
 import type { CompanySecret, UserSecretDefinition } from "@taskcore/shared";
-import {
-  type MyValueState,
-  myValueLabel,
-  myValueTone,
-} from "./user-secret-presentation";
+import { type MyValueState, myValueLabel, myValueTone } from "./user-secret-presentation";
 
 export type { MyValueState };
 export { myValueLabel, myValueTone };
