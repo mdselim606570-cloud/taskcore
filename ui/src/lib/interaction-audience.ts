@@ -1,7 +1,5 @@
 /**
- * Plain-language presentation of *who may resolve* an issue-thread interaction
- * (PAP-17280, Phase 3 of the open-default resolver contract in
- * `doc/SPEC-implementation.md` §9.8.1).
+ * Plain-language presentation of *who may resolve* an issue-thread interaction.
  *
  * The product default is open: an interaction created without an explicit
  * `resolverPolicy` is resolvable by `anyone` in the company — the board or any
@@ -33,14 +31,10 @@ import type { IssueThreadInteraction } from "./issue-thread-interactions";
  * The open default. Creation surfaces present this first and requesters omit
  * `resolverPolicy` to get it.
  */
-export const DEFAULT_RESOLVER_POLICY: IssueThreadInteractionCanonicalResolverPolicy =
-  "anyone";
+export const DEFAULT_RESOLVER_POLICY: IssueThreadInteractionCanonicalResolverPolicy = "anyone";
 
 /** Short label for a resolver audience — badges, select options, table cells. */
-const RESOLVER_POLICY_LABELS: Record<
-  IssueThreadInteractionCanonicalResolverPolicy,
-  string
-> = {
+const RESOLVER_POLICY_LABELS: Record<IssueThreadInteractionCanonicalResolverPolicy, string> = {
   anyone: "Anyone",
   not_creator: "Anyone except creator",
   human_only: "Human only",
@@ -52,10 +46,7 @@ const RESOLVER_POLICY_LABELS: Record<
  * that names the real creator/addressee comes from
  * {@link describeInteractionAudience}.
  */
-const RESOLVER_POLICY_EFFECTS: Record<
-  IssueThreadInteractionCanonicalResolverPolicy,
-  string
-> = {
+const RESOLVER_POLICY_EFFECTS: Record<IssueThreadInteractionCanonicalResolverPolicy, string> = {
   anyone:
     "Anyone in the organization can respond — the board or any agent, including the one that asked.",
   not_creator:
@@ -64,21 +55,13 @@ const RESOLVER_POLICY_EFFECTS: Record<
 };
 
 /** Accepts canonical values and the deprecated `board_*` compatibility aliases. */
-export function resolverPolicyLabel(
-  policy: IssueThreadInteractionResolverPolicy,
-): string {
-  return RESOLVER_POLICY_LABELS[
-    normalizeIssueThreadInteractionResolverPolicy(policy)
-  ];
+export function resolverPolicyLabel(policy: IssueThreadInteractionResolverPolicy): string {
+  return RESOLVER_POLICY_LABELS[normalizeIssueThreadInteractionResolverPolicy(policy)];
 }
 
 /** Accepts canonical values and the deprecated `board_*` compatibility aliases. */
-export function resolverPolicyEffect(
-  policy: IssueThreadInteractionResolverPolicy,
-): string {
-  return RESOLVER_POLICY_EFFECTS[
-    normalizeIssueThreadInteractionResolverPolicy(policy)
-  ];
+export function resolverPolicyEffect(policy: IssueThreadInteractionResolverPolicy): string {
+  return RESOLVER_POLICY_EFFECTS[normalizeIssueThreadInteractionResolverPolicy(policy)];
 }
 
 /**
@@ -168,9 +151,7 @@ export function describeInteractionAudience({
       requestedResolverPolicy: interaction.requestedResolverPolicy,
       effectiveResolverPolicySource: interaction.effectiveResolverPolicySource,
       resolverPolicyProvenance: interaction.resolverPolicyProvenance,
-      hasAddressee: Boolean(
-        interaction.addresseeAgentId || interaction.addresseeUserId,
-      ),
+      hasAddressee: Boolean(interaction.addresseeAgentId || interaction.addresseeUserId),
       isUserAddressee: Boolean(interaction.addresseeUserId),
     },
     creatorLabel,
@@ -201,36 +182,33 @@ export function describeResolverAudience({
   // respond."). Every use below is inside a sentence.
   const midSentence = (label: string) => (label === "You" ? "you" : label);
   const addressee = midSentence(
-    addresseeLabel?.trim() ||
-      (isUserAddressee ? "the addressed user" : "the addressed agent"),
+    addresseeLabel?.trim() || (isUserAddressee ? "the addressed user" : "the addressed agent"),
   );
-  const creator = midSentence(
-    creatorLabel?.trim() || "the agent that created it",
-  );
+  const creator = midSentence(creatorLabel?.trim() || "the agent that created it");
 
   const summary = isUserAddressee
     ? `Only ${addressee} can respond.`
     : policy === "human_only"
-      ? `${hasAddressee ? `Assigned to ${addressee}. ` : ""}Only a person on the board can respond — agents cannot resolve this card.`
-      : hasAddressee
-        ? `Only ${addressee} or a person on the board can respond.`
-        : policy === "not_creator"
-          ? `Anyone in the organization except ${creator} can respond.`
-          : "Anyone in the organization can respond — the board or any agent, including the one that asked.";
+    ? `${hasAddressee ? `Assigned to ${addressee}. ` : ""}Only a person on the board can respond — agents cannot resolve this card.`
+    : hasAddressee
+      ? `Only ${addressee} or a person on the board can respond.`
+      : policy === "not_creator"
+        ? `Anyone in the organization except ${creator} can respond.`
+        : "Anyone in the organization can respond — the board or any agent, including the one that asked.";
 
   // Same fact, fewer words: a collapsed row has to answer "is this mine to
   // decide?" in one glance, next to the buttons that act on the answer.
   const shortSummary = isUserAddressee
     ? `Only ${addressee} can respond`
     : policy === "human_only"
-      ? hasAddressee
-        ? `Assigned to ${addressee} · board only`
-        : "Only the board can respond"
-      : hasAddressee
-        ? `Only ${addressee} or the board can respond`
-        : policy === "not_creator"
-          ? `Anyone except ${creator} can respond`
-          : "Anyone can respond";
+    ? hasAddressee
+      ? `Assigned to ${addressee} · board only`
+      : "Only the board can respond"
+    : hasAddressee
+      ? `Only ${addressee} or the board can respond`
+      : policy === "not_creator"
+        ? `Anyone except ${creator} can respond`
+        : "Anyone can respond";
 
   const source = facts.effectiveResolverPolicySource;
   const provenance = facts.resolverPolicyProvenance;
@@ -239,27 +217,25 @@ export function describeResolverAudience({
   // sentence: a governed-action clamp, a company cap, or a card created before
   // open resolution existed. An explicitly requested restriction is already
   // fully described by `summary`.
-  const narrowedNote =
-    source === "governed_action"
-      ? "This card runs a governed action, so it stays human-only whatever audience was requested."
-      : source === "company_cap"
-        ? `Organization interaction governance narrowed this from ${RESOLVER_POLICY_LABELS[requestedPolicy]} to ${RESOLVER_POLICY_LABELS[policy]}.`
-        : provenance === "legacy_inherited_restriction"
-          ? "Created before Anyone became the default, so it stays restricted. A new card would be open."
-          : null;
+  const narrowedNote = source === "governed_action"
+    ? "This card runs a governed action, so it stays human-only whatever audience was requested."
+    : source === "company_cap"
+      ? `Organization interaction governance narrowed this from ${RESOLVER_POLICY_LABELS[requestedPolicy]} to ${RESOLVER_POLICY_LABELS[policy]}.`
+      : provenance === "legacy_inherited_restriction"
+        ? "Created before Anyone became the default, so it stays restricted. A new card would be open."
+        : null;
 
-  const narrowedBy: InteractionAudienceNarrowing | null =
-    source === "governed_action"
-      ? "governed_action"
-      : source === "company_cap"
-        ? "company_cap"
-        : provenance === "legacy_inherited_restriction"
-          ? "legacy_restriction"
-          : policy !== "anyone"
-            ? "requested"
-            : hasAddressee
-              ? "addressee"
-              : null;
+  const narrowedBy: InteractionAudienceNarrowing | null = source === "governed_action"
+    ? "governed_action"
+    : source === "company_cap"
+      ? "company_cap"
+      : provenance === "legacy_inherited_restriction"
+        ? "legacy_restriction"
+        : policy !== "anyone"
+          ? "requested"
+          : hasAddressee
+            ? "addressee"
+            : null;
 
   return {
     policy,
@@ -267,10 +243,9 @@ export function describeResolverAudience({
     // A named addressee owns the response, so the label must not read "Anyone"
     // while the sentence next to it names one actor. `human_only` wins for an
     // agent addressee, while a user addressee is the narrower human audience.
-    label:
-      (policy !== "human_only" || isUserAddressee) && hasAddressee
-        ? "Addressed"
-        : RESOLVER_POLICY_LABELS[policy],
+    label: (policy !== "human_only" || isUserAddressee) && hasAddressee
+      ? "Addressed"
+      : RESOLVER_POLICY_LABELS[policy],
     summary,
     shortSummary,
     isOpen: policy === "anyone" && !hasAddressee,
@@ -289,8 +264,7 @@ export function describeAttentionResolverAudience(
   item: Pick<AttentionItem, "sourceKind" | "resolverAudience">,
 ): InteractionAudienceDescription | null {
   if (item.sourceKind !== "issue_thread_interaction") return null;
-  const audience: AttentionResolverAudience | null | undefined =
-    item.resolverAudience;
+  const audience: AttentionResolverAudience | null | undefined = item.resolverAudience;
   if (!audience) return null;
   return describeResolverAudience({
     facts: {
@@ -298,9 +272,7 @@ export function describeAttentionResolverAudience(
       requestedResolverPolicy: audience.requestedResolverPolicy,
       effectiveResolverPolicySource: audience.effectiveResolverPolicySource,
       resolverPolicyProvenance: audience.resolverPolicyProvenance,
-      hasAddressee: Boolean(
-        audience.addresseeAgentId || audience.addresseeUserId,
-      ),
+      hasAddressee: Boolean(audience.addresseeAgentId || audience.addresseeUserId),
       isUserAddressee: Boolean(audience.addresseeUserId),
     },
     creatorLabel: audience.createdByAgentName,
