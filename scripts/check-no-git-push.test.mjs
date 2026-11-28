@@ -6,25 +6,24 @@ import test from "node:test";
 
 import {
   ALLOW_MARKER,
-  GIT_PUSH_PATTERN,
   collectScannableFiles,
   findGitPushOffenses,
   runCheck,
 } from "./check-no-git-push.mjs";
 
 test("regex matches common git push forms", () => {
-  assert.ok(GIT_PUSH_PATTERN.test("git push"));
-  assert.ok(GIT_PUSH_PATTERN.test("GIT PUSH"));
-  assert.ok(GIT_PUSH_PATTERN.test("git  push origin master"));
-  assert.ok(GIT_PUSH_PATTERN.test("git-push"));
-  assert.ok(GIT_PUSH_PATTERN.test("git_push"));
+  assert.equal(findGitPushOffenses("git push").length, 1);
+  assert.equal(findGitPushOffenses("GIT PUSH").length, 1);
+  assert.equal(findGitPushOffenses("git  push origin master").length, 1);
+  assert.equal(findGitPushOffenses("git-push").length, 1);
+  assert.equal(findGitPushOffenses("git_push").length, 1);
 });
 
 test("regex ignores unrelated `push` usages", () => {
-  assert.ok(!GIT_PUSH_PATTERN.test("args.push('git')"));
-  assert.ok(!GIT_PUSH_PATTERN.test("notes.push('git remote')"));
-  assert.ok(!GIT_PUSH_PATTERN.test("pushed"));
-  assert.ok(!GIT_PUSH_PATTERN.test("git fetch"));
+  assert.equal(findGitPushOffenses("args.push('git')").length, 0);
+  assert.equal(findGitPushOffenses("notes.push('git remote')").length, 0);
+  assert.equal(findGitPushOffenses("pushed").length, 0);
+  assert.equal(findGitPushOffenses("git fetch").length, 0);
 });
 
 test("findGitPushOffenses flags a bare invocation in a string", () => {
@@ -71,8 +70,7 @@ test("findGitPushOffenses ignores `git push` in a comment after a string ending 
   // The closing `"` after `\\` should end the string (even literal count of
   // backslashes leaves the quote unescaped), so the `// git push` that
   // follows is comment text and must be stripped.
-  const text =
-    'const path = "C:\\\\"; // git push origin master\nconst y = 2;\n';
+  const text = 'const path = "C:\\\\"; // git push origin master\nconst y = 2;\n';
   assert.deepEqual(findGitPushOffenses(text), []);
 });
 
@@ -84,9 +82,7 @@ test("findGitPushOffenses does not flag args-array form when allow marker is pre
 test("runCheck passes when scoped tree has no offenses", () => {
   const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "no-git-push-pass-"));
   try {
-    mkdirSync(path.join(tmpRoot, "packages/adapters/sample/src"), {
-      recursive: true,
-    });
+    mkdirSync(path.join(tmpRoot, "packages/adapters/sample/src"), { recursive: true });
     writeFileSync(
       path.join(tmpRoot, "packages/adapters/sample/src/index.ts"),
       "export const ok = 1;\n",
@@ -109,9 +105,7 @@ test("runCheck passes when scoped tree has no offenses", () => {
 test("runCheck fails when scoped tree contains an unapproved git push", () => {
   const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "no-git-push-fail-"));
   try {
-    mkdirSync(path.join(tmpRoot, "packages/adapters/sample/src"), {
-      recursive: true,
-    });
+    mkdirSync(path.join(tmpRoot, "packages/adapters/sample/src"), { recursive: true });
     writeFileSync(
       path.join(tmpRoot, "packages/adapters/sample/src/index.ts"),
       "import { execSync } from 'node:child_process';\nexecSync('git push origin main');\n",
@@ -125,11 +119,7 @@ test("runCheck fails when scoped tree contains an unapproved git push", () => {
       error: (msg) => errors.push(msg),
     });
     assert.equal(code, 1);
-    assert.ok(
-      errors.some((line) =>
-        line.includes("packages/adapters/sample/src/index.ts:2"),
-      ),
-    );
+    assert.ok(errors.some((line) => line.includes("packages/adapters/sample/src/index.ts:2")));
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
