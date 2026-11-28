@@ -53,13 +53,8 @@ vi.mock("../services/workspace-runtime.js", () => ({
 
 function registerModuleMocks() {
   vi.doMock("../services/activity-log.js", async () => ({
-    ...(await vi.importActual<typeof import("../services/activity-log.js")>(
-      "../services/activity-log.js",
-    )),
-    persistActivity: async (db: unknown, input: unknown) => {
-      await mockLogActivity(db, input);
-      return { activity: { id: "activity" }, publication: null };
-    },
+    ...await vi.importActual<typeof import("../services/activity-log.js")>("../services/activity-log.js"),
+    persistActivity: async (db: unknown, input: unknown) => { await mockLogActivity(db, input); return { activity: { id: "activity" }, publication: null }; },
     publishActivity: vi.fn(),
   }));
   vi.doMock("../telemetry.js", () => ({
@@ -83,9 +78,9 @@ function registerModuleMocks() {
 }
 
 async function createApp(routeType: "project" | "goal") {
-  const { errorHandler } = await vi.importActual<
-    typeof import("../middleware/index.js")
-  >("../middleware/index.js");
+  const { errorHandler } = await vi.importActual<typeof import("../middleware/index.js")>(
+    "../middleware/index.js",
+  );
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -99,20 +94,14 @@ async function createApp(routeType: "project" | "goal") {
     next();
   });
   if (routeType === "project") {
-    const { projectRoutes } = await vi.importActual<
-      typeof import("../routes/projects.js")
-    >("../routes/projects.js");
-    app.use(
-      "/api",
-      projectRoutes({
-        transaction: async (effect: (tx: unknown) => unknown) => effect({}),
-      } as any),
+    const { projectRoutes } = await vi.importActual<typeof import("../routes/projects.js")>(
+      "../routes/projects.js",
     );
+    app.use("/api", projectRoutes({ transaction: async (effect: (tx: unknown) => unknown) => effect({}) } as any));
   } else {
-    const { goalRoutes } =
-      await vi.importActual<typeof import("../routes/goals.js")>(
-        "../routes/goals.js",
-      );
+    const { goalRoutes } = await vi.importActual<typeof import("../routes/goals.js")>(
+      "../routes/goals.js",
+    );
     app.use("/api", goalRoutes({} as any));
   }
   app.use(errorHandler);
@@ -138,14 +127,9 @@ describe("project and goal telemetry routes", () => {
       explanation: "Allowed by test mock.",
     });
     mockGetTelemetryClient.mockReturnValue({ track: mockTelemetryTrack });
-    mockProjectService.resolveByReference.mockResolvedValue({
-      ambiguous: false,
-      project: null,
-    });
+    mockProjectService.resolveByReference.mockResolvedValue({ ambiguous: false, project: null });
     mockEnvironmentService.getById.mockReset();
-    mockSecretService.normalizeEnvBindingsForPersistence.mockImplementation(
-      async (_companyId, env) => env,
-    );
+    mockSecretService.normalizeEnvBindingsForPersistence.mockImplementation(async (_companyId, env) => env);
     mockProjectService.create.mockResolvedValue({
       id: "project-1",
       companyId: "company-1",
@@ -181,8 +165,6 @@ describe("project and goal telemetry routes", () => {
       .send({ title: "Telemetry goal", level: "team" });
 
     expect([200, 201], JSON.stringify(res.body)).toContain(res.status);
-    expect(mockTelemetryTrack).toHaveBeenCalledWith("goal.created", {
-      goal_level: "team",
-    });
+    expect(mockTelemetryTrack).toHaveBeenCalledWith("goal.created", { goal_level: "team" });
   });
 });
