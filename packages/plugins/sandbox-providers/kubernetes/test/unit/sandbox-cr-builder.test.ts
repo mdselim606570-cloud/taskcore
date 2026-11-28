@@ -1,11 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { buildSandboxCrManifest } from "../../src/sandbox-cr-builder.js";
+import { buildSandboxCrManifest as buildRawSandboxCrManifest, type BuildSandboxCrManifestInput } from "../../src/sandbox-cr-builder.js";
+import type { SandboxCrManifestView } from "./manifest-views.js";
+
+const buildSandboxCrManifest = (input: BuildSandboxCrManifestInput) =>
+  buildRawSandboxCrManifest(input) as unknown as SandboxCrManifestView;
 
 const baseInput = {
   namespace: "taskcore-acme",
   sandboxName: "pc-01h00000000000000000000000",
   adapterType: "claude_local",
-  image: "ghcr.io/taskcore/agent-runtime-claude:v1",
+  image: "ghcr.io/khulnasoft/agent-runtime-claude:v1",
   envSecretName: "pc-01h00000000000000000000000-env",
   serviceAccountName: "taskcore-tenant-sa",
   labels: { "taskcore.io/run-id": "r1" },
@@ -112,9 +116,9 @@ describe("buildSandboxCrManifest", () => {
   it("applies provided labels to CR metadata and pod template labels (with role=agent added)", () => {
     const cr = buildSandboxCrManifest(baseInput);
     expect(cr.metadata.labels["taskcore.io/run-id"]).toBe("r1");
-    expect(cr.spec.podTemplate.metadata.labels["taskcore.io/run-id"]).toBe(
-      "r1",
-    );
+    expect(
+      cr.spec.podTemplate.metadata.labels["taskcore.io/run-id"],
+    ).toBe("r1");
     expect(cr.spec.podTemplate.metadata.labels["taskcore.io/role"]).toBe(
       "agent",
     );
