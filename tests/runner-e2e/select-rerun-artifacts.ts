@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, readdir } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { RunnerE2EResult } from "./types.js";
@@ -133,8 +133,7 @@ export async function selectRerunArtifacts(input: SelectRerunArtifactsInput) {
     const attempts = attemptsByExecution.get(candidate.name) ?? new Map();
     const previous = attempts.get(attempt);
     if (previous) {
-      const hasStarted = (job: WorkflowJob) =>
-        job.status === "in_progress" || job.status === "completed";
+      const hasStarted = (job: WorkflowJob) => job.status === "in_progress" || job.status === "completed";
       // GitHub can retain a queued placeholder with a different job ID even
       // after its replacement starts. It has no execution evidence. Keep a
       // lone queued latest attempt, however, so an older pass cannot mask it.
@@ -308,6 +307,11 @@ export async function selectRerunArtifacts(input: SelectRerunArtifactsInput) {
     });
     selections.push({ executionId, workflowAttempt, artifactName });
   }
+  await mkdir(input.selectedRoot, { recursive: true });
+  await writeFile(path.join(input.selectedRoot, "selected-artifacts.json"), JSON.stringify({
+    version: 1, workflowRunId: runId, workflowRunAttempt: currentAttempt,
+    sourceSha: input.sourceSha, sourceRef: input.sourceRef, workflowRunUrl: input.workflowRunUrl, selections,
+  }));
   return selections;
 }
 
