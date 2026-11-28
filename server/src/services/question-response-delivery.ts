@@ -1,3 +1,4 @@
+import { notifyChatRunMilestones } from "./chat-run-milestone-notifications.js";
 import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
 import {
@@ -22,10 +23,25 @@ import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import type { heartbeatService } from "./heartbeat.js";
 import { nativeSha256 } from "./native-runtime/canonical.js";
+import { DELIVERY_QUEUES } from "./delivery-work-notifications.js";
+import type { createDeliveryWorkCoordinator } from "./delivery-work-coordinator.js";
 
 const DELIVERY_CLAIM_STALE_MS = 30_000;
 const DELIVERY_CLAIM_REFRESH_MS = 10_000;
 const MAX_DELIVERY_ATTEMPTS = 5;
+
+/** A non-owning controller can release a claim just after the owner observes
+ * it. Retry that durable obligation promptly during handoff. hasPending keeps
+ * the worker quiet once all answers settle; retained history is not work. */
+export function registerQuestionResponseDeliveryWork(
+  coordinator: ReturnType<typeof createDeliveryWorkCoordinator>,
+  service: Pick<ReturnType<typeof questionResponseDeliveryService>, "sweepPending" | "hasPending">,
+  retryMs = 1_000,
+) {
+  return coordinator.register(DELIVERY_QUEUES.question, {
+    retryMs, run: () => service.sweepPending(), hasPending: () => service.hasPending(),
+  });
+}
 const DELIVERY_CORRELATION_PREFIX = "question-response:";
 const QUESTION_RESPONSE_WAKE_IDEMPOTENCY_CONSTRAINT =
   "agent_wakeup_requests_question_response_delivery_idempotency_uq";
@@ -293,32 +309,23 @@ export async function isRetiredExternalChatQuestionSource(
   database: Db,
   scope: { companyId: string; issueId: string; agentId: string; runId: string },
 ): Promise<boolean> {
-  const source = await database
-    .select()
-    .from(heartbeatRuns)
-    .where(
-      and(
-        eq(heartbeatRuns.id, scope.runId),
-        eq(heartbeatRuns.companyId, scope.companyId),
-        eq(heartbeatRuns.agentId, scope.agentId),
-        eq(heartbeatRuns.nativeIssueId, scope.issueId),
-        eq(heartbeatRuns.runtimeMode, "native"),
-        eq(heartbeatRuns.status, "cancelled"),
-        eq(heartbeatRuns.errorCode, "external_chat_continuation"),
-      ),
-    )
-    .limit(1)
-    .then((rows) => rows[0] ?? null);
+  const source = await database.select().from(heartbeatRuns).where(and(
+    eq(heartbeatRuns.id, scope.runId),
+    eq(heartbeatRuns.companyId, scope.companyId),
+    eq(heartbeatRuns.agentId, scope.agentId),
+    eq(heartbeatRuns.nativeIssueId, scope.issueId),
+    eq(heartbeatRuns.runtimeMode, "native"),
+    eq(heartbeatRuns.status, "cancelled"),
+    eq(heartbeatRuns.errorCode, "external_chat_continuation"),
+  )).limit(1).then(rows => rows[0] ?? null);
   if (!source) return false;
   const result = record(source.resultJson);
   const cancellation = record(result.nativeCancellation);
   const interactionId = result.interactionId;
-  const uuid =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (
     result.externalChatContinuation !== true ||
-    typeof interactionId !== "string" ||
-    !uuid.test(interactionId) ||
+    typeof interactionId !== "string" || !uuid.test(interactionId) ||
     cancellation.schema !== "taskcore.native-cancellation.v1" ||
     cancellation.companyId !== scope.companyId ||
     cancellation.runId !== scope.runId ||
@@ -326,93 +333,53 @@ export async function isRetiredExternalChatQuestionSource(
     cancellation.scope !== "run" ||
     cancellation.dispatchState !== "acknowledged" ||
     typeof cancellation.intentId !== "string" ||
-    typeof cancellation.intentAuditId !== "string" ||
-    !uuid.test(cancellation.intentAuditId) ||
-    typeof cancellation.acknowledgementAuditId !== "string" ||
-    !uuid.test(cancellation.acknowledgementAuditId)
-  )
-    return false;
-  const interaction = await database
-    .select()
-    .from(issueThreadInteractions)
-    .where(
-      and(
-        eq(issueThreadInteractions.id, interactionId),
-        eq(issueThreadInteractions.companyId, scope.companyId),
-        eq(issueThreadInteractions.issueId, scope.issueId),
-        eq(issueThreadInteractions.createdByAgentId, scope.agentId),
-        eq(issueThreadInteractions.sourceRunId, scope.runId),
-        eq(issueThreadInteractions.kind, "ask_user_questions"),
-        eq(issueThreadInteractions.status, "answered"),
-      ),
-    )
-    .limit(1)
-    .then((rows) => rows[0] ?? null);
+    typeof cancellation.intentAuditId !== "string" || !uuid.test(cancellation.intentAuditId) ||
+    typeof cancellation.acknowledgementAuditId !== "string" || !uuid.test(cancellation.acknowledgementAuditId)
+  ) return false;
+  const interaction = await database.select().from(issueThreadInteractions).where(and(
+    eq(issueThreadInteractions.id, interactionId),
+    eq(issueThreadInteractions.companyId, scope.companyId),
+    eq(issueThreadInteractions.issueId, scope.issueId),
+    eq(issueThreadInteractions.createdByAgentId, scope.agentId),
+    eq(issueThreadInteractions.sourceRunId, scope.runId),
+    eq(issueThreadInteractions.kind, "ask_user_questions"),
+    eq(issueThreadInteractions.status, "answered"),
+  )).limit(1).then(rows => rows[0] ?? null);
   if (!interaction) return false;
   let expected: ReturnType<typeof questionResponseDeliveryValues>;
   try {
-    expected = questionResponseDeliveryValues(
-      hydrateQuestionInteraction(interaction),
-    );
+    expected = questionResponseDeliveryValues(hydrateQuestionInteraction(interaction));
   } catch {
     return false;
   }
-  const delivery = await database
-    .select({ id: issueQuestionResponseDeliveries.id })
-    .from(issueQuestionResponseDeliveries)
-    .where(
-      and(
-        eq(issueQuestionResponseDeliveries.companyId, scope.companyId),
-        eq(issueQuestionResponseDeliveries.issueId, scope.issueId),
-        eq(issueQuestionResponseDeliveries.interactionId, interactionId),
-        eq(issueQuestionResponseDeliveries.sourceRunId, scope.runId),
-        eq(
-          issueQuestionResponseDeliveries.correlationId,
-          expected.correlationId,
-        ),
-        eq(
-          issueQuestionResponseDeliveries.payloadSha256,
-          expected.payloadSha256,
-        ),
-      ),
-    )
-    .limit(1);
+  const delivery = await database.select({ id: issueQuestionResponseDeliveries.id }).from(issueQuestionResponseDeliveries).where(and(
+    eq(issueQuestionResponseDeliveries.companyId, scope.companyId),
+    eq(issueQuestionResponseDeliveries.issueId, scope.issueId),
+    eq(issueQuestionResponseDeliveries.interactionId, interactionId),
+    eq(issueQuestionResponseDeliveries.sourceRunId, scope.runId),
+    eq(issueQuestionResponseDeliveries.correlationId, expected.correlationId),
+    eq(issueQuestionResponseDeliveries.payloadSha256, expected.payloadSha256),
+  )).limit(1);
   if (!delivery.length) return false;
-  const audits = await database
-    .select()
-    .from(activityLog)
-    .where(
-      and(
-        eq(activityLog.companyId, scope.companyId),
-        eq(activityLog.agentId, scope.agentId),
-        eq(activityLog.runId, scope.runId),
-        eq(activityLog.entityType, "heartbeat_run"),
-        eq(activityLog.entityId, scope.runId),
-        eq(activityLog.actorType, "system"),
-        eq(activityLog.actorId, "native-session-cancellation"),
-        inArray(activityLog.id, [
-          cancellation.intentAuditId,
-          cancellation.acknowledgementAuditId,
-        ]),
-      ),
-    );
-  return (
-    audits.some(
-      (audit) =>
-        audit.id === cancellation.intentAuditId &&
-        audit.action === "native.cancellation_intent_recorded" &&
-        record(audit.details).intentId === cancellation.intentId &&
-        record(audit.details).scope === "run",
-    ) &&
-    audits.some(
-      (audit) =>
-        audit.id === cancellation.acknowledgementAuditId &&
-        audit.action === "native.cancellation_dispatch_acknowledged" &&
-        record(audit.details).intentId === cancellation.intentId &&
-        record(audit.details).intentAuditId === cancellation.intentAuditId &&
-        record(audit.details).scope === "run",
-    )
-  );
+  const audits = await database.select().from(activityLog).where(and(
+    eq(activityLog.companyId, scope.companyId),
+    eq(activityLog.agentId, scope.agentId),
+    eq(activityLog.runId, scope.runId),
+    eq(activityLog.entityType, "heartbeat_run"),
+    eq(activityLog.entityId, scope.runId),
+    eq(activityLog.actorType, "system"),
+    eq(activityLog.actorId, "native-session-cancellation"),
+    inArray(activityLog.id, [cancellation.intentAuditId, cancellation.acknowledgementAuditId]),
+  ));
+  return audits.some(audit => audit.id === cancellation.intentAuditId &&
+    audit.action === "native.cancellation_intent_recorded" &&
+    record(audit.details).intentId === cancellation.intentId &&
+    record(audit.details).scope === "run") &&
+    audits.some(audit => audit.id === cancellation.acknowledgementAuditId &&
+      audit.action === "native.cancellation_dispatch_acknowledged" &&
+      record(audit.details).intentId === cancellation.intentId &&
+      record(audit.details).intentAuditId === cancellation.intentAuditId &&
+      record(audit.details).scope === "run");
 }
 
 function issueIdFromRun(
@@ -503,6 +470,9 @@ export function questionResponseDeliveryService(
         current.lastAttemptAt.getTime() > claimAt.getTime() - claimStaleMs
       )
         return null;
+      if (current.status !== "delivering") {
+        await notifyChatRunMilestones(tx, { companyId: current.companyId, issueId: current.issueId });
+      }
       return tx
         .update(issueQuestionResponseDeliveries)
         .set({
@@ -553,6 +523,7 @@ export function questionResponseDeliveryService(
   }): Promise<QuestionResponseDeliveryOutcome> {
     const at = now();
     const updated = await db.transaction(async (tx) => {
+      await notifyChatRunMilestones(tx, { companyId: input.delivery.companyId, issueId: input.delivery.issueId });
       const row = await tx
         .update(issueQuestionResponseDeliveries)
         .set({
@@ -640,25 +611,28 @@ export function questionResponseDeliveryService(
     const nextErrorCount = delivery.errorCount + (options.bounded ? 1 : 0);
     const exhausted =
       options.bounded && nextErrorCount >= MAX_DELIVERY_ATTEMPTS;
-    await db
-      .update(issueQuestionResponseDeliveries)
-      .set({
-        // Keep an exhausted claim owned until recordTerminal commits its outcome.
-        status: exhausted ? "delivering" : "pending",
-        ...(options.bounded ? { errorCount: nextErrorCount } : {}),
-        lastErrorCode: errorCode,
-        updatedAt: at,
-      })
-      .where(
-        and(
-          eq(issueQuestionResponseDeliveries.id, delivery.id),
-          eq(issueQuestionResponseDeliveries.status, "delivering"),
-          eq(
-            issueQuestionResponseDeliveries.attemptCount,
-            delivery.attemptCount,
-          ),
-        ),
+    await db.transaction(async (tx) => {
+      const ownedClaim = and(
+        eq(issueQuestionResponseDeliveries.id, delivery.id),
+        eq(issueQuestionResponseDeliveries.status, "delivering"),
+        eq(issueQuestionResponseDeliveries.attemptCount, delivery.attemptCount),
       );
+      const [current] = await tx.select({ id: issueQuestionResponseDeliveries.id })
+        .from(issueQuestionResponseDeliveries).where(ownedClaim).for("update");
+      if (!current) return;
+      if (!exhausted) {
+        await notifyChatRunMilestones(tx, { companyId: delivery.companyId, issueId: delivery.issueId });
+      }
+      await tx.update(issueQuestionResponseDeliveries)
+        .set({
+          // Keep an exhausted claim owned until recordTerminal commits its outcome.
+          status: exhausted ? "delivering" : "pending",
+          ...(options.bounded ? { errorCount: nextErrorCount } : {}),
+          lastErrorCode: errorCode,
+          updatedAt: at,
+        })
+        .where(ownedClaim);
+    });
     return exhausted;
   }
 
@@ -1190,10 +1164,8 @@ export function questionResponseDeliveryService(
 
     // An answer to an older question is new input, not implicit permission to
     // steer another active turn. Only the queue's explicit Steer action delivers it.
-    const steeringErrorCode =
-      successorRunning && externalChatBoundary
-        ? "steering_external_chat_context_incompatible"
-        : null;
+    const steeringErrorCode = successorRunning && externalChatBoundary
+      ? "steering_external_chat_context_incompatible" : null;
 
     const actor = actorForInteraction(interaction);
     // This is a new, migration-fenced namespace. The partial unique index on
@@ -1240,6 +1212,7 @@ export function questionResponseDeliveryService(
                   interactionId: interaction.id,
                   interactionKind: interaction.kind,
                   interactionStatus: interaction.status,
+                  mutation: "interaction",
                   sourceCommentId: continuationSourceCommentId,
                   sourceRunId: interaction.sourceRunId,
                   externalChatContinuation: externalChatBoundary,
@@ -1352,21 +1325,32 @@ export function questionResponseDeliveryService(
   async function sweepPending(limit = 50) {
     const sweepAt = now();
     const staleAt = new Date(sweepAt.getTime() - claimStaleMs);
-    await db
-      .update(issueQuestionResponseDeliveries)
-      .set({
-        status: "pending",
-        updatedAt: sweepAt,
-      })
-      .where(
-        and(
-          eq(issueQuestionResponseDeliveries.status, "delivering"),
-          or(
-            isNull(issueQuestionResponseDeliveries.lastAttemptAt),
-            lte(issueQuestionResponseDeliveries.lastAttemptAt, staleAt),
-          ),
+    await db.transaction(async (tx) => {
+      const staleClaims = await tx.select({
+        id: issueQuestionResponseDeliveries.id,
+        companyId: issueQuestionResponseDeliveries.companyId,
+        issueId: issueQuestionResponseDeliveries.issueId,
+      }).from(issueQuestionResponseDeliveries).where(and(
+        eq(issueQuestionResponseDeliveries.status, "delivering"),
+        or(
+          isNull(issueQuestionResponseDeliveries.lastAttemptAt),
+          lte(issueQuestionResponseDeliveries.lastAttemptAt, staleAt),
         ),
-      );
+      )).orderBy(asc(issueQuestionResponseDeliveries.id)).for("update");
+      if (staleClaims.length === 0) return;
+      const notified = new Set<string>();
+      for (const claim of staleClaims) {
+        const scope = `${claim.companyId}:${claim.issueId}`;
+        if (notified.has(scope)) continue;
+        await notifyChatRunMilestones(tx, claim);
+        notified.add(scope);
+      }
+      for (let offset = 0; offset < staleClaims.length; offset += 500) {
+        await tx.update(issueQuestionResponseDeliveries)
+          .set({ status: "pending", updatedAt: sweepAt })
+          .where(inArray(issueQuestionResponseDeliveries.id, staleClaims.slice(offset, offset + 500).map(claim => claim.id)));
+      }
+    });
     const ids = await db
       .select({ interactionId: issueQuestionResponseDeliveries.interactionId })
       .from(issueQuestionResponseDeliveries)
@@ -1391,5 +1375,9 @@ export function questionResponseDeliveryService(
     return counts;
   }
 
-  return { deliver, sweepPending };
+  async function hasPending() {
+    return (await db.select({ id: issueQuestionResponseDeliveries.id }).from(issueQuestionResponseDeliveries)
+      .where(inArray(issueQuestionResponseDeliveries.status, ["pending", "delivering"])).limit(1)).length > 0;
+  }
+  return { deliver, sweepPending, hasPending };
 }
