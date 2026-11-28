@@ -3,11 +3,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  AdapterExecutionContext,
-  AdapterExecutionResult,
-} from "@taskcore/adapter-utils";
+import type { AdapterExecutionContext, AdapterExecutionResult } from "@taskcore/adapter-utils";
 import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetIsRemote,
   adapterExecutionTargetRemoteCwd,
   overrideAdapterExecutionTargetRemoteCwd,
@@ -17,6 +15,7 @@ import {
   adapterExecutionTargetUsesTaskcoreBridge,
   describeAdapterExecutionTarget,
   ensureAdapterExecutionTargetCommandResolvable,
+  ensureAdapterExecutionTargetLocalWorkspace,
   ensureAdapterExecutionTargetRuntimeCommandInstalled,
   prepareAdapterExecutionTargetRuntime,
   readAdapterExecutionTarget,
@@ -32,7 +31,6 @@ import {
   buildTaskcoreEnv,
   buildRuntimeToolsEnv,
   buildInvocationEnvForLogs,
-  ensureAbsoluteDirectory,
   joinPromptSections,
   ensurePathInEnv,
   refreshTaskcoreWorkspaceEnvForExecution,
@@ -93,12 +91,7 @@ function createKimiEventForwardingLog(
     const line = raw.trim();
     if (!line) return;
     for (const event of extractKimiRuntimeEvents(line)) {
-      await onEvent({
-        eventType: event.eventType,
-        stream: "stdout",
-        message: event.message,
-        payload: event.payload,
-      });
+      await onEvent({ eventType: event.eventType, stream: "stdout", message: event.message, payload: event.payload });
     }
   };
   return {
@@ -121,20 +114,13 @@ function createKimiEventForwardingLog(
   };
 }
 
-function hasNonEmptyEnvValue(
-  env: Record<string, string>,
-  key: string,
-): boolean {
+function hasNonEmptyEnvValue(env: Record<string, string>, key: string): boolean {
   const raw = env[key];
   return typeof raw === "string" && raw.trim().length > 0;
 }
 
-function resolveKimiBillingType(
-  env: Record<string, string>,
-): "api" | "subscription" {
-  return hasNonEmptyEnvValue(env, "KIMI_MODEL_API_KEY")
-    ? "api"
-    : "subscription";
+function resolveKimiBillingType(env: Record<string, string>): "api" | "subscription" {
+  return hasNonEmptyEnvValue(env, "KIMI_MODEL_API_KEY") ? "api" : "subscription";
 }
 
 /**
@@ -143,25 +129,18 @@ function resolveKimiBillingType(
  * KIMI_CODE_NO_AUTO_UPDATE=1 skips the update preflight. User-configured
  * values always win.
  */
-function buildKimiHeadlessEnv(
-  env: Record<string, string>,
-): Record<string, string> {
+function buildKimiHeadlessEnv(env: Record<string, string>): Record<string, string> {
   const next = { ...env };
   if (!next.CI?.trim()) next.CI = "1";
   if (!next.NO_COLOR?.trim()) next.NO_COLOR = "1";
-  if (!next.KIMI_CODE_NO_AUTO_UPDATE?.trim())
-    next.KIMI_CODE_NO_AUTO_UPDATE = "1";
+  if (!next.KIMI_CODE_NO_AUTO_UPDATE?.trim()) next.KIMI_CODE_NO_AUTO_UPDATE = "1";
   if (!next.TERM?.trim()) next.TERM = "dumb";
   return next;
 }
 
-function buildKimiRuntimeEnv(
-  env: Record<string, string>,
-): Record<string, string> {
+function buildKimiRuntimeEnv(env: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(
-      ensurePathInEnv({ ...process.env, ...buildKimiHeadlessEnv(env) }),
-    ).filter(
+    Object.entries(ensurePathInEnv({ ...process.env, ...buildKimiHeadlessEnv(env) })).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -182,11 +161,7 @@ function renderTaskcoreEnvNote(env: Record<string, string>): string {
 }
 
 function renderApiAccessNote(env: Record<string, string>): string {
-  if (
-    !hasNonEmptyEnvValue(env, "TASKCORE_API_URL") ||
-    !hasNonEmptyEnvValue(env, "TASKCORE_API_KEY")
-  )
-    return "";
+  if (!hasNonEmptyEnvValue(env, "TASKCORE_API_URL") || !hasNonEmptyEnvValue(env, "TASKCORE_API_KEY")) return "";
   return [
     "Taskcore API access note:",
     "Use shell commands with curl to make Taskcore API requests when needed.",
@@ -202,13 +177,8 @@ async function buildKimiSkillsDir(
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-kimi-skills-"));
   const target = path.join(tmp, "skills");
   await fs.mkdir(target, { recursive: true });
-  const availableEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredNames = new Set(
-    resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries),
-  );
+  const availableEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredNames = new Set(resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries));
   for (const entry of availableEntries) {
     if (!desiredNames.has(entry.key)) continue;
     if (isTaskcoreSkillSourceMissing(entry)) continue;
@@ -217,9 +187,7 @@ async function buildKimiSkillsDir(
   return target;
 }
 
-export async function execute(
-  ctx: AdapterExecutionContext,
-): Promise<AdapterExecutionResult> {
+export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
   const engineSelection = await resolveKimiExecutionEngineForRun(ctx);
   if (engineSelection.unavailableReason) {
@@ -238,24 +206,12 @@ export async function execute(
     return executeKimiAcp(ctx);
   }
 
-  const {
-    runId,
-    agent,
-    runtime,
-    config,
-    context,
-    onLog,
-    onMeta,
-    onEvent,
-    onSpawn,
-    authToken,
-  } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onEvent, onSpawn, authToken } = ctx;
   const executionTarget = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
 
   const promptTemplate = asString(
     config.promptTemplate,
@@ -275,76 +231,48 @@ export async function execute(
   const agentHome = asString(workspaceContext.agentHome, "");
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
-      )
+      (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
+    )
     : [];
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome
-    ? ""
-    : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
-  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(
-    executionTarget,
-    cwd,
-  );
-  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
-  const kimiSkillEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredKimiSkillNames = resolveLegacyTaskcoreDesiredSkillNames(
-    config,
-    kimiSkillEntries,
-  );
+  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(executionTarget, cwd);
+  await ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd);
+  const kimiSkillEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredKimiSkillNames = resolveLegacyTaskcoreDesiredSkillNames(config, kimiSkillEntries);
   const envConfig = parseObject(config.env);
 
   const hasExplicitApiKey =
-    typeof envConfig.TASKCORE_API_KEY === "string" &&
-    envConfig.TASKCORE_API_KEY.trim().length > 0;
+    typeof envConfig.TASKCORE_API_KEY === "string" && envConfig.TASKCORE_API_KEY.trim().length > 0;
   const env: Record<string, string> = {
     ...buildTaskcoreEnv(agent, ctx.agentIdentity),
     ...buildRuntimeToolsEnv(ctx.runtimeTools),
   };
   env.TASKCORE_RUN_ID = runId;
   const wakeTaskId =
-    (typeof context.taskId === "string" &&
-      context.taskId.trim().length > 0 &&
-      context.taskId.trim()) ||
-    (typeof context.issueId === "string" &&
-      context.issueId.trim().length > 0 &&
-      context.issueId.trim()) ||
+    (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
+    (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
     null;
   const wakeReason =
-    typeof context.wakeReason === "string" &&
-    context.wakeReason.trim().length > 0
+    typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
       ? context.wakeReason.trim()
       : null;
   const wakeCommentId =
-    (typeof context.wakeCommentId === "string" &&
-      context.wakeCommentId.trim().length > 0 &&
-      context.wakeCommentId.trim()) ||
-    (typeof context.commentId === "string" &&
-      context.commentId.trim().length > 0 &&
-      context.commentId.trim()) ||
+    (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
+    (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
     null;
   const approvalId =
-    typeof context.approvalId === "string" &&
-    context.approvalId.trim().length > 0
+    typeof context.approvalId === "string" && context.approvalId.trim().length > 0
       ? context.approvalId.trim()
       : null;
   const approvalStatus =
-    typeof context.approvalStatus === "string" &&
-    context.approvalStatus.trim().length > 0
+    typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
       ? context.approvalStatus.trim()
       : null;
   const linkedIssueIds = Array.isArray(context.issueIds)
-    ? context.issueIds.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0,
-      )
+    ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     : [];
   const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
   if (wakeTaskId) env.TASKCORE_TASK_ID = wakeTaskId;
@@ -353,8 +281,7 @@ export async function execute(
   if (wakeCommentId) env.TASKCORE_WAKE_COMMENT_ID = wakeCommentId;
   if (approvalId) env.TASKCORE_APPROVAL_ID = approvalId;
   if (approvalStatus) env.TASKCORE_APPROVAL_STATUS = approvalStatus;
-  if (linkedIssueIds.length > 0)
-    env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
+  if (linkedIssueIds.length > 0) env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
   refreshTaskcoreWorkspaceEnvForExecution({
     env,
     envConfig,
@@ -376,11 +303,7 @@ export async function execute(
   // applies to Kimi providers (managed OAuth models included). Only send it for
   // models that advertise support_efforts, and never clobber an explicit value.
   const configuredEffort = asString(config.effort, "").trim();
-  if (
-    configuredEffort &&
-    modelSupportsEffort(model) &&
-    !hasNonEmptyEnvValue(env, "KIMI_MODEL_THINKING_EFFORT")
-  ) {
+  if (configuredEffort && modelSupportsEffort(model) && !hasNonEmptyEnvValue(env, "KIMI_MODEL_THINKING_EFFORT")) {
     const kimiEffort = resolveKimiThinkingEffort(configuredEffort);
     if (kimiEffort) env.KIMI_MODEL_THINKING_EFFORT = kimiEffort;
   }
@@ -402,22 +325,11 @@ export async function execute(
     graceSec,
     onLog,
   });
-  await ensureAdapterExecutionTargetCommandResolvable(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-    {
-      installCommand: SANDBOX_INSTALL_COMMAND,
-      timeoutSec,
-    },
-  );
-  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-  );
+  await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
+    installCommand: SANDBOX_INSTALL_COMMAND,
+    timeoutSec,
+  });
+  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, executionTarget, cwd, runtimeEnv);
   const extraArgs = (() => {
     const fromExtraArgs = asStringArray(config.extraArgs);
     if (fromExtraArgs.length > 0) return fromExtraArgs;
@@ -427,19 +339,18 @@ export async function execute(
   let localSkillsDir: string | null = null;
   let remoteSkillsDir: string | null = null;
   let remoteRuntimeRootDir: string | null = null;
-  let taskcoreBridge: Awaited<
-    ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>
-  > = null;
+  let taskcoreBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>> = null;
 
-  if (executionTargetIsRemote) {
-    try {
-      localSkillsDir = await buildKimiSkillsDir(config);
-      await onLog(
-        "stdout",
-        `[taskcore] Syncing workspace and Kimi runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-      );
-      const preparedExecutionTargetRuntime =
-        await prepareAdapterExecutionTargetRuntime({
+  try {
+    if (executionTargetIsRemote) {
+      try {
+        localSkillsDir = await buildKimiSkillsDir(config);
+        await onLog(
+          "stdout",
+          `[taskcore] Syncing workspace and Kimi runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+        );
+        const preparedExecutionTargetRuntime = await prepareAdapterExecutionTargetRuntime({
+          privateRuntime: Boolean(config.managedAiConnection),
           runId,
           target: executionTarget,
           adapterKey: "kimi",
@@ -449,321 +360,255 @@ export async function execute(
           detectCommand: command,
           onProgress: (line) => onLog("stdout", line),
           onRuntimeProgress: ctx.onRuntimeProgress,
-          assets: [
-            {
-              key: "skills",
-              localDir: localSkillsDir,
-              followSymlinks: true,
-            },
-          ],
+          assets: [{
+            key: "skills",
+            localDir: localSkillsDir,
+            followSymlinks: true,
+          }],
         });
-      restoreRemoteWorkspace = () =>
-        preparedExecutionTargetRuntime.restoreWorkspace((line) =>
-          onLog("stdout", line),
-        );
-      effectiveExecutionCwd =
-        preparedExecutionTargetRuntime.workspaceRemoteDir ??
-        effectiveExecutionCwd;
-      refreshTaskcoreWorkspaceEnvForExecution({
-        env,
-        envConfig,
-        workspaceCwd: effectiveWorkspaceCwd,
-        workspaceSource,
-        workspaceId,
-        workspaceRepoUrl,
-        workspaceRepoRef,
-        workspaceHints,
-        agentHome,
-        executionTargetIsRemote,
-        executionCwd: effectiveExecutionCwd,
+        restoreRemoteWorkspace = () =>
+          preparedExecutionTargetRuntime.restoreWorkspace((line) => onLog("stdout", line));
+        effectiveExecutionCwd = preparedExecutionTargetRuntime.workspaceRemoteDir ?? effectiveExecutionCwd;
+        refreshTaskcoreWorkspaceEnvForExecution({
+          env,
+          envConfig,
+          workspaceCwd: effectiveWorkspaceCwd,
+          workspaceSource,
+          workspaceId,
+          workspaceRepoUrl,
+          workspaceRepoRef,
+          workspaceHints,
+          agentHome,
+          executionTargetIsRemote,
+          executionCwd: effectiveExecutionCwd,
+        });
+        remoteRuntimeRootDir = preparedExecutionTargetRuntime.runtimeRootDir;
+        if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false && config.managedAiConnection && remoteRuntimeRootDir) Object.assign(env, managedRemoteHomeEnvironment(remoteRuntimeRootDir));
+        const managedHome = adapterExecutionTargetUsesManagedHome(executionTarget, Boolean(config.managedAiConnection));
+        const managedRemoteHomeDir =
+          managedHome && preparedExecutionTargetRuntime.runtimeRootDir
+            ? preparedExecutionTargetRuntime.runtimeRootDir
+            : null;
+        if (managedRemoteHomeDir) {
+          env.HOME = managedRemoteHomeDir;
+        }
+        // Deliver the synced skills snapshot via --skills-dir (see buildArgs)
+        // from its isolated per-run location instead of copying it over the
+        // shared $KIMI_CODE_HOME/skills home. Overwriting the shared home would
+        // delete Kimi skills installed by the operator or other agents that
+        // Taskcore does not own.
+        if (desiredKimiSkillNames.length > 0 && preparedExecutionTargetRuntime.assetDirs.skills) {
+          remoteSkillsDir = preparedExecutionTargetRuntime.assetDirs.skills;
+        }
+      } catch (error) {
+        await Promise.allSettled([
+          restoreRemoteWorkspace?.(),
+          localSkillsDir ? fs.rm(path.dirname(localSkillsDir), { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
+        ]);
+        restoreRemoteWorkspace = null;
+        throw error;
+      }
+    }
+    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+    if (executionTargetIsRemote && adapterExecutionTargetUsesTaskcoreBridge(executionTarget)) {
+      taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
+        runId,
+        target: runtimeExecutionTarget,
+        runtimeRootDir: remoteRuntimeRootDir,
+        adapterKey: "kimi",
+        timeoutSec,
+        hostApiToken: env.TASKCORE_API_KEY,
+        onLog,
       });
-      remoteRuntimeRootDir = preparedExecutionTargetRuntime.runtimeRootDir;
-      const managedHome =
-        adapterExecutionTargetUsesManagedHome(executionTarget);
-      const managedRemoteHomeDir =
-        managedHome && preparedExecutionTargetRuntime.runtimeRootDir
-          ? preparedExecutionTargetRuntime.runtimeRootDir
-          : null;
-      if (managedRemoteHomeDir) {
-        env.HOME = managedRemoteHomeDir;
+      if (taskcoreBridge) {
+        Object.assign(env, taskcoreBridge.env);
       }
-      // Deliver the synced skills snapshot via --skills-dir (see buildArgs)
-      // from its isolated per-run location instead of copying it over the
-      // shared $KIMI_CODE_HOME/skills home. Overwriting the shared home would
-      // delete Kimi skills installed by the operator or other agents that
-      // Taskcore does not own.
-      if (
-        desiredKimiSkillNames.length > 0 &&
-        preparedExecutionTargetRuntime.assetDirs.skills
-      ) {
-        remoteSkillsDir = preparedExecutionTargetRuntime.assetDirs.skills;
-      }
-    } catch (error) {
-      await Promise.allSettled([
-        restoreRemoteWorkspace?.(),
-        localSkillsDir
-          ? fs
-              .rm(path.dirname(localSkillsDir), {
-                recursive: true,
-                force: true,
-              })
-              .catch(() => undefined)
-          : Promise.resolve(),
-      ]);
-      throw error;
     }
-  }
-  const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(
-    executionTarget,
-    effectiveExecutionCwd,
-  );
-  if (
-    executionTargetIsRemote &&
-    adapterExecutionTargetUsesTaskcoreBridge(executionTarget)
-  ) {
-    taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
-      runId,
-      target: runtimeExecutionTarget,
-      runtimeRootDir: remoteRuntimeRootDir,
-      adapterKey: "kimi",
-      timeoutSec,
-      hostApiToken: env.TASKCORE_API_KEY,
-      onLog,
-    });
-    if (taskcoreBridge) {
-      Object.assign(env, taskcoreBridge.env);
-    }
-  }
 
-  // Local runs deliver desired skills via `--skills-dir` (see buildArgs) from a
-  // dedicated per-run directory, rather than symlinking into the user's
-  // ~/.kimi-code/skills home. This keeps skill loading reliable and isolated
-  // without polluting the operator's Kimi install. Remote runs sync skills into
-  // the remote skills home above, so this only applies to local execution.
-  if (!executionTargetIsRemote && desiredKimiSkillNames.length > 0) {
-    localSkillsDir = await buildKimiSkillsDir(config);
-    await onLog(
-      "stderr",
-      `[taskcore] Prepared ${desiredKimiSkillNames.length} Kimi skill(s) for --skills-dir delivery.\n`,
-    );
-  }
-
-  const runtimeSessionParams = parseObject(runtime.sessionParams);
-  const runtimeSessionId = asString(
-    runtimeSessionParams.sessionId,
-    runtime.sessionId ?? "",
-  );
-  const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-  const runtimeRemoteExecution = parseObject(
-    runtimeSessionParams.remoteExecution,
-  );
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    (runtimeSessionCwd.length === 0 ||
-      path.resolve(runtimeSessionCwd) ===
-        path.resolve(effectiveExecutionCwd)) &&
-    adapterExecutionTargetSessionMatches(
-      runtimeRemoteExecution,
-      runtimeExecutionTarget,
-    );
-  const sessionId = canResumeSession ? runtimeSessionId : null;
-  if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[taskcore] Kimi session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
-    );
-  } else if (runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[taskcore] Kimi session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
-    );
-  }
-
-  const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
-  const instructionsDir = instructionsFilePath
-    ? `${path.dirname(instructionsFilePath)}/`
-    : "";
-  let instructionsPrefix = "";
-  if (instructionsFilePath) {
-    try {
-      const instructionsContents = await fs.readFile(
-        instructionsFilePath,
-        "utf8",
+    // Local runs deliver desired skills via `--skills-dir` (see buildArgs) from a
+    // dedicated per-run directory, rather than symlinking into the user's
+    // ~/.kimi-code/skills home. This keeps skill loading reliable and isolated
+    // without polluting the operator's Kimi install. Remote runs sync skills into
+    // the remote skills home above, so this only applies to local execution.
+    if (!executionTargetIsRemote && desiredKimiSkillNames.length > 0) {
+      localSkillsDir = await buildKimiSkillsDir(config);
+      await onLog(
+        "stderr",
+        `[taskcore] Prepared ${desiredKimiSkillNames.length} Kimi skill(s) for --skills-dir delivery.\n`,
       );
-      instructionsPrefix =
-        `${instructionsContents}\n\n` +
-        `The above agent instructions were loaded from ${instructionsFilePath}. ` +
-        `Resolve any relative file references from ${instructionsDir}. ` +
-        `This base directory is authoritative for sibling instruction files such as ` +
-        `./HEARTBEAT.md, ./SOUL.md, and ./TOOLS.md; do not resolve those from the parent agent directory.\n\n`;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+    }
+
+    const runtimeSessionParams = parseObject(runtime.sessionParams);
+    const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+    const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
+    const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
+    const canResumeSession =
+      runtimeSessionId.length > 0 &&
+      (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(effectiveExecutionCwd)) &&
+      adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
+    const sessionId = canResumeSession ? runtimeSessionId : null;
+    if (executionTargetIsRemote && runtimeSessionId && !canResumeSession) {
       await onLog(
         "stdout",
-        `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+        `[taskcore] Kimi session "${runtimeSessionId}" does not match the current remote execution identity and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh remote session.\n`,
+      );
+    } else if (runtimeSessionId && !canResumeSession) {
+      await onLog(
+        "stdout",
+        `[taskcore] Kimi session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
       );
     }
-  }
-  const commandNotes = (() => {
-    const notes: string[] = [
-      "Prompt is passed to Kimi via -p for non-interactive execution.",
-    ];
-    notes.push(
-      "Added --output-format stream-json for structured headless output.",
-    );
-    notes.push(
-      "Set headless env (CI=1, NO_COLOR=1, KIMI_CODE_NO_AUTO_UPDATE=1) so unattended runs skip interactive prompts and update preflight.",
-    );
-    if (hasNonEmptyEnvValue(env, "KIMI_MODEL_THINKING_EFFORT")) {
-      notes.push(
-        `Set KIMI_MODEL_THINKING_EFFORT=${env.KIMI_MODEL_THINKING_EFFORT} for model ${model}.`,
-      );
+
+    const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+    const instructionsDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
+    let instructionsPrefix = "";
+    if (instructionsFilePath) {
+      try {
+        const instructionsContents = await fs.readFile(instructionsFilePath, "utf8");
+        instructionsPrefix =
+          `${instructionsContents}\n\n` +
+          `The above agent instructions were loaded from ${instructionsFilePath}. ` +
+          `Resolve any relative file references from ${instructionsDir}. ` +
+          `This base directory is authoritative for sibling instruction files such as ` +
+          `./HEARTBEAT.md, ./SOUL.md, and ./TOOLS.md; do not resolve those from the parent agent directory.\n\n`;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await onLog(
+          "stdout",
+          `[taskcore] Warning: could not read agent instructions file "${instructionsFilePath}": ${reason}\n`,
+        );
+      }
     }
-    const effectiveSkillsDir = executionTargetIsRemote
-      ? remoteSkillsDir
-      : localSkillsDir;
-    if (effectiveSkillsDir) {
+    const commandNotes = (() => {
+      const notes: string[] = ["Prompt is passed to Kimi via -p for non-interactive execution."];
+      notes.push("Added --output-format stream-json for structured headless output.");
+      notes.push("Set headless env (CI=1, NO_COLOR=1, KIMI_CODE_NO_AUTO_UPDATE=1) so unattended runs skip interactive prompts and update preflight.");
+      if (hasNonEmptyEnvValue(env, "KIMI_MODEL_THINKING_EFFORT")) {
+        notes.push(`Set KIMI_MODEL_THINKING_EFFORT=${env.KIMI_MODEL_THINKING_EFFORT} for model ${model}.`);
+      }
+      const effectiveSkillsDir = executionTargetIsRemote ? remoteSkillsDir : localSkillsDir;
+      if (effectiveSkillsDir) {
+        notes.push(`Loading ${desiredKimiSkillNames.length} desired skill(s) via --skills-dir ${effectiveSkillsDir}.`);
+      }
+      if (!executionTargetIsRemote && instructionsFilePath) {
+        notes.push(`Added --add-dir ${path.dirname(instructionsFilePath)} so sibling instruction files are readable.`);
+      }
+      if (!instructionsFilePath) return notes;
+      if (instructionsPrefix.length > 0) {
+        notes.push(
+          `Loaded agent instructions from ${instructionsFilePath}`,
+          `Prepended instructions + path directive to prompt (relative references from ${instructionsDir}).`,
+        );
+        return notes;
+      }
       notes.push(
-        `Loading ${desiredKimiSkillNames.length} desired skill(s) via --skills-dir ${effectiveSkillsDir}.`,
-      );
-    }
-    if (!executionTargetIsRemote && instructionsFilePath) {
-      notes.push(
-        `Added --add-dir ${path.dirname(instructionsFilePath)} so sibling instruction files are readable.`,
-      );
-    }
-    if (!instructionsFilePath) return notes;
-    if (instructionsPrefix.length > 0) {
-      notes.push(
-        `Loaded agent instructions from ${instructionsFilePath}`,
-        `Prepended instructions + path directive to prompt (relative references from ${instructionsDir}).`,
+        `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
       );
       return notes;
-    }
-    notes.push(
-      `Configured instructionsFilePath ${instructionsFilePath}, but file could not be read; continuing without injected instructions.`,
-    );
-    return notes;
-  })();
+    })();
 
-  const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
-  const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
-  };
-  const sessionHandoffNote = asString(
-    context.taskcoreSessionHandoffMarkdown,
-    "",
-  ).trim();
-  const taskcoreEnvNote = renderTaskcoreEnvNote(env);
-  const apiAccessNote = renderApiAccessNote(env);
+    const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
+    const templateData = {
+      agentId: agent.id,
+      companyId: agent.companyId,
+      runId,
+      company: { id: agent.companyId },
+      agent,
+      run: { id: runId, source: "on_demand" },
+      context,
+    };
+    const sessionHandoffNote = asString(context.taskcoreSessionHandoffMarkdown, "").trim();
+    const taskcoreEnvNote = renderTaskcoreEnvNote(env);
+    const apiAccessNote = renderApiAccessNote(env);
 
-  const buildArgs = (resumeSessionId: string | null, prompt: string) => {
-    const args = ["--output-format", "stream-json"];
-    if (resumeSessionId) args.push("-r", resumeSessionId);
-    if (model) args.push("-m", model);
-    // Make the agent instructions directory readable so Kimi can open sibling
-    // instruction files (./HEARTBEAT.md, ./SOUL.md, ./TOOLS.md) referenced by
-    // the prepended entry file. Local-only: the directory is a host path that
-    // is not synced to remote execution targets.
-    if (!executionTargetIsRemote && instructionsFilePath) {
-      args.push("--add-dir", path.dirname(instructionsFilePath));
-    }
-    // Load desired Taskcore skills from the dedicated per-run directory
-    // (local snapshot, or the synced remote snapshot) instead of the shared
-    // skills home. Only passed when skills are desired so unconfigured agents
-    // keep Kimi's default skill discovery.
-    const effectiveSkillsDir = executionTargetIsRemote
-      ? remoteSkillsDir
-      : localSkillsDir;
-    if (effectiveSkillsDir) {
-      args.push("--skills-dir", effectiveSkillsDir);
-    }
-    if (extraArgs.length > 0) args.push(...extraArgs);
-    args.push("-p", prompt);
-    return args;
-  };
+    const buildArgs = (resumeSessionId: string | null, prompt: string) => {
+      const args = ["--output-format", "stream-json"];
+      if (resumeSessionId) args.push("-r", resumeSessionId);
+      if (model) args.push("-m", model);
+      // Make the agent instructions directory readable so Kimi can open sibling
+      // instruction files (./HEARTBEAT.md, ./SOUL.md, ./TOOLS.md) referenced by
+      // the prepended entry file. Local-only: the directory is a host path that
+      // is not synced to remote execution targets.
+      if (!executionTargetIsRemote && instructionsFilePath) {
+        args.push("--add-dir", path.dirname(instructionsFilePath));
+      }
+      // Load desired Taskcore skills from the dedicated per-run directory
+      // (local snapshot, or the synced remote snapshot) instead of the shared
+      // skills home. Only passed when skills are desired so unconfigured agents
+      // keep Kimi's default skill discovery.
+      const effectiveSkillsDir = executionTargetIsRemote ? remoteSkillsDir : localSkillsDir;
+      if (effectiveSkillsDir) {
+        args.push("--skills-dir", effectiveSkillsDir);
+      }
+      if (extraArgs.length > 0) args.push(...extraArgs);
+      args.push("-p", prompt);
+      return args;
+    };
 
-  const runAttempt = async (resumeSessionId: string | null) => {
-    await hydrateFreshSessionHandoff(ctx, {
-      resumedSession: Boolean(resumeSessionId),
-    });
-    const attemptSections = selectTaskcorePromptSections(context, {
-      resumedSession: Boolean(resumeSessionId),
-      includeCommunicationGuidance: false,
-    });
-    const attemptBootstrapPrompt =
-      !resumeSessionId && bootstrapPromptTemplate.trim().length > 0
+    const runAttempt = async (resumeSessionId: string | null) => {
+      await hydrateFreshSessionHandoff(ctx, { resumedSession: Boolean(resumeSessionId) });
+      const attemptSections = selectTaskcorePromptSections(context, {
+        resumedSession: Boolean(resumeSessionId),
+        includeCommunicationGuidance: false,
+      });
+      const attemptBootstrapPrompt = !resumeSessionId && bootstrapPromptTemplate.trim().length > 0
         ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
         : "";
-    const attemptWakePrompt = attemptSections.wakePrompt;
-    const attemptRenderedPrompt =
-      (Boolean(resumeSessionId) && attemptWakePrompt.length > 0) ||
-      isTaskcoreRecoveryWakePayload(context.taskcoreWake)
+      const attemptWakePrompt = attemptSections.wakePrompt;
+      const attemptRenderedPrompt = Boolean(resumeSessionId) && attemptWakePrompt.length > 0
+        || isTaskcoreRecoveryWakePayload(context.taskcoreWake)
         ? ""
         : renderTemplate(promptTemplate, templateData);
-    const attemptBasePrompt = joinPromptSections([
-      instructionsPrefix,
-      attemptBootstrapPrompt,
-      attemptWakePrompt,
-      attemptSections.taskContextNote,
-      sessionHandoffNote,
-      taskcoreEnvNote,
-      apiAccessNote,
-      attemptRenderedPrompt,
-    ]);
-    const prompt = joinPromptSections([
-      selectInitialCommunicationGuidance(context, {
-        resumedSession: Boolean(resumeSessionId),
-      }),
-      attemptBasePrompt,
-    ]);
-    const promptMetrics = {
-      promptChars: prompt.length,
-      instructionsChars: instructionsPrefix.length,
-      bootstrapPromptChars: attemptBootstrapPrompt.length,
-      wakePromptChars: attemptWakePrompt.length,
-      taskContextChars: attemptSections.taskContextNote.length,
-      sessionHandoffChars: sessionHandoffNote.length,
-      runtimeNoteChars: taskcoreEnvNote.length + apiAccessNote.length,
-      heartbeatPromptChars: attemptRenderedPrompt.length,
-    };
-    const args = buildArgs(resumeSessionId, prompt);
-    const invocationEnv = buildKimiHeadlessEnv(env);
-    const invocationRuntimeEnv = buildKimiRuntimeEnv(env);
-    const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
-      runtimeEnv: invocationRuntimeEnv,
-      includeRuntimeKeys: ["HOME"],
-      resolvedCommand,
-    });
-    if (onMeta) {
-      await onMeta({
-        adapterType: "kimi_local",
-        command: resolvedCommand,
-        cwd: effectiveExecutionCwd,
-        commandNotes,
-        commandArgs: args.map((value, index) =>
-          index === args.length - 1 ? `<prompt ${prompt.length} chars>` : value,
-        ),
-        env: loggedEnv,
-        prompt,
-        promptMetrics: { ...promptMetrics, promptChars: prompt.length },
-        context,
+      const attemptBasePrompt = joinPromptSections([
+        instructionsPrefix,
+        attemptBootstrapPrompt,
+        attemptWakePrompt,
+        attemptSections.taskContextNote,
+        sessionHandoffNote,
+        taskcoreEnvNote,
+        apiAccessNote,
+        attemptRenderedPrompt,
+      ]);
+      const prompt = joinPromptSections([
+        selectInitialCommunicationGuidance(context, { resumedSession: Boolean(resumeSessionId) }),
+        attemptBasePrompt,
+      ]);
+      const promptMetrics = {
+        promptChars: prompt.length,
+        instructionsChars: instructionsPrefix.length,
+        bootstrapPromptChars: attemptBootstrapPrompt.length,
+        wakePromptChars: attemptWakePrompt.length,
+        taskContextChars: attemptSections.taskContextNote.length,
+        sessionHandoffChars: sessionHandoffNote.length,
+        runtimeNoteChars: taskcoreEnvNote.length + apiAccessNote.length,
+        heartbeatPromptChars: attemptRenderedPrompt.length,
+      };
+      const args = buildArgs(resumeSessionId, prompt);
+      const invocationEnv = buildKimiHeadlessEnv(env);
+      const invocationRuntimeEnv = buildKimiRuntimeEnv(env);
+      const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
+        runtimeEnv: invocationRuntimeEnv,
+        includeRuntimeKeys: ["HOME"],
+        resolvedCommand,
       });
-    }
+      if (onMeta) {
+        await onMeta({
+          adapterType: "kimi_local",
+          command: resolvedCommand,
+          cwd: effectiveExecutionCwd,
+          commandNotes,
+          commandArgs: args.map((value, index) => (
+            index === args.length - 1 ? `<prompt ${prompt.length} chars>` : value
+          )),
+          env: loggedEnv,
+          prompt,
+          promptMetrics: { ...promptMetrics, promptChars: prompt.length },
+          context,
+        });
+      }
 
-    const eventForwarder = createKimiEventForwardingLog(onLog, onEvent);
-    const proc = await runAdapterExecutionTargetProcess(
-      runId,
-      runtimeExecutionTarget,
-      command,
-      args,
-      {
+      const eventForwarder = createKimiEventForwardingLog(onLog, onEvent);
+      const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env: invocationEnv,
@@ -774,95 +619,84 @@ export async function execute(
         onLog: eventForwarder.log,
         runLogTail: taskcoreBridge?.runLogTail,
         settleRunDisposition: taskcoreBridge?.settleRunDisposition,
-      },
-    );
-    await eventForwarder.flush();
-    return {
-      proc,
-      parsed: parseKimiJsonl(proc.stdout),
-    };
-  };
-
-  const toResult = (
-    attempt: {
-      proc: {
-        exitCode: number | null;
-        signal: string | null;
-        timedOut: boolean;
-        stdout: string;
-        stderr: string;
-        errorCode?: string | null;
-      };
-      parsed: ReturnType<typeof parseKimiJsonl>;
-    },
-    clearSessionOnMissingSession = false,
-    isRetry = false,
-  ): AdapterExecutionResult => {
-    const authMeta = detectKimiAuthRequired({
-      stdout: attempt.proc.stdout,
-      stderr: attempt.proc.stderr,
-    });
-    const networkUnavailable = isKimiTransientNetworkError(
-      attempt.proc.stdout,
-      attempt.proc.stderr,
-    );
-
-    if (attempt.proc.timedOut) {
+      });
+      await eventForwarder.flush();
       return {
-        exitCode: attempt.proc.exitCode,
-        signal: attempt.proc.signal,
-        timedOut: true,
-        // This stream protocol has no usage receipt to recover after exit.
-        // Close collection with an explicitly unknown price, never a free run.
-        usageComplete: true,
-        costStatus: "unpriced",
-        usageBasis: "per_run",
-        provider: "moonshot",
-        biller: "moonshot",
-        model: model || null,
-        billingType,
-        costUsd: null,
-        errorMessage: `Timed out after ${timeoutSec}s`,
-        errorCode: authMeta.requiresAuth
-          ? "kimi_auth_required"
-          : networkUnavailable
-            ? "kimi_network_unavailable"
-            : null,
-        clearSession: clearSessionOnMissingSession,
+        proc,
+        parsed: parseKimiJsonl(proc.stdout),
       };
-    }
+    };
 
-    const parsedError =
-      typeof attempt.parsed.errorMessage === "string"
-        ? attempt.parsed.errorMessage.trim()
-        : "";
-    const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
-    const structuredFailure = describeKimiFailure({
-      errorMessage: attempt.parsed.errorMessage,
-      stderr: attempt.proc.stderr,
-    });
-    const fallbackErrorMessage =
-      parsedError ||
-      structuredFailure ||
-      stderrLine ||
-      (attempt.proc.signal
-        ? `Kimi was terminated by signal ${attempt.proc.signal}`
-        : `Kimi exited with code ${attempt.proc.exitCode ?? -1}`);
-    // A null exit code means the process never exited normally (e.g. killed by
-    // a signal). Timeouts are handled earlier; treat any other non-zero or
-    // null exit as a failure so a signaled kill is never reported as success.
-    const failed =
-      attempt.proc.exitCode === null || attempt.proc.exitCode !== 0;
+    const toResult = (
+      attempt: {
+        proc: {
+          exitCode: number | null;
+          signal: string | null;
+          timedOut: boolean;
+          stdout: string;
+          stderr: string;
+          errorCode?: string | null;
+        };
+        parsed: ReturnType<typeof parseKimiJsonl>;
+      },
+      clearSessionOnMissingSession = false,
+      isRetry = false,
+    ): AdapterExecutionResult => {
+      const authMeta = detectKimiAuthRequired({
+        stdout: attempt.proc.stdout,
+        stderr: attempt.proc.stderr,
+      });
+      const networkUnavailable = isKimiTransientNetworkError(attempt.proc.stdout, attempt.proc.stderr);
 
-    // On retry, don't fall back to old session ID — the old session was stale
-    const canFallbackToRuntimeSession = !isRetry;
-    const resolvedSessionId =
-      attempt.parsed.sessionId ??
-      (canFallbackToRuntimeSession
-        ? (runtimeSessionId ?? runtime.sessionId ?? null)
-        : null);
-    const resolvedSessionParams = resolvedSessionId
-      ? ({
+      if (attempt.proc.timedOut) {
+        return {
+          exitCode: attempt.proc.exitCode,
+          signal: attempt.proc.signal,
+          timedOut: true,
+          // This stream protocol has no usage receipt to recover after exit.
+          // Close collection with an explicitly unknown price, never a free run.
+          usageComplete: true,
+          costStatus: "unpriced",
+          usageBasis: "per_run",
+          provider: "moonshot",
+          biller: "moonshot",
+          model: model || null,
+          billingType,
+          costUsd: null,
+          errorMessage: `Timed out after ${timeoutSec}s`,
+          errorCode: authMeta.requiresAuth
+            ? "kimi_auth_required"
+            : networkUnavailable
+              ? "kimi_network_unavailable"
+              : null,
+          clearSession: clearSessionOnMissingSession,
+        };
+      }
+
+      const parsedError = typeof attempt.parsed.errorMessage === "string" ? attempt.parsed.errorMessage.trim() : "";
+      const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
+      const structuredFailure = describeKimiFailure({
+        errorMessage: attempt.parsed.errorMessage,
+        stderr: attempt.proc.stderr,
+      });
+      const fallbackErrorMessage =
+        parsedError ||
+        structuredFailure ||
+        stderrLine ||
+        (attempt.proc.signal
+          ? `Kimi was terminated by signal ${attempt.proc.signal}`
+          : `Kimi exited with code ${attempt.proc.exitCode ?? -1}`);
+      // A null exit code means the process never exited normally (e.g. killed by
+      // a signal). Timeouts are handled earlier; treat any other non-zero or
+      // null exit as a failure so a signaled kill is never reported as success.
+      const failed = attempt.proc.exitCode === null || attempt.proc.exitCode !== 0;
+
+      // On retry, don't fall back to old session ID — the old session was stale
+      const canFallbackToRuntimeSession = !isRetry;
+      const resolvedSessionId = attempt.parsed.sessionId
+        ?? (canFallbackToRuntimeSession ? (runtimeSessionId ?? runtime.sessionId ?? null) : null);
+      const resolvedSessionParams = resolvedSessionId
+        ? ({
           sessionId: resolvedSessionId,
           cwd: effectiveExecutionCwd,
           ...(workspaceId ? { workspaceId } : {}),
@@ -870,51 +704,48 @@ export async function execute(
           ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
           ...(executionTargetIsRemote
             ? {
-                remoteExecution: adapterExecutionTargetSessionIdentity(
-                  runtimeExecutionTarget,
-                ),
+                remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
               }
             : {}),
         } as Record<string, unknown>)
-      : null;
-    const resultJson: Record<string, unknown> = {
-      toolCalls: attempt.parsed.toolCalls,
-      toolResults: attempt.parsed.toolResults,
-      ...(failed ? { stderr: attempt.proc.stderr } : {}),
-    };
+        : null;
+      const resultJson: Record<string, unknown> = {
+        toolCalls: attempt.parsed.toolCalls,
+        toolResults: attempt.parsed.toolResults,
+        ...(failed ? { stderr: attempt.proc.stderr } : {}),
+      };
 
-    return {
-      exitCode: attempt.proc.exitCode,
-      signal: attempt.proc.signal,
-      timedOut: false,
-      usageComplete: true,
-      costStatus: "unpriced",
-      usageBasis: "per_run",
-      errorMessage: failed ? fallbackErrorMessage : null,
-      // Forward the transport-level error code from the run-disposition seam
-      // first. A lost duplex control channel surfaces the typed
-      // `duplex_channel_lost` code before any provider classification.
-      errorCode: attempt.proc.errorCode
-        ? attempt.proc.errorCode
-        : failed && authMeta.requiresAuth
+      return {
+        exitCode: attempt.proc.exitCode,
+        signal: attempt.proc.signal,
+        timedOut: false,
+        usageComplete: true,
+        costStatus: "unpriced",
+        usageBasis: "per_run",
+        errorMessage: failed ? fallbackErrorMessage : null,
+        // Forward the transport-level error code from the run-disposition seam
+        // first. A lost duplex control channel surfaces the typed
+        // `duplex_channel_lost` code before any provider classification.
+        errorCode: attempt.proc.errorCode
+          ? attempt.proc.errorCode
+          : failed && authMeta.requiresAuth
           ? "kimi_auth_required"
           : failed && networkUnavailable
-            ? "kimi_network_unavailable"
-            : null,
-      sessionId: resolvedSessionId,
-      sessionParams: resolvedSessionParams,
-      sessionDisplayId: resolvedSessionId,
-      provider: "moonshot",
-      biller: "moonshot",
-      model: model || null,
-      billingType,
-      resultJson,
-      summary: attempt.parsed.summary,
-      clearSession: Boolean(clearSessionOnMissingSession && !resolvedSessionId),
+          ? "kimi_network_unavailable"
+          : null,
+        sessionId: resolvedSessionId,
+        sessionParams: resolvedSessionParams,
+        sessionDisplayId: resolvedSessionId,
+        provider: "moonshot",
+        biller: "moonshot",
+        model: model || null,
+        billingType,
+        resultJson,
+        summary: attempt.parsed.summary,
+        clearSession: Boolean(clearSessionOnMissingSession && !resolvedSessionId),
+      };
     };
-  };
 
-  try {
     const initial = await runAttempt(sessionId);
     if (
       sessionId &&
@@ -938,14 +769,7 @@ export async function execute(
       await Promise.all([
         taskcoreBridge?.stop(),
         restoreRemoteWorkspace?.(),
-        localSkillsDir
-          ? fs
-              .rm(path.dirname(localSkillsDir), {
-                recursive: true,
-                force: true,
-              })
-              .catch(() => undefined)
-          : Promise.resolve(),
+        localSkillsDir ? fs.rm(path.dirname(localSkillsDir), { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
       ]);
     }
   }
