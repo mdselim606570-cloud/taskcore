@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +13,7 @@ const {
 } = vi.hoisted(() => ({
   prepareWorkspaceForSshExecution: vi.fn(async () => ({ gitBacked: false })),
   restoreWorkspaceFromSshExecution: vi.fn(async () => undefined),
-  runSshCommand: vi.fn(async () => ({
+  runSshCommand: vi.fn(async (_spec?: unknown, _command?: string, _options?: unknown) => ({
     stdout: Buffer.from('{"token":"remote"}\n').toString("base64"),
     stderr: "",
   })),
@@ -37,56 +39,31 @@ describe("remote managed runtime", () => {
     cleanupDirs.push(root);
     await mkdir(path.join(root, "node_modules"));
     await writeFile(path.join(root, ".gitignore"), "node_modules/\n");
-    await writeFile(
-      path.join(root, "node_modules", "personal.bin"),
-      Buffer.from([0, 255, 1]),
-    );
+    await writeFile(path.join(root, "node_modules", "personal.bin"), Buffer.from([0, 255, 1]));
     const prepared = await prepareRemoteManagedRuntime({
-      spec: {
-        host: "127.0.0.1",
-        port: 2222,
-        username: "fixture",
-        remoteWorkspacePath: "/app",
-        remoteCwd: "/app",
-        privateKey: "PRIVATE KEY",
-        knownHosts: "KNOWN HOSTS",
-        strictHostKeyChecking: true,
-      },
-      runId: "plain",
-      adapterKey: "test",
-      workspaceLocalDir: root,
-      workspaceFileMode: "all",
-      workspaceExclude: ["explicitly-excluded"],
+      spec: { host: "127.0.0.1", port: 2222, username: "fixture", remoteWorkspacePath: "/app", remoteCwd: "/app",
+        privateKey: "PRIVATE KEY", knownHosts: "KNOWN HOSTS", strictHostKeyChecking: true },
+      runId: "plain", adapterKey: "test", workspaceLocalDir: root,
+      workspaceFileMode: "all", workspaceExclude: ["explicitly-excluded"],
     });
-    expect(prepareWorkspaceForSshExecution).toHaveBeenCalledWith(
-      expect.objectContaining({
-        localDir: root,
-        remoteDir: prepared.workspaceRemoteDir,
-        workspaceFileMode: "all",
-        workspaceExclude: ["explicitly-excluded"],
-      }),
-    );
+    expect(prepareWorkspaceForSshExecution).toHaveBeenCalledWith(expect.objectContaining({
+      localDir: root, remoteDir: prepared.workspaceRemoteDir, workspaceFileMode: "all", workspaceExclude: ["explicitly-excluded"],
+    }));
     await prepared.restoreWorkspace();
-    expect(restoreWorkspaceFromSshExecution).toHaveBeenCalledWith(
-      expect.objectContaining({
-        restoreGitHistory: false,
-        baselineSnapshot: expect.objectContaining({
-          exclude: [".taskcore-runtime", "explicitly-excluded"],
-          entries: expect.any(Map),
-        }),
+    expect(restoreWorkspaceFromSshExecution).toHaveBeenCalledWith(expect.objectContaining({
+      restoreGitHistory: false, baselineSnapshot: expect.objectContaining({
+        exclude: [".taskcore-runtime", "explicitly-excluded"],
+        entries: expect.any(Map),
       }),
-    );
-    const args = vi.mocked(restoreWorkspaceFromSshExecution).mock
-      .calls[0] as unknown as [
-      { baselineSnapshot: { entries: Map<string, unknown> } },
-    ];
-    expect(
-      args[0].baselineSnapshot.entries.has("node_modules/personal.bin"),
-    ).toBe(true);
+    }));
+    const args = vi.mocked(restoreWorkspaceFromSshExecution).mock.calls[0] as unknown as [{ baselineSnapshot: { entries: Map<string, unknown> } }];
+    expect(args[0].baselineSnapshot.entries.has("node_modules/personal.bin")).toBe(true);
   });
+
 
   afterEach(async () => {
     vi.clearAllMocks();
+    runSshCommand.mockReset().mockResolvedValue({ stdout: Buffer.from('{"token":"remote"}\n').toString("base64"), stderr: "" });
     while (cleanupDirs.length > 0) {
       const dir = cleanupDirs.pop();
       if (!dir) continue;
@@ -94,20 +71,73 @@ describe("remote managed runtime", () => {
     }
   });
 
+  it("isolates managed credentials for overlapping in-place SSH runs and removes each private runtime after copy-back", async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-ssh-credentials-"));
+    cleanupDirs.push(rootDir);
+    const homeDir = path.join(rootDir, "selected-account");
+    await mkdir(homeDir);
+    await writeFile(path.join(homeDir, "auth.json"), '{"account":"selected-agent"}');
+    runSshCommand.mockResolvedValueOnce({ stdout: "/tmp/taskcore-ssh-runtime.first\n", stderr: "" })
+      .mockResolvedValueOnce({ stdout: "/tmp/taskcore-ssh-runtime.second\n", stderr: "" });
+    const restore = vi.fn(async () => {});
+    const input = {
+      spec: { host: "127.0.0.1", port: 2222, username: "fixture", remoteWorkspacePath: "/app", remoteCwd: "/app", privateKey: null, knownHosts: null, strictHostKeyChecking: true },
+      runId: "first", adapterKey: "codex", workspaceLocalDir: rootDir, syncWorkspace: false, privateRuntime: true,
+      assets: [{ key: "home", localDir: homeDir, restore }],
+    };
+    const first = await prepareRemoteManagedRuntime(input);
+    const second = await prepareRemoteManagedRuntime({ ...input, runId: "second" });
+    expect(first.runtimeRootDir).toBe("/tmp/taskcore-ssh-runtime.first");
+    expect(second.runtimeRootDir).toBe("/tmp/taskcore-ssh-runtime.second");
+    expect(first.assetDirs.home).not.toBe(second.assetDirs.home);
+    await Promise.all([first.restoreWorkspace(), first.restoreWorkspace()]);
+    await first.restoreWorkspace();
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(restore).toHaveBeenCalledWith(expect.objectContaining({ assetDir: "/tmp/taskcore-ssh-runtime.first/home" }));
+    expect(runSshCommand).toHaveBeenCalledWith(expect.anything(), "rm -rf -- '/tmp/taskcore-ssh-runtime.first'", expect.anything());
+    expect(runSshCommand.mock.calls.some(call => call[1] === "rm -rf -- '/tmp/taskcore-ssh-runtime.second'")).toBe(false);
+    expect(prepareWorkspaceForSshExecution).not.toHaveBeenCalled();
+    await second.restoreWorkspace();
+  });
+
+  it("retains an ACP credential home across turns until its session owner disposes it", async () => {
+    runSshCommand.mockResolvedValueOnce({ stdout: "/tmp/taskcore-ssh-runtime.retained\n", stderr: "" });
+    const restore = vi.fn(async () => {});
+    const runtime = await prepareRemoteManagedRuntime({
+      spec: { host: "127.0.0.1", port: 2222, username: "fixture", remoteWorkspacePath: "/app", remoteCwd: "/app", privateKey: null, knownHosts: null, strictHostKeyChecking: true },
+      runId: "retained", adapterKey: "codex", workspaceLocalDir: "/unused", syncWorkspace: false,
+      privateRuntime: true, retainRuntime: true, assets: [{ key: "home", localDir: "/fixture", restore }],
+    });
+    await runtime.restoreWorkspace();
+    await runtime.restoreWorkspace();
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(runSshCommand).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("rm -rf"), expect.anything());
+    await runtime.disposeRuntime();
+    await runtime.disposeRuntime();
+    expect(runSshCommand.mock.calls.filter(call => call[1]?.includes("rm -rf"))).toHaveLength(1);
+  });
+
+  it.each(["staging", "refresh"])("removes a private credential home after a %s failure", async phase => {
+    runSshCommand.mockResolvedValueOnce({ stdout: "/tmp/taskcore-ssh-runtime.failed\n", stderr: "" });
+    if (phase === "staging") syncDirectoryToSsh.mockRejectedValueOnce(new Error("staging failed"));
+    const prepare = prepareRemoteManagedRuntime({
+      spec: { host: "127.0.0.1", port: 2222, username: "fixture", remoteWorkspacePath: "/app", remoteCwd: "/app", privateKey: null, knownHosts: null, strictHostKeyChecking: true },
+      runId: "failed", adapterKey: "codex", workspaceLocalDir: "/unused", syncWorkspace: false, privateRuntime: true,
+      assets: [{ key: "home", localDir: "/fixture", restore: async () => { throw new Error("refresh failed"); } }],
+    });
+    if (phase === "staging") await expect(prepare).rejects.toThrow("staging failed");
+    else await expect((await prepare).restoreWorkspace()).rejects.toThrow("refresh failed");
+    expect(runSshCommand).toHaveBeenCalledWith(expect.anything(), "rm -rf -- '/tmp/taskcore-ssh-runtime.failed'", expect.anything());
+  });
+
   it("restores runtime assets without restoring an in-place SSH workspace", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-remote-runtime-assets-only-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-assets-only-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const homeDir = path.join(rootDir, "home");
     await mkdir(workspaceDir, { recursive: true });
     await mkdir(homeDir, { recursive: true });
-    await writeFile(
-      path.join(homeDir, "auth.json"),
-      '{"token":"host"}\n',
-      "utf8",
-    );
+    await writeFile(path.join(homeDir, "auth.json"), '{"token":"host"}\n', "utf8");
 
     let restoredAuth = "";
     const prepared = await prepareRemoteManagedRuntime({
@@ -131,37 +161,74 @@ describe("remote managed runtime", () => {
           key: "home",
           localDir: homeDir,
           restore: async ({ assetDir, readFile }) => {
-            restoredAuth = (
-              await readFile(path.posix.join(assetDir, "auth.json"))
-            ).toString("utf8");
+            restoredAuth = (await readFile(path.posix.join(assetDir, "auth.json"))).toString("utf8");
           },
         },
       ],
     });
 
     expect(prepareWorkspaceForSshExecution).not.toHaveBeenCalled();
-    expect(syncDirectoryToSsh).toHaveBeenCalledWith(
-      expect.objectContaining({
-        localDir: homeDir,
-        remoteDir: "/app/.taskcore-runtime/codex/home",
-      }),
-    );
+    expect(syncDirectoryToSsh).toHaveBeenCalledWith(expect.objectContaining({
+      localDir: homeDir,
+      remoteDir: "/app/.taskcore-runtime/codex/home",
+    }));
 
     await prepared.restoreWorkspace();
 
     expect(restoreWorkspaceFromSshExecution).not.toHaveBeenCalled();
     expect(runSshCommand).toHaveBeenCalledWith(
       expect.anything(),
-      "base64 < '/app/.taskcore-runtime/codex/home/auth.json'",
+      expect.stringContaining("base64 < '/app/.taskcore-runtime/codex/home/auth.json'"),
       { maxBuffer: 1024 * 1024 },
     );
     expect(restoredAuth).toBe('{"token":"remote"}\n');
   });
 
+  it.each(["missing", "missing with SSH warning", "present", "read failure", "connection failure"])(
+    "preserves SSH file-read error semantics for %s files",
+    async outcome => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "taskcore-ssh-file-read-"));
+      cleanupDirs.push(root);
+      const remoteCwd = path.join(root, "remote's workspace");
+      const assetDir = path.join(remoteCwd, ".taskcore-runtime", "codex", "home");
+      await mkdir(assetDir, { recursive: true });
+      const content = Buffer.from([0, 255, 1, 10]);
+      if (!outcome.startsWith("missing")) await writeFile(path.join(assetDir, "auth.json"), content);
+      const transportError = Object.assign(new Error("fixture SSH connection failed"), { code: 255 });
+      runSshCommand.mockImplementationOnce(async (_spec, command) => {
+        if (outcome === "connection failure") throw transportError;
+        const script = outcome === "read failure"
+          ? `base64() { printf '%s\\n' 'fixture read failure' >&2; return 44; }; ${command}`
+          : outcome === "missing with SSH warning"
+            ? `printf '%s\\n' 'fixture SSH host-key warning' >&2; ${command}`
+            : command!;
+        return promisify(execFile)("sh", ["-c", script!]);
+      });
+      let bytes: Buffer | undefined;
+      const prepared = await prepareRemoteManagedRuntime({
+        spec: { host: "ssh.example.test", port: 22, username: "agent", remoteWorkspacePath: remoteCwd,
+          remoteCwd, privateKey: null, knownHosts: null, strictHostKeyChecking: true },
+        runId: "read-file", adapterKey: "codex", workspaceLocalDir: root, workspaceRemoteDir: remoteCwd,
+        syncWorkspace: false,
+        assets: [{ key: "home", localDir: root, restore: async ({ assetDir, readFile }) => {
+          bytes = await readFile(path.posix.join(assetDir, "auth.json"));
+        } }],
+      });
+      if (outcome === "present") {
+        await prepared.restoreWorkspace();
+        expect(bytes).toEqual(content);
+      } else if (outcome.startsWith("missing")) {
+        await expect(prepared.restoreWorkspace()).rejects.toMatchObject({ code: "ENOENT" });
+      } else if (outcome === "connection failure") {
+        await expect(prepared.restoreWorkspace()).rejects.toBe(transportError);
+      } else {
+        await expect(prepared.restoreWorkspace()).rejects.toMatchObject({ code: 44, stderr: "fixture read failure\n" });
+      }
+    },
+  );
+
   it("stages each additional project into its own isolated SSH dir, isolating one failure", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-remote-runtime-additional-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-additional-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const firstDir = path.join(rootDir, "referenced-first");
@@ -170,13 +237,10 @@ describe("remote managed runtime", () => {
     await mkdir(workspaceDir, { recursive: true });
 
     // The transfer rejects only for the broken project's directory.
-    syncDirectoryToSsh.mockImplementation(
-      async (input: { localDir: string }) => {
-        if (input.localDir === brokenDir)
-          throw new Error("ssh transfer failed");
-        return undefined;
-      },
-    );
+    syncDirectoryToSsh.mockImplementation(async (input: { localDir: string }) => {
+      if (input.localDir === brokenDir) throw new Error("ssh transfer failed");
+      return undefined;
+    });
 
     const prepared = await prepareRemoteManagedRuntime({
       spec: {
@@ -195,55 +259,30 @@ describe("remote managed runtime", () => {
       workspaceRemoteDir: "/app",
       syncWorkspace: false,
       additionalSources: [
-        {
-          localPath: firstDir,
-          projectId: "first",
-          ignoreResolution: { kind: "other" },
-        },
-        {
-          localPath: brokenDir,
-          projectId: "broken",
-          ignoreResolution: { kind: "other" },
-        },
-        {
-          localPath: secondDir,
-          projectId: "second",
-          ignoreResolution: { kind: "other" },
-        },
+        { localPath: firstDir, projectId: "first", ignoreResolution: { kind: "other" } },
+        { localPath: brokenDir, projectId: "broken", ignoreResolution: { kind: "other" } },
+        { localPath: secondDir, projectId: "second", ignoreResolution: { kind: "other" } },
       ],
     });
 
     // Each healthy project staged into its OWN isolated dir under the runtime
     // root; the broken one is skipped, not fatal.
-    expect(Object.keys(prepared.additionalSourceDirs).sort()).toEqual([
-      "first",
-      "second",
-    ]);
-    expect(prepared.additionalSourceDirs.first).toBe(
-      "/app/.taskcore-runtime/codex/project-first",
-    );
-    expect(prepared.additionalSourceDirs.second).toBe(
-      "/app/.taskcore-runtime/codex/project-second",
-    );
+    expect(Object.keys(prepared.additionalSourceDirs).sort()).toEqual(["first", "second"]);
+    expect(prepared.additionalSourceDirs.first).toBe("/app/.taskcore-runtime/codex/project-first");
+    expect(prepared.additionalSourceDirs.second).toBe("/app/.taskcore-runtime/codex/project-second");
     expect(prepared.additionalSourceDirs.broken).toBeUndefined();
-    expect(syncDirectoryToSsh).toHaveBeenCalledWith(
-      expect.objectContaining({
-        localDir: firstDir,
-        remoteDir: "/app/.taskcore-runtime/codex/project-first",
-      }),
-    );
-    expect(syncDirectoryToSsh).toHaveBeenCalledWith(
-      expect.objectContaining({
-        localDir: secondDir,
-        remoteDir: "/app/.taskcore-runtime/codex/project-second",
-      }),
-    );
+    expect(syncDirectoryToSsh).toHaveBeenCalledWith(expect.objectContaining({
+      localDir: firstDir,
+      remoteDir: "/app/.taskcore-runtime/codex/project-first",
+    }));
+    expect(syncDirectoryToSsh).toHaveBeenCalledWith(expect.objectContaining({
+      localDir: secondDir,
+      remoteDir: "/app/.taskcore-runtime/codex/project-second",
+    }));
   });
 
   it("skips an additional project whose localPath is not absolute", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-remote-runtime-relative-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-relative-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const healthyDir = path.join(rootDir, "referenced-healthy");
@@ -266,33 +305,21 @@ describe("remote managed runtime", () => {
       workspaceRemoteDir: "/app",
       syncWorkspace: false,
       additionalSources: [
-        {
-          localPath: "relative/referenced",
-          projectId: "relative",
-          ignoreResolution: { kind: "other" },
-        },
-        {
-          localPath: healthyDir,
-          projectId: "healthy",
-          ignoreResolution: { kind: "other" },
-        },
+        { localPath: "relative/referenced", projectId: "relative", ignoreResolution: { kind: "other" } },
+        { localPath: healthyDir, projectId: "healthy", ignoreResolution: { kind: "other" } },
       ],
     });
 
     // The relative-path project never reaches the transfer and is skipped; the
     // absolute-path project still stages.
     expect(Object.keys(prepared.additionalSourceDirs)).toEqual(["healthy"]);
-    expect(syncDirectoryToSsh).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        localDir: "relative/referenced",
-      }),
-    );
+    expect(syncDirectoryToSsh).not.toHaveBeenCalledWith(expect.objectContaining({
+      localDir: "relative/referenced",
+    }));
   });
 
   it("passes a project's resolved Git-ignored paths to the SSH exclude list, escaped", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-remote-runtime-ignore-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-ignore-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const projectDir = path.join(rootDir, "referenced-project");
@@ -318,17 +345,12 @@ describe("remote managed runtime", () => {
         {
           localPath: projectDir,
           projectId: "proj",
-          ignoreResolution: {
-            kind: "git",
-            ignoredPaths: ["secret.env", "build", "weird[1].txt"],
-          },
+          ignoreResolution: { kind: "git", ignoredPaths: ["secret.env", "build", "weird[1].txt"] },
         },
       ],
     });
 
-    const call = syncDirectoryToSsh.mock.calls.find(
-      (entry) => entry[0].localDir === projectDir,
-    );
+    const call = syncDirectoryToSsh.mock.calls.find((entry) => entry[0].localDir === projectDir);
     expect(call).toBeDefined();
     const exclude = (call![0] as { exclude?: string[] }).exclude ?? [];
     // The resolved ignored paths ride the exclude list, glob-escaped, on top of
@@ -340,9 +362,7 @@ describe("remote managed runtime", () => {
   });
 
   it("skips a project whose ignore resolution failed without ever calling syncDirectoryToSsh for it", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-remote-runtime-failed-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-failed-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const healthyDir = path.join(rootDir, "referenced-healthy");
@@ -366,31 +386,19 @@ describe("remote managed runtime", () => {
       workspaceRemoteDir: "/app",
       syncWorkspace: false,
       additionalSources: [
-        {
-          localPath: healthyDir,
-          projectId: "healthy",
-          ignoreResolution: { kind: "other" },
-        },
-        {
-          localPath: failedDir,
-          projectId: "failed",
-          ignoreResolution: { kind: "failed", reason: "git status timed out" },
-        },
+        { localPath: healthyDir, projectId: "healthy", ignoreResolution: { kind: "other" } },
+        { localPath: failedDir, projectId: "failed", ignoreResolution: { kind: "failed", reason: "git status timed out" } },
       ],
     });
 
     // Fail closed: the failed project never reaches the transfer at all — no
     // bytes are sent for it — while the healthy project still stages.
     expect(Object.keys(prepared.additionalSourceDirs)).toEqual(["healthy"]);
-    expect(syncDirectoryToSsh).not.toHaveBeenCalledWith(
-      expect.objectContaining({ localDir: failedDir }),
-    );
+    expect(syncDirectoryToSsh).not.toHaveBeenCalledWith(expect.objectContaining({ localDir: failedDir }));
   });
 
   it("never leaks a raw absolute path into the remote per-project staging warning", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-remote-runtime-redact-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-remote-runtime-redact-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const failedDir = path.join(rootDir, "referenced-failed");
@@ -417,9 +425,7 @@ describe("remote managed runtime", () => {
     }
     expect(ignoreResolution.kind).toBe("failed");
 
-    const warnSpy = vi
-      .spyOn(console, "warn")
-      .mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await prepareRemoteManagedRuntime({
         spec: {
@@ -437,14 +443,10 @@ describe("remote managed runtime", () => {
         workspaceLocalDir: workspaceDir,
         workspaceRemoteDir: "/app",
         syncWorkspace: false,
-        additionalSources: [
-          { localPath: failedDir, projectId: "failed", ignoreResolution },
-        ],
+        additionalSources: [{ localPath: failedDir, projectId: "failed", ignoreResolution }],
       });
 
-      const warnedText = warnSpy.mock.calls
-        .map((call) => call.join(" "))
-        .join("\n");
+      const warnedText = warnSpy.mock.calls.map((call) => call.join(" ")).join("\n");
       expect(warnedText).toContain("failed");
       expect(warnedText).not.toContain(sensitivePath);
       expect(warnedText).not.toContain(failedDir);
