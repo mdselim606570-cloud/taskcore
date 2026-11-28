@@ -1,7 +1,7 @@
 ---
 name: summarize-status
 description: Write a short, colloquial summary for a Taskcore summary slot: open with the 1–3 specific, concrete actions the reader needs to take right now to unblock the work, then a brief plain-language status, streaming progress as it works.
-key: taskcore/bundled/taskcore-operations/summarize-status
+key: khulnasoft/bundled/taskcore-operations/summarize-status
 recommendedForRoles:
   - general
   - manager
