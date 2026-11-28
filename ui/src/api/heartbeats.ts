@@ -1,4 +1,5 @@
 import type { AgentAppearance } from "@taskcore/shared";
+import { HEARTBEAT_RUN_LIST_DEFAULT_LIMIT } from "@taskcore/shared";
 import type { IssueRecoveryAction } from "@taskcore/shared";
 import type {
   HeartbeatRun,
@@ -22,6 +23,8 @@ export interface ActiveRunForIssue {
   execution?: HeartbeatRun["execution"];
   id: string;
   runtimeMode?: "legacy" | "native";
+  wakeupRequestId?: string | null;
+  queuedCommentSourceWakeIds?: string[] | null;
   status: string;
   invocationSource: string;
   triggerDetail: string | null;
@@ -55,6 +58,8 @@ export interface LiveRunForIssue {
   execution?: HeartbeatRun["execution"];
   id: string;
   runtimeMode?: "legacy" | "native";
+  wakeupRequestId?: string | null;
+  queuedCommentSourceWakeIds?: string[] | null;
   status: string;
   invocationSource: string;
   triggerDetail: string | null;
@@ -104,12 +109,10 @@ export type RuntimeRequestResolution =
   | { action: "accept" | "accept_for_session" | "decline" | "cancel" }
   | { action: "submit"; answers: Record<string, { answers: string[] }> }
   | { action: "submit"; content: Record<string, unknown> }
-  | {
-      action: "submit";
-      response: import("@taskcore/adapter-utils").TaskcoreQuestionResponse;
-    };
+  | { action: "submit"; response: import("@taskcore/adapter-utils").TaskcoreQuestionResponse };
 
 export interface HeartbeatRunListOptions {
+  latestFailuresOnly?: boolean;
   summary?: boolean;
 }
 
@@ -119,45 +122,37 @@ export interface ProviderTraceInspection {
 }
 
 export const heartbeatsApi = {
-  executionForIssue: (issueId: string) =>
-    api.get<{
-      runId: string;
-      agentId: string;
-      recoveryAction: IssueRecoveryAction | null;
-      execution: HeartbeatRun["execution"];
-    } | null>(`/issues/${issueId}/execution`),
+  executionForIssue: (issueId: string) => api.get<{ runId: string; agentId: string; recoveryAction: IssueRecoveryAction | null; execution: HeartbeatRun["execution"] } | null>(`/issues/${issueId}/execution`),
   list: (
     companyId: string,
     agentId?: string,
-    limit?: number,
+    limit = HEARTBEAT_RUN_LIST_DEFAULT_LIMIT,
     options: HeartbeatRunListOptions = {},
   ) => {
     const searchParams = new URLSearchParams();
     if (agentId) searchParams.set("agentId", agentId);
     if (limit) searchParams.set("limit", String(limit));
     if (options.summary) searchParams.set("summary", "true");
+    if (options.latestFailuresOnly) searchParams.set("latestFailuresOnly", "true");
     const qs = searchParams.toString();
     return api.get<HeartbeatRun[]>(
       `/companies/${companyId}/heartbeat-runs${qs ? `?${qs}` : ""}`,
     );
   },
   get: (runId: string) => api.get<HeartbeatRun>(`/heartbeat-runs/${runId}`),
-  events: (
-    runId: string,
-    afterSeq = 0,
-    limit = 200,
-    options?: RequestOptions,
-  ) =>
+  conversationEvents: (runId: string, afterSeq = 0, limit = 200, options?: RequestOptions) =>
+    api.get<HeartbeatRunEvent[]>(
+      `/heartbeat-runs/${runId}/events?view=conversation&afterSeq=${encodeURIComponent(String(afterSeq))}&limit=${encodeURIComponent(String(limit))}`,
+      options,
+    ),
+  taskPanelActivations: (runId: string, options?: RequestOptions) =>
+    api.get<Array<{ pluginKey: string; slotId: string }>>(`/heartbeat-runs/${encodeURIComponent(runId)}/events?view=plugin-panels`, options),
+  events: (runId: string, afterSeq = 0, limit = 200, options?: RequestOptions) =>
     api.get<HeartbeatRunEvent[]>(
       `/heartbeat-runs/${runId}/events?afterSeq=${encodeURIComponent(String(afterSeq))}&limit=${encodeURIComponent(String(limit))}`,
       options,
     ),
-  log: (
-    runId: string,
-    offset = 0,
-    limitBytes = 256000,
-    options?: RequestOptions,
-  ) =>
+  log: (runId: string, offset = 0, limitBytes = 256000, options?: RequestOptions & { alignStartToRecord?: boolean }) =>
     api.get<{
       runId: string;
       store: string;
@@ -165,7 +160,7 @@ export const heartbeatsApi = {
       content: string;
       nextOffset?: number;
     }>(
-      `/heartbeat-runs/${runId}/log?offset=${encodeURIComponent(String(offset))}&limitBytes=${encodeURIComponent(String(limitBytes))}`,
+      `/heartbeat-runs/${runId}/log?offset=${encodeURIComponent(String(offset))}&limitBytes=${encodeURIComponent(String(limitBytes))}${options?.alignStartToRecord ? "&alignStartToRecord=true" : ""}`,
       options,
     ),
   workspaceOperations: (runId: string) =>
@@ -175,9 +170,7 @@ export const heartbeatsApi = {
   providerTrace: (runId: string) =>
     api.get<ProviderTraceInspection>(`/heartbeat-runs/${runId}/provider-trace`),
   providerTraceMetadata: (companyId: string, runIds: string[]) => {
-    const params = new URLSearchParams({
-      runIds: runIds.slice(0, 100).join(","),
-    });
+    const params = new URLSearchParams({ runIds: runIds.slice(0, 100).join(",") });
     return api.get<ProviderTraceMetadata[]>(
       `/companies/${companyId}/provider-traces?${params.toString()}`,
     );
@@ -201,10 +194,7 @@ export const heartbeatsApi = {
       const body = (await response.json().catch(() => null)) as {
         error?: string;
       } | null;
-      const recovery = tenantSessionRecovery.recoverIfNeeded(
-        response.status,
-        body,
-      );
+      const recovery = tenantSessionRecovery.recoverIfNeeded(response.status, body);
       if (recovery) return recovery;
       throw new Error(
         body?.error ?? `Trace download failed: ${response.status}`,
@@ -226,8 +216,20 @@ export const heartbeatsApi = {
     }>(
       `/workspace-operations/${operationId}/log?offset=${encodeURIComponent(String(offset))}&limitBytes=${encodeURIComponent(String(limitBytes))}`,
     ),
-  cancel: (runId: string) =>
-    api.post<void>(`/heartbeat-runs/${runId}/cancel`, {}),
+  cancel: async (runId: string, options?: { cancellationRequestId: string }) => {
+    const run = await api.post<HeartbeatRun | null>(`/heartbeat-runs/${runId}/cancel`, options ?? {});
+    if (options && run?.status !== "cancelled") {
+      const value = run?.resultJson?.nativeCancellation;
+      const intent = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+      const pending = run?.id === runId && intent?.schema === "taskcore.native-cancellation.v1"
+        && intent.runId === runId && intent.companyId === run.companyId
+        && intent.intentId === `native-cancellation:${options.cancellationRequestId}` && intent.scope === "run"
+        && intent.dispatchState === "pending" && intent.dispatched === false
+        && typeof intent.intentAuditId === "string" && intent.intentAuditId.length > 0;
+      if (!pending) throw new Error("Stop was not accepted because the run changed.");
+    }
+    return run;
+  },
   resolveRuntimeRequest: (input: {
     runId: string;
     requestId: string;
@@ -256,8 +258,7 @@ export const heartbeatsApi = {
     api.get<ActiveRunForIssue | null>(`/issues/${issueId}/active-run`),
   liveRunsForCompany: (
     companyId: string,
-    options?:
-      number | { minCount?: number; limit?: number; distinctTasks?: boolean },
+    options?: number | { minCount?: number; limit?: number; distinctTasks?: boolean },
   ) => {
     const searchParams = new URLSearchParams();
     if (typeof options === "number") {
