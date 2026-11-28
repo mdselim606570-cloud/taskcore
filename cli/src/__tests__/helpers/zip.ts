@@ -21,22 +21,16 @@ function crc32(bytes: Uint8Array) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export function createStoredZipArchive(
-  files: Record<string, string | Uint8Array>,
-  rootPath: string,
-) {
+export function createStoredZipArchive(files: Record<string, string | Uint8Array>, rootPath: string) {
   const encoder = new TextEncoder();
   const localChunks: Uint8Array[] = [];
   const centralChunks: Uint8Array[] = [];
   let localOffset = 0;
   let entryCount = 0;
 
-  for (const [relativePath, content] of Object.entries(files).sort(
-    ([left], [right]) => left.localeCompare(right),
-  )) {
+  for (const [relativePath, content] of Object.entries(files).sort(([left], [right]) => left.localeCompare(right))) {
     const fileName = encoder.encode(`${rootPath}/${relativePath}`);
-    const body =
-      typeof content === "string" ? encoder.encode(content) : content;
+    const body = typeof content === "string" ? encoder.encode(content) : content;
     const checksum = crc32(body);
 
     const localHeader = new Uint8Array(30 + fileName.length);
@@ -69,14 +63,9 @@ export function createStoredZipArchive(
     entryCount += 1;
   }
 
-  const centralDirectoryLength = centralChunks.reduce(
-    (sum, chunk) => sum + chunk.length,
-    0,
-  );
+  const centralDirectoryLength = centralChunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const archive = new Uint8Array(
-    localChunks.reduce((sum, chunk) => sum + chunk.length, 0) +
-      centralDirectoryLength +
-      22,
+    localChunks.reduce((sum, chunk) => sum + chunk.length, 0) + centralDirectoryLength + 22,
   );
   let offset = 0;
   for (const chunk of localChunks) {
