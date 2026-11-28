@@ -1,4 +1,5 @@
 import profiles from "../acpx-profiles.json" with { type: "json" };
+import compatibility from "../src/live/provider-pack-contract.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -9,7 +10,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -19,23 +19,17 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import {
-  parseProviderPackArguments,
-  materializeCandidateProviderPack,
-  providerPackProviders,
-  providerPackManifestFields,
-} from "./candidate-provider-pack.mjs";
-import {
-  writePortableCopilotShims,
-  writePortableExecutableShim,
-} from "./provider-pack-executable-shims.mjs";
+import { parseProviderPackArguments, materializeCandidateProviderPack, providerPackProviders, providerPackManifestFields, providerPackQualification } from "./candidate-provider-pack.mjs";
+import { smokeKimiProviderPack } from "./kimi-provider-pack-smoke.mjs";
+import { smokeAntigravityProviderPack } from "./antigravity-provider-pack-smoke.mjs";
 import { buildNodeStartupTimeout } from "./build-node-startup-timeout.mjs";
+import { writePortableExecutableShim, writePortableCopilotShims } from "./provider-pack-executable-shims.mjs";
+import { providerPackLibc, removeControllerArtifactsFromProviderPack, removeForeignLibcPackagesFromProviderPack, sha256Tree } from "./provider-pack-runtime-tree.mjs";
+import { packContractDigest } from "./contracts/contract-fingerprints.mjs";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workspaceRoot = resolve(packageRoot, "../..");
-const { output: outputArgument, candidates } = parseProviderPackArguments(
-  process.argv.slice(2),
-);
+const { output: outputArgument, candidates } = parseProviderPackArguments(process.argv.slice(2));
 const outputRoot = resolve(
   process.cwd(),
   outputArgument ?? join(packageRoot, "provider-pack"),
@@ -48,9 +42,7 @@ if (
   throw new Error(`Refusing unsafe provider-pack output path: ${outputRoot}`);
 }
 
-const temporaryParent = realpathSync(
-  mkdtempSync(join(tmpdir(), "taskcore-provider-pack-")),
-);
+const temporaryParent = realpathSync(mkdtempSync(join(tmpdir(), "taskcore-provider-pack-")));
 const temporaryRoot = join(temporaryParent, "pack");
 
 function canonicalJson(value) {
@@ -68,35 +60,6 @@ function sha256File(path) {
   return `sha256:${createHash("sha256")
     .update(readFileSync(path))
     .digest("hex")}`;
-}
-
-function sha256Tree(root) {
-  const hash = createHash("sha256");
-  const visit = (directory, prefix = "") => {
-    const entries = readdirSync(directory, { withFileTypes: true }).sort(
-      (left, right) => left.name.localeCompare(right.name),
-    );
-    for (const entry of entries) {
-      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const absolutePath = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        hash.update(`directory\0${relativePath}\n`);
-        visit(absolutePath, relativePath);
-      } else if (entry.isFile()) {
-        hash.update(`file\0${relativePath}\0${sha256File(absolutePath)}\n`);
-      } else if (entry.isSymbolicLink()) {
-        hash.update(
-          `symlink\0${relativePath}\0${readlinkSync(absolutePath)}\n`,
-        );
-      } else {
-        throw new Error(
-          `Provider pack tree contains unsupported entry ${relativePath}`,
-        );
-      }
-    }
-  };
-  visit(root);
-  return `sha256:${hash.digest("hex")}`;
 }
 
 function writePortableNodeShim(name, entrypoint) {
@@ -129,17 +92,18 @@ try {
   if (deployed.status !== 0) {
     throw new Error(`pnpm deploy failed with exit code ${deployed.status}`);
   }
+  removeControllerArtifactsFromProviderPack(temporaryRoot);
+  const foreignLibcPackages = removeForeignLibcPackagesFromProviderPack(temporaryRoot, providerPackLibc());
+  if (foreignLibcPackages.length) {
+    process.stderr.write(`Removed ${foreignLibcPackages.length} provider-pack packages built for another libc: ${foreignLibcPackages.join(", ")}\n`);
+  }
 
   // Fail the image build if a bridge silently brings back an older/private
   // provider CLI. A direct dependency alone does not deduplicate pnpm's graph.
   const packRequire = createRequire(join(temporaryRoot, "package.json"));
-  const codexAcpRequire = createRequire(
-    packRequire.resolve("@agentclientprotocol/codex-acp/package.json"),
-  );
-  if (
-    realpathSync(codexAcpRequire.resolve("@openai/codex/package.json")) !==
-    realpathSync(packRequire.resolve("@openai/codex/package.json"))
-  ) {
+  const codexAcpRequire = createRequire(packRequire.resolve("@agentclientprotocol/codex-acp/package.json"));
+  if (realpathSync(codexAcpRequire.resolve("@openai/codex/package.json")) !==
+      realpathSync(packRequire.resolve("@openai/codex/package.json"))) {
     throw new Error("Codex ACP must share the image's Codex installation");
   }
 
@@ -168,48 +132,31 @@ try {
   mkdirSync(dirname(stableNodeCommand), { recursive: true, mode: 0o755 });
   copyFileSync(process.execPath, stableNodeCommand);
   chmodSync(stableNodeCommand, 0o755);
-  const relocatedNode = spawnSync(stableNodeCommand, ["--version"], {
-    cwd: temporaryRoot,
-    env: { PATH: "/usr/bin:/bin" },
-    encoding: "utf8",
-    timeout: buildNodeStartupTimeout(),
+  // A freshly copied x64 Mach-O can stall when launched directly from a
+  // translated Node process. Select Rosetta explicitly for this build probe;
+  // native Intel and every other platform still execute the copied bytes directly.
+  const translated = process.platform === "darwin" && process.arch === "x64"
+    && spawnSync("/usr/sbin/sysctl", ["-n", "sysctl.proc_translated"], {
+      encoding: "utf8", timeout: 1_000,
+    }).stdout?.trim() === "1";
+  const relocatedNode = spawnSync(translated ? "/usr/bin/arch" : stableNodeCommand,
+    translated ? ["-x86_64", stableNodeCommand, "--version"] : ["--version"], {
+    cwd: temporaryRoot, env: { PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: buildNodeStartupTimeout(),
   });
-  if (
-    relocatedNode.status !== 0 ||
-    relocatedNode.stdout.trim() !== `v${process.versions.node}`
-  ) {
-    throw new Error(
-      "Provider pack Node is not portable after relocation; build with a standalone Node distribution",
-    );
+  if (relocatedNode.status !== 0 || relocatedNode.stdout.trim() !== `v${process.versions.node}`) {
+    throw new Error("Provider pack Node is not portable after relocation; build with a standalone Node distribution");
   }
 
   const candidateProviders = {};
-  for (const provider of providerPackProviders(
-    process.platform,
-    process.arch,
-    candidates,
-  )) {
+  for (const provider of providerPackProviders(process.platform, process.arch, candidates)) {
     const assetPath = `provider-assets/${provider}/${process.platform}-${process.arch}`;
-    const metadata = await materializeCandidateProviderPack({
-      provider,
-      outputRoot: join(temporaryRoot, assetPath),
-    });
-    if (
-      typeof metadata?.version !== "string" ||
-      !metadata.version ||
-      metadata.version.length > 120 ||
-      !/^sha256:[a-f0-9]{64}$/.test(metadata.profileDigest) ||
-      !/^sha256:[a-f0-9]{64}$/.test(metadata.closureDigest)
-    )
-      throw new Error("Candidate builder omitted its pinned identity");
-    candidateProviders[provider] = {
-      version: metadata.version,
-      profileDigest: metadata.profileDigest,
-      closureDigest: metadata.closureDigest,
-      qualification: provider === "cursor" ? "qualified" : "pending",
-      path: assetPath,
-      sha256: sha256Tree(join(temporaryRoot, assetPath)),
-    };
+    const metadata = await materializeCandidateProviderPack({ provider, outputRoot: join(temporaryRoot, assetPath) });
+    if (typeof metadata?.version !== "string" || !metadata.version || metadata.version.length > 120
+      || !/^sha256:[a-f0-9]{64}$/.test(metadata.profileDigest)
+      || !/^sha256:[a-f0-9]{64}$/.test(metadata.closureDigest)) throw new Error("Candidate builder omitted its pinned identity");
+    candidateProviders[provider] = { version: metadata.version, profileDigest: metadata.profileDigest,
+      closureDigest: metadata.closureDigest, qualification: providerPackQualification(provider), path: assetPath,
+      sha256: sha256Tree(join(temporaryRoot, assetPath)) };
   }
 
   // pnpm's generated .bin shims embed the temporary deployment directory in
@@ -226,28 +173,20 @@ try {
   );
   // Use the ACP bridge's SDK dependency directly, avoiding a second peer-
   // resolved SDK installation just to expose its CLI on the global PATH.
-  const sdkRequire = createRequire(
-    claudeAcpRequire.resolve("@anthropic-ai/claude-agent-sdk"),
-  );
+  const sdkRequire = createRequire(claudeAcpRequire.resolve("@anthropic-ai/claude-agent-sdk"));
   const claudeExecutable = sdkRequire.resolve(
     `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`,
   );
   writePortableExecutableShim(
     temporaryRoot,
     "claude",
-    relative(
-      realpathSync(join(temporaryRoot, "node_modules")),
-      realpathSync(claudeExecutable),
-    ),
+    relative(realpathSync(join(temporaryRoot, "node_modules")), realpathSync(claudeExecutable)),
   );
   writePortableExecutableShim(temporaryRoot, "node", "node/bin/node");
-  writePortableExecutableShim(
-    temporaryRoot,
-    "opencode",
-    "opencode-ai/bin/opencode.exe",
-  );
+  writePortableExecutableShim(temporaryRoot, "opencode", "opencode-ai/bin/opencode.exe");
   writePortableCopilotShims(temporaryRoot);
   writePortableNodeShim("acpx", "acpx/dist/cli.js");
+  writePortableNodeShim("taskcore-runner-copilot-metadata-probe", "../dist/cli/copilot-metadata-probe.js");
   writePortableNodeShim(
     "claude-agent-acp",
     "@agentclientprotocol/claude-agent-acp/dist/index.js",
@@ -266,7 +205,7 @@ try {
       "node_modules",
       ".pnpm",
       "node_modules",
-      "@taskcore",
+      "@khulnasoft",
       "taskcore-runner",
     ),
     { recursive: true, force: true },
@@ -346,7 +285,21 @@ try {
     : spawnSync("git", ["diff", "--quiet", "--", "packages/taskcore-runner"], {
         cwd: workspaceRoot,
       }).status !== 0;
+  // Set only by a publication build of the Runner image (the
+  // `runner-artifacts` Dockerfile target with
+  // TASKCORE_RUNNER_IMAGE_PUBLICATION=1): the identity of the inputs the image
+  // was built from, which is its `inputs-<digest>` tag.
+  // scripts/runner-image-layout.mjs checks it against the image, and refuses
+  // it in a pack from any other build.
+  const runnerInputsDigest = process.env.TASKCORE_RUNNER_INPUTS_DIGEST?.trim();
+  if (runnerInputsDigest && !/^[0-9a-f]{64}$/.test(runnerInputsDigest)) {
+    throw new Error("TASKCORE_RUNNER_INPUTS_DIGEST must be 64 hexadecimal characters");
+  }
   const payload = {
+    compatibility,
+    // Semantic digest of the Runner/pack contracts. Image packs are reused only
+    // by a controller whose bundled pack records the same value.
+    contractDigest: packContractDigest(workspaceRoot),
     pins: {
       nodeMinimum: minimumNodeVersion.join("."),
       codex: profiles.profiles.codex.agentRuntimeVersion,
@@ -358,6 +311,7 @@ try {
     },
     target: { platform: process.platform, architecture: process.arch },
     runnerSourceRevision: `${revision}${dirty ? "-dirty" : ""}`,
+    ...(runnerInputsDigest ? { runnerInputsDigest } : {}),
     distDigest,
     bridgeDigest: `sha256:${createHash("sha256")
       .update(opencodeProxySha)
@@ -368,16 +322,16 @@ try {
       .digest("hex")}`,
     acpxProfileDigests: {
       grok: profiles.profiles.grok.commandDigest,
-      claude: profiles.profiles.claude.commandDigest,
-      codex: profiles.profiles.codex.commandDigest,
+      claude:
+        profiles.profiles.claude.commandDigest,
+      codex:
+        profiles.profiles.codex.commandDigest,
     },
     ...providerPackManifestFields(candidateProviders, candidates),
     artifacts: {
       grokLauncher: {
         path: "dist/providers/grok/launcher.cjs",
-        sha256: sha256File(
-          join(temporaryRoot, "dist/providers/grok/launcher.cjs"),
-        ),
+        sha256: sha256File(join(temporaryRoot, "dist/providers/grok/launcher.cjs")),
       },
       nodeCommand: {
         path: nodeCommand,
@@ -414,6 +368,17 @@ try {
     `${JSON.stringify(manifest, null, 2)}\n`,
     { mode: 0o600 },
   );
+
+  if (payload.providers?.kimi && profiles.profiles.kimi.qualificationStatus !== "pending") {
+    const smoke = await smokeKimiProviderPack(temporaryRoot);
+    process.stdout.write(`${JSON.stringify(smoke)}\n`);
+  }
+  // Credential-free: the packaged closure starts and advertises its native
+  // admission patch. It sends no authentication, session or prompt request.
+  if (payload.providers?.antigravity || payload.candidateProviders?.antigravity) {
+    const smoke = await smokeAntigravityProviderPack(temporaryRoot);
+    process.stdout.write(`${JSON.stringify(smoke)}\n`);
+  }
 
   rmSync(outputRoot, { recursive: true, force: true });
   renameSync(temporaryRoot, outputRoot);
