@@ -11,6 +11,26 @@ afterEach(() => {
 });
 
 describe("authApi.getSession", () => {
+  it("keeps a valid session when optional bootstrap is malformed or belongs to another account", async () => {
+    const session = { session: { id: "session", userId: "one" },
+      user: { id: "one", email: "one@example.com", name: "One", image: null }, sentryDsn: null };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ ...session, boardBootstrap: {
+      userId: "two", companies: [], boardAccess: { userId: "two", isInstanceAdmin: true, companyIds: ["foreign"] },
+    } }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await authApi.getSession()).toEqual(session);
+    fetchMock.mockResolvedValue(Response.json({ ...session, boardBootstrap: { userId: "one", companies: "invalid" } }));
+    expect(await authApi.getSession()).toEqual(session);
+  });
+
+  it("retains a same-account bootstrap alongside the ordinary session", async () => {
+    const session = { session: { id: "session", userId: "one" },
+      user: { id: "one", email: "one@example.com", name: "One", image: null }, sentryDsn: null };
+    const boardBootstrap = { userId: "one", companies: [], boardAccess: { userId: "one", isInstanceAdmin: false, companyIds: [] } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...session, boardBootstrap })));
+    expect(await authApi.getSession()).toEqual({ ...session, boardBootstrap });
+  });
+
   it("returns null for an ordinary local 401", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "unauthorized" }), {
@@ -26,9 +46,7 @@ describe("authApi.getSession", () => {
   it("initiates recovery and stays pending for a Cloud tenant-session 401", async () => {
     const reload = vi.fn();
     const recovery = createTenantSessionRecoveryCoordinator(reload);
-    vi.spyOn(tenantSessionRecovery, "recoverIfNeeded").mockImplementation(
-      recovery.recoverIfNeeded,
-    );
+    vi.spyOn(tenantSessionRecovery, "recoverIfNeeded").mockImplementation(recovery.recoverIfNeeded);
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "tenant_session_required" }), {
         status: 401,
@@ -42,12 +60,8 @@ describe("authApi.getSession", () => {
 
     let settled = false;
     void request.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
+      () => { settled = true; },
+      () => { settled = true; },
     );
     await Promise.resolve();
     expect(settled).toBe(false);
@@ -57,13 +71,10 @@ describe("authApi.getSession", () => {
 describe("authApi.signOut", () => {
   it("returns the managed deployment redirect from the response", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({ success: true, redirectTo: "/cloud/logout" }),
-        {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
+      new Response(JSON.stringify({ success: true, redirectTo: "/cloud/logout" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
     );
     vi.stubGlobal("fetch", fetchMock);
 
