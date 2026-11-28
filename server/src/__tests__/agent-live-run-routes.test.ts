@@ -9,14 +9,19 @@ const mockAgentService = vi.hoisted(() => ({
 }));
 
 const mockHeartbeatService = vi.hoisted(() => ({
+  list: vi.fn(async () => []),
   buildRunOutputSilence: vi.fn(),
+  buildRunOutputSilences: vi.fn(),
   decorateActiveRunStatus: vi.fn(),
   getRunIssueSummary: vi.fn(),
   getActiveRunIssueSummaryForAgent: vi.fn(),
+  getRunReadAccess: vi.fn(),
   getRunLogAccess: vi.fn(),
+  getRunWorkspaceAccess: vi.fn(),
   readLog: vi.fn(),
   wakeup: vi.fn(),
   getRun: vi.fn(),
+  reportAssignedWorkInvariant: vi.fn(),
 }));
 
 const mockIssueService = vi.hoisted(() => ({
@@ -24,6 +29,7 @@ const mockIssueService = vi.hoisted(() => ({
   getByIdentifier: vi.fn(),
 }));
 const mockNativeReviewAssignment = vi.hoisted(() => vi.fn());
+const mockRejectedModelRetryRefusal = vi.hoisted(() => vi.fn());
 
 const mockExecutionProjection = vi.hoisted(() => ({
   executionProjectionForRun: vi.fn(async () => null),
@@ -80,19 +86,15 @@ const mockChatRunRetries = vi.hoisted(() => ({
 }));
 
 function registerModuleMocks() {
-  vi.doMock(
-    "../services/native-runtime/native-review-participant.js",
-    async () => ({
-      ...(await vi.importActual<
-        typeof import("../services/native-runtime/native-review-participant.js")
-      >("../services/native-runtime/native-review-participant.js")),
-      getNativeReviewAssignment: mockNativeReviewAssignment,
-    }),
-  );
-  vi.doMock(
-    "../services/execution-projection.js",
-    () => mockExecutionProjection,
-  );
+  vi.doMock("../services/native-runtime/model-rejected-retry.js", async () => ({
+    ...(await vi.importActual<typeof import("../services/native-runtime/model-rejected-retry.js")>("../services/native-runtime/model-rejected-retry.js")),
+    rejectedModelRetryRefusal: mockRejectedModelRetryRefusal,
+  }));
+  vi.doMock("../services/native-runtime/native-review-participant.js", async () => ({
+    ...(await vi.importActual<typeof import("../services/native-runtime/native-review-participant.js")>("../services/native-runtime/native-review-participant.js")),
+    getNativeReviewAssignment: mockNativeReviewAssignment,
+  }));
+  vi.doMock("../services/execution-projection.js", () => mockExecutionProjection);
   vi.doMock("../routes/authz.js", async () =>
     vi.importActual("../routes/authz.js"),
   );
@@ -121,19 +123,15 @@ function registerModuleMocks() {
     providerTraceStore: () => mockProviderTraceStore,
   }));
 
-  vi.doMock(
-    "../services/provider-trace-workspace-diff-reprojection.js",
-    () => ({
-      projectCodexWorkspaceDiffsFromTrace:
-        mockWorkspaceDiffReprojection.project,
-      persistReprojectedWorkspaceDiffs: mockWorkspaceDiffReprojection.persist,
-    }),
-  );
+  vi.doMock("../services/provider-trace-workspace-diff-reprojection.js", () => ({
+    projectCodexWorkspaceDiffsFromTrace: mockWorkspaceDiffReprojection.project,
+    persistReprojectedWorkspaceDiffs: mockWorkspaceDiffReprojection.persist,
+  }));
 
   vi.doMock("../realtime/runner-prp-ws.js", async () => {
-    const actual = await vi.importActual<
-      typeof import("../realtime/runner-prp-ws.js")
-    >("../realtime/runner-prp-ws.js");
+    const actual = await vi.importActual<typeof import("../realtime/runner-prp-ws.js")>(
+      "../realtime/runner-prp-ws.js",
+    );
     return {
       ...actual,
       queueRunnerPrpRuntimeRequestResolution: mockQueueRuntimeRequestResolution,
@@ -166,6 +164,9 @@ function registerModuleMocks() {
   }));
 }
 
+let agentRoutes: typeof import("../routes/agents.js")["agentRoutes"];
+let errorHandler: typeof import("../middleware/index.js")["errorHandler"];
+
 async function createApp(
   db: Record<string, unknown> = {},
   actor: Record<string, unknown> = {
@@ -177,15 +178,6 @@ async function createApp(
   },
   options: { chatRunRetries?: typeof mockChatRunRetries } = {},
 ) {
-  // Vitest tracks factory-mock resolution in one shared call stack. Importing
-  // these graphs concurrently can drop the services/index factory mock and
-  // accidentally run real DB-backed activity logging against this test stub.
-  const { agentRoutes } = await vi.importActual<
-    typeof import("../routes/agents.js")
-  >("../routes/agents.js");
-  const { errorHandler } = await vi.importActual<
-    typeof import("../middleware/index.js")
-  >("../middleware/index.js");
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -289,7 +281,18 @@ async function requestApp(
 }
 
 describe("agent live run routes", () => {
-  beforeEach(() => {
+  it.each([
+    ["", 200], ["?limit=10&agentId=agent-1&summary=true", 10],
+    ["?limit=99999", 1000], ["?limit=invalid", 200], ["?limit=-10", 1],
+  ])("bounds company history reads for %s", async (query, limit) => {
+    const app = await createApp({});
+    const response = await requestApp(app, baseUrl => request(baseUrl).get(`/api/companies/company-1/heartbeat-runs${query}`));
+    expect(response.status).toBe(200);
+    expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", query.includes("agentId") ? "agent-1" : undefined,
+      limit, { summary: query.includes("summary=true") });
+    expect(mockRunSecretRedactionRegistry.redactForRuns).toHaveBeenCalled();
+  });
+  beforeEach(async () => {
     vi.resetModules();
     vi.doUnmock("../services/agents.js");
     vi.doUnmock("../services/heartbeat.js");
@@ -305,15 +308,14 @@ describe("agent live run routes", () => {
     mockChatRunRetries.prepareFailedChatRunRetry.mockReset();
     mockChatRunRetries.processFailedChatRunRetry.mockReset();
     mockNativeReviewAssignment.mockReset().mockResolvedValue(null);
+    mockRejectedModelRetryRefusal.mockReset().mockResolvedValue(null);
     mockAccessService.canUser.mockResolvedValue(true);
-    mockAccessService.decide.mockImplementation(
-      async (input: { action?: string }) => ({
-        allowed: true,
-        action: input.action,
-        reason: "allow_explicit_grant",
-        explanation: "Allowed by test grant.",
-      }),
-    );
+    mockAccessService.decide.mockImplementation(async (input: { action?: string }) => ({
+      allowed: true,
+      action: input.action,
+      reason: "allow_explicit_grant",
+      explanation: "Allowed by test grant.",
+    }));
     mockAccessService.hasPermission.mockResolvedValue(true);
     mockIssueService.getByIdentifier.mockResolvedValue({
       id: "issue-1",
@@ -343,6 +345,7 @@ describe("agent live run routes", () => {
     });
     mockInstanceSettingsService.listCompanyIds.mockResolvedValue(["company-1"]);
     mockHeartbeatService.buildRunOutputSilence.mockResolvedValue(null);
+    mockHeartbeatService.buildRunOutputSilences.mockImplementation(async (runs: unknown[]) => runs.map(() => null));
     mockHeartbeatService.decorateActiveRunStatus.mockImplementation((run) => ({
       ...run,
       currentStatusMessage: null,
@@ -365,6 +368,12 @@ describe("agent live run routes", () => {
       null,
     );
     mockHeartbeatService.buildRunOutputSilence.mockResolvedValue(null);
+    mockHeartbeatService.getRunReadAccess.mockResolvedValue({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      companyId: "company-1",
+      scopeKind: "company",
+      issueId: null,
+    });
     mockHeartbeatService.getRunLogAccess.mockResolvedValue({
       id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       companyId: "company-1",
@@ -372,6 +381,10 @@ describe("agent live run routes", () => {
       issueId: null,
       logStore: "local_file",
       logRef: "logs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.ndjson",
+    });
+    mockHeartbeatService.getRunWorkspaceAccess.mockResolvedValue({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", companyId: "company-1", scopeKind: "company", issueId: null,
+      executionWorkspaceId: null,
     });
     mockHeartbeatService.readLog.mockResolvedValue({
       runId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -408,15 +421,23 @@ describe("agent live run routes", () => {
     });
     mockProviderTraceStore.getByRun.mockResolvedValue(null);
     mockProviderTraceStore.readExactEntries.mockResolvedValue([]);
-    mockWorkspaceDiffReprojection.project.mockReturnValue({
-      turns: [],
-      skipReasons: [],
-    });
+    mockWorkspaceDiffReprojection.project.mockReturnValue({ turns: [], skipReasons: [] });
     mockWorkspaceDiffReprojection.persist.mockResolvedValue({
       created: 0,
       skipped: 0,
       skipReasons: [],
     });
+
+    // Module loading is fixture setup; each behavioral case keeps its own timeout.
+    // Vitest tracks factory-mock resolution in one shared call stack. Importing
+    // these graphs concurrently can drop the services/index factory mock and
+    // accidentally run real DB-backed activity logging against this test stub.
+    ({ agentRoutes } = await vi.importActual<
+      typeof import("../routes/agents.js")
+    >("../routes/agents.js"));
+    ({ errorHandler } = await vi.importActual<
+      typeof import("../middleware/index.js")
+    >("../middleware/index.js"));
   });
 
   describe("heartbeat run ID validation", () => {
@@ -435,33 +456,25 @@ describe("agent live run routes", () => {
       ["get", "/workspace-operations"],
     ] as const;
 
-    it.each([
-      "undefined",
-      "null",
-      "not-a-uuid",
-      " aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa ",
-    ])("rejects malformed run ID %j before any run lookup", async (runId) => {
-      const app = await createApp();
-      for (const [method, suffix] of routes) {
-        const response = await requestApp(app, (url) =>
-          request(url)
-            [method](
-              `/api/heartbeat-runs/${encodeURIComponent(runId)}${suffix}`,
-            )
-            .send({}),
-        );
-        expect(
-          response.status,
-          `${method} ${suffix}: ${JSON.stringify(response.body)}`,
-        ).toBe(400);
-        expect(response.body).toEqual({ error: "Invalid heartbeat run ID" });
-      }
-      expect(mockHeartbeatService.getRun).not.toHaveBeenCalled();
-      expect(mockHeartbeatService.getRunLogAccess).not.toHaveBeenCalled();
-      expect(mockHeartbeatService.readLog).not.toHaveBeenCalled();
-      expect(mockProviderTraceStore.inspect).not.toHaveBeenCalled();
-      expect(mockLogActivity).not.toHaveBeenCalled();
-    });
+    it.each(["undefined", "null", "not-a-uuid", " aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa "])(
+      "rejects malformed run ID %j before any run lookup",
+      async (runId) => {
+        const app = await createApp();
+        for (const [method, suffix] of routes) {
+          const response = await requestApp(app, (url) =>
+            request(url)[method](`/api/heartbeat-runs/${encodeURIComponent(runId)}${suffix}`).send({}),
+          );
+          expect(response.status, `${method} ${suffix}: ${JSON.stringify(response.body)}`).toBe(400);
+          expect(response.body).toEqual({ error: "Invalid heartbeat run ID" });
+        }
+        expect(mockHeartbeatService.getRun).not.toHaveBeenCalled();
+        expect(mockHeartbeatService.getRunReadAccess).not.toHaveBeenCalled();
+        expect(mockHeartbeatService.getRunLogAccess).not.toHaveBeenCalled();
+        expect(mockHeartbeatService.readLog).not.toHaveBeenCalled();
+        expect(mockProviderTraceStore.inspect).not.toHaveBeenCalled();
+        expect(mockLogActivity).not.toHaveBeenCalled();
+      },
+    );
 
     it("accepts uppercase UUIDs without changing the lookup value", async () => {
       const runId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
@@ -472,59 +485,33 @@ describe("agent live run routes", () => {
       expect(mockHeartbeatService.getRunLogAccess).toHaveBeenCalledWith(runId);
     });
 
-    it.each(["get", "log"])(
-      "keeps missing and cross-company %s lookups indistinguishable",
-      async (kind) => {
-        const lookup =
-          kind === "log"
-            ? mockHeartbeatService.getRunLogAccess
-            : mockHeartbeatService.getRun;
-        const suffix = kind === "log" ? "/log" : "";
-        const app = await createApp(
-          {},
-          {
-            type: "board",
-            userId: "test-user",
-            source: "session",
-            companyIds: ["company-1"],
-          },
+    it.each(["get", "log", "events"])("keeps missing and cross-company %s lookups indistinguishable", async (kind) => {
+      const lookup = kind === "events"
+        ? mockHeartbeatService.getRunReadAccess
+        : kind === "log" ? mockHeartbeatService.getRunLogAccess : mockHeartbeatService.getRun;
+      const suffix = kind === "get" ? "" : `/${kind}`;
+      const app = await createApp({}, {
+        type: "board", userId: "test-user", source: "session", companyIds: ["company-1"],
+      });
+      for (const result of [null, { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", companyId: "company-2" }]) {
+        lookup.mockResolvedValueOnce(result);
+        const response = await requestApp(app, (url) =>
+          request(url).get(`/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa${suffix}`),
         );
-        for (const result of [
-          null,
-          {
-            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            companyId: "company-2",
-          },
-        ]) {
-          lookup.mockResolvedValueOnce(result);
-          const response = await requestApp(app, (url) =>
-            request(url).get(
-              `/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa${suffix}`,
-            ),
-          );
-          expect(response.status).toBe(404);
-          expect(response.body).toEqual({ error: "Heartbeat run not found" });
-        }
-        expect(lookup).toHaveBeenCalledTimes(2);
-        expect(mockHeartbeatService.readLog).not.toHaveBeenCalled();
-      },
-    );
+        expect(response.status).toBe(404);
+        expect(response.body).toEqual({ error: "Heartbeat run not found" });
+      }
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(mockHeartbeatService.readLog).not.toHaveBeenCalled();
+    });
 
     it("keeps board and instance-admin checks ahead of malformed-ID validation", async () => {
-      const app = await createApp(
-        {},
-        { type: "agent", companyId: "company-1", agentId: routeAgentId },
-      );
-      for (const [method, suffix] of routes.filter(
-        ([, suffix]) =>
-          suffix === "/cancel" ||
-          suffix === "/runtime-requests/approval-1/resolve" ||
-          suffix.startsWith("/provider-trace"),
+      const app = await createApp({}, { type: "agent", companyId: "company-1", agentId: routeAgentId });
+      for (const [method, suffix] of routes.filter(([, suffix]) =>
+        suffix === "/cancel" || suffix === "/runtime-requests/approval-1/resolve" || suffix.startsWith("/provider-trace"),
       )) {
         const response = await requestApp(app, (url) =>
-          request(url)
-            [method](`/api/heartbeat-runs/undefined${suffix}`)
-            .send({}),
+          request(url)[method](`/api/heartbeat-runs/undefined${suffix}`).send({}),
         );
         expect(response.status, `${method} ${suffix}`).toBe(403);
       }
@@ -625,18 +612,11 @@ describe("agent live run routes", () => {
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(mockHeartbeatService.decorateActiveRunStatus).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        issueId: "issue-1",
-      }),
+      expect.objectContaining({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", issueId: "issue-1" }),
       { companyId: "company-1", issueId: "issue-1" },
     );
-    expect(
-      mockExecutionProjection.executionProjectionForRun,
-    ).toHaveBeenCalledWith(
-      expect.anything(),
-      "company-1",
-      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    expect(mockExecutionProjection.executionProjectionForRun).toHaveBeenCalledWith(
+      expect.anything(), "company-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     );
     expect(res.body).toMatchObject({
       execution: null,
@@ -648,29 +628,29 @@ describe("agent live run routes", () => {
     });
   });
 
-  it("uses narrow run log metadata lookups for log polling", async () => {
+  it.each([false, true])("uses narrow run log metadata lookups (aligned tail: %s)", async (aligned) => {
     const res = await requestApp(await createApp(), (baseUrl) =>
       request(baseUrl).get(
-        "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/log?offset=12&limitBytes=64",
+        `/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/log?offset=12&limitBytes=64${aligned ? "&alignStartToRecord=true" : ""}`,
       ),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(mockHeartbeatService.getRunLogAccess).toHaveBeenCalledWith(
-      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    );
+    expect(mockHeartbeatService.getRunLogAccess).toHaveBeenCalledWith("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     expect(mockHeartbeatService.readLog).toHaveBeenCalledWith(
       {
         id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         companyId: "company-1",
-        scopeKind: "company",
-        issueId: null,
+      scopeKind: "company",
+      issueId: null,
         logStore: "local_file",
         logRef: "logs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.ndjson",
       },
       {
         offset: 12,
         limitBytes: 64,
+        signal: expect.any(AbortSignal),
+        ...(aligned ? { alignStartToRecord: true } : {}),
       },
     );
     expect(res.body).toEqual({
@@ -682,32 +662,67 @@ describe("agent live run routes", () => {
     });
   });
 
+  it.each([
+    ["was never written", async () => { throw Object.assign(Error("missing"), { name: "NoSuchKey" }); }, 404],
+    ["cannot be read from storage", async () => { throw Error("storage offline"); }, 500],
+  ] as const)("answers an object run log that %s", async (_case, getObject, status) => {
+    const { createObjectRunLogStore } = await vi.importActual<typeof import("../services/object-run-log-store.js")>("../services/object-run-log-store.js");
+    const store = createObjectRunLogStore({
+      provider: {
+        id: "s3",
+        getObject,
+        putObject: async () => { throw Error("unused"); },
+        putObjectConditional: async () => { throw Error("unused"); },
+        headObject: async () => ({ exists: false }),
+        deleteObject: async () => undefined,
+        listObjects: async () => ({ keys: [] }),
+      },
+      keyPrefix: "logs",
+      assertWriterAuthority: async () => undefined,
+    });
+    const handle = { store: "s3_segments" as const, logRef: "company-1/agent-1/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+    mockHeartbeatService.getRunLogAccess.mockResolvedValue({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", companyId: "company-1", scopeKind: "company", issueId: null,
+      logStore: handle.store, logRef: handle.logRef,
+    });
+    mockHeartbeatService.readLog.mockImplementation(async () => store.read(handle));
+
+    const res = await requestApp(await createApp(), (baseUrl) =>
+      request(baseUrl).get("/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/log"),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(status);
+    if (status === 404) expect(res.body).toEqual({ error: "Run log not found" });
+  });
+
+  it("does not read an object run log for another company", async () => {
+    const res = await requestApp(await createApp({}, {
+      type: "board", userId: "board-user", companyIds: ["company-2"], source: "session", isInstanceAdmin: false,
+    }), (baseUrl) => request(baseUrl).get("/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/log"));
+
+    expect(res.status).toBe(404);
+    expect(mockHeartbeatService.readLog).not.toHaveBeenCalled();
+  });
+
   it.each(["skill_test", "task_bridge"])(
     "denies %s keys from company-wide run and workspace logs",
     async (kind) => {
-      mockAccessService.decide.mockImplementation(
-        async (input: { action?: string }) => ({
-          allowed: input.action !== "company_scope:read",
-          action: input.action,
-          reason:
-            input.action === "company_scope:read"
-              ? "deny_key_scope"
-              : "allow_explicit_grant",
-          explanation:
-            input.action === "company_scope:read"
-              ? "Restricted keys cannot read company-wide run telemetry."
-              : "Allowed by test grant.",
-        }),
-      );
+      mockAccessService.decide.mockImplementation(async (input: { action?: string }) => ({
+        allowed: input.action !== "company_scope:read",
+        action: input.action,
+        reason: input.action === "company_scope:read" ? "deny_key_scope" : "allow_explicit_grant",
+        explanation: input.action === "company_scope:read"
+          ? "Restricted keys cannot read company-wide run telemetry."
+          : "Allowed by test grant.",
+      }));
       const actor = {
         type: "agent",
         agentId: routeAgentId,
         companyId: "company-1",
         source: "agent_key",
-        keyScope:
-          kind === "skill_test"
-            ? { kind, issueId: "issue-1" }
-            : { kind, parentIssueId: "issue-1" },
+        keyScope: kind === "skill_test"
+          ? { kind, issueId: "issue-1" }
+          : { kind, parentIssueId: "issue-1" },
       };
       const app = await createApp({}, actor);
       const paths = [
@@ -715,29 +730,75 @@ describe("agent live run routes", () => {
         "/api/companies/company-1/live-runs",
         "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/events",
+        "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/events?view=plugin-panels",
         "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/log",
         "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/workspace-operations",
         "/api/workspace-operations/operation-1/log",
       ];
 
       for (const path of paths) {
-        const res = await requestApp(app, (baseUrl) =>
-          request(baseUrl).get(path),
-        );
+        const res = await requestApp(app, (baseUrl) => request(baseUrl).get(path));
         expect(res.status, `${path}: ${JSON.stringify(res.body)}`).toBe(403);
         expect(res.body.error).toContain("Run telemetry");
       }
 
       expect(mockHeartbeatService.readLog).not.toHaveBeenCalled();
       expect(mockWorkspaceOperationService.readLog).not.toHaveBeenCalled();
-      expect(mockAccessService.decide).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "company_scope:read",
-          resource: { type: "company", companyId: "company-1" },
-        }),
-      );
+      expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "company_scope:read",
+        resource: { type: "company", companyId: "company-1" },
+      }));
     },
   );
+
+  it("reads persisted plugin activation only after normal run-read authorization", async () => {
+    const limit = vi.fn(async () => [{ payload: { namespace: "example.runtime", activityKey: "desktop.used" }, pluginKey: "example.live-view",
+      manifest: { ui: { slots: [{ id: "screen", type: "detailTab", entityTypes: ["agent"], taskSidePanel: { availabilityPath: "/agents/:entityId/ready", activation: { namespace: "example.runtime", activityKey: "desktop.used" } } }] } } }]);
+    const query = { from: vi.fn().mockReturnThis(), innerJoin: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit };
+    const db = { selectDistinct: vi.fn(() => query) };
+    const response = await requestApp(await createApp(db), url => request(url).get(
+      "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/events?view=plugin-panels"));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual([{ pluginKey: "example.live-view", slotId: "screen" }]);
+    expect(limit).toHaveBeenCalledWith(128);
+    expect(mockRunSecretRedactionRegistry.redactForRun).toHaveBeenCalledWith("company-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", [{ pluginKey: "example.live-view", slotId: "screen" }]);
+    mockHeartbeatService.getRunReadAccess.mockResolvedValue(null);
+    const denied = await requestApp(await createApp(db), url => request(url).get(
+      "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/events?view=plugin-panels"));
+    expect(denied.status).toBe(404); expect(limit).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists workspace operations using narrow current run access", async () => {
+    mockHeartbeatService.getRunWorkspaceAccess.mockResolvedValue({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", companyId: "company-1", scopeKind: "company", issueId: null,
+      executionWorkspaceId: " workspace-one ",
+    });
+    mockWorkspaceOperationService.listForRun.mockResolvedValue([]);
+    const response = await requestApp(await createApp(), baseUrl => request(baseUrl)
+      .get("/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/workspace-operations"));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual([]);
+    expect(mockHeartbeatService.getRunWorkspaceAccess).toHaveBeenCalledWith("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    expect(mockHeartbeatService.getRun).not.toHaveBeenCalled();
+    expect(mockWorkspaceOperationService.listForRun).toHaveBeenCalledWith("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "workspace-one");
+  });
+
+  it("lets a board operator read the assigned-work invariant for their company only", async () => {
+    mockHeartbeatService.reportAssignedWorkInvariant.mockResolvedValue({ checked: 3, violationCount: 1, violations: { no_pending_path: 1 } });
+    const board = await request(await createApp()).get("/api/companies/company-1/assigned-work-invariant");
+    expect(board.status).toBe(200);
+    expect(board.body).toMatchObject({ checked: 3, violationCount: 1 });
+    expect(mockHeartbeatService.reportAssignedWorkInvariant).toHaveBeenCalledWith("company-1", { readCondition: expect.anything() });
+
+    mockHeartbeatService.reportAssignedWorkInvariant.mockClear();
+    const member = { type: "board", userId: "member-1", companyIds: ["company-1"], source: "session", isInstanceAdmin: false };
+    const otherCompany = await request(await createApp({}, member)).get("/api/companies/company-2/assigned-work-invariant");
+    expect(otherCompany.status).toBe(403);
+    const agent = await request(await createApp({}, { type: "agent", agentId: routeAgentId, companyId: "company-1" }))
+      .get("/api/companies/company-1/assigned-work-invariant");
+    expect(agent.status).toBe(403);
+    expect(mockHeartbeatService.reportAssignedWorkInvariant).not.toHaveBeenCalled();
+  });
 
   it("caps company live run polling by default", async () => {
     const rows = Array.from({ length: 75 }, (_, index) => ({
@@ -777,13 +838,11 @@ describe("agent live run routes", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(limit).toHaveBeenCalledWith(50);
     expect(res.body).toHaveLength(50);
-    expect(mockRunSecretRedactionRegistry.redactForRuns).toHaveBeenCalledTimes(
-      1,
-    );
+    expect(mockRunSecretRedactionRegistry.redactForRuns).toHaveBeenCalledTimes(1);
     expect(mockRunSecretRedactionRegistry.redactForRun).not.toHaveBeenCalled();
-    expect(mockHeartbeatService.buildRunOutputSilence).toHaveBeenCalledTimes(
-      50,
-    );
+    expect(mockHeartbeatService.buildRunOutputSilence).not.toHaveBeenCalled();
+    expect(mockHeartbeatService.buildRunOutputSilences).toHaveBeenCalledTimes(1);
+    expect(mockHeartbeatService.buildRunOutputSilences.mock.calls[0]![0]).toHaveLength(50);
   });
 
   it("treats explicit zero or invalid live run limit as the capped default", async () => {
@@ -826,9 +885,7 @@ describe("agent live run routes", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(limit).toHaveBeenCalledWith(50);
     expect(res.body).toHaveLength(50);
-    expect(mockRunSecretRedactionRegistry.redactForRuns).toHaveBeenCalledTimes(
-      1,
-    );
+    expect(mockRunSecretRedactionRegistry.redactForRuns).toHaveBeenCalledTimes(1);
     expect(mockRunSecretRedactionRegistry.redactForRun).not.toHaveBeenCalled();
   });
 
@@ -1047,33 +1104,42 @@ describe("agent live run routes", () => {
     });
   });
 
-  it.each(["wakeup", "heartbeat/invoke"])(
-    "lets an operator start an existing agent via %s without creating agents",
-    async (endpoint) => {
-      mockAccessService.decide.mockImplementation(async ({ action }) => ({
-        allowed: action === "agent:wake",
-        explanation: "Missing permission: agents:create",
-      }));
-      const res = await requestApp(
-        await createApp(undefined, {
-          type: "board",
-          userId: "operator",
-          source: "session",
-          companyIds: ["company-1"],
-        }),
-        (url) =>
-          request(url).post(`/api/agents/${routeAgentId}/${endpoint}`).send({}),
-      );
-      expect(res.status, JSON.stringify(res.body)).toBe(202);
-      expect(mockAccessService.decide).toHaveBeenCalledWith(
-        expect.objectContaining({ action: "agent:wake" }),
-      );
-      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-        routeAgentId,
-        expect.objectContaining({ manualUserWake: true }),
-      );
-    },
-  );
+  it.each(["wakeup", "heartbeat/invoke"])("lets an operator start an existing agent via %s without creating agents", async (endpoint) => {
+    mockAccessService.decide.mockImplementation(async ({ action }) => ({
+      allowed: action === "agent:wake", explanation: "Missing permission: agents:create",
+    }));
+    const res = await requestApp(await createApp(undefined, {
+      type: "board", userId: "operator", source: "session", companyIds: ["company-1"],
+    }), url => request(url).post(`/api/agents/${routeAgentId}/${endpoint}`).send({}));
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({ action: "agent:wake" }));
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(routeAgentId, expect.objectContaining({ manualUserWake: true }));
+  });
+
+  it.each([
+    ["heartbeat.task_required", "task_required", "Taskcore Runner requires a task"],
+    ["heartbeat.scheduling_suppressed", "wakeup_skipped", "Wakeup was skipped."],
+  ])("reports %s skipped wakeup receipt accurately for a taskless Taskcore Runner agent", async (receiptReason, expectedReason, expectedMessage) => {
+    mockAgentService.getById.mockResolvedValue({
+      id: routeAgentId,
+      companyId: "company-1",
+      adapterType: "taskcore_runner",
+      status: "active",
+    });
+    mockHeartbeatService.wakeup.mockImplementationOnce(async (_id: string, opts?: { onSkip?: (reason: string) => void }) => {
+      opts?.onSkip?.(receiptReason);
+      return null;
+    });
+    const res = await requestApp(await createApp(), url => request(url)
+      .post(`/api/agents/${routeAgentId}/wakeup`)
+      .send({ source: "on_demand", triggerDetail: "manual" }));
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(res.body).toMatchObject({
+      status: "skipped",
+      reason: expectedReason,
+      message: expect.stringContaining(expectedMessage),
+    });
+  });
 
   describe("exact native model-rejected review retry", () => {
     const reviewContext = {
@@ -1081,170 +1147,73 @@ describe("agent live run routes", () => {
       nativeReviewDecisionId: "66666666-6666-4666-8666-666666666666",
     };
     const selectedRun = {
-      id: failedChatRunId,
-      companyId: "company-1",
-      agentId: routeAgentId,
-      status: "failed",
-      runtimeMode: "native",
-      errorCode: "native_provider_model_rejected",
+      id: failedChatRunId, companyId: "company-1", agentId: routeAgentId,
+      status: "failed", runtimeMode: "native", errorCode: "native_provider_model_rejected",
       nativeIssueId: failedChatIssueId,
       contextSnapshot: { issueId: failedChatIssueId, ...reviewContext },
     };
-    const selectedIssue = {
-      id: failedChatIssueId,
-      companyId: "company-1",
-      status: "in_review",
-      assigneeAgentId: "worker",
-      assigneeUserId: null,
-    };
-    const retryBody = {
-      failedRunId: failedChatRunId,
-      reason: "retry_failed_run",
-    };
+    const selectedIssue = { id: failedChatIssueId, companyId: "company-1", status: "in_review", assigneeAgentId: "worker", assigneeUserId: null };
+    const retryBody = { failedRunId: failedChatRunId, reason: "retry_failed_run" };
     beforeEach(() => {
-      mockAgentService.getById.mockResolvedValue({
-        id: routeAgentId,
-        companyId: "company-1",
-      });
+      mockAgentService.getById.mockResolvedValue({ id: routeAgentId, companyId: "company-1" });
       mockHeartbeatService.getRun.mockResolvedValue(selectedRun);
       mockIssueService.getById.mockResolvedValue(selectedIssue);
-      mockNativeReviewAssignment.mockResolvedValue({
-        interaction: { status: "pending" },
-      });
+      mockNativeReviewAssignment.mockResolvedValue({ interaction: { status: "pending" } });
     });
 
     it("permits the Board to retry the exact pending review using only saved context", async () => {
       const fixture = createFailedChatRetryDb(false);
-      const res = await requestApp(await createApp(fixture.db), (url) =>
-        request(url)
-          .post(`/api/agents/${routeAgentId}/wakeup`)
-          .send({
-            ...retryBody,
-            payload: {
-              issueId: "forged",
-              nativeReviewInteractionId: "forged",
-              nativeReviewDecisionId: "forged",
-            },
-          }),
-      );
+      const res = await requestApp(await createApp(fixture.db), url => request(url).post(`/api/agents/${routeAgentId}/wakeup`).send({
+        ...retryBody, payload: { issueId: "forged", nativeReviewInteractionId: "forged", nativeReviewDecisionId: "forged" },
+      }));
       expect(res.status, JSON.stringify(res.body)).toBe(202);
-      expect(mockNativeReviewAssignment).toHaveBeenCalledExactlyOnceWith(
-        fixture.db,
-        {
-          companyId: "company-1",
-          issueId: failedChatIssueId,
-          agentId: routeAgentId,
-          contextSnapshot: reviewContext,
-        },
-      );
-      expect(mockHeartbeatService.wakeup).toHaveBeenCalledExactlyOnceWith(
-        routeAgentId,
-        expect.objectContaining({
-          failedRunId: failedChatRunId,
-          reason: "retry_failed_run",
-          payload: { issueId: failedChatIssueId },
-          requestedByActorType: "user",
-          contextSnapshot: expect.objectContaining(reviewContext),
-        }),
-      );
-      expect(
-        JSON.stringify(mockHeartbeatService.wakeup.mock.calls),
-      ).not.toContain("forged");
+      expect(mockNativeReviewAssignment).toHaveBeenCalledExactlyOnceWith(fixture.db, {
+        companyId: "company-1", issueId: failedChatIssueId, agentId: routeAgentId, contextSnapshot: reviewContext,
+      });
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledExactlyOnceWith(routeAgentId, expect.objectContaining({
+        failedRunId: failedChatRunId, reason: "retry_failed_run", payload: { issueId: failedChatIssueId },
+        requestedByActorType: "user", contextSnapshot: expect.objectContaining(reviewContext),
+      }));
+      expect(JSON.stringify(mockHeartbeatService.wakeup.mock.calls)).not.toContain("forged");
     });
 
-    it.each([
-      "agent-caller",
-      "denied-task",
-      "foreign-company",
-      "foreign-agent",
-      "foreign-issue",
-      "legacy",
-      "unknown-error",
-      "missing-context",
-      "stale",
-      "resolved",
-      "changed-reviewer",
-    ])("rejects an ineligible exact review retry (%s)", async (scenario) => {
-      let actor: Record<string, unknown> | undefined;
-      if (scenario === "agent-caller")
-        actor = {
-          type: "agent",
-          agentId: routeAgentId,
-          companyId: "company-1",
-        };
-      if (scenario === "denied-task")
-        mockAccessService.decide.mockImplementation(async ({ action }) => ({
-          allowed: action !== "issue:comment",
-          explanation: "Denied",
-        }));
-      if (scenario === "foreign-company")
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          companyId: "company-2",
-        });
-      if (scenario === "foreign-agent")
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          agentId: "other-reviewer",
-        });
-      if (scenario === "foreign-issue")
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          nativeIssueId: "other-task",
-        });
-      if (scenario === "legacy")
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          runtimeMode: "legacy",
-        });
-      if (scenario === "unknown-error")
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          errorCode: "adapter_failed",
-        });
-      if (scenario === "missing-context")
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          contextSnapshot: { issueId: failedChatIssueId },
-        });
-      if (scenario === "stale" || scenario === "changed-reviewer")
-        mockNativeReviewAssignment.mockResolvedValue(null);
-      if (scenario === "resolved")
-        mockNativeReviewAssignment.mockResolvedValue({
-          interaction: { status: "accepted" },
-        });
+    it("refuses a retry while the rejected model is still selected and starts no run", async () => {
       const fixture = createFailedChatRetryDb(false);
-      const res = await requestApp(await createApp(fixture.db, actor), (url) =>
-        request(url)
-          .post(`/api/agents/${routeAgentId}/wakeup`)
-          .send({
-            ...retryBody,
-            payload: { ...reviewContext },
-          }),
-      );
-      expect(res.status).toBe(
-        ["agent-caller", "denied-task"].includes(scenario)
-          ? 403
-          : ["foreign-company", "foreign-agent"].includes(scenario)
-            ? 404
-            : 409,
-      );
+      mockRejectedModelRetryRefusal.mockResolvedValue({ message: 'The provider rejected the model "bad/model", and it is still selected.',
+        details: { code: "native_provider_model_still_unavailable", setting: "agent_model", rejectedModel: "bad/model", agentId: routeAgentId, issueId: failedChatIssueId } });
+      const res = await requestApp(await createApp(fixture.db), url => request(url).post(`/api/agents/${routeAgentId}/wakeup`).send(retryBody));
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body).toMatchObject({ error: expect.stringContaining("still selected"),
+        details: { code: "native_provider_model_still_unavailable", setting: "agent_model", rejectedModel: "bad/model" } });
+      expect(mockRejectedModelRetryRefusal).toHaveBeenCalledExactlyOnceWith(fixture.db, expect.objectContaining({
+        failedRun: expect.objectContaining({ id: failedChatRunId }), issue: expect.objectContaining({ id: failedChatIssueId }) }));
       expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-      if (
-        [
-          "agent-caller",
-          "denied-task",
-          "foreign-company",
-          "foreign-agent",
-          "foreign-issue",
-          "legacy",
-          "unknown-error",
-          "missing-context",
-        ].includes(scenario)
-      ) {
-        expect(mockNativeReviewAssignment).not.toHaveBeenCalled();
-      }
     });
+
+    it.each(["agent-caller", "denied-task", "foreign-company", "foreign-agent", "foreign-issue", "legacy", "unknown-error", "missing-context", "stale", "resolved", "changed-reviewer"])(
+      "rejects an ineligible exact review retry (%s)", async scenario => {
+        let actor: Record<string, unknown> | undefined;
+        if (scenario === "agent-caller") actor = { type: "agent", agentId: routeAgentId, companyId: "company-1" };
+        if (scenario === "denied-task") mockAccessService.decide.mockImplementation(async ({ action }) => ({ allowed: action !== "issue:comment", explanation: "Denied" }));
+        if (scenario === "foreign-company") mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, companyId: "company-2" });
+        if (scenario === "foreign-agent") mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, agentId: "other-reviewer" });
+        if (scenario === "foreign-issue") mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, nativeIssueId: "other-task" });
+        if (scenario === "legacy") mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, runtimeMode: "legacy" });
+        if (scenario === "unknown-error") mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, errorCode: "adapter_failed" });
+        if (scenario === "missing-context") mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, contextSnapshot: { issueId: failedChatIssueId } });
+        if (scenario === "stale" || scenario === "changed-reviewer") mockNativeReviewAssignment.mockResolvedValue(null);
+        if (scenario === "resolved") mockNativeReviewAssignment.mockResolvedValue({ interaction: { status: "accepted" } });
+        const fixture = createFailedChatRetryDb(false);
+        const res = await requestApp(await createApp(fixture.db, actor), url => request(url).post(`/api/agents/${routeAgentId}/wakeup`).send({
+          ...retryBody, payload: { ...reviewContext },
+        }));
+        expect(res.status).toBe(["agent-caller", "denied-task"].includes(scenario) ? 403 : ["foreign-company", "foreign-agent"].includes(scenario) ? 404 : 409);
+        expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+        if (["agent-caller", "denied-task", "foreign-company", "foreign-agent", "foreign-issue", "legacy", "unknown-error", "missing-context"].includes(scenario)) {
+          expect(mockNativeReviewAssignment).not.toHaveBeenCalled();
+        }
+      },
+    );
   });
 
   describe("exact failed chat run retry", () => {
@@ -1273,13 +1242,8 @@ describe("agent live run routes", () => {
       });
       mockHeartbeatService.getRun.mockResolvedValue(selectedRun);
       mockIssueService.getById.mockResolvedValue({
-        id: failedChatIssueId,
-        companyId: "company-1",
-        assigneeAgentId: routeAgentId,
-        assigneeUserId: null,
-        projectId: null,
-        parentId: null,
-        status: "blocked",
+        id: failedChatIssueId, companyId: "company-1", assigneeAgentId: routeAgentId,
+        assigneeUserId: null, projectId: null, parentId: null, status: "blocked",
       });
       mockChatRunRetries.prepareFailedChatRunRetry.mockResolvedValue({
         actionId: retryActionId,
@@ -1295,231 +1259,106 @@ describe("agent live run routes", () => {
 
     it("refuses a quarantined native retry before queuing another failed attempt", async () => {
       const fixture = createFailedChatRetryDb(false);
-      mockHeartbeatService.getRun.mockResolvedValue({
-        ...selectedRun,
-        runtimeMode: "native",
-        errorCode: "native_session_cleanup_quarantined",
-      });
-      const res = await requestApp(
-        await createApp(fixture.db, {
-          type: "board",
-          userId: "operator",
-          source: "session",
-          companyIds: ["company-1"],
-        }),
-        (url) =>
-          request(url)
-            .post(`/api/agents/${routeAgentId}/wakeup`)
-            .send(retryBody),
-      );
+      mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun,
+        runtimeMode: "native", errorCode: "native_session_cleanup_quarantined" });
+      const res = await requestApp(await createApp(fixture.db, {
+        type: "board", userId: "operator", source: "session", companyIds: ["company-1"],
+      }), url => request(url).post(`/api/agents/${routeAgentId}/wakeup`).send(retryBody));
       expect(res.status).toBe(409);
-      expect(res.body).toMatchObject({
-        error: expect.stringContaining("cleanup and reconciliation"),
-      });
+      expect(res.body).toMatchObject({ error: expect.stringContaining("still shutting down") });
       expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-      expect(
-        mockChatRunRetries.prepareFailedChatRunRetry,
-      ).not.toHaveBeenCalled();
+      expect(mockChatRunRetries.prepareFailedChatRunRetry).not.toHaveBeenCalled();
     });
 
     it("retries a task for an operator without agent-creation permission", async () => {
       const fixture = createFailedChatRetryDb(false);
-      mockHeartbeatService.getRun.mockResolvedValue({
-        ...selectedRun,
-        contextSnapshot: {
-          issueId: failedChatIssueId,
-        },
-      });
+      mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, contextSnapshot: {
+        issueId: failedChatIssueId,
+      } });
       mockAccessService.decide.mockImplementation(async ({ action }) => ({
-        allowed: action === "issue:comment" || action === "agent:wake",
-        explanation: "Missing permission: agents:create",
+        allowed: action === "issue:comment" || action === "agent:wake", explanation: "Missing permission: agents:create",
       }));
-      const res = await requestApp(
-        await createApp(fixture.db, {
-          type: "board",
-          userId: "operator",
-          source: "session",
-          companyIds: ["company-1"],
-        }),
-        (url) =>
-          request(url)
-            .post(`/api/agents/${routeAgentId}/wakeup`)
-            .send(retryBody),
-      );
+      const res = await requestApp(await createApp(fixture.db, {
+        type: "board", userId: "operator", source: "session", companyIds: ["company-1"],
+      }), url => request(url).post(`/api/agents/${routeAgentId}/wakeup`).send(retryBody));
       expect(res.status, JSON.stringify(res.body)).toBe(202);
-      expect(mockAccessService.decide).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: "issue:comment",
-          resource: expect.objectContaining({
-            type: "issue",
-            companyId: "company-1",
-            issueId: failedChatIssueId,
-          }),
+      expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+        action: "issue:comment", resource: expect.objectContaining({
+          type: "issue", companyId: "company-1", issueId: failedChatIssueId,
         }),
-      );
-      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-        routeAgentId,
-        expect.objectContaining({
-          requestedByActorType: "user",
-          requestedByActorId: "operator",
-          failedRunId: failedChatRunId,
-          payload: { issueId: failedChatIssueId },
-        }),
-      );
+      }));
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(routeAgentId, expect.objectContaining({
+        requestedByActorType: "user", requestedByActorId: "operator", failedRunId: failedChatRunId,
+        payload: { issueId: failedChatIssueId },
+      }));
     });
 
-    it.each([0, 3])(
-      "preserves an Agent Chat request and generation %s using only the selected run's context",
-      async (generation) => {
-        const fixture = createFailedChatRetryDb(false);
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          contextSnapshot: {
-            issueId: failedChatIssueId,
-            wakeCommentIds: ["first-comment", "original-comment"],
-            wakeCommentId: "original-comment",
-            ...(generation > 0
-              ? { conversationSessionGeneration: generation }
-              : {}),
-          },
-        });
-        mockIssueService.getById.mockResolvedValue({
-          id: failedChatIssueId,
-          companyId: "company-1",
-          assigneeAgentId: routeAgentId,
-          conversationAgentId: routeAgentId,
-          conversationUserId: "local-board",
-          status: "in_review",
-          conversationState: "waiting",
+    it.each([0, 3])("preserves an Agent Chat request and generation %s using only the selected run's context", async (generation) => {
+      const fixture = createFailedChatRetryDb(false);
+      mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, contextSnapshot: {
+        issueId: failedChatIssueId,
+        wakeCommentIds: ["first-comment", "original-comment"],
+        wakeCommentId: "original-comment",
+        ...(generation > 0 ? { conversationSessionGeneration: generation } : {}),
+      } });
+      mockIssueService.getById.mockResolvedValue({
+        id: failedChatIssueId, companyId: "company-1", assigneeAgentId: routeAgentId,
+        conversationAgentId: routeAgentId, conversationUserId: "local-board",
+        status: "in_review", conversationState: "waiting", conversationSessionGeneration: generation,
+      });
+      const res = await requestApp(await createApp(fixture.db), url =>
+        request(url).post(`/api/agents/${routeAgentId}/wakeup`).send({
+          ...retryBody, payload: { commentId: "forged-comment", wakeCommentIds: ["forged-comment"], conversationSessionGeneration: 999 },
+        }));
+      expect(res.status, JSON.stringify(res.body)).toBe(202);
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(routeAgentId, expect.objectContaining({
+        payload: { issueId: failedChatIssueId },
+        contextSnapshot: expect.objectContaining({
+          wakeCommentIds: ["first-comment", "original-comment"],
+          wakeCommentId: "original-comment",
           conversationSessionGeneration: generation,
-        });
-        const res = await requestApp(await createApp(fixture.db), (url) =>
-          request(url)
-            .post(`/api/agents/${routeAgentId}/wakeup`)
-            .send({
-              ...retryBody,
-              payload: {
-                commentId: "forged-comment",
-                wakeCommentIds: ["forged-comment"],
-                conversationSessionGeneration: 999,
-              },
-            }),
-        );
-        expect(res.status, JSON.stringify(res.body)).toBe(202);
-        expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
-          routeAgentId,
-          expect.objectContaining({
-            payload: { issueId: failedChatIssueId },
-            contextSnapshot: expect.objectContaining({
-              wakeCommentIds: ["first-comment", "original-comment"],
-              wakeCommentId: "original-comment",
-              conversationSessionGeneration: generation,
-            }),
-          }),
-        );
-        expect(
-          mockChatRunRetries.prepareFailedChatRunRetry,
-        ).not.toHaveBeenCalled();
-      },
-    );
+        }),
+      }));
+      expect(mockChatRunRetries.prepareFailedChatRunRetry).not.toHaveBeenCalled();
+    });
 
-    it.each([undefined, 0, 2])(
-      "rejects pre-reset Agent Chat retries from generation %s",
-      async (generation) => {
-        const fixture = createFailedChatRetryDb(false);
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          contextSnapshot: {
-            issueId: failedChatIssueId,
-            wakeCommentId: "original-comment",
-            ...(generation === undefined
-              ? {}
-              : { conversationSessionGeneration: generation }),
-          },
-        });
-        mockIssueService.getById.mockResolvedValue({
-          id: failedChatIssueId,
-          companyId: "company-1",
-          assigneeAgentId: routeAgentId,
-          conversationAgentId: routeAgentId,
-          conversationUserId: "local-board",
-          conversationSessionGeneration: 3,
-        });
-        const res = await requestApp(await createApp(fixture.db), (url) =>
-          request(url)
-            .post(`/api/agents/${routeAgentId}/wakeup`)
-            .send(retryBody),
-        );
-        expect(res.status, JSON.stringify(res.body)).toBe(409);
-        expect(res.body.error).toContain("Conversation session changed");
-        expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-        expect(
-          mockChatRunRetries.prepareFailedChatRunRetry,
-        ).not.toHaveBeenCalled();
-      },
-    );
+    it.each([undefined, 0, 2])("rejects pre-reset Agent Chat retries from generation %s", async (generation) => {
+      const fixture = createFailedChatRetryDb(false);
+      mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, contextSnapshot: {
+        issueId: failedChatIssueId, wakeCommentId: "original-comment",
+        ...(generation === undefined ? {} : { conversationSessionGeneration: generation }),
+      } });
+      mockIssueService.getById.mockResolvedValue({
+        id: failedChatIssueId, companyId: "company-1", assigneeAgentId: routeAgentId,
+        conversationAgentId: routeAgentId, conversationUserId: "local-board",
+        conversationSessionGeneration: 3,
+      });
+      const res = await requestApp(await createApp(fixture.db), url =>
+        request(url).post(`/api/agents/${routeAgentId}/wakeup`).send(retryBody));
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.error).toContain("Conversation session changed");
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+      expect(mockChatRunRetries.prepareFailedChatRunRetry).not.toHaveBeenCalled();
+    });
 
-    it.each([
-      "viewer",
-      "missing",
-      "other-company",
-      "reassigned",
-      "other-chat-owner",
-    ])(
-      "rejects a %s task retry without dispatching or requiring agent creation",
-      async (fault) => {
+    it.each(["viewer", "missing", "other-company", "reassigned", "other-chat-owner"])(
+      "rejects a %s task retry without dispatching or requiring agent creation", async (fault) => {
         const fixture = createFailedChatRetryDb(false);
-        mockHeartbeatService.getRun.mockResolvedValue({
-          ...selectedRun,
-          contextSnapshot: { issueId: failedChatIssueId },
+        mockHeartbeatService.getRun.mockResolvedValue({ ...selectedRun, contextSnapshot: { issueId: failedChatIssueId } });
+        if (fault === "viewer") mockAccessService.decide.mockResolvedValue({
+          allowed: false, explanation: "Viewer membership does not grant issue:comment.",
         });
-        if (fault === "viewer")
-          mockAccessService.decide.mockResolvedValue({
-            allowed: false,
-            explanation: "Viewer membership does not grant issue:comment.",
-          });
-        else
-          mockIssueService.getById.mockResolvedValue(
-            fault === "missing"
-              ? null
-              : {
-                  id: failedChatIssueId,
-                  companyId:
-                    fault === "other-company" ? "elsewhere" : "company-1",
-                  assigneeAgentId: "other-agent",
-                  assigneeUserId: null,
-                  projectId: null,
-                  parentId: null,
-                  status: "blocked",
-                  ...(fault === "other-chat-owner"
-                    ? {
-                        conversationAgentId: routeAgentId,
-                        conversationUserId: "someone-else",
-                      }
-                    : {}),
-                },
-          );
-        const res = await requestApp(await createApp(fixture.db), (url) =>
-          request(url)
-            .post(`/api/agents/${routeAgentId}/wakeup`)
-            .send(retryBody),
-        );
-        expect(res.status).toBe(
-          fault === "viewer" || fault === "other-chat-owner"
-            ? 403
-            : fault === "reassigned"
-              ? 409
-              : 404,
-        );
-        expect(
-          mockAccessService.decide.mock.calls.every(
-            ([input]) => input.action !== "agents:create",
-          ),
-        ).toBe(true);
+        else mockIssueService.getById.mockResolvedValue(fault === "missing" ? null : {
+          id: failedChatIssueId, companyId: fault === "other-company" ? "elsewhere" : "company-1",
+          assigneeAgentId: "other-agent", assigneeUserId: null, projectId: null, parentId: null, status: "blocked",
+          ...(fault === "other-chat-owner" ? { conversationAgentId: routeAgentId, conversationUserId: "someone-else" } : {}),
+        });
+        const res = await requestApp(await createApp(fixture.db), url =>
+          request(url).post(`/api/agents/${routeAgentId}/wakeup`).send(retryBody));
+        expect(res.status).toBe(fault === "viewer" || fault === "other-chat-owner" ? 403 : fault === "reassigned" ? 409 : 404);
+        expect(mockAccessService.decide.mock.calls.every(([input]) => input.action !== "agents:create")).toBe(true);
         expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
-        expect(
-          mockChatRunRetries.prepareFailedChatRunRetry,
-        ).not.toHaveBeenCalled();
+        expect(mockChatRunRetries.prepareFailedChatRunRetry).not.toHaveBeenCalled();
       },
     );
 
@@ -1574,8 +1413,7 @@ describe("agent live run routes", () => {
         expect(res.status, JSON.stringify(res.body)).toBe(202);
         expect(res.body).toEqual(receipt);
         expect(mockHeartbeatService.getRun).toHaveBeenCalledWith(
-          failedChatRunId,
-          { includeExecutionEvidence: true },
+          failedChatRunId, { includeExecutionEvidence: true },
         );
         expect(
           mockChatRunRetries.prepareFailedChatRunRetry,
@@ -1990,17 +1828,13 @@ describe("agent live run routes", () => {
       isInstanceAdmin: false,
     });
 
-    const res = await requestApp(app, (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/runtime-requests/approval-1/resolve",
-        )
-        .send({
-          requestKind: "runtime",
-          turnId: "attacker-turn",
-          resolution: { action: "accept" },
-        }),
-    );
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .post("/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/runtime-requests/approval-1/resolve")
+      .send({
+        requestKind: "runtime",
+        turnId: "attacker-turn",
+        resolution: { action: "accept" },
+      }));
 
     expect(res.status).toBe(403);
     expect(mockQueueRuntimeRequestResolution).not.toHaveBeenCalled();
@@ -2042,17 +1876,13 @@ describe("agent live run routes", () => {
       isInstanceAdmin: true,
     });
 
-    const res = await requestApp(app, (baseUrl) =>
-      request(baseUrl)
-        .post(
-          "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/runtime-requests/approval-1/resolve",
-        )
-        .send({
-          requestKind: "user_input",
-          turnId: "attacker-turn",
-          resolution: { action: "accept" },
-        }),
-    );
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .post("/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/runtime-requests/approval-1/resolve")
+      .send({
+        requestKind: "user_input",
+        turnId: "attacker-turn",
+        resolution: { action: "accept" },
+      }));
 
     expect(res.status, JSON.stringify(res.body)).toBe(202);
     expect(mockQueueRuntimeRequestResolution).toHaveBeenCalledWith({
@@ -2076,26 +1906,11 @@ describe("agent live run routes", () => {
   });
 
   it.each([
-    [
-      "get",
-      "/api/companies/company-1/provider-traces?runIds=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    ],
-    [
-      "get",
-      "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace",
-    ],
-    [
-      "post",
-      "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace/frames/1/reveal",
-    ],
-    [
-      "get",
-      "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace/download",
-    ],
-    [
-      "delete",
-      "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace",
-    ],
+    ["get", "/api/companies/company-1/provider-traces?runIds=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+    ["get", "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace"],
+    ["post", "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace/frames/1/reveal"],
+    ["get", "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace/download"],
+    ["delete", "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace"],
   ] as const)(
     "requires instance administration to %s %s",
     async (method, path) => {
@@ -2172,9 +1987,7 @@ describe("agent live run routes", () => {
       ],
     });
     const res = await requestApp(await createApp(), (baseUrl) =>
-      request(baseUrl).get(
-        "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace",
-      ),
+      request(baseUrl).get("/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace"),
     );
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -2231,6 +2044,28 @@ describe("agent live run routes", () => {
         details: expect.objectContaining({ providerActionsReplayed: 0 }),
       }),
     );
+  });
+
+  it("returns a retryable busy response for workspace-diff repair and permits a later retry", async () => {
+    const app = await createApp();
+    const { ObjectJournalBusyError } = await import("../services/object-byte-journal.js");
+    mockProviderTraceStore.getByRun.mockResolvedValue({
+      id: "trace-1", status: "complete", deletedAt: null,
+      expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+    });
+    mockProviderTraceStore.readExactEntries.mockRejectedValueOnce(new ObjectJournalBusyError());
+    const route = "/api/heartbeat-runs/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/provider-trace/reproject-workspace-diffs";
+    const busy = await requestApp(app, baseUrl => request(baseUrl).post(route));
+    expect(busy.status).toBe(503);
+    expect(busy.headers["retry-after"]).toBe("2");
+    expect(busy.body.code).toBe("object_journal_io_busy");
+    expect(mockWorkspaceDiffReprojection.project).not.toHaveBeenCalled();
+    expect(mockWorkspaceDiffReprojection.persist).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+
+    const retried = await requestApp(app, baseUrl => request(baseUrl).post(route));
+    expect(retried.status).toBe(200);
+    expect(mockWorkspaceDiffReprojection.persist).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -2299,4 +2134,10 @@ describe("agent live run routes", () => {
     expect(mockHeartbeatService.getRun).not.toHaveBeenCalled();
     expect(mockWorkspaceDiffReprojection.persist).not.toHaveBeenCalled();
   });
+});
+
+vi.mock("../services/agent-lifecycle.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/agent-lifecycle.js")>();
+  return { ...actual, createAgentLifecycle: () => ({
+  }) };
 });
