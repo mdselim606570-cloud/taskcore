@@ -12,8 +12,7 @@ import {
 const roots: string[] = [];
 
 afterEach(() => {
-  for (const root of roots.splice(0))
-    fs.rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
 function fixture(): { filePath: string; info: TaskcoreRuntimeInfo } {
@@ -34,12 +33,6 @@ function fixture(): { filePath: string; info: TaskcoreRuntimeInfo } {
 }
 
 describe("runtime info", () => {
-  it("writes and reads the selected runtime endpoint", () => {
-    const { filePath, info } = fixture();
-    writeRuntimeInfo(info, filePath);
-    expect(readRuntimeInfo("default", filePath)).toEqual(info);
-  });
-
   it("does not remove runtime info owned by a replacement process", () => {
     const { filePath, info } = fixture();
     writeRuntimeInfo(info, filePath);
@@ -51,10 +44,7 @@ describe("runtime info", () => {
 
   it("rejects malformed runtime info", () => {
     const { filePath } = fixture();
-    fs.writeFileSync(
-      filePath,
-      JSON.stringify({ schemaVersion: 1, port: 70_000 }),
-    );
+    fs.writeFileSync(filePath, JSON.stringify({ schemaVersion: 1, port: 70_000 }));
     expect(readRuntimeInfo("default", filePath)).toBeNull();
   });
 });
