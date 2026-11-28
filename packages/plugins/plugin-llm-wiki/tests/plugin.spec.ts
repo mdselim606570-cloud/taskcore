@@ -3,12 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestHarness } from "@taskcore/plugin-sdk/testing";
-import type {
-  Agent,
-  Issue,
-  PluginManagedRoutineResolution,
-  Project,
-} from "@taskcore/plugin-sdk";
+import type { Agent, Issue, PluginManagedRoutineResolution, Project } from "@taskcore/plugin-sdk";
 import manifest, {
   CURSOR_WINDOW_ROUTINE_KEY,
   INDEX_REFRESH_ROUTINE_KEY,
@@ -33,12 +28,7 @@ import {
   LINT_PROMPT,
   QUERY_PROMPT,
 } from "../src/templates.js";
-import {
-  SettingsPage,
-  SidebarLink,
-  WikiPage,
-  WikiRouteSidebar,
-} from "../src/ui/index.js";
+import { SettingsPage, SidebarLink, WikiPage, WikiRouteSidebar } from "../src/ui/index.js";
 import plugin from "../src/worker.js";
 import { OPERATION_ORIGIN_KIND, type WikiSkillResource } from "../src/wiki.js";
 
@@ -51,9 +41,7 @@ type TestBridgeGlobal = typeof globalThis & {
     sdkUi?: Record<string, unknown>;
   };
 };
-const packageJson = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as {
+const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
@@ -65,47 +53,35 @@ const DEFAULT_MANAGED_SKILL = {
   details: {
     name: "LLM Wiki Maintainer",
     key: WIKI_MAINTAINER_SKILL_CANONICAL_KEY,
-    description:
-      "Use the LLM Wiki plugin tools to maintain a cited local company wiki.",
+    description: "Use the LLM Wiki plugin tools to maintain a cited local company wiki.",
   },
   skill: {
     id: "skill-1",
     name: "LLM Wiki Maintainer",
     key: WIKI_MAINTAINER_SKILL_CANONICAL_KEY,
-    description:
-      "Use the LLM Wiki plugin tools to maintain a cited local company wiki.",
+    description: "Use the LLM Wiki plugin tools to maintain a cited local company wiki.",
   },
 };
-const DEFAULT_MANAGED_SKILLS = WIKI_MANAGED_SKILL_KEYS.map(
-  (skillKey, index) => ({
-    status: "resolved",
-    skillId: `skill-${index + 1}`,
-    resourceKey: skillKey,
-    details:
-      skillKey === WIKI_MAINTAINER_SKILL_KEY
-        ? DEFAULT_MANAGED_SKILL.details
-        : {
-            name: skillKey
-              .split("-")
-              .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
-              .join(" "),
-            key: WIKI_MANAGED_SKILL_CANONICAL_KEYS[index],
-            description: null,
-          },
-    skill:
-      skillKey === WIKI_MAINTAINER_SKILL_KEY
-        ? DEFAULT_MANAGED_SKILL.skill
-        : {
-            id: `skill-${index + 1}`,
-            name: skillKey
-              .split("-")
-              .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
-              .join(" "),
-            key: WIKI_MANAGED_SKILL_CANONICAL_KEYS[index],
-            description: null,
-          },
-  }),
-);
+const DEFAULT_MANAGED_SKILLS = WIKI_MANAGED_SKILL_KEYS.map((skillKey, index) => ({
+  status: "resolved",
+  skillId: `skill-${index + 1}`,
+  resourceKey: skillKey,
+  details: skillKey === WIKI_MAINTAINER_SKILL_KEY
+    ? DEFAULT_MANAGED_SKILL.details
+    : {
+        name: skillKey.split("-").map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`).join(" "),
+        key: WIKI_MANAGED_SKILL_CANONICAL_KEYS[index],
+        description: null,
+      },
+  skill: skillKey === WIKI_MAINTAINER_SKILL_KEY
+    ? DEFAULT_MANAGED_SKILL.skill
+    : {
+        id: `skill-${index + 1}`,
+        name: skillKey.split("-").map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`).join(" "),
+        key: WIKI_MANAGED_SKILL_CANONICAL_KEYS[index],
+        description: null,
+      },
+}));
 
 let mockPathname = "/PAP/wiki";
 let mockSearch = "";
@@ -118,13 +94,10 @@ let mockSettingsManagedRoutines: Array<Record<string, unknown>> = [];
 let mockSettingsManagedSkills: Array<Record<string, unknown>> = [];
 let mockDistillationOverviewData: Record<string, unknown> | null = null;
 let mockPageContentsByPath: Record<string, string> = {};
-let mockPageMetadataByPath: Record<
-  string,
-  {
-    backlinks?: string[];
-    sourceRefs?: Array<Record<string, unknown> | string>;
-  }
-> = {};
+let mockPageMetadataByPath: Record<string, {
+  backlinks?: string[];
+  sourceRefs?: Array<Record<string, unknown> | string>;
+}> = {};
 
 beforeEach(() => {
   if (ORIGINAL_DEPLOYMENT_MODE == null) {
@@ -173,24 +146,8 @@ beforeEach(() => {
                 problems: [],
                 checkedAt: new Date().toISOString(),
               },
-              managedAgent: {
-                status: "resolved",
-                source: "managed",
-                agentId: "agent-1",
-                resourceKey: "wiki-maintainer",
-                details: {
-                  name: "Wiki Maintainer",
-                  status: "idle",
-                  adapterType: "claude_local",
-                  icon: "book-open",
-                  urlKey: "wiki-maintainer",
-                },
-              },
-              managedProject: {
-                status: "resolved",
-                projectId: "project-1",
-                details: { name: "LLM Wiki", status: "in_progress" },
-              },
+              managedAgent: { status: "resolved", source: "managed", agentId: "agent-1", resourceKey: "wiki-maintainer", details: { name: "Wiki Maintainer", status: "idle", adapterType: "claude_local", icon: "book-open", urlKey: "wiki-maintainer" } },
+              managedProject: { status: "resolved", projectId: "project-1", details: { name: "LLM Wiki", status: "in_progress" } },
               managedSkills: DEFAULT_MANAGED_SKILLS,
               operationCount: 0,
               eventIngestion: {
@@ -289,30 +246,9 @@ beforeEach(() => {
                 problems: [],
                 checkedAt: new Date().toISOString(),
               },
-              managedAgent: mockSettingsManagedAgent ?? {
-                status: "resolved",
-                source: "managed",
-                agentId: "agent-1",
-                resourceKey: "wiki-maintainer",
-                details: {
-                  name: "Wiki Maintainer",
-                  status: "idle",
-                  adapterType: "claude_local",
-                  icon: "book-open",
-                  urlKey: "wiki-maintainer",
-                },
-              },
-              managedProject: {
-                status: "resolved",
-                source: "managed",
-                projectId: "project-1",
-                resourceKey: "llm-wiki",
-                details: { name: "LLM Wiki", status: "in_progress" },
-              },
-              managedSkills:
-                mockSettingsManagedSkills.length > 0
-                  ? mockSettingsManagedSkills
-                  : DEFAULT_MANAGED_SKILLS,
+              managedAgent: mockSettingsManagedAgent ?? { status: "resolved", source: "managed", agentId: "agent-1", resourceKey: "wiki-maintainer", details: { name: "Wiki Maintainer", status: "idle", adapterType: "claude_local", icon: "book-open", urlKey: "wiki-maintainer" } },
+              managedProject: { status: "resolved", source: "managed", projectId: "project-1", resourceKey: "llm-wiki", details: { name: "LLM Wiki", status: "in_progress" } },
+              managedSkills: mockSettingsManagedSkills.length > 0 ? mockSettingsManagedSkills : DEFAULT_MANAGED_SKILLS,
               managedRoutines: mockSettingsManagedRoutines,
               managedRoutine: mockSettingsManagedRoutines[0] ?? null,
               eventIngestion: {
@@ -321,23 +257,8 @@ beforeEach(() => {
                 wikiId: "default",
                 maxCharacters: 12000,
               },
-              agentOptions: [
-                {
-                  id: "agent-1",
-                  name: "Wiki Maintainer",
-                  status: "idle",
-                  icon: "book-open",
-                  urlKey: "wiki-maintainer",
-                },
-              ],
-              projectOptions: [
-                {
-                  id: "project-1",
-                  name: "LLM Wiki",
-                  status: "in_progress",
-                  color: "#2563eb",
-                },
-              ],
+              agentOptions: [{ id: "agent-1", name: "Wiki Maintainer", status: "idle", icon: "book-open", urlKey: "wiki-maintainer" }],
+              projectOptions: [{ id: "project-1", name: "LLM Wiki", status: "in_progress", color: "#2563eb" }],
               capabilities: [],
             },
             loading: false,
@@ -397,24 +318,18 @@ beforeEach(() => {
           };
         }
         if (key === "page-content") {
-          const path =
-            typeof params?.path === "string" ? params.path : "wiki/index.md";
-          const contents =
-            mockPageContentsByPath[path] ??
-            (path === "AGENTS.md"
-              ? DEFAULT_AGENT_INSTRUCTIONS
-              : path === "IDEA.md"
-                ? DEFAULT_IDEA
-                : `# ${path}\n`);
+          const path = typeof params?.path === "string" ? params.path : "wiki/index.md";
+          const contents = mockPageContentsByPath[path] ?? (path === "AGENTS.md"
+            ? DEFAULT_AGENT_INSTRUCTIONS
+            : path === "IDEA.md"
+              ? DEFAULT_IDEA
+              : `# ${path}\n`);
           return {
             data: {
               wikiId: "default",
               path,
               contents,
-              title:
-                path === "AGENTS.md"
-                  ? "LLM Wiki Maintainer"
-                  : path.replace(/\.md$/, ""),
+              title: path === "AGENTS.md" ? "LLM Wiki Maintainer" : path.replace(/\.md$/, ""),
               pageType: path === "AGENTS.md" ? null : "index",
               backlinks: mockPageMetadataByPath[path]?.backlinks ?? [],
               sourceRefs: mockPageMetadataByPath[path]?.sourceRefs ?? [],
@@ -426,21 +341,13 @@ beforeEach(() => {
             refresh: () => undefined,
           };
         }
-        return {
-          data: null,
-          loading: false,
-          error: null,
-          refresh: () => undefined,
-        };
+        return { data: null, loading: false, error: null, refresh: () => undefined };
       },
       usePluginAction: () => async () => ({}),
       usePluginToast: () => () => null,
       useHostNavigation: () => ({
-        resolveHref: (to: string) =>
-          `/PAP${to.startsWith("/") ? to : `/${to}`}`,
-        navigate: (to: string) => {
-          mockNavigatedTo = to;
-        },
+        resolveHref: (to: string) => `/PAP${to.startsWith("/") ? to : `/${to}`}`,
+        navigate: (to: string) => { mockNavigatedTo = to; },
         linkProps: (to: string) => ({
           href: `/PAP${to.startsWith("/") ? to : `/${to}`}`,
           onClick: () => undefined,
@@ -452,12 +359,7 @@ beforeEach(() => {
         hash: "",
       }),
       FileTree: (props: {
-        nodes: Array<{
-          name: string;
-          path: string;
-          kind: string;
-          children?: Array<{ name: string; path: string; kind: string }>;
-        }>;
+        nodes: Array<{ name: string; path: string; kind: string; children?: Array<{ name: string; path: string; kind: string }> }>;
         selectedFile?: string | null;
         ariaLabel?: string;
         wrapLabels?: boolean;
@@ -472,83 +374,51 @@ beforeEach(() => {
             "aria-label": props.ariaLabel,
             "data-selected-file": props.selectedFile ?? "",
             "data-wrap-labels": String(props.wrapLabels),
-            "data-has-file-badges": String(
-              Boolean(
-                props.fileBadges && Object.keys(props.fileBadges).length > 0,
-              ),
-            ),
+            "data-has-file-badges": String(Boolean(props.fileBadges && Object.keys(props.fileBadges).length > 0)),
           },
-          props.nodes.map((node) =>
-            createElement("div", { key: node.path }, node.name),
-          ),
+          props.nodes.map((node) => createElement("div", { key: node.path }, node.name)),
         );
       },
       IssuesList: (props: {
         projectId?: string | null;
         filters?: { originKindPrefix?: string };
-      }) =>
-        createElement(
-          "div",
-          { "data-testid": "plugin-issues-list" },
-          `Issues table · ${props.projectId ?? "no-project"} · ${props.filters?.originKindPrefix ?? "no-origin-filter"}`,
-        ),
-      MarkdownBlock: ({ content }: { content: string }) =>
-        createElement("div", { "data-testid": "markdown-block" }, content),
-      MarkdownEditor: ({
+      }) => createElement(
+        "div",
+        { "data-testid": "plugin-issues-list" },
+        `Issues table · ${props.projectId ?? "no-project"} · ${props.filters?.originKindPrefix ?? "no-origin-filter"}`,
+      ),
+      MarkdownBlock: ({ content }: { content: string }) => createElement("div", { "data-testid": "markdown-block" }, content),
+      MarkdownEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => createElement("textarea", {
+        "data-testid": "markdown-editor",
         value,
-        onChange,
-      }: {
-        value: string;
-        onChange: (value: string) => void;
-      }) =>
-        createElement("textarea", {
-          "data-testid": "markdown-editor",
-          value,
-          onChange: (event: { currentTarget: { value: string } }) =>
-            onChange(event.currentTarget.value),
-        }),
+        onChange: (event: { currentTarget: { value: string } }) => onChange(event.currentTarget.value),
+      }),
       AssigneePicker: (props: {
         value: string;
         placeholder?: string;
-        onChange: (
-          value: string,
-          selection: {
-            assigneeAgentId: string | null;
-            assigneeUserId: string | null;
-          },
-        ) => void;
-      }) =>
-        createElement(
-          "button",
-          {
-            type: "button",
-            "data-testid": "assignee-picker",
-            onClick: () =>
-              props.onChange("agent:agent-1", {
-                assigneeAgentId: "agent-1",
-                assigneeUserId: null,
-              }),
-          },
-          props.value === "agent:agent-1"
-            ? "Wiki Maintainer"
-            : (props.placeholder ?? "Select assignee"),
-        ),
+        onChange: (value: string, selection: { assigneeAgentId: string | null; assigneeUserId: string | null }) => void;
+      }) => createElement(
+        "button",
+        {
+          type: "button",
+          "data-testid": "assignee-picker",
+          onClick: () => props.onChange("agent:agent-1", { assigneeAgentId: "agent-1", assigneeUserId: null }),
+        },
+        props.value === "agent:agent-1" ? "Wiki Maintainer" : (props.placeholder ?? "Select assignee"),
+      ),
       ProjectPicker: (props: {
         value: string;
         placeholder?: string;
         onChange: (projectId: string) => void;
-      }) =>
-        createElement(
-          "button",
-          {
-            type: "button",
-            "data-testid": "project-picker",
-            onClick: () => props.onChange("project-1"),
-          },
-          props.value === "project-1"
-            ? "LLM Wiki"
-            : (props.placeholder ?? "Project"),
-        ),
+      }) => createElement(
+        "button",
+        {
+          type: "button",
+          "data-testid": "project-picker",
+          onClick: () => props.onChange("project-1"),
+        },
+        props.value === "project-1" ? "LLM Wiki" : (props.placeholder ?? "Project"),
+      ),
       ManagedRoutinesList: (props: {
         routines: Array<{
           key: string;
@@ -561,48 +431,27 @@ beforeEach(() => {
         agents?: Array<{ id: string; name: string }>;
         projects?: Array<{ id: string; name: string }>;
         onReset?: (routine: { key: string; title: string }) => void;
-      }) =>
-        createElement(
-          "div",
-          { "data-testid": "managed-routines-list" },
-          props.routines.map((routine) => {
-            const agent = props.agents?.find(
-              (item) => item.id === routine.assigneeAgentId,
-            );
-            const project = props.projects?.find(
-              (item) => item.id === routine.projectId,
-            );
-            return createElement(
-              "div",
-              { key: routine.key },
-              createElement("span", null, routine.title),
-              createElement("button", null, "Run now"),
-              createElement("button", { role: "switch" }, "On"),
-              routine.href
-                ? createElement(
-                    "a",
-                    { href: `/PAP${routine.href}` },
-                    "Configure",
-                  )
-                : null,
-              routine.defaultDrift?.changedFields.length
-                ? createElement(
-                    "span",
-                    null,
-                    `Plugin defaults changed: ${routine.defaultDrift.changedFields.join(", ")}`,
-                  )
-                : null,
-              routine.defaultDrift?.changedFields.length && props.onReset
-                ? createElement("button", null, "Reset")
-                : null,
-              createElement(
-                "span",
-                null,
-                `${project?.name ?? "No project"} · ${agent?.name ?? "No default agent"}`,
-              ),
-            );
-          }),
-        ),
+      }) => createElement(
+        "div",
+        { "data-testid": "managed-routines-list" },
+        props.routines.map((routine) => {
+          const agent = props.agents?.find((item) => item.id === routine.assigneeAgentId);
+          const project = props.projects?.find((item) => item.id === routine.projectId);
+          return createElement(
+            "div",
+            { key: routine.key },
+            createElement("span", null, routine.title),
+            routine.href ? createElement("a", { href: `/PAP${routine.href}` }, "Configure") : null,
+            routine.defaultDrift?.changedFields.length
+              ? createElement("span", null, `Plugin defaults changed: ${routine.defaultDrift.changedFields.join(", ")}`)
+              : null,
+            routine.defaultDrift?.changedFields.length && props.onReset
+              ? createElement("button", null, "Reset")
+              : null,
+            createElement("span", null, `${project?.name ?? "No project"} · ${agent?.name ?? "No default agent"}`),
+          );
+        }),
+      ),
     },
   };
 });
@@ -718,8 +567,7 @@ function taskcoreIssue(overrides: Partial<Issue> = {}): Issue {
     visibility: "open",
     privacyRootIssueId: null,
     title: "Design event ingestion controls",
-    description:
-      "Decide which Taskcore issues, comments, and documents can be ingested into the wiki.",
+    description: "Decide which Taskcore issues, comments, and documents can be ingested into the wiki.",
     status: "todo",
     workMode: "standard",
     priority: "medium",
@@ -792,38 +640,68 @@ function defaultWikiSpaceRow() {
   });
 }
 
-function mockPersistedWikiSpace(
-  harness: ReturnType<typeof createTestHarness>,
-  space: Record<string, unknown>,
-) {
+function mockPersistedWikiSpace(harness: ReturnType<typeof createTestHarness>, space: Record<string, unknown>) {
   const row = wikiSpaceRow(space);
   const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-  harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+  harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
     if (sql.includes("wiki_spaces") && params?.[2] === row.slug) {
       return [row] as T[];
     }
-    if (
-      sql.includes("wiki_spaces") &&
-      sql.includes("ORDER BY CASE WHEN slug = 'default'")
-    ) {
+    if (sql.includes("wiki_spaces") && sql.includes("ORDER BY CASE WHEN slug = 'default'")) {
       return [defaultWikiSpaceRow(), row] as T[];
     }
     return originalQuery<T>(sql, params);
   };
 }
 
+function renderWikiPage(): string {
+  return renderToStaticMarkup(createElement(WikiPage, {
+    context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+  } as never));
+}
+
+function captureWikiWrites(harness: ReturnType<typeof createTestHarness>) {
+  const writes: Array<{ path: string; contents: string }> = [];
+  harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
+    writes.push({ path: relativePath, contents });
+    return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
+  };
+  return writes;
+}
+
+function managedSpaceRow(created: {
+  space: { id: string; companyId: string; wikiId: string; slug: string; displayName: string; pathPrefix: string | null };
+}): Record<string, unknown> {
+  return {
+    id: created.space.id,
+    company_id: created.space.companyId,
+    wiki_id: created.space.wikiId,
+    slug: created.space.slug,
+    display_name: created.space.displayName,
+    space_type: "local_folder",
+    folder_mode: "managed_subfolder",
+    root_folder_key: "wiki-root",
+    path_prefix: created.space.pathPrefix,
+    configured_root_path: null,
+    access_scope: "shared",
+    owner_user_id: null,
+    owner_agent_id: null,
+    team_key: null,
+    settings: {},
+    status: "active",
+    created_at: null,
+    updated_at: null,
+  };
+}
+
 describe("LLM Wiki plugin scaffold", () => {
   it("declares standalone plugin surfaces without core wiki coupling", () => {
-    expect(manifest.id).toBe("taskcore.plugin-llm-wiki");
+    expect(manifest.id).toBe("khulnasoft.plugin-llm-wiki");
     expect(manifest.entrypoints.worker).toBe("./dist/worker.js");
     expect(manifest.entrypoints.ui).toBe("./dist/ui");
     expect(manifest.database?.namespaceSlug).toBe("llm_wiki");
-    expect(manifest.localFolders?.[0]?.requiredDirectories).toContain(
-      "wiki/projects",
-    );
-    expect(manifest.localFolders?.[0]?.requiredDirectories).not.toContain(
-      "projects",
-    );
+    expect(manifest.localFolders?.[0]?.requiredDirectories).toContain("wiki/projects");
+    expect(manifest.localFolders?.[0]?.requiredDirectories).not.toContain("projects");
     expect(manifest.localFolders?.[0]?.requiredFiles).toEqual([
       "AGENTS.md",
       "IDEA.md",
@@ -838,15 +716,9 @@ describe("LLM Wiki plugin scaffold", () => {
       sandbox: true,
     });
     expect(manifest.agents?.[0]?.instructions?.entryFile).toBe("AGENTS.md");
-    expect(manifest.agents?.[0]?.instructions?.content).toContain(
-      "You are the maintainer of this personal wiki",
-    );
-    expect(manifest.agents?.[0]?.instructions?.files?.["AGENTS.md"]).toContain(
-      "{{localFolders.wiki-root.path}}",
-    );
-    expect(manifest.agents?.[0]?.instructions?.assetPath).toBe(
-      "agents/wiki-maintainer",
-    );
+    expect(manifest.agents?.[0]?.instructions?.content).toContain("You are the maintainer of this personal wiki");
+    expect(manifest.agents?.[0]?.instructions?.files?.["AGENTS.md"]).toContain("{{localFolders.wiki-root.path}}");
+    expect(manifest.agents?.[0]?.instructions?.assetPath).toBe("agents/wiki-maintainer");
     expect(manifest.projects?.[0]?.projectKey).toBe("llm-wiki");
     expect(manifest.routines?.map((routine) => routine.routineKey)).toEqual([
       CURSOR_WINDOW_ROUTINE_KEY,
@@ -854,31 +726,21 @@ describe("LLM Wiki plugin scaffold", () => {
       INDEX_REFRESH_ROUTINE_KEY,
     ]);
     expect(manifest.routines).toEqual(
-      WIKI_MAINTENANCE_ROUTINE_KEYS.map((routineKey) =>
-        expect.objectContaining({
-          routineKey,
-          assigneeRef: {
-            resourceKind: "agent",
-            resourceKey: WIKI_MAINTAINER_AGENT_KEY,
-          },
-          projectRef: {
-            resourceKind: "project",
-            resourceKey: WIKI_PROJECT_KEY,
-          },
-          concurrencyPolicy: "skip_if_active",
-          catchUpPolicy: "skip_missed",
-          issueTemplate: expect.objectContaining({
-            surfaceVisibility: "plugin_operation",
-            billingCode: expect.stringMatching(/^plugin-llm-wiki:/),
-          }),
+      WIKI_MAINTENANCE_ROUTINE_KEYS.map((routineKey) => expect.objectContaining({
+        routineKey,
+        assigneeRef: { resourceKind: "agent", resourceKey: WIKI_MAINTAINER_AGENT_KEY },
+        projectRef: { resourceKind: "project", resourceKey: WIKI_PROJECT_KEY },
+        concurrencyPolicy: "skip_if_active",
+        catchUpPolicy: "skip_missed",
+        issueTemplate: expect.objectContaining({
+          surfaceVisibility: "plugin_operation",
+          billingCode: expect.stringMatching(/^plugin-llm-wiki:/),
         }),
-      ),
+      })),
     );
     for (const routine of manifest.routines ?? []) {
       expect(routine.description).toContain("Run procedure:");
-      expect(routine.description).toContain(
-        "Target space: default (slug: default)",
-      );
+      expect(routine.description).toContain("Target space: default (slug: default)");
       expect(routine.description).toContain("spaceSlug `default`");
       expect(routine.description).toContain("AGENTS.md");
       expect(routine.description).toContain("wiki/log.md");
@@ -902,9 +764,7 @@ describe("LLM Wiki plugin scaffold", () => {
     ]);
     expect(manifest.capabilities).not.toContain("instance.settings.register");
     expect(manifest.instanceConfigSchema).toBeUndefined();
-    const routeSidebarSlot = manifest.ui?.slots?.find(
-      (slot) => slot.type === "routeSidebar",
-    );
+    const routeSidebarSlot = manifest.ui?.slots?.find((slot) => slot.type === "routeSidebar");
     expect(routeSidebarSlot).toMatchObject({
       id: "wiki-route-sidebar",
       exportName: "WikiRouteSidebar",
@@ -918,11 +778,9 @@ describe("LLM Wiki plugin scaffold", () => {
   });
 
   it("renders a host-aligned sidebar link with an open-book icon", () => {
-    const markup = renderToStaticMarkup(
-      createElement(SidebarLink, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderToStaticMarkup(createElement(SidebarLink, {
+      context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+    } as never));
 
     expect(markup).toContain('href="/PAP/wiki"');
     expect(markup).toContain("gap-2.5 px-3 py-2 text-[13px] font-medium");
@@ -935,39 +793,21 @@ describe("LLM Wiki plugin scaffold", () => {
   });
 
   it("ships Karpathy-pattern schema and workflow prompts by default", () => {
-    expect(DEFAULT_WIKI_SCHEMA).toContain(
-      "You are the maintainer of this personal wiki",
-    );
+    expect(DEFAULT_WIKI_SCHEMA).toContain("You are the maintainer of this personal wiki");
     expect(DEFAULT_WIKI_SCHEMA).toContain("raw/");
-    expect(DEFAULT_WIKI_SCHEMA).toContain(
-      "wiki/projects/<project-slug>/standup.md",
-    );
-    expect(DEFAULT_WIKI_SCHEMA).toContain(
-      "wiki/projects/<project-slug>/index.md",
-    );
-    expect(DEFAULT_WIKI_SCHEMA).toContain(
-      "Do not create a top-level `projects/` directory",
-    );
+    expect(DEFAULT_WIKI_SCHEMA).toContain("wiki/projects/<project-slug>/standup.md");
+    expect(DEFAULT_WIKI_SCHEMA).toContain("wiki/projects/<project-slug>/index.md");
+    expect(DEFAULT_WIKI_SCHEMA).toContain("Do not create a top-level `projects/` directory");
     expect(DEFAULT_WIKI_SCHEMA).not.toContain("\n├── projects/");
     expect(DEFAULT_WIKI_SCHEMA).toContain("wiki/");
     expect(DEFAULT_WIKI_SCHEMA).toContain("AGENTS.md");
     expect(DEFAULT_IDEA).toContain("persistent, compounding artifact");
-    expect(DEFAULT_AGENT_INSTRUCTIONS).toContain(
-      "You are the maintainer of this personal wiki",
-    );
-    expect(DEFAULT_AGENT_INSTRUCTIONS).toContain(
-      "ingest, query, lint, index, or maintenance work",
-    );
-    expect(DEFAULT_AGENT_INSTRUCTIONS).toContain(
-      "dedicated LLM Wiki skill installed on this agent",
-    );
+    expect(DEFAULT_AGENT_INSTRUCTIONS).toContain("You are the maintainer of this personal wiki");
+    expect(DEFAULT_AGENT_INSTRUCTIONS).toContain("ingest, query, lint, index, or maintenance work");
+    expect(DEFAULT_AGENT_INSTRUCTIONS).toContain("dedicated LLM Wiki skill installed on this agent");
     expect(DEFAULT_AGENT_INSTRUCTIONS).not.toContain("skills/<name>/SKILL.md");
-    expect(
-      DEFAULT_AGENT_INSTRUCTION_FILES["skills/wiki-ingest/SKILL.md"],
-    ).toBeUndefined();
-    expect(manifest.skills?.map((skill) => skill.skillKey)).toEqual([
-      ...WIKI_MANAGED_SKILL_KEYS,
-    ]);
+    expect(DEFAULT_AGENT_INSTRUCTION_FILES["skills/wiki-ingest/SKILL.md"]).toBeUndefined();
+    expect(manifest.skills?.map((skill) => skill.skillKey)).toEqual([...WIKI_MANAGED_SKILL_KEYS]);
     expect(manifest.agents?.[0]?.adapterConfig?.taskcoreSkillSync).toEqual({
       desiredSkills: WIKI_MANAGED_SKILL_CANONICAL_KEYS,
     });
@@ -980,11 +820,9 @@ describe("LLM Wiki plugin scaffold", () => {
   });
 
   it("renders the route-scoped Wiki sidebar with tool actions, page navigation, and a back link", () => {
-    const markup = renderToStaticMarkup(
-      createElement(WikiRouteSidebar, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderToStaticMarkup(createElement(WikiRouteSidebar, {
+      context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+    } as never));
 
     expect(markup).toContain('href="/PAP/dashboard"');
     expect(markup).toContain("PAP");
@@ -997,18 +835,7 @@ describe("LLM Wiki plugin scaffold", () => {
     expect(markup).toContain('href="/PAP/wiki/ingest"');
     expect(markup).toContain('aria-label="Wiki primary"');
     expect(markup).toContain('aria-label="Wiki secondary"');
-    for (const label of [
-      "Ask",
-      "Add Content",
-      "History",
-      "Settings",
-      "Shared Spaces",
-      "default",
-      "raw",
-      "wiki",
-      "AGENTS.md",
-      "IDEA.md",
-    ]) {
+    for (const label of ["Ask", "Add Content", "History", "Settings", "Shared Spaces", "default", "raw", "wiki", "AGENTS.md", "IDEA.md"]) {
       expect(markup).toContain(label);
     }
     expect(markup).not.toContain(">Lint</span>");
@@ -1025,26 +852,16 @@ describe("LLM Wiki plugin scaffold", () => {
 
   it("routes legacy Wiki operations URLs to the History issue table", () => {
     mockPathname = "/PAP/wiki/operations";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
-    expect(markup).toContain(
-      "Issues table · project-1 · plugin:taskcore.plugin-llm-wiki:operation",
-    );
+    expect(markup).toContain("Issues table · project-1 · plugin:khulnasoft.plugin-llm-wiki:operation");
     expect(markup).not.toContain("Recent runs");
     expect(markup).not.toContain(">Operations</h2>");
   });
 
   it("loads AGENTS.md from the Wiki page and exposes an edit affordance", () => {
     mockPathname = "/PAP/wiki/page/templates/AGENTS.md";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("AGENTS");
     expect(markup).toContain(">AGENTS.md</h1>");
@@ -1062,18 +879,13 @@ describe("LLM Wiki plugin scaffold", () => {
 
   it("does not render page footer sources and backlinks", () => {
     mockPathname = "/PAP/wiki/page/wiki/projects/control-plane/index.md";
-    mockPageContentsByPath["wiki/projects/control-plane/index.md"] =
-      "# Control plane\n\nCurrent project state.";
+    mockPageContentsByPath["wiki/projects/control-plane/index.md"] = "# Control plane\n\nCurrent project state.";
     mockPageMetadataByPath["wiki/projects/control-plane/index.md"] = {
       backlinks: ["wiki/backlinks/hidden-footer-link.md"],
       sourceRefs: [{ kind: "issue", issueIdentifier: "PAP-FOOTER-1" }],
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Current project state.");
     expect(markup).not.toContain(">Sources</");
@@ -1098,11 +910,7 @@ updated: 2026-05-04
 Route sidebar state stays attached to the selected wiki page.
 `;
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("<summary");
     expect(markup).toContain("Properties");
@@ -1121,8 +929,7 @@ Route sidebar state stays attached to the selected wiki page.
 
   it("renders a foldable on-this-page pane from wiki page headings", () => {
     mockPathname = "/PAP/wiki/page/wiki/concepts/sidebar-navigation.md";
-    mockPageContentsByPath["wiki/concepts/sidebar-navigation.md"] =
-      `# Sidebar navigation
+    mockPageContentsByPath["wiki/concepts/sidebar-navigation.md"] = `# Sidebar navigation
 
 ## Why it matters
 
@@ -1141,11 +948,7 @@ Wiki links preserve normal browser navigation.
 Duplicate headings receive stable suffixes.
 `;
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain('aria-label="On this page"');
     expect(markup).toContain('aria-expanded="true"');
@@ -1179,20 +982,12 @@ Duplicate headings receive stable suffixes.
       missingFiles: ["AGENTS.md"],
       healthy: false,
       problems: [
-        {
-          code: "missing",
-          message: "Configured local folder cannot be inspected.",
-          path: "/tmp/deleted-wiki-root",
-        },
+        { code: "missing", message: "Configured local folder cannot be inspected.", path: "/tmp/deleted-wiki-root" },
       ],
       checkedAt: new Date().toISOString(),
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Repair wiki root folder");
     expect(markup).toContain("/tmp/deleted-wiki-root");
@@ -1204,27 +999,21 @@ Duplicate headings receive stable suffixes.
 
   it("serializes root template pages as regular path segments", () => {
     mockAutoSelectFile = "AGENTS.md";
-    renderToStaticMarkup(
-      createElement(WikiRouteSidebar, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    renderToStaticMarkup(createElement(WikiRouteSidebar, {
+      context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+    } as never));
 
     expect(mockNavigatedTo).toBe("/wiki/page/AGENTS.md");
   });
 
   it("highlights Settings for legacy lint links after lint moved under Settings", () => {
     mockPathname = "/PAP/wiki/lint";
-    const markup = renderToStaticMarkup(
-      createElement(WikiRouteSidebar, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderToStaticMarkup(createElement(WikiRouteSidebar, {
+      context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+    } as never));
 
     expect(markup).not.toContain('href="/PAP/wiki/lint"');
-    const settingsAnchor = markup.match(
-      /<a[^>]*href="\/PAP\/wiki\/settings"[^>]*>/,
-    );
+    const settingsAnchor = markup.match(/<a[^>]*href="\/PAP\/wiki\/settings"[^>]*>/);
     expect(settingsAnchor?.[0]).toContain('aria-current="page"');
     expect(settingsAnchor?.[0]).toContain("text-foreground");
     expect(settingsAnchor?.[0]).not.toContain("bg-accent");
@@ -1234,11 +1023,7 @@ Duplicate headings receive stable suffixes.
 
   it("renders the maintainer settings without plugin metadata or inline AGENTS.md editing", () => {
     mockPathname = "/PAP/wiki/settings/maintainer";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Wiki Maintainer");
     expect(markup).toContain("Adapter: claude local");
@@ -1260,20 +1045,10 @@ Duplicate headings receive stable suffixes.
       source: "managed",
       agentId: "agent-1",
       resourceKey: "wiki-maintainer",
-      details: {
-        name: "Wiki Maintainer",
-        status: "pending_approval",
-        adapterType: "claude_local",
-        icon: "book-open",
-        urlKey: "wiki-maintainer",
-      },
+      details: { name: "Wiki Maintainer", status: "pending_approval", adapterType: "claude_local", icon: "book-open", urlKey: "wiki-maintainer" },
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("pending approval");
     expect(markup).toContain("Approve the agent");
@@ -1282,11 +1057,7 @@ Duplicate headings receive stable suffixes.
 
   it("renders root settings as a compact health checklist with the shared path picker", () => {
     mockPathname = "/PAP/wiki/settings";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain(">Setup</");
     expect(markup).toContain("Base Folder");
@@ -1294,15 +1065,9 @@ Duplicate headings receive stable suffixes.
     expect(markup).toContain("Managed Skills");
     expect(markup).toContain("Managed Projects");
     expect(markup).toContain("Managed Routines");
-    expect(markup.indexOf(">Managed Agents</h2>")).toBeLessThan(
-      markup.indexOf(">Managed Skills</h2>"),
-    );
-    expect(markup.indexOf(">Managed Skills</h2>")).toBeLessThan(
-      markup.indexOf(">Managed Projects</h2>"),
-    );
-    expect(markup.indexOf(">Managed Projects</h2>")).toBeLessThan(
-      markup.indexOf(">Managed Routines</h2>"),
-    );
+    expect(markup.indexOf(">Managed Agents</h2>")).toBeLessThan(markup.indexOf(">Managed Skills</h2>"));
+    expect(markup.indexOf(">Managed Skills</h2>")).toBeLessThan(markup.indexOf(">Managed Projects</h2>"));
+    expect(markup.indexOf(">Managed Projects</h2>")).toBeLessThan(markup.indexOf(">Managed Routines</h2>"));
     expect(markup).toContain("Adapter: claude local");
     expect(markup).toContain("Status: in progress");
     expect(markup).toContain("Wiki root health checklist");
@@ -1311,9 +1076,7 @@ Duplicate headings receive stable suffixes.
     expect(markup).toContain("Wiki routines health checklist");
     expect(markup).toContain("Wiki skills health checklist");
     expect(markup).toContain("Wiki projects health checklist");
-    const routineChecklistStart = markup.indexOf(
-      'aria-label="Wiki routines health checklist"',
-    );
+    const routineChecklistStart = markup.indexOf('aria-label="Wiki routines health checklist"');
     const routineChecklist = markup.slice(routineChecklistStart);
     expect(routineChecklist).toContain("left:8px");
     expect(routineChecklist).toContain("background:oklch(0.38 0.09 145)");
@@ -1322,22 +1085,11 @@ Duplicate headings receive stable suffixes.
     expect(routineChecklist).toContain("Refresh LLM Wiki index");
     expect(routineChecklist).not.toContain("Wiki Maintainer");
     expect(routineChecklist).not.toContain("LLM Wiki project");
-    const skillChecklistStart = markup.indexOf(
-      'aria-label="Wiki skills health checklist"',
-    );
-    const skillChecklist = markup.slice(
-      skillChecklistStart,
-      markup.indexOf('aria-label="Wiki projects health checklist"'),
-    );
+    const skillChecklistStart = markup.indexOf('aria-label="Wiki skills health checklist"');
+    const skillChecklist = markup.slice(skillChecklistStart, markup.indexOf('aria-label="Wiki projects health checklist"'));
     expect(skillChecklist).toContain("left:8px");
     expect(skillChecklist).toContain("background:oklch(0.38 0.09 145)");
-    for (const headline of [
-      "Path configured",
-      "Readable",
-      "Writable",
-      "Baseline files",
-      "Wiki folders",
-    ]) {
+    for (const headline of ["Path configured", "Readable", "Writable", "Baseline files", "Wiki folders"]) {
       expect(markup).toContain(headline);
     }
     expect(markup).toContain("Local wiki folder");
@@ -1369,100 +1121,68 @@ Duplicate headings receive stable suffixes.
       missingFiles: ["AGENTS.md"],
       healthy: false,
       problems: [
-        {
-          code: "missing_directory",
-          message: "Required directory is missing.",
-          path: "raw",
-        },
-        {
-          code: "missing_file",
-          message: "Required file is missing.",
-          path: "AGENTS.md",
-        },
+        { code: "missing_directory", message: "Required directory is missing.", path: "raw" },
+        { code: "missing_file", message: "Required file is missing.", path: "AGENTS.md" },
       ],
       checkedAt: new Date().toISOString(),
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("configuration errors detected, fix them all?");
     expect(markup).toContain("Wiki root folder");
     expect(markup).toContain("Managed routines");
     expect(markup).toContain("need attention.");
     expect(markup).toContain("Fix them all");
-    expect(markup.indexOf("configuration errors detected")).toBeLessThan(
-      markup.indexOf(">Base Folder</"),
-    );
+    expect(markup.indexOf("configuration errors detected")).toBeLessThan(markup.indexOf(">Base Folder</"));
   });
 
   it("shows missing managed skills in setup health with a re-sync action", () => {
     mockPathname = "/PAP/wiki/settings";
-    mockSettingsManagedSkills = [
-      {
-        status: "missing",
-        skillId: null,
-        resourceKey: WIKI_MAINTAINER_SKILL_KEY,
-        details: {
-          name: "LLM Wiki Maintainer",
-          key: WIKI_MAINTAINER_SKILL_CANONICAL_KEY,
-          description: null,
-        },
+    mockSettingsManagedSkills = [{
+      status: "missing",
+      skillId: null,
+      resourceKey: WIKI_MAINTAINER_SKILL_KEY,
+      details: {
+        name: "LLM Wiki Maintainer",
+        key: WIKI_MAINTAINER_SKILL_CANONICAL_KEY,
+        description: null,
       },
-    ];
+    }];
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Managed Skills");
     expect(markup).toContain("skill issue(s) need attention");
-    expect(markup).toContain(
-      "LLM Wiki Maintainer is not installed in the company skill library.",
-    );
+    expect(markup).toContain("LLM Wiki Maintainer is not installed in the company skill library.");
     expect(markup).toContain("Re-sync skills");
   });
 
   it("shows managed skill default drift in setup health", () => {
     mockPathname = "/PAP/wiki/settings";
-    mockSettingsManagedSkills = [
-      {
-        status: "resolved",
-        skillId: "skill-1",
-        resourceKey: WIKI_MAINTAINER_SKILL_KEY,
-        defaultDrift: { changedFiles: ["SKILL.md"] },
-        details: {
-          name: "LLM Wiki Maintainer",
-          key: WIKI_MAINTAINER_SKILL_CANONICAL_KEY,
-          description: null,
-        },
+    mockSettingsManagedSkills = [{
+      status: "resolved",
+      skillId: "skill-1",
+      resourceKey: WIKI_MAINTAINER_SKILL_KEY,
+      defaultDrift: { changedFiles: ["SKILL.md"] },
+      details: {
+        name: "LLM Wiki Maintainer",
+        key: WIKI_MAINTAINER_SKILL_CANONICAL_KEY,
+        description: null,
       },
-    ];
+    }];
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("skill issue(s) need attention");
-    expect(markup).toContain(
-      "LLM Wiki Maintainer differs from the plugin default: SKILL.md.",
-    );
+    expect(markup).toContain("LLM Wiki Maintainer differs from the plugin default: SKILL.md.");
     expect(markup).toContain("Re-sync skills");
   });
 
   it("renders host settings directly as the Setup page without an extra plugin heading", () => {
-    const markup = renderToStaticMarkup(
-      createElement(SettingsPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderToStaticMarkup(createElement(SettingsPage, {
+      context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+    } as never));
 
     expect(markup).toContain(">Setup</h1>");
     expect(markup).toContain("Base Folder");
@@ -1472,11 +1192,7 @@ Duplicate headings receive stable suffixes.
 
   it("renders project settings as a project picker without managed-resource metadata", () => {
     mockPathname = "/PAP/wiki/settings/project";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Use existing project");
     expect(markup).toContain("LLM Wiki");
@@ -1495,11 +1211,7 @@ Duplicate headings receive stable suffixes.
   it("renders space settings with health line styling and disabled access controls", () => {
     mockPathname = "/PAP/wiki/settings/spaces/default";
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Space folder health checklist");
     expect(markup).toContain("left:8px");
@@ -1516,38 +1228,25 @@ Duplicate headings receive stable suffixes.
   it("renders distillation settings with assigned-agent execution without budget controls", () => {
     mockPathname = "/PAP/wiki/settings/distillation";
     mockDistillationOverviewData = {
-      counts: {
-        cursors: 1,
-        runningRuns: 0,
-        failedRuns24h: 0,
-        reviewRequired: 0,
-      },
-      cursors: [
-        {
-          id: "cursor-1",
-          projectId: "project-1",
-          rootIssueId: null,
-          projectName: "Existing Wiki Project",
-          rootIssueIdentifier: null,
-          sourceScope: "project",
-          scopeKey: "project-1",
-        },
-      ],
+      counts: { cursors: 1, runningRuns: 0, failedRuns24h: 0, reviewRequired: 0 },
+      cursors: [{
+        id: "cursor-1",
+        projectId: "project-1",
+        rootIssueId: null,
+        projectName: "Existing Wiki Project",
+        rootIssueIdentifier: null,
+        sourceScope: "project",
+        scopeKey: "project-1",
+      }],
       runs: [],
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Agent execution");
     expect(markup).toContain("Assigned maintainer");
     expect(markup).toContain("Wiki Maintainer · claude local");
-    expect(markup).toContain(
-      "All sections — apply when source hash matches and confidence",
-    );
+    expect(markup).toContain("All sections — apply when source hash matches and confidence");
     expect(markup).not.toContain("Per-task budget");
     expect(markup).not.toContain("Project total budget");
     expect(markup).not.toContain("/task");
@@ -1557,74 +1256,54 @@ Duplicate headings receive stable suffixes.
     expect(markup).not.toContain("Monthly plugin cap");
   });
 
-  it("renders managed routines as normal routine rows with run, toggle, and configure controls", () => {
+  it("passes managed routine titles, bindings, and configuration links to the host list", () => {
     mockPathname = "/PAP/wiki/settings/routines";
-    mockSettingsManagedRoutines = [
-      {
-        status: "resolved",
-        routineId: "routine-1",
-        resourceKey: "nightly-wiki-lint",
-        routine: {
-          id: "routine-1",
-          title: "Run LLM Wiki lint",
-          status: "active",
-          assigneeAgentId: "agent-1",
-          projectId: "project-1",
-          lastTriggeredAt: "2026-05-03T12:00:00Z",
-          managedByPlugin: {
-            pluginDisplayName: "LLM Wiki",
-            resourceKey: "nightly-wiki-lint",
-          },
-        },
-        details: { cronExpression: "0 3 * * *" },
+    mockSettingsManagedRoutines = [{
+      status: "resolved",
+      routineId: "routine-1",
+      resourceKey: "nightly-wiki-lint",
+      routine: {
+        id: "routine-1",
+        title: "Run LLM Wiki lint",
+        status: "active",
+        assigneeAgentId: "agent-1",
+        projectId: "project-1",
+        lastTriggeredAt: "2026-05-03T12:00:00Z",
+        managedByPlugin: { pluginDisplayName: "LLM Wiki", resourceKey: "nightly-wiki-lint" },
       },
-    ];
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+      details: { cronExpression: "0 3 * * *" },
+    }];
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Run LLM Wiki lint");
-    expect(markup).toContain("Run now");
     expect(markup).toContain("Configure");
-    expect(markup).toContain('role="switch"');
     expect(markup).toContain("LLM Wiki · Wiki Maintainer");
-    expect(markup).toContain('href="/PAP/routines/routine-1"');
+    expect(markup).toContain("href=\"/PAP/routines/routine-1\"");
   });
 
   it("alerts when managed routine defaults changed and offers a reset path", () => {
     mockPathname = "/PAP/wiki/settings/routines";
-    mockSettingsManagedRoutines = [
-      {
-        status: "resolved",
-        routineId: "routine-1",
-        resourceKey: "nightly-wiki-lint",
-        defaultDrift: {
-          changedFields: ["description"],
-          defaultTitle: "Run LLM Wiki lint",
-          defaultDescription: "Updated instructions",
-        },
-        routine: {
-          id: "routine-1",
-          title: "Run LLM Wiki lint",
-          status: "active",
-          assigneeAgentId: "agent-1",
-          projectId: "project-1",
-          managedByPlugin: {
-            pluginDisplayName: "LLM Wiki",
-            resourceKey: "nightly-wiki-lint",
-          },
-        },
-        details: { cronExpression: "0 3 * * *" },
+    mockSettingsManagedRoutines = [{
+      status: "resolved",
+      routineId: "routine-1",
+      resourceKey: "nightly-wiki-lint",
+      defaultDrift: {
+        changedFields: ["description"],
+        defaultTitle: "Run LLM Wiki lint",
+        defaultDescription: "Updated instructions",
       },
-    ];
+      routine: {
+        id: "routine-1",
+        title: "Run LLM Wiki lint",
+        status: "active",
+        assigneeAgentId: "agent-1",
+        projectId: "project-1",
+        managedByPlugin: { pluginDisplayName: "LLM Wiki", resourceKey: "nightly-wiki-lint" },
+      },
+      details: { cronExpression: "0 3 * * *" },
+    }];
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Routine defaults changed");
     expect(markup).toContain("Plugin defaults changed: description");
@@ -1639,74 +1318,45 @@ Duplicate headings receive stable suffixes.
       agentId: "agent-1",
       resourceKey: "wiki-maintainer",
       defaultDrift: { entryFile: "AGENTS.md", changedFiles: ["AGENTS.md"] },
-      details: {
-        name: "Wiki Maintainer",
-        status: "idle",
-        adapterType: "claude_local",
-        icon: "book-open",
-        urlKey: "wiki-maintainer",
-      },
+      details: { name: "Wiki Maintainer", status: "idle", adapterType: "claude_local", icon: "book-open", urlKey: "wiki-maintainer" },
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
-    expect(markup).toContain(
-      "Wiki Maintainer instructions differ from the plugin default: AGENTS.md.",
-    );
-    expect(markup).toContain(
-      "Wiki Maintainer instruction defaults changed: AGENTS.md",
-    );
+    expect(markup).toContain("Wiki Maintainer instructions differ from the plugin default: AGENTS.md.");
+    expect(markup).toContain("Wiki Maintainer instruction defaults changed: AGENTS.md");
   });
 
   it("shows one routine repair warning instead of per-routine reconcile controls", () => {
     mockPathname = "/PAP/wiki/settings/routines";
-    mockSettingsManagedRoutines = [
-      {
-        status: "resolved",
-        routineId: "routine-1",
-        resourceKey: "nightly-wiki-lint",
-        routine: {
-          id: "routine-1",
-          title: "Run LLM Wiki lint",
-          status: "active",
-          assigneeAgentId: "other-agent",
-          projectId: "project-1",
-          managedByPlugin: {
-            pluginDisplayName: "LLM Wiki",
-            resourceKey: "nightly-wiki-lint",
-          },
-        },
-        details: { cronExpression: "0 3 * * *" },
+    mockSettingsManagedRoutines = [{
+      status: "resolved",
+      routineId: "routine-1",
+      resourceKey: "nightly-wiki-lint",
+      routine: {
+        id: "routine-1",
+        title: "Run LLM Wiki lint",
+        status: "active",
+        assigneeAgentId: "other-agent",
+        projectId: "project-1",
+        managedByPlugin: { pluginDisplayName: "LLM Wiki", resourceKey: "nightly-wiki-lint" },
       },
-    ];
+      details: { cronExpression: "0 3 * * *" },
+    }];
 
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Routine setup needs repair");
     expect(markup).toContain("Fix routines");
     expect(markup).toContain("not assigned to the Wiki Maintainer");
-    expect(markup).not.toContain(
-      "Plugin-managed routine defaults can be reconciled from here",
-    );
+    expect(markup).not.toContain("Plugin-managed routine defaults can be reconciled from here");
     expect(markup).not.toContain(">Reconcile</button>");
     expect(markup).not.toContain(">Reset</button>");
   });
 
   it("renders legacy lint routes inside the Wiki settings section", () => {
     mockPathname = "/PAP/wiki/lint";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("Run lint now");
     expect(markup).toContain("Recent lint runs");
@@ -1715,11 +1365,7 @@ Duplicate headings receive stable suffixes.
 
   it("does not expose IDEA.md pattern editing as a settings section", () => {
     mockPathname = "/PAP/wiki/settings";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("LLM Wiki settings sections");
     expect(markup).not.toContain(">Pattern</span>");
@@ -1729,11 +1375,7 @@ Duplicate headings receive stable suffixes.
 
   it("does not expose plugin capabilities as a settings section", () => {
     mockPathname = "/PAP/wiki/settings";
-    const markup = renderToStaticMarkup(
-      createElement(WikiPage, {
-        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
-      } as never),
-    );
+    const markup = renderWikiPage();
 
     expect(markup).toContain("LLM Wiki settings sections");
     expect(markup).not.toContain("Plugin capabilities");
@@ -1742,57 +1384,30 @@ Duplicate headings receive stable suffixes.
 
   it("reconciles managed maintenance routines through stable agent and project refs", async () => {
     const harness = createTestHarness({ manifest });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
 
-    const missing = await harness.performAction<PluginManagedRoutineResolution>(
-      "reconcile-managed-routine",
-      {
-        companyId: COMPANY_ID,
-        routineKey: NIGHTLY_LINT_ROUTINE_KEY,
-      },
-    );
+    const missing = await harness.performAction<PluginManagedRoutineResolution>("reconcile-managed-routine", {
+      companyId: COMPANY_ID,
+      routineKey: NIGHTLY_LINT_ROUTINE_KEY,
+    });
     expect(missing.status).toBe("missing_refs");
     expect(missing.missingRefs).toEqual([
-      expect.objectContaining({
-        resourceKind: "agent",
-        resourceKey: WIKI_MAINTAINER_AGENT_KEY,
-      }),
-      expect.objectContaining({
-        resourceKind: "project",
-        resourceKey: WIKI_PROJECT_KEY,
-      }),
+      expect.objectContaining({ resourceKind: "agent", resourceKey: WIKI_MAINTAINER_AGENT_KEY }),
+      expect.objectContaining({ resourceKind: "project", resourceKey: WIKI_PROJECT_KEY }),
     ]);
 
-    await harness.performAction("bootstrap-root", {
-      companyId: COMPANY_ID,
-      path: "/tmp/company-wiki",
-    });
+    await harness.performAction("bootstrap-root", { companyId: COMPANY_ID, path: "/tmp/company-wiki" });
     const reconciled = await Promise.all(
       WIKI_MAINTENANCE_ROUTINE_KEYS.map((routineKey) =>
-        harness.performAction<PluginManagedRoutineResolution>(
-          "reconcile-managed-routine",
-          {
-            companyId: COMPANY_ID,
-            routineKey,
-          },
-        ),
-      ),
+        harness.performAction<PluginManagedRoutineResolution>("reconcile-managed-routine", {
+          companyId: COMPANY_ID,
+          routineKey,
+        })),
     );
 
-    expect(reconciled.map((routine) => routine.resourceKey)).toEqual([
-      ...WIKI_MAINTENANCE_ROUTINE_KEYS,
-    ]);
+    expect(reconciled.map((routine) => routine.resourceKey)).toEqual([...WIKI_MAINTENANCE_ROUTINE_KEYS]);
     expect(reconciled).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1802,17 +1417,12 @@ Duplicate headings receive stable suffixes.
             assigneeAgentId: expect.any(String),
             managedByPlugin: expect.objectContaining({
               defaultsJson: expect.objectContaining({
-                issueTemplate: expect.objectContaining({
-                  surfaceVisibility: "plugin_operation",
-                }),
+                issueTemplate: expect.objectContaining({ surfaceVisibility: "plugin_operation" }),
               }),
             }),
           }),
         }),
-        expect.objectContaining({
-          resourceKey: INDEX_REFRESH_ROUTINE_KEY,
-          routineId: expect.any(String),
-        }),
+        expect.objectContaining({ resourceKey: INDEX_REFRESH_ROUTINE_KEY, routineId: expect.any(String) }),
       ]),
     );
   });
@@ -1821,38 +1431,27 @@ Duplicate headings receive stable suffixes.
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
 
-    await expect(
-      harness.performAction("reconcile-managed-routine", {
-        companyId: COMPANY_ID,
-      }),
-    ).rejects.toThrow("routineKey is required");
+    await expect(harness.performAction("reconcile-managed-routine", {
+      companyId: COMPANY_ID,
+    })).rejects.toThrow("routineKey is required");
   });
 
   it("repairs all managed maintenance routines through one action", async () => {
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
-    await harness.performAction("bootstrap-root", {
-      companyId: COMPANY_ID,
-      path: "/tmp/company-wiki",
-    });
+    await harness.performAction("bootstrap-root", { companyId: COMPANY_ID, path: "/tmp/company-wiki" });
 
     const repaired = await harness.performAction<{
       managedRoutines: PluginManagedRoutineResolution[];
     }>("reconcile-managed-routines", { companyId: COMPANY_ID });
 
-    expect(repaired.managedRoutines).toHaveLength(
-      WIKI_MAINTENANCE_ROUTINE_KEYS.length,
-    );
-    expect(
-      repaired.managedRoutines.map((routine) => routine.resourceKey),
-    ).toEqual([...WIKI_MAINTENANCE_ROUTINE_KEYS]);
+    expect(repaired.managedRoutines).toHaveLength(WIKI_MAINTENANCE_ROUTINE_KEYS.length);
+    expect(repaired.managedRoutines.map((routine) => routine.resourceKey)).toEqual([...WIKI_MAINTENANCE_ROUTINE_KEYS]);
     for (const routine of repaired.managedRoutines) {
-      expect(routine.routine).toEqual(
-        expect.objectContaining({
-          assigneeAgentId: expect.any(String),
-          projectId: expect.any(String),
-        }),
-      );
+      expect(routine.routine).toEqual(expect.objectContaining({
+        assigneeAgentId: expect.any(String),
+        projectId: expect.any(String),
+      }));
       expect(routine.missingRefs).toEqual([]);
     }
   });
@@ -1861,14 +1460,10 @@ Duplicate headings receive stable suffixes.
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
 
-    const before = await harness.getData<{
-      managedSkills: WikiSkillResource[];
-    }>("settings", {
+    const before = await harness.getData<{ managedSkills: WikiSkillResource[] }>("settings", {
       companyId: COMPANY_ID,
     });
-    expect(before.managedSkills.map((skill) => skill.resourceKey)).toEqual([
-      ...WIKI_MANAGED_SKILL_KEYS,
-    ]);
+    expect(before.managedSkills.map((skill) => skill.resourceKey)).toEqual([...WIKI_MANAGED_SKILL_KEYS]);
     expect(before.managedSkills[0]).toMatchObject({
       status: "missing",
       skillId: null,
@@ -1888,9 +1483,7 @@ Duplicate headings receive stable suffixes.
       },
     });
 
-    const resolved = await harness.getData<{
-      managedSkills: WikiSkillResource[];
-    }>("settings", {
+    const resolved = await harness.getData<{ managedSkills: WikiSkillResource[] }>("settings", {
       companyId: COMPANY_ID,
     });
     expect(resolved.managedSkills[0]).toMatchObject({
@@ -1913,24 +1506,17 @@ Duplicate headings receive stable suffixes.
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
 
-    const overview = await harness.getData<{
-      status: string;
-      operationCount: number;
-      eventIngestion: { enabled: boolean };
-    }>("overview", {
+    const overview = await harness.getData<{ status: string; operationCount: number; eventIngestion: { enabled: boolean } }>("overview", {
       companyId: COMPANY_ID,
     });
     expect(overview.status).toBe("ok");
     expect(overview.operationCount).toBe(0);
     expect(overview.eventIngestion.enabled).toBe(false);
 
-    const pages = await harness.executeTool<{ content?: string }>(
-      "wiki_list_pages",
-      {
-        companyId: COMPANY_ID,
-        wikiId: "default",
-      },
-    );
+    const pages = await harness.executeTool<{ content?: string }>("wiki_list_pages", {
+      companyId: COMPANY_ID,
+      wikiId: "default",
+    });
     expect(pages.content).toBe("No pages indexed yet.");
   });
 
@@ -1941,19 +1527,12 @@ Duplicate headings receive stable suffixes.
       ["raw/live-source.md", "# Live Source\n"],
     ]);
     const now = new Date().toISOString();
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const contents = files.get(relativePath);
       if (contents == null) throw new Error(`missing ${relativePath}`);
       return contents;
     };
-    harness.ctx.db.query = async <T = Record<string, unknown>>(
-      sql: string,
-      params?: unknown[],
-    ) => {
+    harness.ctx.db.query = async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
       if (sql.includes("wiki_pages")) {
         return [
@@ -2010,12 +1589,8 @@ Duplicate headings receive stable suffixes.
       includeRaw: true,
     });
 
-    expect(result.pages.map((page) => page.path)).toEqual([
-      "wiki/concepts/live.md",
-    ]);
-    expect(result.sources.map((source) => source.rawPath)).toEqual([
-      "raw/live-source.md",
-    ]);
+    expect(result.pages.map((page) => page.path)).toEqual(["wiki/concepts/live.md"]);
+    expect(result.sources.map((source) => source.rawPath)).toEqual(["raw/live-source.md"]);
   });
 
   it("includes local wiki files in browse data before metadata is indexed", async () => {
@@ -2025,45 +1600,17 @@ Duplicate headings receive stable suffixes.
       folderKey,
       relativePath: options?.relativePath ?? null,
       truncated: false,
-      entries:
-        options?.relativePath === "wiki"
-          ? [
-              {
-                path: "wiki/concepts/agent-memory-layer.md",
-                name: "agent-memory-layer.md",
-                kind: "file",
-                size: 12,
-                modifiedAt,
-              },
-              {
-                path: "wiki/entities/taskcore.md",
-                name: "taskcore.md",
-                kind: "file",
-                size: 10,
-                modifiedAt,
-              },
-              {
-                path: "wiki/projects/llm-wiki/standup.md",
-                name: "standup.md",
-                kind: "file",
-                size: 16,
-                modifiedAt,
-              },
-            ]
-          : [
-              {
-                path: "raw/2026-04-09-thomas-gieselmann-fundraising-call.md",
-                name: "2026-04-09-thomas-gieselmann-fundraising-call.md",
-                kind: "file",
-                size: 14,
-                modifiedAt,
-              },
-            ],
+      entries: options?.relativePath === "wiki"
+        ? [
+            { path: "wiki/concepts/agent-memory-layer.md", name: "agent-memory-layer.md", kind: "file", size: 12, modifiedAt },
+            { path: "wiki/entities/taskcore.md", name: "taskcore.md", kind: "file", size: 10, modifiedAt },
+            { path: "wiki/projects/llm-wiki/standup.md", name: "standup.md", kind: "file", size: 16, modifiedAt },
+          ]
+        : [
+            { path: "raw/2026-04-09-thomas-gieselmann-fundraising-call.md", name: "2026-04-09-thomas-gieselmann-fundraising-call.md", kind: "file", size: 14, modifiedAt },
+          ],
     });
-    harness.ctx.db.query = async <T = Record<string, unknown>>(
-      sql: string,
-      params?: unknown[],
-    ) => {
+    harness.ctx.db.query = async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
       return [] as T[];
     };
@@ -2079,24 +1626,12 @@ Duplicate headings receive stable suffixes.
     });
 
     expect(result.pages).toEqual([
-      expect.objectContaining({
-        path: "wiki/concepts/agent-memory-layer.md",
-        title: null,
-      }),
-      expect.objectContaining({
-        path: "wiki/entities/taskcore.md",
-        title: null,
-      }),
-      expect.objectContaining({
-        path: "wiki/projects/llm-wiki/standup.md",
-        title: null,
-      }),
+      expect.objectContaining({ path: "wiki/concepts/agent-memory-layer.md", title: null }),
+      expect.objectContaining({ path: "wiki/entities/taskcore.md", title: null }),
+      expect.objectContaining({ path: "wiki/projects/llm-wiki/standup.md", title: null }),
     ]);
     expect(result.sources).toEqual([
-      expect.objectContaining({
-        rawPath: "raw/2026-04-09-thomas-gieselmann-fundraising-call.md",
-        title: null,
-      }),
+      expect.objectContaining({ rawPath: "raw/2026-04-09-thomas-gieselmann-fundraising-call.md", title: null }),
     ]);
   });
 
@@ -2104,81 +1639,44 @@ Duplicate headings receive stable suffixes.
     const harness = createTestHarness({ manifest });
     const issue = taskcoreIssue();
     harness.seed({ issues: [issue] });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
-    await harness.emit(
-      "issue.created",
-      { identifier: issue.identifier },
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-disabled-issue-created",
-      },
-    );
+    await harness.emit("issue.created", { identifier: issue.identifier }, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-disabled-issue-created",
+    });
 
     expect(writes).toHaveLength(0);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_sources"),
-      ),
-    ).toBe(false);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_operations"),
-      ),
-    ).toBe(false);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_sources"))).toBe(false);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_operations"))).toBe(false);
   });
 
   it("records enabled Taskcore issue events as cursor observations without creating ingest operations", async () => {
     const harness = createTestHarness({ manifest });
     const issue = taskcoreIssue();
     harness.seed({ issues: [issue] });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
-    const policy = await harness.performAction<{
-      enabled: boolean;
-      sources: { issues: boolean; comments: boolean; documents: boolean };
-    }>("update-event-ingestion-settings", {
-      companyId: COMPANY_ID,
-      enabled: true,
-      sources: { issues: true, comments: false, documents: false },
-    });
-    expect(policy).toMatchObject({
-      enabled: true,
-      sources: { issues: true, comments: false, documents: false },
-    });
-
-    await harness.emit(
-      "issue.created",
-      { identifier: issue.identifier },
+    const policy = await harness.performAction<{ enabled: boolean; sources: { issues: boolean; comments: boolean; documents: boolean } }>(
+      "update-event-ingestion-settings",
       {
         companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-enabled-issue-created",
+        enabled: true,
+        sources: { issues: true, comments: false, documents: false },
       },
     );
+    expect(policy).toMatchObject({ enabled: true, sources: { issues: true, comments: false, documents: false } });
+
+    await harness.emit("issue.created", { identifier: issue.identifier }, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-enabled-issue-created",
+    });
 
     expect(writes).toHaveLength(0);
     const operations = await harness.ctx.issues.list({
@@ -2186,22 +1684,16 @@ Duplicate headings receive stable suffixes.
       originKindPrefix: String(OPERATION_ORIGIN_KIND),
     });
     expect(operations).toHaveLength(0);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_sources"),
-      ),
-    ).toBe(false);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_operations"),
-      ),
-    ).toBe(false);
-    const cursorUpsert = harness.dbExecutes.find((execute) =>
-      execute.sql.includes("taskcore_distillation_cursors"),
-    );
-    expect(cursorUpsert?.params).toEqual(
-      expect.arrayContaining([COMPANY_ID, "default", "company", null, null]),
-    );
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_sources"))).toBe(false);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_operations"))).toBe(false);
+    const cursorUpsert = harness.dbExecutes.find((execute) => execute.sql.includes("taskcore_distillation_cursors"));
+    expect(cursorUpsert?.params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "default",
+      "company",
+      null,
+      null,
+    ]));
   });
 
   it("preserves Taskcore event ingestion sources when only enabled changes", async () => {
@@ -2241,9 +1733,7 @@ Duplicate headings receive stable suffixes.
 
   it("keeps Taskcore event cursor observations company scoped and ignores plugin-operation issues", async () => {
     const harness = createTestHarness({ manifest });
-    const visibleIssue = taskcoreIssue({
-      projectId: "77777777-7777-4777-8777-777777777777",
-    });
+    const visibleIssue = taskcoreIssue({ projectId: "77777777-7777-4777-8777-777777777777" });
     const otherCompanyIssue = taskcoreIssue({
       id: "77777777-7777-4777-8777-777777777778",
       companyId: OTHER_COMPANY_ID,
@@ -2263,56 +1753,38 @@ Duplicate headings receive stable suffixes.
       sources: { issues: true, comments: true, documents: true },
     });
 
-    await harness.emit(
-      "issue.updated",
-      {},
-      {
-        companyId: COMPANY_ID,
-        entityId: visibleIssue.id,
-        entityType: "issue",
-        eventId: "event-visible",
-      },
-    );
-    await harness.emit(
-      "issue.updated",
-      {},
-      {
-        companyId: OTHER_COMPANY_ID,
-        entityId: otherCompanyIssue.id,
-        entityType: "issue",
-        eventId: "event-other-company",
-      },
-    );
-    await harness.emit(
-      "issue.updated",
-      {},
-      {
-        companyId: COMPANY_ID,
-        entityId: operationIssue.id,
-        entityType: "issue",
-        eventId: "event-plugin-operation",
-      },
-    );
+    await harness.emit("issue.updated", {}, {
+      companyId: COMPANY_ID,
+      entityId: visibleIssue.id,
+      entityType: "issue",
+      eventId: "event-visible",
+    });
+    await harness.emit("issue.updated", {}, {
+      companyId: OTHER_COMPANY_ID,
+      entityId: otherCompanyIssue.id,
+      entityType: "issue",
+      eventId: "event-other-company",
+    });
+    await harness.emit("issue.updated", {}, {
+      companyId: COMPANY_ID,
+      entityId: operationIssue.id,
+      entityType: "issue",
+      eventId: "event-plugin-operation",
+    });
 
-    const cursorWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("taskcore_distillation_cursors"),
-    );
+    const cursorWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_distillation_cursors"));
     expect(cursorWrites).toHaveLength(1);
-    expect(cursorWrites[0].params).toEqual(
-      expect.arrayContaining([
-        COMPANY_ID,
-        "default",
-        "project",
-        visibleIssue.projectId,
-      ]),
-    );
+    expect(cursorWrites[0].params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "default",
+      "project",
+      visibleIssue.projectId,
+    ]));
   });
 
   it("routes Taskcore issue, comment, and document event cursors only to the default space", async () => {
     const harness = createTestHarness({ manifest });
-    const issue = taskcoreIssue({
-      projectId: "77777777-7777-4777-8777-777777777777",
-    });
+    const issue = taskcoreIssue({ projectId: "77777777-7777-4777-8777-777777777777" });
     harness.seed({ issues: [issue] });
 
     await plugin.definition.setup(harness.ctx);
@@ -2328,60 +1800,32 @@ Duplicate headings receive stable suffixes.
       sources: { issues: true, comments: true, documents: true },
     });
 
-    await harness.emit(
-      "issue.created",
-      {},
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-default-issue-created",
-      },
-    );
-    await harness.emit(
-      "issue.comment.created",
-      { commentId: "comment-1" },
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-default-comment-created",
-      },
-    );
-    await harness.emit(
-      "issue.document.updated",
-      { key: "plan", revisionId: "revision-1" },
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-default-document-updated",
-      },
-    );
+    await harness.emit("issue.created", {}, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-default-issue-created",
+    });
+    await harness.emit("issue.comment.created", { commentId: "comment-1" }, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-default-comment-created",
+    });
+    await harness.emit("issue.document.updated", { key: "plan", revisionId: "revision-1" }, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-default-document-updated",
+    });
 
-    const cursorWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("taskcore_distillation_cursors"),
-    );
+    const cursorWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_distillation_cursors"));
     expect(cursorWrites).toHaveLength(3);
-    expect(
-      cursorWrites.every(
-        (execute) => execute.params?.[10] !== created.space.id,
-      ),
-    ).toBe(true);
-    expect(cursorWrites.map((execute) => execute.params?.[2])).toEqual([
-      "default",
-      "default",
-      "default",
-    ]);
-    expect(String(cursorWrites[0].params?.[9])).toContain(
-      '"lastSourceKind":"issues"',
-    );
-    expect(String(cursorWrites[1].params?.[9])).toContain(
-      '"lastSourceKind":"comments"',
-    );
-    expect(String(cursorWrites[2].params?.[9])).toContain(
-      '"lastSourceKind":"documents"',
-    );
+    expect(cursorWrites.every((execute) => execute.params?.[10] !== created.space.id)).toBe(true);
+    expect(cursorWrites.map((execute) => execute.params?.[2])).toEqual(["default", "default", "default"]);
+    expect(String(cursorWrites[0].params?.[9])).toContain('"lastSourceKind":"issues"');
+    expect(String(cursorWrites[1].params?.[9])).toContain('"lastSourceKind":"comments"');
+    expect(String(cursorWrites[2].params?.[9])).toContain('"lastSourceKind":"documents"');
   });
 
   it("routes Taskcore events into an explicitly enabled shared non-default space", async () => {
@@ -2398,28 +1842,13 @@ Duplicate headings receive stable suffixes.
       displayName: "Engineering Wiki",
       accessScope: "shared",
     });
-    mockPersistedWikiSpace(
-      harness,
-      created.space as unknown as Record<string, unknown>,
-    );
+    mockPersistedWikiSpace(harness, created.space as unknown as Record<string, unknown>);
     const enabledProfile = {
       version: 1,
       enabled: true,
       sourceScopes: [{ kind: "selected_projects", projectIds: [project.id] }],
-      sourceKinds: {
-        issues: true,
-        comments: true,
-        documents: true,
-        attachments: "off",
-        workProducts: "off",
-      },
-      cursor: {
-        maxWindowCharacters: 60000,
-        maxCharactersPerSource: 12000,
-        minSourceAgeMinutes: 15,
-        maxWindowsPerRun: 6,
-        staleAfterHours: 72,
-      },
+      sourceKinds: { issues: true, comments: true, documents: true, attachments: "off", workProducts: "off" },
+      cursor: { maxWindowCharacters: 60000, maxCharactersPerSource: 12000, minSourceAgeMinutes: 15, maxWindowsPerRun: 6, staleAfterHours: 72 },
       backfill: { requireManualQueue: true },
     };
     await harness.performAction("update-taskcore-ingestion-profile", {
@@ -2427,28 +1856,17 @@ Duplicate headings receive stable suffixes.
       spaceSlug: created.space.slug,
       profile: enabledProfile,
     });
-    mockPersistedWikiSpace(harness, {
-      ...(created.space as unknown as Record<string, unknown>),
-      settings: { taskcoreIngestion: enabledProfile },
+    mockPersistedWikiSpace(harness, { ...(created.space as unknown as Record<string, unknown>), settings: { taskcoreIngestion: enabledProfile } });
+
+    await harness.emit("issue.created", {}, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-non-default-enabled",
     });
 
-    await harness.emit(
-      "issue.created",
-      {},
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-non-default-enabled",
-      },
-    );
-
-    const cursorWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("taskcore_distillation_cursors"),
-    );
-    expect(
-      cursorWrites.some((execute) => execute.params?.[10] === created.space.id),
-    ).toBe(true);
+    const cursorWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_distillation_cursors"));
+    expect(cursorWrites.some((execute) => execute.params?.[10] === created.space.id)).toBe(true);
   });
 
   it("stops new non-default observations after the per-space profile is disabled", async () => {
@@ -2465,28 +1883,13 @@ Duplicate headings receive stable suffixes.
       displayName: "Support Wiki",
       accessScope: "shared",
     });
-    mockPersistedWikiSpace(
-      harness,
-      created.space as unknown as Record<string, unknown>,
-    );
+    mockPersistedWikiSpace(harness, created.space as unknown as Record<string, unknown>);
     const enabledProfile = {
       version: 1,
       enabled: true,
       sourceScopes: [{ kind: "selected_projects", projectIds: [project.id] }],
-      sourceKinds: {
-        issues: true,
-        comments: false,
-        documents: false,
-        attachments: "off",
-        workProducts: "off",
-      },
-      cursor: {
-        maxWindowCharacters: 60000,
-        maxCharactersPerSource: 12000,
-        minSourceAgeMinutes: 15,
-        maxWindowsPerRun: 6,
-        staleAfterHours: 72,
-      },
+      sourceKinds: { issues: true, comments: false, documents: false, attachments: "off", workProducts: "off" },
+      cursor: { maxWindowCharacters: 60000, maxCharactersPerSource: 12000, minSourceAgeMinutes: 15, maxWindowsPerRun: 6, staleAfterHours: 72 },
       backfill: { requireManualQueue: true },
     };
     await harness.performAction("update-taskcore-ingestion-profile", {
@@ -2494,45 +1897,28 @@ Duplicate headings receive stable suffixes.
       spaceSlug: created.space.slug,
       profile: enabledProfile,
     });
-    mockPersistedWikiSpace(harness, {
-      ...(created.space as unknown as Record<string, unknown>),
-      settings: { taskcoreIngestion: enabledProfile },
+    mockPersistedWikiSpace(harness, { ...(created.space as unknown as Record<string, unknown>), settings: { taskcoreIngestion: enabledProfile } });
+    await harness.emit("issue.created", {}, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-before-disable",
     });
-    await harness.emit(
-      "issue.created",
-      {},
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-before-disable",
-      },
-    );
     await harness.performAction("update-taskcore-ingestion-profile", {
       companyId: COMPANY_ID,
       spaceSlug: created.space.slug,
       profile: { ...enabledProfile, enabled: false },
     });
-    mockPersistedWikiSpace(harness, {
-      ...(created.space as unknown as Record<string, unknown>),
-      settings: { taskcoreIngestion: { ...enabledProfile, enabled: false } },
+    mockPersistedWikiSpace(harness, { ...(created.space as unknown as Record<string, unknown>), settings: { taskcoreIngestion: { ...enabledProfile, enabled: false } } });
+    await harness.emit("issue.updated", {}, {
+      companyId: COMPANY_ID,
+      entityId: issue.id,
+      entityType: "issue",
+      eventId: "event-after-disable",
     });
-    await harness.emit(
-      "issue.updated",
-      {},
-      {
-        companyId: COMPANY_ID,
-        entityId: issue.id,
-        entityType: "issue",
-        eventId: "event-after-disable",
-      },
-    );
 
-    const nonDefaultCursorWrites = harness.dbExecutes.filter(
-      (execute) =>
-        execute.sql.includes("taskcore_distillation_cursors") &&
-        execute.params?.[10] === created.space.id,
-    );
+    const nonDefaultCursorWrites = harness.dbExecutes.filter((execute) =>
+      execute.sql.includes("taskcore_distillation_cursors") && execute.params?.[10] === created.space.id);
     expect(nonDefaultCursorWrites).toHaveLength(1);
   });
 
@@ -2556,22 +1942,20 @@ Duplicate headings receive stable suffixes.
     });
     harness.seed({
       issues: [root, child],
-      issueComments: [
-        {
-          id: "77777777-7777-4777-8777-777777777783",
-          companyId: COMPANY_ID,
-          issueId: child.id,
-          authorType: "user",
-          authorAgentId: null,
-          authorUserId: null,
-          onBehalfOfUserId: null,
-          body: "Comment evidence for the source bundle.",
-          presentation: null,
-          metadata: null,
-          createdAt: new Date("2026-05-03T10:00:00Z"),
-          updatedAt: new Date("2026-05-03T10:00:00Z"),
-        },
-      ],
+      issueComments: [{
+        id: "77777777-7777-4777-8777-777777777783",
+        companyId: COMPANY_ID,
+        issueId: child.id,
+        authorType: "user",
+        authorAgentId: null,
+        authorUserId: null,
+        onBehalfOfUserId: null,
+        body: "Comment evidence for the source bundle.",
+        presentation: null,
+        metadata: null,
+        createdAt: new Date("2026-05-03T10:00:00Z"),
+        updatedAt: new Date("2026-05-03T10:00:00Z"),
+      }],
     });
 
     await plugin.definition.setup(harness.ctx);
@@ -2585,12 +1969,7 @@ Duplicate headings receive stable suffixes.
 
     const first = await harness.performAction<{
       markdown: string;
-      sourceRefs: Array<{
-        kind: string;
-        issueIdentifier: string | null;
-        documentKey?: string;
-        commentId?: string;
-      }>;
+      sourceRefs: Array<{ kind: string; issueIdentifier: string | null; documentKey?: string; commentId?: string }>;
       sourceHash: string;
       sourceWindowEnd: string | null;
     }>("assemble-taskcore-source-bundle", {
@@ -2598,32 +1977,22 @@ Duplicate headings receive stable suffixes.
       rootIssueId: root.id,
       maxCharacters: 20000,
     });
-    const second = await harness.performAction<typeof first>(
-      "assemble-taskcore-source-bundle",
-      {
-        companyId: COMPANY_ID,
-        rootIssueId: root.id,
-        maxCharacters: 20000,
-      },
-    );
+    const second = await harness.performAction<typeof first>("assemble-taskcore-source-bundle", {
+      companyId: COMPANY_ID,
+      rootIssueId: root.id,
+      maxCharacters: 20000,
+    });
 
     expect(second.sourceHash).toBe(first.sourceHash);
     expect(first.markdown).toContain("Root distillation issue");
     expect(first.markdown).toContain("Child issue has a decision");
-    expect(first.markdown).toContain(
-      "Document evidence for the source bundle.",
-    );
+    expect(first.markdown).toContain("Document evidence for the source bundle.");
     expect(first.markdown).toContain("Comment evidence for the source bundle.");
-    expect(first.sourceRefs).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ kind: "issue", issueIdentifier: "PAP-4001" }),
-        expect.objectContaining({ kind: "document", documentKey: "plan" }),
-        expect.objectContaining({
-          kind: "comment",
-          commentId: "77777777-7777-4777-8777-777777777783",
-        }),
-      ]),
-    );
+    expect(first.sourceRefs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "issue", issueIdentifier: "PAP-4001" }),
+      expect.objectContaining({ kind: "document", documentKey: "plan" }),
+      expect.objectContaining({ kind: "comment", commentId: "77777777-7777-4777-8777-777777777783" }),
+    ]));
     expect(first.sourceWindowEnd).toEqual(expect.any(String));
   });
 
@@ -2634,28 +2003,25 @@ Duplicate headings receive stable suffixes.
       identifier: "PAP-4002",
       title: "Sensitive source issue",
       projectId: "77777777-7777-4777-8777-777777777777",
-      description:
-        "Keep the project page current without copying credential material into the wiki.",
+      description: "Keep the project page current without copying credential material into the wiki.",
       updatedAt: new Date("2026-05-04T10:00:00Z"),
     });
     harness.seed({
       issues: [issue],
-      issueComments: [
-        {
-          id: "77777777-7777-4777-8777-777777777785",
-          companyId: COMPANY_ID,
-          issueId: issue.id,
-          authorType: "user",
-          authorAgentId: null,
-          authorUserId: null,
-          onBehalfOfUserId: null,
-          body: "Authorization: Bearer ghp_supersecretcommenttoken1234567890",
-          presentation: null,
-          metadata: null,
-          createdAt: new Date("2026-05-04T11:00:00Z"),
-          updatedAt: new Date("2026-05-04T11:00:00Z"),
-        },
-      ],
+      issueComments: [{
+        id: "77777777-7777-4777-8777-777777777785",
+        companyId: COMPANY_ID,
+        issueId: issue.id,
+        authorType: "user",
+        authorAgentId: null,
+        authorUserId: null,
+        onBehalfOfUserId: null,
+        body: "Authorization: Bearer ghp_supersecretcommenttoken1234567890",
+        presentation: null,
+        metadata: null,
+        createdAt: new Date("2026-05-04T11:00:00Z"),
+        updatedAt: new Date("2026-05-04T11:00:00Z"),
+      }],
     });
 
     await plugin.definition.setup(harness.ctx);
@@ -2679,49 +2045,25 @@ Duplicate headings receive stable suffixes.
       maxCharacters: 20000,
     });
 
-    expect(run.bundle.markdown).toContain(
-      "Suppressed by LLM Wiki distillation security policy",
-    );
-    expect(run.bundle.markdown).not.toContain(
-      "ghp_supersecretcommenttoken1234567890",
-    );
-    expect(run.bundle.markdown).not.toContain(
-      "sk-supersecretdocumentvalue1234567890",
-    );
-    expect(run.bundle.warnings).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("Suppressed comment content"),
-        expect.stringContaining("Suppressed document content"),
-      ]),
-    );
-    expect(run.bundle.sourceRefs).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "comment",
-          redactionStatus: "suppressed_sensitive_content",
-        }),
-        expect.objectContaining({
-          kind: "document",
-          redactionStatus: "suppressed_sensitive_content",
-        }),
-      ]),
-    );
+    expect(run.bundle.markdown).toContain("Suppressed by LLM Wiki distillation security policy");
+    expect(run.bundle.markdown).not.toContain("ghp_supersecretcommenttoken1234567890");
+    expect(run.bundle.markdown).not.toContain("sk-supersecretdocumentvalue1234567890");
+    expect(run.bundle.warnings).toEqual(expect.arrayContaining([
+      expect.stringContaining("Suppressed comment content"),
+      expect.stringContaining("Suppressed document content"),
+    ]));
+    expect(run.bundle.sourceRefs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "comment", redactionStatus: "suppressed_sensitive_content" }),
+      expect.objectContaining({ kind: "document", redactionStatus: "suppressed_sensitive_content" }),
+    ]));
 
-    const snapshotInsert = harness.dbExecutes.find((execute) =>
-      execute.sql.includes("taskcore_source_snapshots"),
-    );
+    const snapshotInsert = harness.dbExecutes.find((execute) => execute.sql.includes("taskcore_source_snapshots"));
     const storedSourceRefs = String(snapshotInsert?.params?.[9] ?? "");
     const storedMarkdown = String(snapshotInsert?.params?.[10] ?? "");
     expect(storedSourceRefs).toContain("suppressed_sensitive_content");
-    expect(storedMarkdown).toContain(
-      "Suppressed by LLM Wiki distillation security policy",
-    );
-    expect(storedMarkdown).not.toContain(
-      "ghp_supersecretcommenttoken1234567890",
-    );
-    expect(storedMarkdown).not.toContain(
-      "sk-supersecretdocumentvalue1234567890",
-    );
+    expect(storedMarkdown).toContain("Suppressed by LLM Wiki distillation security policy");
+    expect(storedMarkdown).not.toContain("ghp_supersecretcommenttoken1234567890");
+    expect(storedMarkdown).not.toContain("sk-supersecretdocumentvalue1234567890");
   });
 
   it("creates source snapshots and only advances cursors after successful distillation outcomes", async () => {
@@ -2743,59 +2085,41 @@ Duplicate headings receive stable suffixes.
       projectId: issue.projectId,
     });
     expect(run.snapshotId).toEqual(expect.any(String));
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("taskcore_source_snapshots"),
-      ),
-    ).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("taskcore_source_snapshots"))).toBe(true);
 
-    const failed = await harness.performAction<{ cursorAdvanced: boolean }>(
-      "record-taskcore-distillation-outcome",
-      {
-        companyId: COMPANY_ID,
-        runId: run.runId,
-        cursorId: run.cursorId,
-        status: "failed",
-        sourceHash: run.bundle.sourceHash,
-        sourceWindowEnd: run.bundle.sourceWindowEnd,
-        warning: "writer failed",
-      },
-    );
+    const failed = await harness.performAction<{ cursorAdvanced: boolean }>("record-taskcore-distillation-outcome", {
+      companyId: COMPANY_ID,
+      runId: run.runId,
+      cursorId: run.cursorId,
+      status: "failed",
+      sourceHash: run.bundle.sourceHash,
+      sourceWindowEnd: run.bundle.sourceWindowEnd,
+      warning: "writer failed",
+    });
     expect(failed.cursorAdvanced).toBe(false);
-    const cursorUpdatesAfterFailure = harness.dbExecutes.filter(
-      (execute) =>
-        execute.sql.trim().startsWith("UPDATE") &&
-        execute.sql.includes("taskcore_distillation_cursors"),
-    );
+    const cursorUpdatesAfterFailure = harness.dbExecutes.filter((execute) =>
+      execute.sql.trim().startsWith("UPDATE") && execute.sql.includes("taskcore_distillation_cursors"));
     expect(cursorUpdatesAfterFailure).toHaveLength(0);
 
-    const succeeded = await harness.performAction<{ cursorAdvanced: boolean }>(
-      "record-taskcore-distillation-outcome",
-      {
-        companyId: COMPANY_ID,
-        runId: run.runId,
-        cursorId: run.cursorId,
-        status: "succeeded",
-        sourceHash: run.bundle.sourceHash,
-        sourceWindowEnd: run.bundle.sourceWindowEnd,
-      },
-    );
+    const succeeded = await harness.performAction<{ cursorAdvanced: boolean }>("record-taskcore-distillation-outcome", {
+      companyId: COMPANY_ID,
+      runId: run.runId,
+      cursorId: run.cursorId,
+      status: "succeeded",
+      sourceHash: run.bundle.sourceHash,
+      sourceWindowEnd: run.bundle.sourceWindowEnd,
+    });
     expect(succeeded.cursorAdvanced).toBe(true);
-    const cursorSuccessUpdate = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.trim().startsWith("UPDATE") &&
-        execute.sql.includes("taskcore_distillation_cursors"),
-    );
-    expect(cursorSuccessUpdate?.params).toEqual(
-      expect.arrayContaining([
-        COMPANY_ID,
-        "default",
-        run.runId,
-        run.bundle.sourceWindowEnd,
-        run.bundle.sourceHash,
-        run.cursorId,
-      ]),
-    );
+    const cursorSuccessUpdate = harness.dbExecutes.find((execute) =>
+      execute.sql.trim().startsWith("UPDATE") && execute.sql.includes("taskcore_distillation_cursors"));
+    expect(cursorSuccessUpdate?.params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "default",
+      run.runId,
+      run.bundle.sourceWindowEnd,
+      run.bundle.sourceHash,
+      run.cursorId,
+    ]));
   });
 
   it("uses the existing distillation cursor id after an upsert conflict", async () => {
@@ -2810,11 +2134,8 @@ Duplicate headings receive stable suffixes.
     });
     const existingCursorId = "77777777-7777-4777-8777-777777777899";
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
-      if (
-        sql.includes("SELECT id") &&
-        sql.includes("taskcore_distillation_cursors")
-      ) {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
+      if (sql.includes("SELECT id") && sql.includes("taskcore_distillation_cursors")) {
         return [{ id: existingCursorId }] as T[];
       }
       return originalQuery<T>(sql, params);
@@ -2822,20 +2143,14 @@ Duplicate headings receive stable suffixes.
     harness.seed({ projects: [project], issues: [issue] });
 
     await plugin.definition.setup(harness.ctx);
-    const result = await harness.performAction<{ cursorId: string }>(
-      "create-taskcore-distillation-run",
-      {
-        companyId: COMPANY_ID,
-        projectId: project.id,
-      },
-    );
+    const result = await harness.performAction<{ cursorId: string }>("create-taskcore-distillation-run", {
+      companyId: COMPANY_ID,
+      projectId: project.id,
+    });
 
     expect(result.cursorId).toBe(existingCursorId);
-    const runInsert = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("taskcore_distillation_runs") &&
-        execute.sql.includes("'source_ready'"),
-    );
+    const runInsert = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("taskcore_distillation_runs") && execute.sql.includes("'source_ready'"));
     expect(runInsert?.params?.[3]).toBe(existingCursorId);
   });
 
@@ -2865,32 +2180,18 @@ Duplicate headings receive stable suffixes.
       idempotencyKey: "backfill:last-30-days",
     });
 
-    const workItemWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("taskcore_distillation_work_items"),
-    );
+    const workItemWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_distillation_work_items"));
     expect(workItemWrites).toHaveLength(3);
-    expect(workItemWrites.map((write) => write.params?.[3])).toEqual([
-      "manual",
-      "retry",
-      "backfill",
-    ]);
-    expect(String(workItemWrites[0].params?.[9])).toContain(
-      '"sourceScope":"project"',
-    );
-    expect(String(workItemWrites[1].params?.[9])).toContain(
-      '"sourceScope":"root_issue"',
-    );
-    expect(String(workItemWrites[2].params?.[9])).toContain(
-      '"sourceScope":"project"',
-    );
+    expect(workItemWrites.map((write) => write.params?.[3])).toEqual(["manual", "retry", "backfill"]);
+    expect(String(workItemWrites[0].params?.[9])).toContain('"sourceScope":"project"');
+    expect(String(workItemWrites[1].params?.[9])).toContain('"sourceScope":"root_issue"');
+    expect(String(workItemWrites[2].params?.[9])).toContain('"sourceScope":"project"');
 
-    await expect(
-      harness.performAction("create-taskcore-distillation-work-item", {
-        companyId: COMPANY_ID,
-        kind: "backfill",
-        idempotencyKey: "backfill:company",
-      }),
-    ).rejects.toThrow("whole-company backfill is not allowed");
+    await expect(harness.performAction("create-taskcore-distillation-work-item", {
+      companyId: COMPANY_ID,
+      kind: "backfill",
+      idempotencyKey: "backfill:company",
+    })).rejects.toThrow("whole-company backfill is not allowed");
   });
 
   it("records estimated Taskcore distillation cost without refusing on legacy cost config", async () => {
@@ -2928,31 +2229,18 @@ Duplicate headings receive stable suffixes.
     expect(result.status).toBe("source_ready");
     expect(result.estimatedCostCents).toBeGreaterThan(1);
     expect(result.snapshotId).toEqual(expect.any(String));
-    const readyRun = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("taskcore_distillation_runs") &&
-        execute.sql.includes("'source_ready'"),
-    );
-    expect(readyRun?.params).toEqual(
-      expect.arrayContaining([
-        COMPANY_ID,
-        "default",
-        expect.any(String),
-        expect.any(String),
-        null,
-        project.id,
-      ]),
-    );
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("taskcore_source_snapshots"),
-      ),
-    ).toBe(true);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("refused_cost_cap"),
-      ),
-    ).toBe(false);
+    const readyRun = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("taskcore_distillation_runs") && execute.sql.includes("'source_ready'"));
+    expect(readyRun?.params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "default",
+      expect.any(String),
+      expect.any(String),
+      null,
+      project.id,
+    ]));
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("taskcore_source_snapshots"))).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("refused_cost_cap"))).toBe(false);
   });
 
   it("queues visible manual distill operation issues for a company-wide stale cursor scan", async () => {
@@ -2962,29 +2250,16 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777796",
       identifier: "PAP-4105",
       title: "Manual distillation target",
-      description:
-        "Implemented enough evidence to manually distill into the wiki.",
+      description: "Implemented enough evidence to manually distill into the wiki.",
       status: "done",
       projectId: project.id,
     });
-    harness.seed({
-      agents: [wikiMaintainerAgent()],
-      projects: [project],
-      issues: [issue],
-    });
+    harness.seed({ agents: [wikiMaintainerAgent()], projects: [project], issues: [issue] });
 
     await plugin.definition.setup(harness.ctx);
     const result = await harness.performAction<{
       status: string;
-      operation: {
-        issue: {
-          originKind: string;
-          billingCode: string | null;
-          assigneeAgentId: string | null;
-          assigneeAdapterOverrides: Record<string, unknown> | null;
-          description: string | null;
-        };
-      };
+      operation: { issue: { originKind: string; billingCode: string | null; assigneeAgentId: string | null; assigneeAdapterOverrides: Record<string, unknown> | null; description: string | null } };
       workItem: { kind: string; workItemId: string };
     }>("distill-taskcore-now", {
       companyId: COMPANY_ID,
@@ -2994,46 +2269,26 @@ Duplicate headings receive stable suffixes.
 
     expect(result.status).toBe("queued");
     expect(result.workItem.kind).toBe("manual");
-    expect(result.operation.issue.originKind).toBe(
-      `${OPERATION_ORIGIN_KIND}:distill`,
-    );
+    expect(result.operation.issue.originKind).toBe(`${OPERATION_ORIGIN_KIND}:distill`);
     expect(result.operation.issue.billingCode).toBe("plugin-llm-wiki:default");
-    expect(result.operation.issue.assigneeAgentId).toBe(
-      wikiMaintainerAgent().id,
-    );
+    expect(result.operation.issue.assigneeAgentId).toBe(wikiMaintainerAgent().id);
     expect(result.operation.issue.assigneeAdapterOverrides).toBeNull();
-    expect(result.operation.issue.description).toContain(
-      "Prompt source: LLM Wiki plugin action `distill-taskcore-now`",
-    );
-    expect(result.operation.issue.description).toContain(
-      `Required skill: use the installed \`${TASKCORE_DISTILL_SKILL_KEY}\` skill`,
-    );
-    expect(result.operation.issue.description).toContain(
-      "Do not hardcode a single project",
-    );
-    expect(result.operation.issue.description).not.toContain(
-      `Source project ID: ${project.id}`,
-    );
-    const workItemInsert = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("taskcore_distillation_work_items") &&
-        execute.params?.[3] === "manual",
-    );
-    expect(workItemInsert?.params).toEqual(
-      expect.arrayContaining([
-        COMPANY_ID,
-        "default",
-        "manual",
-        "medium",
-        null,
-        null,
-      ]),
-    );
-    const runInsert = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("taskcore_distillation_runs") &&
-        execute.sql.includes("operation_issue_id"),
-    );
+    expect(result.operation.issue.description).toContain("Prompt source: LLM Wiki plugin action `distill-taskcore-now`");
+    expect(result.operation.issue.description).toContain(`Required skill: use the installed \`${TASKCORE_DISTILL_SKILL_KEY}\` skill`);
+    expect(result.operation.issue.description).toContain("Do not hardcode a single project");
+    expect(result.operation.issue.description).not.toContain(`Source project ID: ${project.id}`);
+    const workItemInsert = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("taskcore_distillation_work_items") && execute.params?.[3] === "manual");
+    expect(workItemInsert?.params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "default",
+      "manual",
+      "medium",
+      null,
+      null,
+    ]));
+    const runInsert = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("taskcore_distillation_runs") && execute.sql.includes("operation_issue_id"));
     expect(runInsert).toBeUndefined();
   });
 
@@ -3085,48 +2340,27 @@ Duplicate headings receive stable suffixes.
         updatedAt: new Date("2026-05-04T00:00:00Z"),
       },
     };
-    harness.seed({
-      projects: [
-        recentProject,
-        olderProject,
-        overflowProject,
-        completedProject,
-        pluginProject,
-      ],
-    });
+    harness.seed({ projects: [recentProject, olderProject, overflowProject, completedProject, pluginProject] });
 
     await plugin.definition.setup(harness.ctx);
     const result = await harness.performAction<{
       selectedProjects: Array<{ id: string; observedAt: string | null }>;
-      eventIngestion: {
-        enabled: boolean;
-        sources: { issues: boolean; comments: boolean; documents: boolean };
-      };
+      eventIngestion: { enabled: boolean; sources: { issues: boolean; comments: boolean; documents: boolean } };
     }>("enable-taskcore-distillation-active-projects", {
       companyId: COMPANY_ID,
       limit: 2,
     });
 
-    expect(result.selectedProjects.map((project) => project.id)).toEqual([
-      recentProject.id,
-      olderProject.id,
-    ]);
+    expect(result.selectedProjects.map((project) => project.id)).toEqual([recentProject.id, olderProject.id]);
     expect(result.eventIngestion).toMatchObject({
       enabled: true,
       sources: { issues: true, comments: true, documents: true },
     });
-    const cursorWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("taskcore_distillation_cursors"),
-    );
+    const cursorWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_distillation_cursors"));
     expect(cursorWrites).toHaveLength(2);
-    expect(cursorWrites.map((execute) => execute.params?.[5])).toEqual([
-      recentProject.id,
-      olderProject.id,
-    ]);
+    expect(cursorWrites.map((execute) => execute.params?.[5])).toEqual([recentProject.id, olderProject.id]);
     expect(cursorWrites.map((execute) => execute.params?.[8])).toEqual([1, 1]);
-    expect(String(cursorWrites[0]?.params?.[9])).toContain(
-      '"configuredBy":"enable-active-projects"',
-    );
+    expect(String(cursorWrites[0]?.params?.[9])).toContain('"configuredBy":"enable-active-projects"');
   });
 
   it("backfills only the selected Taskcore project and date window", async () => {
@@ -3136,8 +2370,7 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777797",
       identifier: "PAP-4106",
       title: "Backfill in-window decision",
-      description:
-        "Accepted historical decision that should appear in the backfill page.",
+      description: "Accepted historical decision that should appear in the backfill page.",
       status: "done",
       projectId: project.id,
       updatedAt: new Date("2026-04-15T12:00:00Z"),
@@ -3146,8 +2379,7 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777798",
       identifier: "PAP-4107",
       title: "Backfill out-of-window decision",
-      description:
-        "This old decision must not be included in the selected date window.",
+      description: "This old decision must not be included in the selected date window.",
       status: "done",
       projectId: project.id,
       updatedAt: new Date("2026-03-01T12:00:00Z"),
@@ -3156,17 +2388,12 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777799",
       identifier: "PAP-4108",
       title: "Other project decision",
-      description:
-        "This issue belongs to a different project and must not be included.",
+      description: "This issue belongs to a different project and must not be included.",
       status: "done",
       projectId: "88888888-8888-4888-8888-888888888888",
       updatedAt: new Date("2026-04-16T12:00:00Z"),
     });
-    harness.seed({
-      agents: [wikiMaintainerAgent()],
-      projects: [project],
-      issues: [inWindow, outOfWindow, otherProject],
-    });
+    harness.seed({ agents: [wikiMaintainerAgent()], projects: [project], issues: [inWindow, outOfWindow, otherProject] });
 
     await plugin.definition.setup(harness.ctx);
     const result = await harness.performAction<{
@@ -3185,23 +2412,14 @@ Duplicate headings receive stable suffixes.
 
     expect(result.status).toBe("review_required");
     expect(result.workItem.kind).toBe("backfill");
-    expect(result.operation.issue.originKind).toBe(
-      `${OPERATION_ORIGIN_KIND}:backfill`,
-    );
-    const projectPatch = result.patches.find(
-      (patch) => patch.operationType === "project_page_distill",
-    );
+    expect(result.operation.issue.originKind).toBe(`${OPERATION_ORIGIN_KIND}:backfill`);
+    const projectPatch = result.patches.find((patch) => patch.operationType === "project_page_distill");
     expect(projectPatch?.proposedContents).toContain("PAP-4106");
     expect(projectPatch?.proposedContents).not.toContain("PAP-4107");
     expect(projectPatch?.proposedContents).not.toContain("PAP-4108");
-    const workItemInsert = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("taskcore_distillation_work_items") &&
-        execute.params?.[3] === "backfill",
-    );
-    expect(String(workItemInsert?.params?.[9])).toContain(
-      '"backfillStartAt":"2026-04-01T00:00:00Z"',
-    );
+    const workItemInsert = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("taskcore_distillation_work_items") && execute.params?.[3] === "backfill");
+    expect(String(workItemInsert?.params?.[9])).toContain('"backfillStartAt":"2026-04-01T00:00:00Z"');
   });
 
   it("generates review-required Taskcore project page patches with provenance, index, and log updates", async () => {
@@ -3211,8 +2429,7 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777791",
       identifier: "PAP-4100",
       title: "Approved project page distillation plan",
-      description:
-        "Accepted plan: write stable project overview sections with source provenance.",
+      description: "Accepted plan: write stable project overview sections with source provenance.",
       status: "in_progress",
       projectId: project.id,
       updatedAt: new Date("2026-05-03T10:00:00Z"),
@@ -3223,21 +2440,12 @@ Duplicate headings receive stable suffixes.
     ]);
     const writes: Array<{ path: string; contents: string }> = [];
     harness.seed({ projects: [project], issues: [issue] });
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const contents = files.get(relativePath);
       if (contents == null) throw new Error(`missing ${relativePath}`);
       return contents;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       writes.push({ path: relativePath, contents });
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
@@ -3246,13 +2454,7 @@ Duplicate headings receive stable suffixes.
     await plugin.definition.setup(harness.ctx);
     const result = await harness.performAction<{
       status: string;
-      patches: Array<{
-        pagePath: string;
-        operationType: string;
-        currentHash: string | null;
-        proposedContents: string;
-        sourceRefs: Array<{ issueIdentifier: string | null }>;
-      }>;
+      patches: Array<{ pagePath: string; operationType: string; currentHash: string | null; proposedContents: string; sourceRefs: Array<{ issueIdentifier: string | null }> }>;
       warnings: string[];
     }>("distill-taskcore-project-page", {
       companyId: COMPANY_ID,
@@ -3271,33 +2473,19 @@ Duplicate headings receive stable suffixes.
       "log_append",
     ]);
     const standupPatch = result.patches[0];
-    expect(standupPatch.pagePath).toBe(
-      "wiki/projects/existing-wiki-project/standup.md",
-    );
+    expect(standupPatch.pagePath).toBe("wiki/projects/existing-wiki-project/standup.md");
     expect(standupPatch.proposedContents).toContain("## Executive Readout");
     expect(standupPatch.proposedContents).toContain("## What Changed");
     const projectPatch = result.patches[1];
     expect(projectPatch.currentHash).toBeNull();
-    expect(projectPatch.pagePath).toBe(
-      "wiki/projects/existing-wiki-project/index.md",
-    );
+    expect(projectPatch.pagePath).toBe("wiki/projects/existing-wiki-project/index.md");
     expect(projectPatch.proposedContents).toContain("## Workstreams");
     expect(projectPatch.proposedContents).toContain("PAP-4100");
-    expect(projectPatch.sourceRefs).toEqual([
-      expect.objectContaining({ issueIdentifier: "PAP-4100" }),
-    ]);
-    expect(result.patches[2].proposedContents).toContain(
-      "[[wiki/projects/existing-wiki-project/index.md]]",
-    );
-    expect(result.patches[2].proposedContents).toContain(
-      "[[wiki/projects/existing-wiki-project/standup.md]]",
-    );
-    expect(result.patches[3].proposedContents).toContain(
-      "taskcore-distill | proposed",
-    );
-    expect(result.warnings).toContain(
-      "Auto-apply policy disabled; proposed patches require review.",
-    );
+    expect(projectPatch.sourceRefs).toEqual([expect.objectContaining({ issueIdentifier: "PAP-4100" })]);
+    expect(result.patches[2].proposedContents).toContain("[[wiki/projects/existing-wiki-project/index.md]]");
+    expect(result.patches[2].proposedContents).toContain("[[wiki/projects/existing-wiki-project/standup.md]]");
+    expect(result.patches[3].proposedContents).toContain("taskcore-distill | proposed");
+    expect(result.warnings).toContain("Auto-apply policy disabled; proposed patches require review.");
   });
 
   it("keeps suppressed secret-like source content out of generated wiki patches", async () => {
@@ -3307,8 +2495,7 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777796",
       identifier: "PAP-4104",
       title: "Distill sanitized provenance",
-      description:
-        "Publish enough project state for a reviewable project page without leaking credentials.",
+      description: "Publish enough project state for a reviewable project page without leaking credentials.",
       status: "in_progress",
       projectId: project.id,
       updatedAt: new Date("2026-05-04T10:00:00Z"),
@@ -3320,38 +2507,27 @@ Duplicate headings receive stable suffixes.
     harness.seed({
       projects: [project],
       issues: [issue],
-      issueComments: [
-        {
-          id: "77777777-7777-4777-8777-777777777797",
-          companyId: COMPANY_ID,
-          issueId: issue.id,
-          authorType: "user",
-          authorAgentId: null,
-          authorUserId: null,
-          onBehalfOfUserId: null,
-          body: "Authorization: Bearer ghp_patchsecretcommenttoken1234567890",
-          presentation: null,
-          metadata: null,
-          createdAt: new Date("2026-05-04T11:00:00Z"),
-          updatedAt: new Date("2026-05-04T11:00:00Z"),
-        },
-      ],
+      issueComments: [{
+        id: "77777777-7777-4777-8777-777777777797",
+        companyId: COMPANY_ID,
+        issueId: issue.id,
+        authorType: "user",
+        authorAgentId: null,
+        authorUserId: null,
+        onBehalfOfUserId: null,
+        body: "Authorization: Bearer ghp_patchsecretcommenttoken1234567890",
+        presentation: null,
+        metadata: null,
+        createdAt: new Date("2026-05-04T11:00:00Z"),
+        updatedAt: new Date("2026-05-04T11:00:00Z"),
+      }],
     });
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const contents = files.get(relativePath);
       if (contents == null) throw new Error(`missing ${relativePath}`);
       return contents;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
@@ -3376,21 +2552,11 @@ Duplicate headings receive stable suffixes.
     });
 
     expect(result.status).toBe("review_required");
-    const combinedPatchContents = result.patches
-      .map((patch) => patch.proposedContents)
-      .join("\n");
-    expect(combinedPatchContents).toContain(
-      "redaction=suppressed_sensitive_content",
-    );
-    expect(combinedPatchContents).toContain(
-      "redaction_reasons=secret_like_token",
-    );
-    expect(combinedPatchContents).not.toContain(
-      "ghp_patchsecretcommenttoken1234567890",
-    );
-    expect(combinedPatchContents).not.toContain(
-      "sk-patchsecretdocumentvalue1234567890",
-    );
+    const combinedPatchContents = result.patches.map((patch) => patch.proposedContents).join("\n");
+    expect(combinedPatchContents).toContain("redaction=suppressed_sensitive_content");
+    expect(combinedPatchContents).toContain("redaction_reasons=secret_like_token");
+    expect(combinedPatchContents).not.toContain("ghp_patchsecretcommenttoken1234567890");
+    expect(combinedPatchContents).not.toContain("sk-patchsecretdocumentvalue1234567890");
   });
 
   it("auto-applies Taskcore project page patches by default when policy allows and records page bindings", async () => {
@@ -3400,8 +2566,7 @@ Duplicate headings receive stable suffixes.
       id: "77777777-7777-4777-8777-777777777792",
       identifier: "PAP-4101",
       title: "Implement project page writer",
-      description:
-        "Implementation completed enough to publish the generated project page.",
+      description: "Implementation completed enough to publish the generated project page.",
       status: "done",
       projectId: project.id,
       updatedAt: new Date("2026-05-04T10:00:00Z"),
@@ -3411,21 +2576,12 @@ Duplicate headings receive stable suffixes.
       ["wiki/log.md", DEFAULT_LOG],
     ]);
     harness.seed({ projects: [project], issues: [issue] });
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const contents = files.get(relativePath);
       if (contents == null) throw new Error(`missing ${relativePath}`);
       return contents;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
@@ -3450,49 +2606,33 @@ Duplicate headings receive stable suffixes.
       "wiki/index.md",
       "wiki/log.md",
     ]);
-    expect(
-      files.get("wiki/projects/existing-wiki-project/standup.md"),
-    ).toContain("## Executive Readout");
-    expect(files.get("wiki/projects/existing-wiki-project/index.md")).toContain(
-      "## Current Direction",
-    );
-    expect(files.get("wiki/projects/existing-wiki-project/index.md")).toContain(
-      "## References",
-    );
-    expect(files.get("wiki/index.md")).toContain(
-      "wiki/projects/existing-wiki-project/index.md",
-    );
+    expect(files.get("wiki/projects/existing-wiki-project/standup.md")).toContain("## Executive Readout");
+    expect(files.get("wiki/projects/existing-wiki-project/index.md")).toContain("## Current Direction");
+    expect(files.get("wiki/projects/existing-wiki-project/index.md")).toContain("## References");
+    expect(files.get("wiki/index.md")).toContain("wiki/projects/existing-wiki-project/index.md");
     expect(files.get("wiki/log.md")).toContain("taskcore-distill | proposed");
-    const bindingWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("taskcore_page_bindings"),
-    );
+    const bindingWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_page_bindings"));
     expect(bindingWrites).toHaveLength(4);
-    expect(bindingWrites[0].params).toEqual(
-      expect.arrayContaining([
-        COMPANY_ID,
-        "default",
-        project.id,
-        null,
-        "wiki/projects/existing-wiki-project/standup.md",
-        result.patches[0].sourceHash,
-      ]),
-    );
+    expect(bindingWrites[0].params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "default",
+      project.id,
+      null,
+      "wiki/projects/existing-wiki-project/standup.md",
+      result.patches[0].sourceHash,
+    ]));
   });
 
   it("refuses auto-apply Taskcore project page patches in authenticated/public deployments", async () => {
     process.env.TASKCORE_DEPLOYMENT_MODE = "authenticated";
     process.env.TASKCORE_DEPLOYMENT_EXPOSURE = "public";
-    const harness = createTestHarness({
-      manifest,
-      config: { autoApplyIngestPatches: true },
-    });
+    const harness = createTestHarness({ manifest, config: { autoApplyIngestPatches: true } });
     const project = existingProject();
     const issue = taskcoreIssue({
       id: "77777777-7777-4777-8777-77777777779a",
       identifier: "PAP-4101",
       title: "Implement project page writer",
-      description:
-        "Implementation completed enough to publish the generated project page.",
+      description: "Implementation completed enough to publish the generated project page.",
       status: "done",
       projectId: project.id,
       updatedAt: new Date("2026-05-04T10:00:00Z"),
@@ -3503,21 +2643,12 @@ Duplicate headings receive stable suffixes.
     ]);
     const writes: string[] = [];
     harness.seed({ projects: [project], issues: [issue] });
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const contents = files.get(relativePath);
       if (contents == null) throw new Error(`missing ${relativePath}`);
       return contents;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       writes.push(relativePath);
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
@@ -3545,10 +2676,7 @@ Duplicate headings receive stable suffixes.
   });
 
   it("refuses stale project page hashes before writing generated Taskcore pages", async () => {
-    const harness = createTestHarness({
-      manifest,
-      config: { autoApplyIngestPatches: true },
-    });
+    const harness = createTestHarness({ manifest, config: { autoApplyIngestPatches: true } });
     const project = existingProject();
     const issue = taskcoreIssue({
       id: "77777777-7777-4777-8777-777777777793",
@@ -3565,36 +2693,25 @@ Duplicate headings receive stable suffixes.
     ]);
     const writes: string[] = [];
     harness.seed({ projects: [project], issues: [issue] });
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const contents = files.get(relativePath);
       if (contents == null) throw new Error(`missing ${relativePath}`);
       return contents;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       writes.push(relativePath);
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
 
     await plugin.definition.setup(harness.ctx);
-    await expect(
-      harness.performAction("distill-taskcore-project-page", {
-        companyId: COMPANY_ID,
-        projectId: project.id,
-        autoApply: true,
-        expectedProjectPageHash: "stale",
-        includeSupportingPages: false,
-      }),
-    ).rejects.toThrow("Refusing to overwrite");
+    await expect(harness.performAction("distill-taskcore-project-page", {
+      companyId: COMPANY_ID,
+      projectId: project.id,
+      autoApply: true,
+      expectedProjectPageHash: "stale",
+      includeSupportingPages: false,
+    })).rejects.toThrow("Refusing to overwrite");
     expect(writes).toHaveLength(0);
   });
 
@@ -3611,22 +2728,13 @@ Duplicate headings receive stable suffixes.
     });
     const writes: string[] = [];
     harness.seed({ projects: [project], issues: [issue] });
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       writes.push(relativePath);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
 
     await plugin.definition.setup(harness.ctx);
-    const result = await harness.performAction<{
-      status: string;
-      reason: string;
-      patches: unknown[];
-    }>("distill-taskcore-project-page", {
+    const result = await harness.performAction<{ status: string; reason: string; patches: unknown[] }>("distill-taskcore-project-page", {
       companyId: COMPANY_ID,
       projectId: project.id,
       maxCharacters: 20000,
@@ -3640,22 +2748,10 @@ Duplicate headings receive stable suffixes.
 
   it("bootstraps required local wiki files through the local folder API", async () => {
     const harness = createTestHarness({ manifest });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
-    const result = await harness.performAction<{
-      writtenFiles: string[];
-      managedSkills: WikiSkillResource[];
-    }>("bootstrap-root", {
+    const result = await harness.performAction<{ writtenFiles: string[]; managedSkills: WikiSkillResource[] }>("bootstrap-root", {
       companyId: COMPANY_ID,
       path: "/tmp/company-wiki",
     });
@@ -3680,35 +2776,20 @@ Duplicate headings receive stable suffixes.
       "wiki/concepts/.gitkeep",
       "wiki/synthesis/.gitkeep",
     ]);
-    expect(
-      writes.find((write) => write.path === "AGENTS.md")?.contents,
-    ).toContain("LLM Wiki Schema");
-    expect(
-      writes.find((write) => write.path === "AGENTS.md")?.contents,
-    ).toContain("wiki/projects/<project-slug>/index.md");
-    expect(
-      writes.find((write) => write.path === "AGENTS.md")?.contents,
-    ).toContain("wiki/projects/<project-slug>/standup.md");
+    expect(writes.find((write) => write.path === "AGENTS.md")?.contents).toContain("LLM Wiki Schema");
+    expect(writes.find((write) => write.path === "AGENTS.md")?.contents).toContain("wiki/projects/<project-slug>/index.md");
+    expect(writes.find((write) => write.path === "AGENTS.md")?.contents).toContain("wiki/projects/<project-slug>/standup.md");
   });
 
   it("creates a managed space with an immediately readable baseline skeleton", async () => {
     const harness = createTestHarness({ manifest });
     const files = new Map<string, string>();
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const value = files.get(relativePath);
       if (value == null) throw new Error(`missing ${relativePath}`);
       return value;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
@@ -3725,13 +2806,11 @@ Duplicate headings receive stable suffixes.
       slug: "qa-space",
       pathPrefix: "spaces/qa-space",
     });
-    await expect(
-      harness.ctx.localFolders.readText(
-        COMPANY_ID,
-        "wiki-root",
-        "spaces/qa-space/AGENTS.md",
-      ),
-    ).resolves.toContain("LLM Wiki Schema");
+    await expect(harness.ctx.localFolders.readText(
+      COMPANY_ID,
+      "wiki-root",
+      "spaces/qa-space/AGENTS.md",
+    )).resolves.toContain("LLM Wiki Schema");
     expect(files.get("spaces/qa-space/IDEA.md")).toBe(DEFAULT_IDEA);
     expect(files.has("spaces/qa-space/raw/.gitkeep")).toBe(true);
     expect(files.has("spaces/qa-space/projects/.gitkeep")).toBe(false);
@@ -3743,29 +2822,18 @@ Duplicate headings receive stable suffixes.
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
 
-    await expect(
-      harness.performAction("update-space", {
-        companyId: COMPANY_ID,
-        spaceSlug: "default",
-        status: "archived",
-      }),
-    ).rejects.toThrow("The default LLM Wiki space cannot be archived.");
-    const defaultSpaceInsert = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("INSERT INTO") &&
-        execute.sql.includes("wiki_spaces"),
-    );
-    expect(defaultSpaceInsert?.params?.[0]).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-    expect(
-      harness.dbExecutes.some(
-        (execute) =>
-          execute.sql.includes("UPDATE") &&
-          execute.sql.includes("wiki_spaces") &&
-          execute.params?.includes("archived"),
-      ),
-    ).toBe(false);
+    await expect(harness.performAction("update-space", {
+      companyId: COMPANY_ID,
+      spaceSlug: "default",
+      status: "archived",
+    })).rejects.toThrow("The default LLM Wiki space cannot be archived.");
+    const defaultSpaceInsert = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("INSERT INTO") && execute.sql.includes("wiki_spaces"));
+    expect(defaultSpaceInsert?.params?.[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(harness.dbExecutes.some((execute) =>
+      execute.sql.includes("UPDATE") &&
+      execute.sql.includes("wiki_spaces") &&
+      execute.params?.includes("archived"))).toBe(false);
   });
 
   it("archives a non-default space through update-space without re-resolving it as active", async () => {
@@ -3780,35 +2848,23 @@ Duplicate headings receive stable suffixes.
     });
     let archived = false;
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
       if (sql.includes("wiki_spaces") && params?.[2] === "qa-space") {
-        return archived && sql.includes("status <> 'archived'")
-          ? ([] as T[])
-          : ([spaceRow] as T[]);
+        return archived && sql.includes("status <> 'archived'") ? [] as T[] : [spaceRow] as T[];
       }
       return originalQuery<T>(sql, params);
     };
     const originalExecute = harness.ctx.db.execute.bind(harness.ctx.db);
     harness.ctx.db.execute = async (sql: string, params?: unknown[]) => {
-      if (
-        sql.includes("UPDATE") &&
-        sql.includes("wiki_spaces") &&
-        params?.includes("archived")
-      )
-        archived = true;
+      if (sql.includes("UPDATE") && sql.includes("wiki_spaces") && params?.includes("archived")) archived = true;
       return originalExecute(sql, params);
     };
 
     await plugin.definition.setup(harness.ctx);
     const updated = await harness.performAction<{
       status: string;
-      space: {
-        slug: string;
-        displayName: string;
-        status: string;
-        settings: Record<string, unknown>;
-      };
+      space: { slug: string; displayName: string; status: string; settings: Record<string, unknown> };
     }>("update-space", {
       companyId: COMPANY_ID,
       spaceSlug: "qa-space",
@@ -3838,27 +2894,20 @@ Duplicate headings receive stable suffixes.
     });
     let restored = false;
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
       if (sql.includes("wiki_spaces") && params?.[2] === "qa-space") {
         if (!restored && sql.includes("status <> 'archived'")) return [] as T[];
-        return [
-          {
-            ...spaceRow,
-            status: restored ? "active" : "archived",
-          },
-        ] as T[];
+        return [{
+          ...spaceRow,
+          status: restored ? "active" : "archived",
+        }] as T[];
       }
       return originalQuery<T>(sql, params);
     };
     const originalExecute = harness.ctx.db.execute.bind(harness.ctx.db);
     harness.ctx.db.execute = async (sql: string, params?: unknown[]) => {
-      if (
-        sql.includes("UPDATE") &&
-        sql.includes("wiki_spaces") &&
-        params?.includes("active")
-      )
-        restored = true;
+      if (sql.includes("UPDATE") && sql.includes("wiki_spaces") && params?.includes("active")) restored = true;
       return originalExecute(sql, params);
     };
 
@@ -3884,21 +2933,15 @@ Duplicate headings receive stable suffixes.
     const harness = createTestHarness({ manifest });
     await plugin.definition.setup(harness.ctx);
 
-    await expect(
-      harness.performAction("update-space", {
-        companyId: COMPANY_ID,
-        spaceSlug: "default",
-        status: "suspended",
-      }),
-    ).rejects.toThrow("LLM Wiki space status must be active or archived.");
-    expect(
-      harness.dbExecutes.some(
-        (execute) =>
-          execute.sql.includes("UPDATE") &&
-          execute.sql.includes("wiki_spaces") &&
-          execute.params?.includes("suspended"),
-      ),
-    ).toBe(false);
+    await expect(harness.performAction("update-space", {
+      companyId: COMPANY_ID,
+      spaceSlug: "default",
+      status: "suspended",
+    })).rejects.toThrow("LLM Wiki space status must be active or archived.");
+    expect(harness.dbExecutes.some((execute) =>
+      execute.sql.includes("UPDATE") &&
+      execute.sql.includes("wiki_spaces") &&
+      execute.params?.includes("suspended"))).toBe(false);
   });
 
   it("omits archived spaces from the spaces data API", async () => {
@@ -3917,12 +2960,9 @@ Duplicate headings receive stable suffixes.
       pathPrefix: "spaces/qa-team-lock",
       status: "archived",
     });
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
-      if (
-        sql.includes("wiki_spaces") &&
-        sql.includes("ORDER BY CASE WHEN slug = 'default'")
-      ) {
+      if (sql.includes("wiki_spaces") && sql.includes("ORDER BY CASE WHEN slug = 'default'")) {
         const rows = [defaultWikiSpaceRow(), activeRow];
         if (!sql.includes("status <> 'archived'")) rows.push(archivedRow);
         return rows as T[];
@@ -3934,80 +2974,43 @@ Duplicate headings receive stable suffixes.
     };
 
     await plugin.definition.setup(harness.ctx);
-    const result = await harness.getData<{ spaces: Array<{ slug: string }> }>(
-      "spaces",
-      {
-        companyId: COMPANY_ID,
-        wikiId: "default",
-      },
-    );
+    const result = await harness.getData<{ spaces: Array<{ slug: string }> }>("spaces", {
+      companyId: COMPANY_ID,
+      wikiId: "default",
+    });
 
-    expect(result.spaces.map((space) => space.slug)).toEqual([
-      "default",
-      "team-research",
-    ]);
-    expect(
-      harness.dbQueries.some((query) =>
-        query.sql.includes("status <> 'archived'"),
-      ),
-    ).toBe(true);
+    expect(result.spaces.map((space) => space.slug)).toEqual(["default", "team-research"]);
+    expect(harness.dbQueries.some((query) => query.sql.includes("status <> 'archived'"))).toBe(true);
   });
 
   it("captures raw sources into local files and plugin metadata", async () => {
     const harness = createTestHarness({ manifest });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
-    const result = await harness.performAction<{
-      rawPath: string;
-      hash: string;
-    }>("capture-source", {
+    const result = await harness.performAction<{ rawPath: string; hash: string }>("capture-source", {
       companyId: COMPANY_ID,
       wikiId: "default",
       title: "Plugin Boundaries",
       contents: "# Plugin Boundaries\n\nKeep wiki logic in the plugin.",
     });
 
-    expect(result.rawPath).toMatch(
-      /^raw\/\d{4}-\d{2}-\d{2}-plugin-boundaries-/,
-    );
+    expect(result.rawPath).toMatch(/^raw\/\d{4}-\d{2}-\d{2}-plugin-boundaries-/);
     expect(result.hash).toHaveLength(64);
     expect(writes[0]).toMatchObject({ path: result.rawPath });
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_sources"),
-      ),
-    ).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_sources"))).toBe(true);
   });
 
   it("preserves manual source ingest for non-default spaces while refusing Taskcore distillation there", async () => {
     const harness = createTestHarness({ manifest });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
     harness.seed({
       agents: [wikiMaintainerAgent()],
       projects: [existingProject()],
     });
     const spaces = new Map<string, Record<string, unknown>>();
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       if (sql.includes("wiki_spaces")) {
         const slug = typeof params?.[2] === "string" ? params[2] : null;
         if (slug && spaces.has(slug)) return [spaces.get(slug)] as T[];
@@ -4017,61 +3020,27 @@ Duplicate headings receive stable suffixes.
 
     await plugin.definition.setup(harness.ctx);
     const created = await harness.performAction<{
-      space: {
-        id: string;
-        companyId: string;
-        wikiId: string;
-        slug: string;
-        displayName: string;
-        pathPrefix: string | null;
-      };
+      space: { id: string; companyId: string; wikiId: string; slug: string; displayName: string; pathPrefix: string | null };
     }>("create-space", {
       companyId: COMPANY_ID,
       displayName: "Team Research",
     });
-    spaces.set(created.space.slug, {
-      id: created.space.id,
-      company_id: created.space.companyId,
-      wiki_id: created.space.wikiId,
-      slug: created.space.slug,
-      display_name: created.space.displayName,
-      space_type: "local_folder",
-      folder_mode: "managed_subfolder",
-      root_folder_key: "wiki-root",
-      path_prefix: created.space.pathPrefix,
-      configured_root_path: null,
-      access_scope: "shared",
-      owner_user_id: null,
-      owner_agent_id: null,
-      team_key: null,
-      settings: {},
-      status: "active",
-      created_at: null,
-      updated_at: null,
-    });
+    spaces.set(created.space.slug, managedSpaceRow(created));
 
-    const source = await harness.performAction<{
-      rawPath: string;
-      spaceSlug: string;
-    }>("capture-source", {
+    const source = await harness.performAction<{ rawPath: string; spaceSlug: string }>("capture-source", {
       companyId: COMPANY_ID,
       spaceSlug: created.space.slug,
       title: "Team notes",
-      contents:
-        "# Team notes\n\nManual source ingest still belongs to the selected space.",
+      contents: "# Team notes\n\nManual source ingest still belongs to the selected space.",
     });
 
     expect(source.spaceSlug).toBe(created.space.slug);
-    expect(writes.map((write) => write.path)).toContain(
-      `spaces/${created.space.slug}/${source.rawPath}`,
-    );
-    await expect(
-      harness.performAction("distill-taskcore-now", {
-        companyId: COMPANY_ID,
-        spaceSlug: created.space.slug,
-        projectId: existingProject().id,
-      }),
-    ).rejects.toThrow("Taskcore ingestion policy denied queue");
+    expect(writes.map((write) => write.path)).toContain(`spaces/${created.space.slug}/${source.rawPath}`);
+    await expect(harness.performAction("distill-taskcore-now", {
+      companyId: COMPANY_ID,
+      spaceSlug: created.space.slug,
+      projectId: existingProject().id,
+    })).rejects.toThrow("Taskcore ingestion policy denied queue");
   });
 
   it("fails closed for direct Taskcore ingestion actions against restricted spaces", async () => {
@@ -4092,51 +3061,43 @@ Duplicate headings receive stable suffixes.
 
     expect(created.space.accessScope).toBe("personal");
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       if (sql.includes("wiki_spaces") && params?.[2] === created.space.slug) {
-        return [
-          {
-            id: "77777777-7777-4777-8777-7777777777b2",
-            company_id: COMPANY_ID,
-            wiki_id: "default",
-            slug: created.space.slug,
-            display_name: "Private Notes",
-            space_type: "local_folder",
-            folder_mode: "managed_subfolder",
-            root_folder_key: "wiki-root",
-            path_prefix: `spaces/${created.space.slug}`,
-            configured_root_path: null,
-            access_scope: "personal",
-            owner_user_id: null,
-            owner_agent_id: null,
-            team_key: null,
-            settings: {},
-            status: "active",
-            created_at: null,
-            updated_at: null,
-          },
-        ] as T[];
+        return [{
+          id: "77777777-7777-4777-8777-7777777777b2",
+          company_id: COMPANY_ID,
+          wiki_id: "default",
+          slug: created.space.slug,
+          display_name: "Private Notes",
+          space_type: "local_folder",
+          folder_mode: "managed_subfolder",
+          root_folder_key: "wiki-root",
+          path_prefix: `spaces/${created.space.slug}`,
+          configured_root_path: null,
+          access_scope: "personal",
+          owner_user_id: null,
+          owner_agent_id: null,
+          team_key: null,
+          settings: {},
+          status: "active",
+          created_at: null,
+          updated_at: null,
+        }] as T[];
       }
       return originalQuery<T>(sql, params);
     };
-    await expect(
-      harness.performAction("distill-taskcore-now", {
-        companyId: COMPANY_ID,
-        spaceSlug: created.space.slug,
-        projectId: existingProject().id,
-      }),
-    ).rejects.toThrow("Taskcore ingestion policy denied queue");
+    await expect(harness.performAction("distill-taskcore-now", {
+      companyId: COMPANY_ID,
+      spaceSlug: created.space.slug,
+      projectId: existingProject().id,
+    })).rejects.toThrow("Taskcore ingestion policy denied queue");
 
     const operations = await harness.ctx.issues.list({
       companyId: COMPANY_ID,
       originKindPrefix: String(OPERATION_ORIGIN_KIND),
     });
     expect(operations).toHaveLength(0);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("taskcore_distillation_work_items"),
-      ),
-    ).toBe(false);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("taskcore_distillation_work_items"))).toBe(false);
   });
 
   it("re-checks Taskcore ingestion policy at execution time for queued work", async () => {
@@ -4150,64 +3111,48 @@ Duplicate headings receive stable suffixes.
       projectId: project.id,
       status: "done",
     });
-    harness.seed({
-      agents: [wikiMaintainerAgent()],
-      projects: [project],
-      issues: [issue],
-    });
+    harness.seed({ agents: [wikiMaintainerAgent()], projects: [project], issues: [issue] });
 
     await plugin.definition.setup(harness.ctx);
-    const queued = await harness.performAction<{ status: string }>(
-      "distill-taskcore-now",
-      {
-        companyId: COMPANY_ID,
-        projectId: project.id,
-      },
-    );
+    const queued = await harness.performAction<{ status: string }>("distill-taskcore-now", {
+      companyId: COMPANY_ID,
+      projectId: project.id,
+    });
     expect(queued.status).toBe("queued");
 
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       if (sql.includes("wiki_spaces") && sql.includes("slug = 'default'")) {
-        return [
-          {
-            id: "77777777-7777-4777-8777-7777777777b1",
-            company_id: COMPANY_ID,
-            wiki_id: "default",
-            slug: "default",
-            display_name: "default",
-            space_type: "local_folder",
-            folder_mode: "managed_subfolder",
-            root_folder_key: "wiki-root",
-            path_prefix: null,
-            configured_root_path: null,
-            access_scope: "personal",
-            owner_user_id: null,
-            owner_agent_id: null,
-            team_key: null,
-            settings: {},
-            status: "active",
-            created_at: null,
-            updated_at: null,
-          },
-        ] as T[];
+        return [{
+          id: "77777777-7777-4777-8777-7777777777b1",
+          company_id: COMPANY_ID,
+          wiki_id: "default",
+          slug: "default",
+          display_name: "default",
+          space_type: "local_folder",
+          folder_mode: "managed_subfolder",
+          root_folder_key: "wiki-root",
+          path_prefix: null,
+          configured_root_path: null,
+          access_scope: "personal",
+          owner_user_id: null,
+          owner_agent_id: null,
+          team_key: null,
+          settings: {},
+          status: "active",
+          created_at: null,
+          updated_at: null,
+        }] as T[];
       }
       return originalQuery<T>(sql, params);
     };
 
-    await expect(
-      harness.performAction("create-taskcore-distillation-run", {
-        companyId: COMPANY_ID,
-        projectId: project.id,
-      }),
-    ).rejects.toThrow("personal spaces cannot ingest Taskcore sources");
-    expect(
-      harness.dbExecutes.some(
-        (execute) =>
-          execute.sql.includes("taskcore_distillation_runs") &&
-          execute.sql.includes("'source_ready'"),
-      ),
-    ).toBe(false);
+    await expect(harness.performAction("create-taskcore-distillation-run", {
+      companyId: COMPANY_ID,
+      projectId: project.id,
+    })).rejects.toThrow("personal spaces cannot ingest Taskcore sources");
+    expect(harness.dbExecutes.some((execute) =>
+      execute.sql.includes("taskcore_distillation_runs") && execute.sql.includes("'source_ready'"))).toBe(false);
   });
 
   it("queues Taskcore ingestion backfills for every selected project scope", async () => {
@@ -4218,12 +3163,7 @@ Duplicate headings receive stable suffixes.
       status: string;
       workItemId: string;
       issueId: string;
-      workItems: Array<{
-        workItemId: string;
-        issueId: string;
-        projectId: string | null;
-        rootIssueId: string | null;
-      }>;
+      workItems: Array<{ workItemId: string; issueId: string; projectId: string | null; rootIssueId: string | null }>;
     }>("queue-taskcore-ingestion-backfill", {
       companyId: COMPANY_ID,
       sourceScope: {
@@ -4245,76 +3185,55 @@ Duplicate headings receive stable suffixes.
       "77777777-7777-4777-8777-7777777777a1",
       "77777777-7777-4777-8777-7777777777a2",
     ]);
-    expect(
-      harness.dbExecutes.filter((execute) =>
-        execute.sql.includes("taskcore_distillation_work_items"),
-      ),
-    ).toHaveLength(2);
+    expect(harness.dbExecutes.filter((execute) => execute.sql.includes("taskcore_distillation_work_items"))).toHaveLength(2);
   });
 
   it("rejects oversized Taskcore ingestion profile and source-scope payloads", async () => {
     const harness = createTestHarness({ manifest });
 
     await plugin.definition.setup(harness.ctx);
-    await expect(
-      harness.performAction("update-event-ingestion-settings", {
-        companyId: COMPANY_ID,
-        enabled: true,
-        maxCharacters: 20001,
-        sources: { issues: true },
-      }),
-    ).rejects.toThrow("maxCharacters exceeds the hard Taskcore ingestion cap");
+    await expect(harness.performAction("update-event-ingestion-settings", {
+      companyId: COMPANY_ID,
+      enabled: true,
+      maxCharacters: 20001,
+      sources: { issues: true },
+    })).rejects.toThrow("maxCharacters exceeds the hard Taskcore ingestion cap");
 
-    await expect(
-      harness.performAction("enable-taskcore-distillation-active-projects", {
-        companyId: COMPANY_ID,
-        limit: 26,
-      }),
-    ).rejects.toThrow("fan-out exceeds the hard cap");
+    await expect(harness.performAction("enable-taskcore-distillation-active-projects", {
+      companyId: COMPANY_ID,
+      limit: 26,
+    })).rejects.toThrow("fan-out exceeds the hard cap");
 
-    await expect(
-      harness.performAction("assemble-taskcore-source-bundle", {
-        companyId: COMPANY_ID,
-        projectId: "77777777-7777-4777-8777-777777777777",
-        rootIssueId: "77777777-7777-4777-8777-777777777778",
-      }),
-    ).rejects.toThrow("either projectId or rootIssueId");
+    await expect(harness.performAction("assemble-taskcore-source-bundle", {
+      companyId: COMPANY_ID,
+      projectId: "77777777-7777-4777-8777-777777777777",
+      rootIssueId: "77777777-7777-4777-8777-777777777778",
+    })).rejects.toThrow("either projectId or rootIssueId");
 
-    await expect(
-      harness.performAction("assemble-taskcore-source-bundle", {
-        companyId: COMPANY_ID,
-        projectId: "77777777-7777-4777-8777-777777777777",
-        maxCharacters: 60001,
-      }),
-    ).rejects.toThrow("maxCharacters exceeds the hard Taskcore ingestion cap");
+    await expect(harness.performAction("assemble-taskcore-source-bundle", {
+      companyId: COMPANY_ID,
+      projectId: "77777777-7777-4777-8777-777777777777",
+      maxCharacters: 60001,
+    })).rejects.toThrow("maxCharacters exceeds the hard Taskcore ingestion cap");
   });
 
   it("keeps default-space files at the root and isolates managed spaces under slug prefixes", async () => {
     const harness = createTestHarness({ manifest });
     const files = new Map<string, string>();
     const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const value = files.get(relativePath);
       if (value == null) throw new Error(`missing ${relativePath}`);
       return value;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       writes.push({ path: relativePath, contents });
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
     const spaces = new Map<string, Record<string, unknown>>();
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       if (sql.includes("wiki_spaces")) {
         const slug = typeof params?.[2] === "string" ? params[2] : null;
         if (slug && spaces.has(slug)) return [spaces.get(slug)] as T[];
@@ -4324,38 +3243,12 @@ Duplicate headings receive stable suffixes.
 
     await plugin.definition.setup(harness.ctx);
     const created = await harness.performAction<{
-      space: {
-        id: string;
-        companyId: string;
-        wikiId: string;
-        slug: string;
-        displayName: string;
-        pathPrefix: string | null;
-      };
+      space: { id: string; companyId: string; wikiId: string; slug: string; displayName: string; pathPrefix: string | null };
     }>("create-space", {
       companyId: COMPANY_ID,
       displayName: "Research Space",
     });
-    spaces.set(created.space.slug, {
-      id: created.space.id,
-      company_id: created.space.companyId,
-      wiki_id: created.space.wikiId,
-      slug: created.space.slug,
-      display_name: created.space.displayName,
-      space_type: "local_folder",
-      folder_mode: "managed_subfolder",
-      root_folder_key: "wiki-root",
-      path_prefix: created.space.pathPrefix,
-      configured_root_path: null,
-      access_scope: "shared",
-      owner_user_id: null,
-      owner_agent_id: null,
-      team_key: null,
-      settings: {},
-      status: "active",
-      created_at: null,
-      updated_at: null,
-    });
+    spaces.set(created.space.slug, managedSpaceRow(created));
     await harness.performAction("bootstrap-space", {
       companyId: COMPANY_ID,
       spaceSlug: created.space.slug,
@@ -4394,65 +3287,35 @@ Duplicate headings receive stable suffixes.
       pathPrefix: "spaces/research-space",
     });
     expect(files.get("wiki/concepts/shared.md")).toBe("# Default Shared\n");
-    expect(files.get("spaces/research-space/wiki/concepts/shared.md")).toBe(
-      "# Space Shared\n",
-    );
+    expect(files.get("spaces/research-space/wiki/concepts/shared.md")).toBe("# Space Shared\n");
     expect(files.get("raw/shared.md")).toBe("# Default Raw\n");
-    expect(files.get("spaces/research-space/raw/shared.md")).toBe(
-      "# Space Raw\n",
-    );
-    expect(writes.map((write) => write.path)).not.toContain(
-      "spaces/default/wiki/concepts/shared.md",
-    );
+    expect(files.get("spaces/research-space/raw/shared.md")).toBe("# Space Raw\n");
+    expect(writes.map((write) => write.path)).not.toContain("spaces/default/wiki/concepts/shared.md");
 
-    const pageWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("wiki_pages"),
-    );
-    const sourceWrites = harness.dbExecutes.filter((execute) =>
-      execute.sql.includes("wiki_sources"),
-    );
-    expect(pageWrites.every((write) => write.sql.includes("space_id"))).toBe(
-      true,
-    );
-    expect(sourceWrites.every((write) => write.sql.includes("space_id"))).toBe(
-      true,
-    );
+    const pageWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("wiki_pages"));
+    const sourceWrites = harness.dbExecutes.filter((execute) => execute.sql.includes("wiki_sources"));
+    expect(pageWrites).toHaveLength(4);
+    expect(sourceWrites).toHaveLength(2);
+    expect(pageWrites.every((write) => write.sql.includes("space_id"))).toBe(true);
+    expect(sourceWrites.every((write) => write.sql.includes("space_id"))).toBe(true);
   });
 
   it("ingests source metadata and creates a hidden plugin-operation issue", async () => {
     const harness = createTestHarness({ manifest });
     harness.seed({ agents: [wikiMaintainerAgent()] });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
     const result = await harness.performAction<{
       source: { rawPath: string; title: string; hash: string };
-      operation: {
-        operationId: string;
-        issue: {
-          originKind: string;
-          originId: string | null;
-          billingCode: string | null;
-          assigneeAgentId: string | null;
-        };
-      };
+      operation: { operationId: string; issue: { originKind: string; originId: string | null; billingCode: string | null; assigneeAgentId: string | null } };
     }>("ingest-source", {
       companyId: COMPANY_ID,
       wikiId: "engineering",
       sourceType: "url",
       title: "Standalone Plugin Notes",
       url: "https://example.test/wiki",
-      contents:
-        "# Standalone Plugin Notes\n\nKeep wiki behavior in the plugin package.",
+      contents: "# Standalone Plugin Notes\n\nKeep wiki behavior in the plugin package.",
       rawPath: "raw/standalone-plugin-notes.md",
       metadata: { importedBy: "alpha-verification" },
     });
@@ -4463,91 +3326,51 @@ Duplicate headings receive stable suffixes.
     expect(writes).toEqual([
       expect.objectContaining({
         path: "raw/standalone-plugin-notes.md",
-        contents: expect.stringContaining(
-          "Keep wiki behavior in the plugin package.",
-        ),
+        contents: expect.stringContaining("Keep wiki behavior in the plugin package."),
       }),
     ]);
-    expect(result.operation.issue.originKind).toBe(
-      `${OPERATION_ORIGIN_KIND}:ingest`,
-    );
-    expect(result.operation.issue.originId).toBe(
-      `wiki:engineering:operation:${result.operation.operationId}`,
-    );
-    expect(result.operation.issue.billingCode).toBe(
-      "plugin-llm-wiki:engineering",
-    );
-    expect(result.operation.issue.assigneeAgentId).toBe(
-      wikiMaintainerAgent().id,
-    );
+    expect(result.operation.issue.originKind).toBe(`${OPERATION_ORIGIN_KIND}:ingest`);
+    expect(result.operation.issue.originId).toBe(`wiki:engineering:operation:${result.operation.operationId}`);
+    expect(result.operation.issue.billingCode).toBe("plugin-llm-wiki:engineering");
+    expect(result.operation.issue.assigneeAgentId).toBe(wikiMaintainerAgent().id);
 
-    const sourceInsert = harness.dbExecutes.find((execute) =>
-      execute.sql.includes("wiki_sources"),
-    );
-    expect(sourceInsert?.params).toEqual(
-      expect.arrayContaining([
-        COMPANY_ID,
-        "engineering",
-        "url",
-        "Standalone Plugin Notes",
-        "https://example.test/wiki",
-        "raw/standalone-plugin-notes.md",
-        JSON.stringify({ importedBy: "alpha-verification" }),
-      ]),
-    );
-    const operationInsert = harness.dbExecutes.find((execute) =>
-      execute.sql.includes("wiki_operations"),
-    );
-    expect(operationInsert?.params).toEqual(
-      expect.arrayContaining([
-        result.operation.operationId,
-        COMPANY_ID,
-        "engineering",
-        "ingest",
-        "queued",
-      ]),
-    );
+    const sourceInsert = harness.dbExecutes.find((execute) => execute.sql.includes("wiki_sources"));
+    expect(sourceInsert?.params).toEqual(expect.arrayContaining([
+      COMPANY_ID,
+      "engineering",
+      "url",
+      "Standalone Plugin Notes",
+      "https://example.test/wiki",
+      "raw/standalone-plugin-notes.md",
+      JSON.stringify({ importedBy: "alpha-verification" }),
+    ]));
+    const operationInsert = harness.dbExecutes.find((execute) => execute.sql.includes("wiki_operations"));
+    expect(operationInsert?.params).toEqual(expect.arrayContaining([
+      result.operation.operationId,
+      COMPANY_ID,
+      "engineering",
+      "ingest",
+      "queued",
+    ]));
   });
 
   it("rejects oversized source capture before raw writes or operation creation", async () => {
-    const harness = createTestHarness({
-      manifest,
-      config: { maxSourceBytes: 16 },
-    });
+    const harness = createTestHarness({ manifest, config: { maxSourceBytes: 16 } });
     harness.seed({ agents: [wikiMaintainerAgent()] });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
 
     await plugin.definition.setup(harness.ctx);
-    await expect(
-      harness.performAction("ingest-source", {
-        companyId: COMPANY_ID,
-        wikiId: "default",
-        sourceType: "text",
-        title: "Oversized source",
-        contents: "x".repeat(17),
-      }),
-    ).rejects.toThrow("exceeds the configured LLM Wiki source limit");
+    await expect(harness.performAction("ingest-source", {
+      companyId: COMPANY_ID,
+      wikiId: "default",
+      sourceType: "text",
+      title: "Oversized source",
+      contents: "x".repeat(17),
+    })).rejects.toThrow("exceeds the configured LLM Wiki source limit");
 
     expect(writes).toHaveLength(0);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_sources"),
-      ),
-    ).toBe(false);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_operations"),
-      ),
-    ).toBe(false);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_sources"))).toBe(false);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_operations"))).toBe(false);
     const operations = await harness.ctx.issues.list({
       companyId: COMPANY_ID,
       originKindPrefix: String(OPERATION_ORIGIN_KIND),
@@ -4560,21 +3383,12 @@ Duplicate headings receive stable suffixes.
     const files = new Map<string, string>([
       ["wiki/concepts/plugin-boundaries.md", "# Old Title\n"],
     ]);
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const value = files.get(relativePath);
       if (value == null) throw new Error("missing");
       return value;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
@@ -4589,29 +3403,17 @@ Duplicate headings receive stable suffixes.
     });
     await expect(staleWrite).rejects.toThrow("Refusing to overwrite");
 
-    const result = await harness.executeTool<{ data?: { hash: string } }>(
-      "wiki_write_page",
-      {
-        companyId: COMPANY_ID,
-        wikiId: "default",
-        path: "wiki/concepts/plugin-boundaries.md",
-        contents:
-          "# Plugin Boundaries\n\nSee [Knowledge](wiki/areas/knowledge.md).",
-      },
-    );
+    const result = await harness.executeTool<{ data?: { hash: string } }>("wiki_write_page", {
+      companyId: COMPANY_ID,
+      wikiId: "default",
+      path: "wiki/concepts/plugin-boundaries.md",
+      contents: "# Plugin Boundaries\n\nSee [Knowledge](wiki/areas/knowledge.md).",
+    });
 
     expect(result.data?.hash).toHaveLength(64);
-    expect(files.get("wiki/concepts/plugin-boundaries.md")).toContain(
-      "Plugin Boundaries",
-    );
-    expect(
-      harness.dbExecutes.some((execute) => execute.sql.includes("wiki_pages")),
-    ).toBe(true);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_page_revisions"),
-      ),
-    ).toBe(true);
+    expect(files.get("wiki/concepts/plugin-boundaries.md")).toContain("Plugin Boundaries");
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_pages"))).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_page_revisions"))).toBe(true);
   });
 
   it("blocks agent-tool writes to AGENTS.md but allows explicit board edits", async () => {
@@ -4619,37 +3421,24 @@ Duplicate headings receive stable suffixes.
     const files = new Map<string, string>([
       ["AGENTS.md", "# LLM Wiki Maintainer\n\nOriginal instructions.\n"],
     ]);
-    harness.ctx.localFolders.readText = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-    ) => {
+    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
       const value = files.get(relativePath);
       if (value == null) throw new Error("missing");
       return value;
     };
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
+    harness.ctx.localFolders.writeTextAtomic = async (_companyId, _folderKey, relativePath, contents) => {
       files.set(relativePath, contents);
       return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
     };
 
     await plugin.definition.setup(harness.ctx);
 
-    await expect(
-      harness.executeTool("wiki_write_page", {
-        companyId: COMPANY_ID,
-        wikiId: "default",
-        path: "AGENTS.md",
-        contents: "# LLM Wiki Maintainer\n\nCompromised instructions.\n",
-      }),
-    ).rejects.toThrow(
-      "Refusing to overwrite protected wiki control file AGENTS.md",
-    );
+    await expect(harness.executeTool("wiki_write_page", {
+      companyId: COMPANY_ID,
+      wikiId: "default",
+      path: "AGENTS.md",
+      contents: "# LLM Wiki Maintainer\n\nCompromised instructions.\n",
+    })).rejects.toThrow("Refusing to overwrite protected wiki control file AGENTS.md");
 
     const result = await harness.performAction<{ hash: string }>("write-page", {
       companyId: COMPANY_ID,
@@ -4667,27 +3456,20 @@ Duplicate headings receive stable suffixes.
     harness.seed({ agents: [wikiMaintainerAgent()] });
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.performAction<{
-      issue: { originKind: string; billingCode: string | null };
-    }>("create-operation", {
-      companyId: COMPANY_ID,
-      operationType: "query",
-      title: "Ask the wiki about plugin boundaries",
-      prompt: "Which files own wiki behavior?",
-    });
+    const result = await harness.performAction<{ issue: { originKind: string; billingCode: string | null } }>(
+      "create-operation",
+      {
+        companyId: COMPANY_ID,
+        operationType: "query",
+        title: "Ask the wiki about plugin boundaries",
+        prompt: "Which files own wiki behavior?",
+      },
+    );
 
     expect(result.issue.originKind).toBe(`${OPERATION_ORIGIN_KIND}:query`);
     expect(result.issue.billingCode).toBe("plugin-llm-wiki:default");
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_resource_bindings"),
-      ),
-    ).toBe(true);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_operations"),
-      ),
-    ).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_resource_bindings"))).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_operations"))).toBe(true);
   });
 
   it("stamps resolved space context into hidden operation issues and operation metadata", async () => {
@@ -4695,7 +3477,7 @@ Duplicate headings receive stable suffixes.
     harness.seed({ agents: [wikiMaintainerAgent()] });
     const spaces = new Map<string, Record<string, unknown>>();
     const originalQuery = harness.ctx.db.query.bind(harness.ctx.db);
-    harness.ctx.db.query = async <T>(sql: string, params?: unknown[]) => {
+    harness.ctx.db.query = async <T,>(sql: string, params?: unknown[]) => {
       if (sql.includes("wiki_spaces")) {
         const slug = typeof params?.[2] === "string" ? params[2] : null;
         if (slug && spaces.has(slug)) return [spaces.get(slug)] as T[];
@@ -4705,47 +3487,16 @@ Duplicate headings receive stable suffixes.
     await plugin.definition.setup(harness.ctx);
 
     const created = await harness.performAction<{
-      space: {
-        id: string;
-        companyId: string;
-        wikiId: string;
-        slug: string;
-        displayName: string;
-        pathPrefix: string | null;
-      };
+      space: { id: string; companyId: string; wikiId: string; slug: string; displayName: string; pathPrefix: string | null };
     }>("create-space", {
       companyId: COMPANY_ID,
       displayName: "Research Space",
     });
-    spaces.set(created.space.slug, {
-      id: created.space.id,
-      company_id: created.space.companyId,
-      wiki_id: created.space.wikiId,
-      slug: created.space.slug,
-      display_name: created.space.displayName,
-      space_type: "local_folder",
-      folder_mode: "managed_subfolder",
-      root_folder_key: "wiki-root",
-      path_prefix: created.space.pathPrefix,
-      configured_root_path: null,
-      access_scope: "shared",
-      owner_user_id: null,
-      owner_agent_id: null,
-      team_key: null,
-      settings: {},
-      status: "active",
-      created_at: null,
-      updated_at: null,
-    });
+    spaces.set(created.space.slug, managedSpaceRow(created));
 
     const result = await harness.performAction<{
       operationId: string;
-      issue: {
-        title: string;
-        description: string | null;
-        billingCode: string | null;
-        originId: string | null;
-      };
+      issue: { title: string; description: string | null; billingCode: string | null; originId: string | null };
     }>("create-operation", {
       companyId: COMPANY_ID,
       operationType: "lint",
@@ -4754,32 +3505,15 @@ Duplicate headings receive stable suffixes.
       spaceSlug: created.space.slug,
     });
 
-    expect(result.issue.title).toBe(
-      "Run LLM Wiki lint [space: Research Space / research-space]",
-    );
-    expect(result.issue.description).toContain(
-      "Space: Research Space (research-space)",
-    );
-    expect(result.issue.description).toContain(
-      "Space root: wiki-root/spaces/research-space",
-    );
-    expect(result.issue.description).toContain(
-      "Pass wikiId `default` and spaceSlug `research-space`",
-    );
-    expect(result.issue.description).toContain(
-      "Manual ingest, query, lint, index, and file-as-page operations follow the named destination space",
-    );
-    expect(result.issue.billingCode).toBe(
-      "plugin-llm-wiki:default:research-space",
-    );
-    expect(result.issue.originId).toBe(
-      `wiki:default:space:research-space:operation:${result.operationId}`,
-    );
-    const operationInsert = harness.dbExecutes.find(
-      (execute) =>
-        execute.sql.includes("wiki_operations") &&
-        execute.params?.[0] === result.operationId,
-    );
+    expect(result.issue.title).toBe("Run LLM Wiki lint [space: Research Space / research-space]");
+    expect(result.issue.description).toContain("Space: Research Space (research-space)");
+    expect(result.issue.description).toContain("Space root: wiki-root/spaces/research-space");
+    expect(result.issue.description).toContain("Pass wikiId `default` and spaceSlug `research-space`");
+    expect(result.issue.description).toContain("Manual ingest, query, lint, index, and file-as-page operations follow the named destination space");
+    expect(result.issue.billingCode).toBe("plugin-llm-wiki:default:research-space");
+    expect(result.issue.originId).toBe(`wiki:default:space:research-space:operation:${result.operationId}`);
+    const operationInsert = harness.dbExecutes.find((execute) =>
+      execute.sql.includes("wiki_operations") && execute.params?.[0] === result.operationId);
     const metadata = JSON.parse(String(operationInsert?.params?.[8]));
     expect(metadata).toMatchObject({
       operationType: "lint",
@@ -4800,52 +3534,26 @@ Duplicate headings receive stable suffixes.
     harness.seed({ agents: [agent], projects: [project] });
     await plugin.definition.setup(harness.ctx);
 
-    const selectedAgent = await harness.performAction<{
-      source: string;
-      agentId: string;
-    }>("select-managed-agent", {
+    const selectedAgent = await harness.performAction<{ source: string; agentId: string }>("select-managed-agent", {
       companyId: COMPANY_ID,
       agentId: agent.id,
     });
-    const selectedProject = await harness.performAction<{
-      source: string;
-      projectId: string;
-    }>("select-managed-project", {
+    const selectedProject = await harness.performAction<{ source: string; projectId: string }>("select-managed-project", {
       companyId: COMPANY_ID,
       projectId: project.id,
     });
 
-    expect(selectedAgent).toMatchObject({
-      source: "selected",
-      agentId: agent.id,
-    });
-    expect(selectedProject).toMatchObject({
-      source: "selected",
-      projectId: project.id,
-    });
-    expect(
-      harness.dbExecutes.filter((execute) =>
-        execute.sql.includes("wiki_resource_bindings"),
-      ),
-    ).toHaveLength(2);
+    expect(selectedAgent).toMatchObject({ source: "selected", agentId: agent.id });
+    expect(selectedProject).toMatchObject({ source: "selected", projectId: project.id });
+    expect(harness.dbExecutes.filter((execute) => execute.sql.includes("wiki_resource_bindings"))).toHaveLength(2);
 
-    harness.ctx.db.query = async <T = Record<string, unknown>>(
-      sql: string,
-      params?: unknown[],
-    ) => {
+    harness.ctx.db.query = async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
       if (sql.includes("wiki_resource_bindings") && params?.[2] === "agent") {
-        return [
-          { resolved_id: agent.id, metadata: { source: "selected-existing" } },
-        ] as T[];
+        return [{ resolved_id: agent.id, metadata: { source: "selected-existing" } }] as T[];
       }
       if (sql.includes("wiki_resource_bindings") && params?.[2] === "project") {
-        return [
-          {
-            resolved_id: project.id,
-            metadata: { source: "selected-existing" },
-          },
-        ] as T[];
+        return [{ resolved_id: project.id, metadata: { source: "selected-existing" } }] as T[];
       }
       if (sql.includes("wiki_operations")) return [{ count: "0" }] as T[];
       return [];
@@ -4866,6 +3574,13 @@ Duplicate headings receive stable suffixes.
   it("starts query sessions, records run ids, and forwards session events to plugin streams", async () => {
     const harness = createTestHarness({ manifest });
     harness.seed({ agents: [wikiMaintainerAgent()] });
+    let issuedRunId: string | undefined;
+    const originalSendMessage = harness.ctx.agents.sessions.sendMessage.bind(harness.ctx.agents.sessions);
+    harness.ctx.agents.sessions.sendMessage = async (...args) => {
+      const receipt = await originalSendMessage(...args);
+      issuedRunId = receipt.runId;
+      return receipt;
+    };
     const streamEvents: unknown[] = [];
     harness.ctx.streams.emit = (_channel, event) => {
       streamEvents.push(event);
@@ -4885,14 +3600,16 @@ Duplicate headings receive stable suffixes.
 
     expect(result.querySessionId).toBe(result.operationId);
     expect(result.channel).toBe(`llm-wiki:query:${result.operationId}`);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_query_sessions"),
-      ),
-    ).toBe(true);
-    expect(
-      harness.dbExecutes.some((execute) => execute.sql.includes("run_ids")),
-    ).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_query_sessions"))).toBe(true);
+    expect(issuedRunId).toEqual(expect.any(String));
+    expect(issuedRunId).not.toBe("");
+    expect(result.runId).toBe(issuedRunId);
+    const runUpdate = harness.dbExecutes.find((execute) =>
+      /UPDATE .*wiki_operations/.test(execute.sql) && execute.sql.includes("run_ids"),
+    );
+    expect(runUpdate?.params?.slice(0, 4)).toEqual([
+      COMPANY_ID, result.operationId, "running", JSON.stringify([issuedRunId]),
+    ]);
 
     harness.simulateSessionEvent(result.sessionId, {
       runId: result.runId,
@@ -4912,80 +3629,39 @@ Duplicate headings receive stable suffixes.
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(streamEvents).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "query.started",
-          operationId: result.operationId,
-        }),
-        expect.objectContaining({
-          type: "agent.event",
-          message: "Keep wiki behavior in the plugin.",
-        }),
-        expect.objectContaining({
-          type: "query.done",
-          answer: "Keep wiki behavior in the plugin.",
-        }),
-      ]),
-    );
-    expect(
-      harness.dbExecutes.some(
-        (execute) =>
-          execute.sql.includes("wiki_query_sessions") &&
-          execute.params?.includes("completed"),
-      ),
-    ).toBe(true);
+    expect(streamEvents).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "query.started", operationId: result.operationId }),
+      expect.objectContaining({ type: "agent.event", message: "Keep wiki behavior in the plugin." }),
+      expect.objectContaining({ type: "query.done", answer: "Keep wiki behavior in the plugin." }),
+    ]));
+    expect(harness.dbExecutes.some((execute) =>
+      execute.sql.includes("wiki_query_sessions") && execute.params?.includes("completed"),
+    )).toBe(true);
   });
 
   it("files a streamed query answer as a page through a hidden file-as-page operation", async () => {
     const harness = createTestHarness({ manifest });
     harness.seed({ agents: [wikiMaintainerAgent()] });
-    const writes: Array<{ path: string; contents: string }> = [];
-    harness.ctx.localFolders.writeTextAtomic = async (
-      _companyId,
-      _folderKey,
-      relativePath,
-      contents,
-    ) => {
-      writes.push({ path: relativePath, contents });
-      return harness.ctx.localFolders.status(COMPANY_ID, "wiki-root");
-    };
+    const writes = captureWikiWrites(harness);
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.performAction<{
-      path: string;
-      operationId: string;
-      page: { revisionId: string };
-    }>("file-as-page", {
-      companyId: COMPANY_ID,
-      querySessionId: "33333333-3333-4333-8333-333333333333",
-      question: "Where should wiki code live?",
-      answer: "Wiki-specific code lives in the standalone plugin package.",
-      path: "wiki/concepts/plugin-boundaries.md",
-      title: "Plugin Boundaries",
-    });
+    const result = await harness.performAction<{ path: string; operationId: string; page: { revisionId: string } }>(
+      "file-as-page",
+      {
+        companyId: COMPANY_ID,
+        querySessionId: "33333333-3333-4333-8333-333333333333",
+        question: "Where should wiki code live?",
+        answer: "Wiki-specific code lives in the standalone plugin package.",
+        path: "wiki/concepts/plugin-boundaries.md",
+        title: "Plugin Boundaries",
+      },
+    );
 
     expect(result.path).toBe("wiki/concepts/plugin-boundaries.md");
-    expect(writes[0]).toMatchObject({
-      path: "wiki/concepts/plugin-boundaries.md",
-    });
-    expect(writes[0]?.contents).toContain(
-      "Wiki-specific code lives in the standalone plugin package.",
-    );
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_operations"),
-      ),
-    ).toBe(true);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("wiki_page_revisions"),
-      ),
-    ).toBe(true);
-    expect(
-      harness.dbExecutes.some((execute) =>
-        execute.sql.includes("filed_outputs"),
-      ),
-    ).toBe(true);
+    expect(writes[0]).toMatchObject({ path: "wiki/concepts/plugin-boundaries.md" });
+    expect(writes[0]?.contents).toContain("Wiki-specific code lives in the standalone plugin package.");
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_operations"))).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("wiki_page_revisions"))).toBe(true);
+    expect(harness.dbExecutes.some((execute) => execute.sql.includes("filed_outputs"))).toBe(true);
   });
 });
