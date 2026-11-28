@@ -11,41 +11,149 @@ import {
 } from "./daytona-image-content.js";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
+function lastMatchingDockerignoreRule(dockerignore: string, fixturePath: string) {
+  const segments = fixturePath.split("/");
+  const ancestors = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  return dockerignore.split(/\r?\n/).filter(rule => rule && !rule.startsWith("#")).filter(rule => {
+    const pattern = rule.replace(/^!/, "").replace(/^\//, "");
+    return ancestors.some(candidate => path.matchesGlob(candidate, pattern));
+  }).at(-1);
+}
 
 describe("runner E2E Daytona image contract", () => {
+  // ACPX generation recomputes these release attestation inputs in the image build.
+  const attestationInputs = [
+    "acpx-profiles.json",
+    "scripts/acpx-release-attestations.mjs",
+    "scripts/generate-acpx-profiles.mjs",
+    "src/drivers/acpx/copilot-closure-pins.ts",
+    "src/drivers/acpx/pi-closure-pins.ts",
+    "src/drivers/acpx/pi-node-pins.ts",
+    "src/drivers/acpx/kimi-closure-pins.ts",
+    "src/providers/grok/launcher.cjs",
+  ].map(input => `packages/taskcore-runner/${input}`);
+
+  it("retains the ACPX release attestation inputs in the Docker context", async () => {
+    const dockerignore = await readFile(path.join(repositoryRoot, ".dockerignore"), "utf8");
+    for (const input of attestationInputs) {
+      await expect(readFile(path.join(repositoryRoot, input), "utf8")).resolves.toBeTruthy();
+      // Docker's last matching rule wins, including the parent-directory exclusion.
+      expect(lastMatchingDockerignoreRule(dockerignore, input)?.startsWith("!") ?? true, input).toBe(true);
+      expect(DAYTONA_IMAGE_INPUT_PATHS.some(inputPath => input === inputPath || input.startsWith(`${inputPath}/`)), input).toBe(true);
+    }
+  });
+
+  it("invalidates the image content ID when a release attestation input changes", async () => {
+    const manifestPath = "packages/taskcore-runner/acpx-profiles.json";
+    const root = await mkdtemp(path.join(tmpdir(), "taskcore-daytona-attestation-"));
+    const options = {
+      repositoryRoot: root,
+      inputPaths: DAYTONA_IMAGE_INPUT_PATHS.filter(inputPath => inputPath === manifestPath),
+      baseImages: [`example.test/base:1@sha256:${"a".repeat(64)}`],
+      frontendDigest: `sha256:${"c".repeat(64)}`,
+    } as const;
+    try {
+      expect(options.inputPaths).toEqual([manifestPath]);
+      await mkdir(path.dirname(path.join(root, manifestPath)), { recursive: true });
+      await writeFile(path.join(root, manifestPath), '{"commandDigest":"before"}\n');
+      const before = await computeDaytonaImageContentId(options);
+      expect(await computeDaytonaImageContentId(options)).toBe(before);
+      const withoutManifest = { ...options, inputPaths: [] };
+      const unrelatedBefore = await computeDaytonaImageContentId(withoutManifest);
+      await writeFile(path.join(root, manifestPath), '{"commandDigest":"after"}\n');
+      expect(await computeDaytonaImageContentId(options)).not.toBe(before);
+      expect(await computeDaytonaImageContentId(withoutManifest)).toBe(unrelatedBefore);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("binds each Antigravity input consumed by the merged provider entrypoint builder", async () => {
+    const required = [
+      "packages/taskcore-runner/antigravity-distributions.json",
+      "packages/taskcore-runner/scripts/provision-antigravity.mjs",
+      "packages/taskcore-runner/scripts/antigravity-provisioner-layout.mjs",
+      "packages/taskcore-runner/scripts/materialize-antigravity-distribution.mjs",
+      "packages/taskcore-runner/scripts/patch-antigravity-runtime.mjs",
+      "packages/taskcore-runner/scripts/patch-antigravity-runtime.admission.py",
+    ];
+    const root = await mkdtemp(path.join(tmpdir(), "taskcore-daytona-builder-inputs-"));
+    const options = {
+      repositoryRoot: root,
+      inputPaths: DAYTONA_IMAGE_INPUT_PATHS.filter(input => required.includes(input)),
+      baseImages: [`example.test/base:1@sha256:${"a".repeat(64)}`],
+      frontendDigest: `sha256:${"c".repeat(64)}`,
+    } as const;
+    try {
+      for (const input of required) {
+        expect(DAYTONA_IMAGE_INPUT_PATHS).toContain(input);
+        await mkdir(path.dirname(path.join(root, input)), { recursive: true });
+        await writeFile(path.join(root, input), await readFile(path.join(repositoryRoot, input)));
+      }
+      const baseline = await computeDaytonaImageContentId(options);
+      for (const input of required) {
+        const original = await readFile(path.join(root, input));
+        await writeFile(path.join(root, input), Buffer.concat([original, Buffer.from("\nchanged-build-input\n")]));
+        expect(await computeDaytonaImageContentId(options)).not.toBe(baseline);
+        await rm(path.join(root, input));
+        await expect(computeDaytonaImageContentId(options)).rejects.toThrow();
+        await writeFile(path.join(root, input), original);
+        expect(await computeDaytonaImageContentId(options)).toBe(baseline);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the qualified native Grok binary separate from the legacy command", async () => {
     const [dockerfile, packBuilder, runnerPackage] = await Promise.all([
-      readFile(
-        path.join(repositoryRoot, "docker/daytona-runner/Dockerfile"),
-        "utf8",
-      ),
-      readFile(
-        path.join(
-          repositoryRoot,
-          "packages/taskcore-runner/scripts/build-provider-pack.mjs",
-        ),
-        "utf8",
-      ),
-      readFile(
-        path.join(repositoryRoot, "packages/taskcore-runner/package.json"),
-        "utf8",
-      ),
+      readFile(path.join(repositoryRoot, "docker/daytona-runner/Dockerfile"), "utf8"),
+      readFile(path.join(repositoryRoot, "packages/taskcore-runner/scripts/build-provider-pack.mjs"), "utf8"),
+      readFile(path.join(repositoryRoot, "packages/taskcore-runner/package.json"), "utf8"),
     ]);
     expect(dockerfile).toMatch(/@xai-official\/grok@\d+\.\d+\.\d+/);
     expect(dockerfile).not.toMatch(/for cli in[^;]*\bgrok\b/);
     expect(packBuilder).not.toMatch(/writePortable\w+Shim\("grok"/);
-    expect(JSON.parse(runnerPackage).dependencies).not.toHaveProperty(
-      "@taskcore/grok-acp",
-    );
+    expect(JSON.parse(runnerPackage).dependencies).not.toHaveProperty("@taskcore/grok-acp");
     expect(packBuilder).toContain('path: "dist/providers/grok/launcher.cjs"');
     expect(dockerfile).toContain("scripts/provision-grok.mjs");
     expect(dockerfile).toContain("/opt/taskcore/providers/grok/1.0.13/grok");
-    expect(DAYTONA_IMAGE_INPUT_PATHS).toContain(
-      "packages/taskcore-runner/scripts/provision-grok.mjs",
+    expect(DAYTONA_IMAGE_INPUT_PATHS).toContain("packages/taskcore-runner/scripts/provision-grok.mjs");
+    expect(DAYTONA_IMAGE_INPUT_PATHS).not.toContain("packages/grok-acp/package.json");
+  });
+
+  it("requires every build, including documented local recipes, to pass the lockfile digest", async () => {
+    const [dockerfile, e2eReadme, imageReadme] = await Promise.all([
+      readFile(path.join(repositoryRoot, "docker/daytona-runner/Dockerfile"), "utf8"),
+      readFile(path.join(repositoryRoot, "tests/runner-e2e/README.md"), "utf8"),
+      readFile(path.join(repositoryRoot, "docker/daytona-runner/README.md"), "utf8"),
+    ]);
+    // A fixed default goes stale with every lockfile change and then fails as a
+    // misleading checksum mismatch; a missing argument must fail by name.
+    expect(dockerfile).toMatch(/^ARG TASKCORE_RUNNER_LOCK_SHA256$/m);
+    const normalizedDockerfile = dockerfile.replace(/\\\r?\n\s*/g, " ");
+    const shapeCheck = normalizedDockerfile.indexOf(`grep -Eqx '[0-9a-f]{64}'`);
+    expect(shapeCheck).toBeGreaterThan(-1);
+    expect(shapeCheck).toBeLessThan(normalizedDockerfile.indexOf("sha256sum -c /tmp/provider-lock.sha256"));
+    expect(normalizedDockerfile.slice(shapeCheck)).toMatch(
+      /^grep -Eqx '\[0-9a-f\]\{64\}';\s+then\s+echo 'TASKCORE_RUNNER_LOCK_SHA256 build arg must be the SHA-256 of pnpm-lock\.yaml[^']*' >&2;\s+exit 1;\s+fi/,
     );
-    expect(DAYTONA_IMAGE_INPUT_PATHS).not.toContain(
-      "packages/grok-acp/package.json",
-    );
+    for (const readme of [e2eReadme, imageReadme]) {
+      const recipes = [...readme.matchAll(/```(?:bash|sh)\n([\s\S]*?)```/g)]
+        .map(match => match[1]!)
+        .filter(block => block.includes("--file docker/daytona-runner/Dockerfile"));
+      expect(recipes.length).toBeGreaterThan(0);
+      for (const recipe of recipes) {
+        // The computed digest itself must be the value passed to the build.
+        const passed = recipe.match(
+          /--build-arg "?TASKCORE_RUNNER_LOCK_SHA256="?(\$\{lock_sha\}|\$\(shasum -a 256 pnpm-lock\.yaml \| cut -d ' ' -f 1\))"/,
+        );
+        expect(passed, recipe).not.toBeNull();
+        if (passed![1] === "${lock_sha}") {
+          expect(recipe).toContain(`lock_sha="$(shasum -a 256 pnpm-lock.yaml | cut -d ' ' -f 1)"`);
+        }
+      }
+    }
   });
 
   it("builds runnerd and the provider pack and verifies every required transport", async () => {
@@ -64,9 +172,7 @@ describe("runner E2E Daytona image contract", () => {
       ),
     ]);
     const normalizedDockerfile = dockerfile.replace(/\\\r?\n\s*/g, " ");
-    const daytonaImageJob = workflow.match(
-      /^  daytona_image:\n[\s\S]*?(?=^  \w+:)/m,
-    )?.[0];
+    const daytonaImageJob = workflow.match(/^  daytona_image:\n[\s\S]*?(?=^  \w+:)/m)?.[0];
     expect(daytonaImageJob).toBeDefined();
     expect(dockerfile).toContain("--bin taskcore-runnerd");
     expect(dockerfile).toContain("build-provider-pack.mjs /provider-pack");
@@ -76,7 +182,9 @@ describe("runner E2E Daytona image contract", () => {
     expect(normalizedDockerfile).not.toContain(
       "COPY packages/taskcore-runner ./packages/taskcore-runner",
     );
-    expect(dockerfile).toContain("COPY packages ./packages");
+    expect(dockerfile).toContain(
+      "COPY packages ./packages",
+    );
     expect(dockerfile).toContain(
       "/opt/taskcore-runner/provider-pack/provider-pack.json",
     );
@@ -106,6 +214,8 @@ describe("runner E2E Daytona image contract", () => {
     expect(dockerignore).toContain("**/node_modules");
     expect(dockerignore).toContain("packages/taskcore-runner/dist");
     expect(dockerignore).toContain("packages/taskcore-runner/runner/target");
+    expect(await readFile(path.join(repositoryRoot, ".github/docker-context-checks.Dockerfile"), "utf8")).toContain("node packages/taskcore-runner/scripts/generate-acpx-profiles.mjs --check");
+    expect(lastMatchingDockerignoreRule(dockerignore, "packages/taskcore-runner/test-fixtures/pi-acp/private-live-session.json")?.startsWith("!")).toBe(false);
     for (const developmentOnlyInput of [
       "packages/taskcore-runner/devtools",
       "packages/taskcore-runner/docs",
@@ -119,6 +229,18 @@ describe("runner E2E Daytona image contract", () => {
       "packages/taskcore-runner/scripts/*-smoke.mjs",
     ]) {
       expect(dockerignore).toContain(developmentOnlyInput);
+    }
+    for (const developmentOnlyFile of [
+      "devtools/probe.mjs",
+      "docs/development.md",
+      "examples/demo.ts",
+      "test/fixtures/copilot-live-denial.json",
+      "test-fixtures/pi-acp/live-evidence.json",
+      "test-support/helpers.ts",
+      "runner/crates/runner/tests/contract.rs",
+      "scripts/pi-smoke.mjs",
+    ]) {
+      expect(lastMatchingDockerignoreRule(dockerignore, `packages/taskcore-runner/${developmentOnlyFile}`)?.startsWith("!")).toBe(false);
     }
     expect(workflow).toContain("--platform linux/amd64");
     expect(workflow).toContain(
@@ -160,6 +282,14 @@ describe("runner E2E Daytona image contract", () => {
     );
     expect(workflow).not.toContain("e2e-git-${{ github.sha }}");
     expect(workflow).toContain("cosign sign --yes");
+    // An existing content tag is reused only when its signature verifies; an
+    // unsigned tag left by an interrupted run is rebuilt, pushed and signed.
+    const imageJob = daytonaImageJob ?? "";
+    const reuse = imageJob.indexOf('if verify_signed "$existing"');
+    expect(reuse).toBeGreaterThan(-1);
+    expect(imageJob.indexOf('if [ -z "$digest" ]; then')).toBeGreaterThan(reuse);
+    expect(imageJob.indexOf("cosign sign --yes")).toBeGreaterThan(reuse);
+    expect(imageJob).not.toMatch(/imagetools inspect "\$IMAGE_TAG" >\/dev\/null 2>&1; then\n\s*digest=/);
     expect(workflow).toContain("docker logout ghcr.io");
     expect(workflow).toContain(`docker buildx imagetools inspect "$immutable"`);
     expect(workflow).toContain(`--format '{{json .Image}}'`);
@@ -191,7 +321,9 @@ describe("runner E2E Daytona image contract", () => {
     const providerInstall = dockerfile.indexOf(
       "pnpm install --frozen-lockfile --filter '@taskcore/taskcore-runner...'",
     );
-    const runnerSourceCopy = dockerfile.indexOf("COPY packages ./packages");
+    const runnerSourceCopy = dockerfile.indexOf(
+      "COPY packages ./packages",
+    );
     const providerRevisionArg = dockerfile.indexOf(
       "ARG TASKCORE_RUNNER_SOURCE_REVISION",
     );
@@ -202,7 +334,10 @@ describe("runner E2E Daytona image contract", () => {
     expect(providerInstall).toBeGreaterThan(0);
     expect(runnerSourceCopy).toBeGreaterThan(0);
     expect(runnerSourceCopy).toBeLessThan(providerInstall);
-    expect(providerInstall).toBeLessThan(providerRevisionArg);
+    // The source-bound install and portable-pack build now share a layer so
+    // their disposable dependency tree can be removed before image export.
+    expect(providerRevisionArg).toBeGreaterThan(0);
+    expect(providerRevisionArg).toBeLessThan(providerInstall);
     expect(cliInstall).toBeGreaterThan(0);
     expect(cliInstall).toBeLessThan(finalMetadataArgs);
   });
@@ -216,10 +351,23 @@ describe("runner E2E Daytona image contract", () => {
       "packages/taskcore-eval-kernel/src",
       "packages/taskcore-runner/package.json",
       "packages/taskcore-runner/scripts/candidate-provider-pack.mjs",
+      "packages/taskcore-runner/scripts/build-copilot-distribution.mjs",
+      "packages/taskcore-runner/scripts/copilot-inner-distribution.mjs",
+      "packages/taskcore-runner/scripts/acpx-release-attestations.mjs",
+      "packages/taskcore-runner/scripts/generate-acpx-profiles.mjs",
+      "packages/taskcore-runner/scripts/materialize-copilot-binary.mjs",
+      "packages/taskcore-runner/scripts/install-copilot-assets.mjs",
       "packages/taskcore-runner/scripts/materialize-cursor-distribution.mjs",
       "packages/taskcore-runner/scripts/cursor-runtime-patch.mjs",
       "packages/taskcore-runner/cursor-distributions.json",
       "packages/taskcore-runner/runner/crates",
+      "packages/taskcore-runner/scripts/materialize-pi-distribution.mjs",
+      "packages/taskcore-runner/scripts/pi-distribution",
+      "packages/taskcore-runner/scripts/materialize-kimi-distribution.mjs",
+      "packages/taskcore-runner/scripts/patch-kimi-runtime.mjs",
+      "packages/taskcore-runner/scripts/kimi-instructions-runtime.mjs",
+      "packages/taskcore-runner/scripts/provision-kimi.mjs",
+      "packages/taskcore-runner/scripts/kimi-distribution",
       "packages/taskcore-runner/src",
     ]) {
       expect(DAYTONA_IMAGE_INPUT_PATHS).toContain(requiredPath);
@@ -227,7 +375,9 @@ describe("runner E2E Daytona image contract", () => {
     expect(DAYTONA_IMAGE_INPUT_PATHS).not.toContain(
       "packages/taskcore-eval-kernel",
     );
-    expect(DAYTONA_IMAGE_INPUT_PATHS).not.toContain("packages/taskcore-runner");
+    expect(DAYTONA_IMAGE_INPUT_PATHS).not.toContain(
+      "packages/taskcore-runner",
+    );
     expect(DAYTONA_IMAGE_DOCKERFILE_PATH).toBe(
       "docker/daytona-runner/Dockerfile",
     );
@@ -247,6 +397,8 @@ describe("runner E2E Daytona image contract", () => {
       "packages/taskcore-runner/package.json",
       "packages/taskcore-runner/src",
       "packages/taskcore-runner/runner/crates",
+      "packages/taskcore-runner/scripts/materialize-pi-distribution.mjs",
+      "packages/taskcore-runner/scripts/pi-distribution",
     ] as const;
     const options = {
       repositoryRoot: root,
@@ -292,37 +444,22 @@ describe("runner E2E Daytona image contract", () => {
         ),
         'pub const VERSION: &str = "one";\n',
       );
-      for (const relativePath of [])
-        await writeFile(path.join(root, relativePath), "version one\n");
+      await mkdir(path.join(root, "packages/taskcore-runner/scripts/pi-distribution"), { recursive: true });
+      for (const relativePath of [
+        "packages/taskcore-runner/scripts/materialize-pi-distribution.mjs",
+        "packages/taskcore-runner/scripts/pi-distribution/package.json",
+        "packages/taskcore-runner/scripts/pi-distribution/package-lock.json",
+      ]) await writeFile(path.join(root, relativePath), "version one\n");
       const baseline = await computeDaytonaImageContentId(options);
-      const candidate = await computeDaytonaImageContentId({
-        ...options,
-        candidateProviders: ["pi"],
-      });
+      const candidate = await computeDaytonaImageContentId({ ...options, candidateProviders: ["pi"] });
       expect(candidate).not.toBe(baseline);
-      expect(
-        await computeDaytonaImageContentId({
-          ...options,
-          candidateProviders: ["copilot", "pi"],
-        }),
-      ).toBe(
-        await computeDaytonaImageContentId({
-          ...options,
-          candidateProviders: ["pi", "copilot"],
-        }),
-      );
-      await expect(
-        computeDaytonaImageContentId({
-          ...options,
-          candidateProviders: ["pi", "pi"],
-        }),
-      ).rejects.toThrow("distinct known");
-      await expect(
-        computeDaytonaImageContentId({
-          ...options,
-          candidateProviders: ["unknown"],
-        }),
-      ).rejects.toThrow("distinct known");
+      expect(await computeDaytonaImageContentId({ ...options, candidateProviders: ["kimi"] })).not.toBe(baseline);
+      expect(await computeDaytonaImageContentId({ ...options, candidateProviders: ["copilot", "pi"] }))
+        .toBe(await computeDaytonaImageContentId({ ...options, candidateProviders: ["pi", "copilot"] }));
+      await expect(computeDaytonaImageContentId({ ...options, candidateProviders: ["pi", "pi"] }))
+        .rejects.toThrow("distinct known");
+      await expect(computeDaytonaImageContentId({ ...options, candidateProviders: ["unknown"] }))
+        .rejects.toThrow("distinct known");
       expect(
         await computeDaytonaImageContentId({
           ...options,
@@ -349,6 +486,9 @@ describe("runner E2E Daytona image contract", () => {
         "pnpm-lock.yaml",
         "packages/taskcore-runner/package.json",
         "packages/taskcore-runner/src/runner.ts",
+        "packages/taskcore-runner/scripts/materialize-pi-distribution.mjs",
+        "packages/taskcore-runner/scripts/pi-distribution/package.json",
+        "packages/taskcore-runner/scripts/pi-distribution/package-lock.json",
         "packages/taskcore-runner/runner/crates/runner-core/src/lib.rs",
       ]) {
         const absolutePath = path.join(root, relativePath);
@@ -371,11 +511,15 @@ describe("runner E2E Daytona image contract", () => {
   it.each([
     "packages/taskcore-runner/scripts/cursor-runtime-patch.mjs",
     "packages/taskcore-runner/scripts/provider-pack-executable-shims.mjs",
+    "packages/taskcore-runner/scripts/materialize-kimi-distribution.mjs",
+    "packages/taskcore-runner/scripts/patch-kimi-runtime.mjs",
+    "packages/taskcore-runner/scripts/kimi-instructions-runtime.mjs",
+    "packages/taskcore-runner/scripts/provision-kimi.mjs",
+    "packages/taskcore-runner/scripts/kimi-distribution/package.json",
+    "packages/taskcore-runner/scripts/kimi-distribution/package-lock.json",
   ])("invalidates the image when %s changes", async (patchPath) => {
-    const root = await mkdtemp(
-      path.join(tmpdir(), "taskcore-provider-image-id-"),
-    );
-    expect(DAYTONA_IMAGE_INPUT_PATHS).toContain(patchPath);
+    const root = await mkdtemp(path.join(tmpdir(), "taskcore-provider-image-id-"));
+    expect(DAYTONA_IMAGE_INPUT_PATHS.some(inputPath => patchPath === inputPath || patchPath.startsWith(`${inputPath}/`))).toBe(true);
     const options = {
       repositoryRoot: root,
       inputPaths: [patchPath],
@@ -384,18 +528,10 @@ describe("runner E2E Daytona image contract", () => {
       candidateProviders: ["cursor"],
     } as const;
     try {
-      await mkdir(path.dirname(path.join(root, patchPath)), {
-        recursive: true,
-      });
-      await writeFile(
-        path.join(root, patchPath),
-        "export const policy = 'one';\n",
-      );
+      await mkdir(path.dirname(path.join(root, patchPath)), { recursive: true });
+      await writeFile(path.join(root, patchPath), "export const policy = 'one';\n");
       const baseline = await computeDaytonaImageContentId(options);
-      await writeFile(
-        path.join(root, patchPath),
-        "export const policy = 'two';\n",
-      );
+      await writeFile(path.join(root, patchPath), "export const policy = 'two';\n");
       expect(await computeDaytonaImageContentId(options)).not.toBe(baseline);
     } finally {
       await rm(root, { recursive: true, force: true });
