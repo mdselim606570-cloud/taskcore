@@ -3,18 +3,16 @@ import type { AdapterExecutionTarget } from "@taskcore/adapter-utils/execution-t
 import { runAdapterExecutionTargetProcess } from "@taskcore/adapter-utils/execution-target";
 import {
   CODEX_CHATGPT_MODEL_REJECTION_RE,
+  codexChatGptRetirementHint,
   codexCliVersionAtLeast,
   minimumCodexCliVersionForModel,
   normalizeCodexModel,
   parseCodexCliVersionOutput,
 } from "../index.js";
 
-export const CODEX_CLI_VERSION_INCOMPATIBLE_CHECK_CODE =
-  "codex_cli_version_incompatible";
-export const CODEX_CLI_VERSION_COMPATIBLE_CHECK_CODE =
-  "codex_cli_version_compatible";
-export const CODEX_HELLO_PROBE_MODEL_REJECTED_CHECK_CODE =
-  "codex_hello_probe_model_rejected";
+export const CODEX_CLI_VERSION_INCOMPATIBLE_CHECK_CODE = "codex_cli_version_incompatible";
+export const CODEX_CLI_VERSION_COMPATIBLE_CHECK_CODE = "codex_cli_version_compatible";
+export const CODEX_HELLO_PROBE_MODEL_REJECTED_CHECK_CODE = "codex_hello_probe_model_rejected";
 
 /**
  * Run `codex --version` where the run would execute it. Never cached: an
@@ -67,16 +65,11 @@ export async function checkCodexCliVersionForModel(input: {
   target: AdapterExecutionTarget | null | undefined;
   cwd: string;
   env: Record<string, string>;
-}): Promise<{
-  check: AdapterEnvironmentCheck;
-  compatible: boolean;
-  detectedVersion: string | null;
-} | null> {
+}): Promise<{ check: AdapterEnvironmentCheck; compatible: boolean; detectedVersion: string | null } | null> {
   const minimum = minimumCodexCliVersionForModel(input.model);
   if (!minimum) return null;
   const model = normalizeCodexModel(input.model);
-  const targetIsSandbox =
-    input.target?.kind === "remote" && input.target.transport === "sandbox";
+  const targetIsSandbox = input.target?.kind === "remote" && input.target.transport === "sandbox";
   const detected = await readCodexCommandVersion(input);
   if (detected && codexCliVersionAtLeast(detected, minimum)) {
     return {
@@ -118,6 +111,7 @@ export function codexHelloProbeModelRejectionCheck(input: {
   if (!match) return null;
   const model = match[1]!;
   const minimum = minimumCodexCliVersionForModel(model);
+  const retirementHint = codexChatGptRetirementHint(model);
   const versionNote = input.detectedVersion
     ? ` Detected Codex CLI ${input.detectedVersion}.`
     : "";
@@ -126,8 +120,8 @@ export function codexHelloProbeModelRejectionCheck(input: {
     level: "error",
     message: `The Codex backend rejected ${model} for this ChatGPT account.`,
     detail: `${match[0]}${versionNote}`,
-    hint: minimum
+    hint: retirementHint ?? (minimum
       ? `${model} needs Codex CLI ${minimum} or newer with ChatGPT sign-in. ${sandboxUpgradeHint(input.targetIsSandbox)} If the CLI is already new enough, the plan does not include this model (Enterprise and Edu administrators must enable it) or the rollout has not reached the account; choose another model or use an OpenAI API key.`
-      : `The ChatGPT plan does not include ${model}, the rollout has not reached the account, or the installed Codex CLI is older than the model requires. ${sandboxUpgradeHint(input.targetIsSandbox)} Otherwise choose another model or use an OpenAI API key.`,
+      : `The ChatGPT plan does not include ${model}, the rollout has not reached the account, or the installed Codex CLI is older than the model requires. ${sandboxUpgradeHint(input.targetIsSandbox)} Otherwise choose another model or use an OpenAI API key.`),
   };
 }
