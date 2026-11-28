@@ -35,11 +35,12 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tracingInstanceHost } from "./tracing-instance-host.js";
 import { checkExactPeerVersions } from "./peer-version-check.js";
 
 export { checkExactPeerVersions } from "./peer-version-check.js";
 
-const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
 
 let sdkShutdown: (() => Promise<void>) | null = null;
 let shutdownPromise: Promise<void> | null = null;
@@ -95,9 +96,8 @@ let tracerApiLoadFailed = false;
  * accessor never throws: a load or lookup failure logs once and returns the
  * local no-op tracer (fail open).
  */
-export function getStartupTracer(
-  name = "taskcore.startup",
-): StartupTracerHandle {
+export function getStartupTracer(name = "taskcore.startup"): StartupTracerHandle {
+  if (!process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim()) return NOOP_TRACER;
   try {
     const require = createRequire(import.meta.url);
     const api = require("@opentelemetry/api") as {
@@ -152,9 +152,8 @@ let traceContextApiLoadFailed = false;
  * accessor never throws: a load or lookup failure logs once and returns the
  * local no-op trace context (fail open).
  */
-export function getStartupTraceContext(
-  name = "taskcore.startup",
-): StartupTraceContextHandle {
+export function getStartupTraceContext(name = "taskcore.startup"): StartupTraceContextHandle {
+  if (!process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim()) return NOOP_TRACE_CONTEXT;
   try {
     const require = createRequire(import.meta.url);
     const api = require("@opentelemetry/api") as {
@@ -207,24 +206,17 @@ export interface ParsedTraceparent {
  * `undefined` when `@opentelemetry/api` is absent, when the token holds no span
  * context, or when the span context is invalid.
  */
-export function traceparentFromContextToken(
-  contextToken: unknown,
-): string | undefined {
+export function traceparentFromContextToken(contextToken: unknown): string | undefined {
   if (contextToken === undefined || contextToken === null) return undefined;
   try {
     const require = createRequire(import.meta.url);
     const api = require("@opentelemetry/api") as {
-      trace?: {
-        getSpanContext(
-          context: unknown,
-        ): { traceId: string; spanId: string; traceFlags: number } | undefined;
-      };
+      trace?: { getSpanContext(context: unknown): { traceId: string; spanId: string; traceFlags: number } | undefined };
     };
     const spanContext = api.trace?.getSpanContext?.(contextToken);
     if (!spanContext) return undefined;
     const { traceId, spanId, traceFlags } = spanContext;
-    if (!/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{16}$/.test(spanId))
-      return undefined;
+    if (!/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{16}$/.test(spanId)) return undefined;
     const flags = (traceFlags & 0xff).toString(16).padStart(2, "0");
     return `00-${traceId}-${spanId}-${flags}`;
   } catch {
@@ -244,6 +236,7 @@ export function traceparentFromContextToken(
  */
 export function recordProviderPluginSpan(input: {
   name: string;
+  linked?: boolean;
   parent: ParsedTraceparent;
   attributes: Record<string, string | number | boolean>;
   status?: { code: number; message?: string };
@@ -253,7 +246,7 @@ export function recordProviderPluginSpan(input: {
   startTimeMs?: number;
   /** The optional span end time as an epoch-millisecond number. */
   endTimeMs?: number;
-}): void {
+}): ParsedTraceparent | undefined {
   try {
     const require = createRequire(import.meta.url);
     const api = require("@opentelemetry/api") as {
@@ -262,6 +255,7 @@ export function recordProviderPluginSpan(input: {
         setSpanContext(context: unknown, spanContext: unknown): unknown;
       };
       context?: { active(): unknown };
+      ROOT_CONTEXT?: unknown;
     };
     const trace = api.trace;
     const context = api.context;
@@ -272,25 +266,26 @@ export function recordProviderPluginSpan(input: {
       traceFlags: input.parent.traceFlags,
       isRemote: true,
     };
-    const parentContext = trace.setSpanContext(
-      context.active(),
-      remoteSpanContext,
-    );
+    if (input.linked && (!api.ROOT_CONTEXT || (input.parent.traceFlags & 1) === 0)) return;
+    const parentContext = input.linked ? api.ROOT_CONTEXT : trace.setSpanContext(context.active(), remoteSpanContext);
     const tracer = trace.getTracer("taskcore.startup");
     // Pass the true start time as the OpenTelemetry `startTime` option, so the
     // span opens at its real wall-clock start. An epoch-millisecond number is a
     // valid OpenTelemetry `TimeInput`.
-    const startSpanOptions =
-      input.startTimeMs !== undefined
-        ? { attributes: input.attributes, startTime: input.startTimeMs }
-        : { attributes: input.attributes };
+    const startSpanOptions = {
+      attributes: input.attributes,
+      ...(input.startTimeMs !== undefined ? { startTime: input.startTimeMs } : {}),
+      ...(input.linked ? { links: [{ context: remoteSpanContext }] } : {}),
+    };
     const span = tracer.startSpan(input.name, startSpanOptions, parentContext);
+    const childParent = (span as typeof span & { spanContext?(): ParsedTraceparent }).spanContext?.();
     if (input.status) span.setStatus(input.status);
     // Pass the true end time to `span.end`, so the span ends at its real
     // wall-clock end and shows its true native width. When the end time is
     // absent, the span ends now, so its native width is near zero.
     if (input.endTimeMs !== undefined) span.end(input.endTimeMs);
     else span.end();
+    return childParent;
   } catch {
     // Observability must not change control flow.
   }
@@ -466,10 +461,7 @@ async function bootstrapOtel(endpoint: string): Promise<void> {
   // package installed at the wrong version can still load and start, then
   // fail in a way the operator only sees in the collector, not the server
   // log. Checking first turns that into one precise, fail-open diagnostic.
-  const versionCheck = checkExactPeerVersions([
-    ...OTEL_COMMON_PACKAGES,
-    exporterPackage,
-  ]);
+  const versionCheck = checkExactPeerVersions([...OTEL_COMMON_PACKAGES, exporterPackage]);
   if (!versionCheck.ok) {
     // eslint-disable-next-line no-console
     console.warn(versionCheck.diagnostic, versionCheck.detail);
@@ -507,24 +499,32 @@ async function bootstrapOtel(endpoint: string): Promise<void> {
     // eslint-disable-next-line no-console
     console.log(`[taskcore] OpenTelemetry service.version=${serviceVersion}`);
 
+    const exporter = (protocol === "grpc"
+      ? new OTLPTraceExporter({ url: endpoint })
+      : new OTLPTraceExporter()) as never;
     const sdk = new NodeSDK({
+      // This integration exports traces only. NodeSDK otherwise creates
+      // default OTLP metric/log exporters even when none were configured.
+      metricReaders: [],
+      logRecordProcessors: [],
       resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME || "taskcore",
         [ATTR_SERVICE_VERSION]: serviceVersion,
       }),
-      // For the HTTP protocols OTEL_EXPORTER_OTLP_ENDPOINT is a *base* URL
-      // and the exporter appends /v1/traces only when it reads the env var
-      // itself — an explicit `url` is used verbatim and would silently POST
-      // to the wrong path. Pass `url` only for gRPC, which has no path.
-      // `importExporter` types `OTLPTraceExporter` as `=> unknown` so the
-      // module graph stays free of the optional OTLP/SDK packages. Without
-      // that type, `traceExporter` needs `SpanExporter`, and an import of
-      // `SpanExporter` breaks the compile when the optional packages are
-      // absent. Cast to `never` instead: `never` is assignable to
-      // `SpanExporter` and needs no import.
-      traceExporter: (protocol === "grpc"
-        ? new OTLPTraceExporter({ url: endpoint })
-        : new OTLPTraceExporter()) as never,
+      ...(process.env.TASKCORE_TRACING_INSTANCE_HOST === "true" ? {
+        spanProcessors: [
+          {
+            onStart(span: { setAttribute(name: string, value: string): unknown }) {
+              const host = tracingInstanceHost(process.env);
+              if (host) span.setAttribute("taskcore.instance.host", host);
+            },
+            onEnd() {},
+            async forceFlush() {},
+            async shutdown() {},
+          },
+          new sdkNode.tracing.BatchSpanProcessor(exporter),
+        ],
+      } : { traceExporter: exporter }),
       instrumentations: [
         getNodeAutoInstrumentations({
           // Too chatty for this workload.
@@ -556,10 +556,7 @@ async function bootstrapOtel(endpoint: string): Promise<void> {
         // SDK's own default flush budget. unref() so the timer itself never
         // keeps the event loop alive after a fast clean shutdown.
         new Promise<void>((_, reject) => {
-          const timer = setTimeout(
-            () => reject(new Error("OTel shutdown timed out")),
-            5_000,
-          );
+          const timer = setTimeout(() => reject(new Error("OTel shutdown timed out")), 5_000);
           timer.unref?.();
         }),
       ]);
