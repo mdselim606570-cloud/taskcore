@@ -27,29 +27,18 @@ test("release package list only contains CI-enrolled packages", () => {
 test("release package list publishes the installable channel entrypoint last", () => {
   const enabledPackages = getReleasePackages();
 
-  assert.equal(enabledPackages.at(-1)?.name, "taskcore");
-  assert.ok(
-    enabledPackages.slice(0, -1).some((pkg) => pkg.name === "@taskcore/server"),
-  );
+  assert.equal(enabledPackages.at(-1)?.name, "khulnasoft");
+  assert.ok(enabledPackages.slice(0, -1).some((pkg) => pkg.name === "@taskcore/server"));
 });
 
 test("release package list keeps runtime workspace dependencies ahead of consumers", () => {
   const enabledPackages = getReleasePackages();
-  const publishIndexByName = new Map(
-    enabledPackages.map((pkg, index) => [pkg.name, index]),
-  );
+  const publishIndexByName = new Map(enabledPackages.map((pkg, index) => [pkg.name, index]));
 
   for (const pkg of enabledPackages) {
-    for (const section of [
-      "dependencies",
-      "optionalDependencies",
-      "peerDependencies",
-    ]) {
-      for (const [dependencyName, spec] of Object.entries(
-        pkg.pkg[section] ?? {},
-      )) {
-        if (typeof spec !== "string" || !spec.startsWith("workspace:"))
-          continue;
+    for (const section of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      for (const [dependencyName, spec] of Object.entries(pkg.pkg[section] ?? {})) {
+        if (typeof spec !== "string" || !spec.startsWith("workspace:")) continue;
         const dependencyIndex = publishIndexByName.get(dependencyName);
         if (dependencyIndex === undefined) continue;
 
@@ -64,12 +53,8 @@ test("release package list keeps runtime workspace dependencies ahead of consume
 
 test("Hermes release surface publishes the unified built-in package and keeps gateway as a shim", () => {
   const packages = buildReleasePackagePlan();
-  const hermes = packages.find(
-    (pkg) => pkg.name === "@taskcore/hermes-taskcore-adapter",
-  );
-  const gatewayShim = packages.find(
-    (pkg) => pkg.name === "@taskcore/adapter-hermes-gateway",
-  );
+  const hermes = packages.find((pkg) => pkg.name === "@taskcore/hermes-taskcore-adapter");
+  const gatewayShim = packages.find((pkg) => pkg.name === "@taskcore/adapter-hermes-gateway");
 
   assert.equal(hermes?.dir, "packages/adapters/hermes");
   assert.equal(hermes?.publishFromCi, true);
@@ -91,8 +76,8 @@ test("guard flags a publishFromCi:true package depending on a publishFromCi:fals
   ]);
 
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /@taskcore\/server/);
-  assert.match(problems[0], /@taskcore\/skills-catalog/);
+  assert.match(problems[0], /@khulnasoft\/server/);
+  assert.match(problems[0], /@khulnasoft\/skills-catalog/);
 });
 
 test("guard inspects optional and peer dependency sections too", () => {
@@ -109,7 +94,7 @@ test("guard inspects optional and peer dependency sections too", () => {
   assert.equal(problems.length, 2);
 });
 
-test("guard treats a workspace dep on an unknown @taskcore package as unpublishable", () => {
+test("guard treats a workspace dep on an unknown @khulnasoft package as unpublishable", () => {
   const problems = findUnpublishableWorkspaceEdges([
     pkg("@taskcore/server", {
       publishFromCi: true,
@@ -153,8 +138,5 @@ test("guard ignores non-workspace specs, non-internal deps, and edges from off-t
 });
 
 test("the live release manifest has no unpublishable workspace edges", () => {
-  assert.deepEqual(
-    findUnpublishableWorkspaceEdges(buildReleasePackagePlan()),
-    [],
-  );
+  assert.deepEqual(findUnpublishableWorkspaceEdges(buildReleasePackagePlan()), []);
 });
