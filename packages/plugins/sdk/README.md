@@ -12,17 +12,17 @@ Reference: `doc/plugins/PLUGIN_SPEC.md`
 
 ## Package surface
 
-| Import                            | Purpose                                                                                            |
-| --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `@taskcore/plugin-sdk`            | Worker entry: `definePlugin`, `runWorker`, context types, protocol helpers                         |
-| `@taskcore/plugin-sdk/ui`         | UI entry: hooks, host navigation, HTTP-safe clipboard copy, shared components, and slot prop types |
-| `@taskcore/plugin-sdk/ui/hooks`   | Hooks only                                                                                         |
-| `@taskcore/plugin-sdk/ui/types`   | UI types and slot prop interfaces                                                                  |
-| `@taskcore/plugin-sdk/testing`    | `createTestHarness` for unit/integration tests                                                     |
-| `@taskcore/plugin-sdk/bundlers`   | `createPluginBundlerPresets` for worker/manifest/ui builds                                         |
-| `@taskcore/plugin-sdk/dev-server` | `startPluginDevServer`, `getUiBuildSnapshot`                                                       |
-| `@taskcore/plugin-sdk/protocol`   | JSON-RPC protocol types and helpers (advanced)                                                     |
-| `@taskcore/plugin-sdk/types`      | Worker context and API types (advanced)                                                            |
+| Import | Purpose |
+|--------|--------|
+| `@taskcore/plugin-sdk` | Worker entry: `definePlugin`, `runWorker`, context types, protocol helpers |
+| `@taskcore/plugin-sdk/ui` | UI entry: hooks, host navigation, HTTP-safe clipboard copy, shared components, and slot prop types |
+| `@taskcore/plugin-sdk/ui/hooks` | Hooks only |
+| `@taskcore/plugin-sdk/ui/types` | UI types and slot prop interfaces |
+| `@taskcore/plugin-sdk/testing` | `createTestHarness` for unit/integration tests |
+| `@taskcore/plugin-sdk/bundlers` | `createPluginBundlerPresets` for worker/manifest/ui builds |
+| `@taskcore/plugin-sdk/dev-server` | `startPluginDevServer`, `getUiBuildSnapshot` |
+| `@taskcore/plugin-sdk/protocol` | JSON-RPC protocol types and helpers (advanced) |
+| `@taskcore/plugin-sdk/types` | Worker context and API types (advanced) |
 
 ## Manifest entrypoints
 
@@ -52,6 +52,36 @@ The SDK is stable enough for local development and first-party examples, but the
 
 If you are authoring a plugin for others to deploy, treat npm-packaged installation as the supported path and treat repo-local example installs as a development convenience.
 
+## Runner ingress failures
+
+Environment providers can throw `PluginEnvironmentRunnerIngressError` from
+`onEnvironmentRunnerIngressEndpoint` with a validated SDK HTTP status and one
+closed phase: `sandbox_lookup`, `sandbox_start`, `sandbox_refresh` or
+`private_preview`. The worker forwards only this closed status/phase envelope.
+It omits response bodies, URLs, headers and causes. The host independently
+validates it with `readEnvironmentRunnerIngressFailure`. Do not derive a status
+from error text. Unknown and configuration failures keep their normal errors.
+The envelope alone grants no retry, accounting or cleanup authority; native
+execution also requires its complete, current controller checkpoint proof.
+
+## Stop failures
+
+Environment providers can throw `PluginEnvironmentStopError` from
+`onEnvironmentStopLease` when they cannot stop a resource that is in a provider
+error state. The error takes one closed reason:
+
+- `resource_unrecoverable`: the provider reports that the resource cannot recover.
+- `recovery_failed`: the resource is in an error state again after one recovery attempt.
+- `recovery_incomplete`: recovery did not finish before the stop deadline.
+
+The worker forwards only the reason. It omits messages, provider error text and
+causes. The host reads it with `readEnvironmentStopFailure`, which derives the
+`terminal` flag from the reason. The first two reasons are terminal: another
+automatic attempt cannot succeed without provider or operator action. The host
+escalates a terminal failure at once and retries it at its slowest cleanup
+interval. It never abandons the pending cleanup. Other stop errors keep their
+normal retry behavior.
+
 ## Worker quick start
 
 ```ts
@@ -66,22 +96,18 @@ const plugin = definePlugin({
     ctx.data.register("health", async () => ({ status: "ok" }));
     ctx.actions.register("ping", async () => ({ pong: true }));
 
-    ctx.tools.register(
-      "calculator",
-      {
-        displayName: "Calculator",
-        description: "Basic math",
-        parametersSchema: {
-          type: "object",
-          properties: { a: { type: "number" }, b: { type: "number" } },
-          required: ["a", "b"],
-        },
-      },
-      async (params) => {
-        const { a, b } = params as { a: number; b: number };
-        return { content: `Result: ${a + b}`, data: { result: a + b } };
-      },
-    );
+    ctx.tools.register("calculator", {
+      displayName: "Calculator",
+      description: "Basic math",
+      parametersSchema: {
+        type: "object",
+        properties: { a: { type: "number" }, b: { type: "number" } },
+        required: ["a", "b"]
+      }
+    }, async (params) => {
+      const { a, b } = params as { a: number; b: number };
+      return { content: `Result: ${a + b}`, data: { result: a + b } };
+    });
   },
 });
 
@@ -89,20 +115,61 @@ export default plugin;
 runWorker(plugin, import.meta.url);
 ```
 
+### Connectors
+
+Prefer a connector over top-level `tools` for new plugins. Declare it in the
+manifest `apps` (requires `connectors.provide`) with a method that uses
+`transport: "plugin"`, then serve its tools from the worker:
+
+```ts
+// manifest: apps: [{ slug: "records", ..., methods: [{ key: "default", transport: "plugin",
+//   auth: "none", settingsSchema: {...}, timeoutMs: 30000, tools: { kind: "static", list: [
+//   { name: "lookup_record", risk: "read", parametersSchema: {...} },
+//   { name: "build_report", risk: "read", parametersSchema: {...}, timeoutMs: 60000 }] } }] }]
+ctx.connectors.register("records", "lookup_record", async (params, runCtx) => {
+  // runCtx.connection: { id, appSlug, methodKey, grantId, settings, credential? }
+  return { content: `Record for ${runCtx.connection.settings.region}` };
+});
+// For `tools: { kind: "dynamic" }`, list tools per connection:
+ctx.connectors.listTools("records", async (connection) => [
+  { name: "lookup_record", risk: "read", parametersSchema: { type: "object" } },
+]);
+```
+
+A connector behaves like a built-in one: enabling the plugin only adds it to
+the Connectors catalog, and agents get its tools only from a connection
+installed for them or for the whole company. The host validates settings
+against `settingsSchema`, resolves the connection's credential (`api_key`
+methods) for each call only, and passes the run context from the gateway
+session; tool arguments cannot change it. Every static tool needs a
+registered handler before `setup` returns, or the worker fails to start.
+
+The gateway waits 30 s for a plugin connector tool by default. If your
+backend legitimately takes longer, declare `timeoutMs` (1000–60000 ms) on the
+method, or on a single static tool to override the method's value. Values
+outside that range fail manifest validation; 60 s is the gateway's ceiling.
+A call that a person approved under an "ask first" policy always gets the
+gateway's fixed 60 s approved-execution budget, whatever the tool declares.
+
+Top-level `tools` with `ctx.tools.register` stay supported as legacy. The host
+offers them as one implicit connector named after the plugin: installations
+that existed before connectors keep them for every agent, and new
+installations get them through an install of that connector.
+
 **Note:** `runWorker(plugin, import.meta.url)` must be called so that when the host runs your worker (e.g. `node dist/worker.js`), the RPC host starts and the process stays alive. When the file is imported (e.g. for tests), the main-module check prevents the host from starting.
 
 ### Worker lifecycle and context
 
 **Lifecycle (definePlugin):**
 
-| Hook                          | Purpose                                                                                              |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `setup(ctx)`                  | **Required.** Called once at startup. Register event handlers, jobs, data/actions/tools, etc.        |
-| `onHealth?()`                 | Optional. Return `{ status, message?, details? }` for health dashboard.                              |
-| `onConfigChanged?(newConfig)` | Optional. Apply new config without restart; if omitted, host restarts worker.                        |
-| `onShutdown?()`               | Optional. Clean up before process exit (limited time window).                                        |
-| `onValidateConfig?(config)`   | Optional. Return `{ ok, warnings?, errors? }` for settings UI / Test Connection.                     |
-| `onWebhook?(input)`           | Optional. Handle `POST /api/plugins/:pluginId/webhooks/:endpointKey`; required if webhooks declared. |
+| Hook | Purpose |
+|------|--------|
+| `setup(ctx)` | **Required.** Called once at startup. Register event handlers, jobs, data/actions/tools, etc. |
+| `onHealth?()` | Optional. Return `{ status, message?, details? }` for health dashboard. |
+| `onConfigChanged?(newConfig)` | Optional. Apply new config without restart; if omitted, host restarts worker. |
+| `onShutdown?()` | Optional. Clean up before process exit (limited time window). |
+| `onValidateConfig?(config)` | Optional. Return `{ ok, warnings?, errors? }` for settings UI / Test Connection. |
+| `onWebhook?(input)` | Optional. Handle `POST /api/plugins/:pluginId/webhooks/:endpointKey`; required if webhooks declared. |
 
 **Context (`ctx`) in setup:** `config`, `localFolders`, `events`, `jobs`, `launchers`, `http`, `secrets`, `activity`, `state`, `entities`, `projects`, `companies`, `issues`, `agents`, `goals`, `access`, `authorization`, `data`, `actions`, `streams`, `tools`, `metrics`, `logger`, `manifest`. Worker-side host APIs are capability-gated; declare capabilities in the manifest.
 
@@ -118,21 +185,21 @@ Subscribe in `setup` with `ctx.events.on(name, handler)` or `ctx.events.on(name,
 
 **Core domain events (subscribe with `events.subscribe`):**
 
-| Event                                                                                                 | Typical entity    |
-| ----------------------------------------------------------------------------------------------------- | ----------------- |
-| `company.created`, `company.updated`                                                                  | company           |
-| `project.created`, `project.updated`                                                                  | project           |
-| `project.workspace_created`, `project.workspace_updated`, `project.workspace_deleted`                 | project_workspace |
-| `issue.created`, `issue.updated`, `issue.comment.created`                                             | issue             |
-| `issue.document.created`, `issue.document.updated`, `issue.document.deleted`                          | issue             |
-| `issue.relations.updated`, `issue.checked_out`, `issue.released`, `issue.assignment_wakeup_requested` | issue             |
-| `agent.created`, `agent.updated`, `agent.status_changed`                                              | agent             |
-| `agent.run.started`, `agent.run.finished`, `agent.run.failed`, `agent.run.cancelled`                  | run               |
-| `goal.created`, `goal.updated`                                                                        | goal              |
-| `approval.created`, `approval.decided`                                                                | approval          |
-| `budget.incident.opened`, `budget.incident.resolved`                                                  | budget_incident   |
-| `cost_event.created`                                                                                  | cost              |
-| `activity.logged`                                                                                     | activity          |
+| Event | Typical entity |
+|-------|-----------------|
+| `company.created`, `company.updated` | company |
+| `project.created`, `project.updated` | project |
+| `project.workspace_created`, `project.workspace_updated`, `project.workspace_deleted` | project_workspace |
+| `issue.created`, `issue.updated`, `issue.comment.created` | issue |
+| `issue.document.created`, `issue.document.updated`, `issue.document.deleted` | issue |
+| `issue.relations.updated`, `issue.checked_out`, `issue.released`, `issue.assignment_wakeup_requested` | issue |
+| `agent.created`, `agent.updated`, `agent.status_changed` | agent |
+| `agent.run.started`, `agent.run.finished`, `agent.run.failed`, `agent.run.cancelled` | run |
+| `goal.created`, `goal.updated` | goal |
+| `approval.created`, `approval.decided` | approval |
+| `budget.incident.opened`, `budget.incident.resolved` | budget_incident |
+| `cost_event.created` | cost |
+| `activity.logged` | activity |
 
 **Plugin-to-plugin:** Subscribe to `plugin.<pluginId>.<eventName>` (e.g. `plugin.acme.linear.sync-done`). Emit with `ctx.events.emit("sync-done", companyId, payload)`; the host namespaces it automatically.
 
@@ -150,24 +217,24 @@ Plugins can declare **scheduled jobs** that the host runs on a cron schedule. Us
 
 **Cron format** (5 fields: minute, hour, day-of-month, month, day-of-week):
 
-| Field        | Values      | Example     |
-| ------------ | ----------- | ----------- |
-| minute       | 0–59        | `0`, `*/15` |
-| hour         | 0–23        | `2`, `*`    |
-| day of month | 1–31        | `1`, `*`    |
-| month        | 1–12        | `*`         |
-| day of week  | 0–6 (Sun=0) | `*`, `1-5`  |
+| Field        | Values   | Example |
+|-------------|----------|---------|
+| minute      | 0–59     | `0`, `*/15` |
+| hour        | 0–23     | `2`, `*` |
+| day of month | 1–31   | `1`, `*` |
+| month       | 1–12     | `*` |
+| day of week | 0–6 (Sun=0) | `*`, `1-5` |
 
 Examples: `"0 * * * *"` = every hour at minute 0; `"*/5 * * * *"` = every 5 minutes; `"0 2 * * *"` = daily at 2:00.
 
 **Job handler context** (`PluginJobContext`):
 
-| Field         | Type                                | Description                               |
-| ------------- | ----------------------------------- | ----------------------------------------- |
-| `jobKey`      | string                              | Matches the manifest declaration.         |
-| `runId`       | string                              | UUID for this run.                        |
-| `trigger`     | `"schedule" \| "manual" \| "retry"` | What caused this run.                     |
-| `scheduledAt` | string                              | ISO 8601 time when the run was scheduled. |
+| Field        | Type     | Description |
+|-------------|----------|-------------|
+| `jobKey`    | string   | Matches the manifest declaration. |
+| `runId`     | string   | UUID for this run. |
+| `trigger`   | `"schedule" \| "manual" \| "retry"` | What caused this run. |
+| `scheduledAt` | string | ISO 8601 time when the run was scheduled. |
 
 Runs can be triggered by the **schedule**, **manually** from the UI/API, or as a **retry** (when an operator re-runs a job after a failure). Re-throw from the handler to mark the run as failed; the host records the failure. The host does not automatically retry—operators can trigger another run manually from the UI or API.
 
@@ -197,10 +264,7 @@ const manifest = {
 ```ts
 ctx.jobs.register("heartbeat", async (job) => {
   ctx.logger.info("Heartbeat run", { runId: job.runId, trigger: job.trigger });
-  await ctx.state.set(
-    { scopeKind: "instance", stateKey: "last-heartbeat" },
-    new Date().toISOString(),
-  );
+  await ctx.state.set({ scopeKind: "instance", stateKey: "last-heartbeat" }, new Date().toISOString());
 });
 ```
 
@@ -212,23 +276,23 @@ Slots are mount points for plugin React components. Launchers are host-rendered 
 
 Slot types describe where a component mounts. Most values also exist as launcher placement zones.
 
-| Slot type / placement zone    | Scope                       | Entity types (when context-sensitive)      |
-| ----------------------------- | --------------------------- | ------------------------------------------ |
-| `page`                        | Global                      | —                                          |
-| `sidebar`                     | Global                      | —                                          |
-| `routeSidebar`                | Global                      | —                                          |
-| `sidebarPanel`                | Global                      | —                                          |
-| `settingsPage`                | Global                      | —                                          |
-| `dashboardWidget`             | Global                      | —                                          |
-| `globalToolbarButton`         | Global                      | —                                          |
-| `appShellOverlay` (slot only) | Signed-in application shell | —                                          |
-| `detailTab`                   | Entity                      | `project`, `issue`, `agent`, `goal`, `run` |
-| `taskDetailView`              | Entity                      | (task/issue context)                       |
-| `commentAnnotation`           | Entity                      | `comment`                                  |
-| `commentContextMenuItem`      | Entity                      | `comment`                                  |
-| `projectSidebarItem`          | Entity                      | `project`                                  |
-| `toolbarButton`               | Entity                      | varies by host surface                     |
-| `contextMenuItem`             | Entity                      | varies by host surface                     |
+| Slot type / placement zone | Scope | Entity types (when context-sensitive) |
+|----------------------------|-------|---------------------------------------|
+| `page` | Global | — |
+| `sidebar` | Global | — |
+| `routeSidebar` | Global | — |
+| `sidebarPanel` | Global | — |
+| `settingsPage` | Global | — |
+| `dashboardWidget` | Global | — |
+| `globalToolbarButton` | Global | — |
+| `appShellOverlay` (slot only) | Signed-in application shell | — |
+| `detailTab` | Entity | `project`, `issue`, `agent`, `goal`, `run` |
+| `taskDetailView` | Entity | (task/issue context) |
+| `commentAnnotation` | Entity | `comment` |
+| `commentContextMenuItem` | Entity | `comment` |
+| `projectSidebarItem` | Entity | `project` |
+| `toolbarButton` | Entity | varies by host surface |
+| `contextMenuItem` | Entity | varies by host surface |
 
 **Scope** describes whether the slot requires an entity to render. **Global** slots render without a specific entity but still receive the active `companyId` through `PluginHostContext` — use it to scope data fetches to the current company. **Entity** slots additionally require `entityId` and `entityType` (e.g. a detail tab on a specific issue).
 
@@ -246,9 +310,7 @@ Adds a navigation-style entry to the main company sidebar navigation area, rende
 
 #### `routeSidebar`
 
-A contextual sidebar shown while the current route is a plugin page route with the same `routePath`. Use this for full-page plugin workspaces that need their own local navigation. It does **not** replace the app sidebar: the host collapses the main `<Sidebar/>` to its 64px icon rail (still hover/peek-able) and renders your `routeSidebar` in a secondary pane beside it, producing `[ app rail ][ your sidebar ][ content ]`. Receives `PluginRouteSidebarProps` with `context.companyId` and `context.companyPrefix` set to the active company. Requires the `ui.sidebar.register` capability.
-
-Do **not** mount `RequestCollapsedSidebar` (or otherwise try to collapse the app sidebar) from a `routeSidebar` plugin — the host drives the collapse automatically while your route is active and restores the user's preference when they navigate away. The collapse is a hard invariant: a secondary sidebar always forces the app rail collapsed (hiding its expand toggle), overriding any user pin, but it never mutates the user's saved expanded/collapsed preference — that is restored as soon as they leave your route.
+A contextual sidebar shown while the current route is a plugin page route with the same `routePath`. Use this for full-page plugin workspaces that need their own local navigation. The host displays it in the sidebar area using the active app layout. Receives `PluginRouteSidebarProps` with `context.companyId` and `context.companyPrefix` set to the active company. Requires the `ui.sidebar.register` capability.
 
 #### `sidebarPanel`
 
@@ -265,6 +327,77 @@ A card or section rendered on the main dashboard. Use this for at-a-glance metri
 #### `detailTab`
 
 An additional tab on a project, issue, agent, goal, or run detail page. Rendered when the user navigates to that entity's detail view. Receives `PluginDetailTabProps` with `context.companyId` set to the active company and `context.entityId` / `context.entityType` guaranteed to be non-null, so you can immediately scope data fetches to the relevant entity. Specify which entity types the tab applies to via the `entityTypes` array in the manifest slot declaration. Requires the `ui.detailTab.register` capability.
+
+Agent detail tabs can also appear in task side panels. `taskSidePanel` makes the
+view available for manual selection with the running or assigned agent. Manual
+selection mounts the same component as the agent detail page, including while
+the task is idle. An optional activity mapping also opens it automatically:
+
+```ts
+taskSidePanel: {
+  availabilityPath: "/agents/:entityId/view/availability",
+  activation: { namespace: "example.runtime", activityKey: "desktop.used" },
+}
+```
+
+Declare the exact availability path as a board-only GET API route with
+`companyResolution: { from: "agent", param: "entityId" }`. Core maps the declared
+namespace/activity pair to installed agent detail tabs. Runner knows no plugin
+or UI slot. Declarations without `activation` support manual task-panel selection.
+Activity controls automatic opening and grants no access permission.
+
+#### Runtime activity recording
+
+A runtime client captures Runner's opaque activity context before an eligible
+operation, then sends a structured notification after successful use:
+
+```sh
+context=$("$TASKCORE_RUNTIME_NOTIFICATION_HELPER" notification-context)
+# Perform the operation; notify only on success.
+"$TASKCORE_RUNTIME_NOTIFICATION_HELPER" record-activity "$context" example.runtime desktop.used
+```
+
+Runner supplies the matching absolute executable as
+`TASKCORE_RUNTIME_NOTIFICATION_HELPER` and an atomic endpoint descriptor as
+`TASKCORE_RUNTIME_NOTIFICATION_CONTEXT`. Configured task environment cannot
+override them. Provider launch boundaries preserve both values. Codex receives
+read access to the helper, descriptor and publisher lock, plus write access to
+one named pipe. The pipe and lock live in a private temporary directory, outside
+durable Runner state. The enclosing directories remain protected.
+
+The helper captures context locally. After success, it publishes newline-delimited
+JSON through a nonblocking pipe. A leading newline terminates an interrupted
+previous write. A read-only file lock serializes publishers with a 500 ms deadline.
+Runner reuses its bounded line reader: 2 KiB per record, 128 queued records and
+16 records per control-loop iteration. Idle transport blocks; cleanup removes
+only its pipe, lock and empty private directory.
+
+A successful helper exit means publication to the pipe. Runner validates context
+against the active run, deduplicates up to 128 activity pairs per authority, and
+persists `runtime.activity.recorded` through its authenticated event stream.
+Warm attachment and process recovery rotate context. The helper accepts no run
+identity. Clients treat this hint as best effort, including with older runtimes.
+Notify only after successful use; exclude help, schema discovery, status probes
+and failures. No agent instruction is required.
+
+Identifiers are 1–160 Unicode code points, excluding C0 controls and DEL.
+Core maps declared activity identifiers to its consumers and applies their
+existing discovery, authorization and availability checks.
+
+Core reads durable activity on mount/reconnect and uses the existing live stream.
+The authorized run binding identifies company, task and agent; caller payloads
+cannot override them. Core replaces `:entityId` with the running agent ID, adds
+`runId` and `issueId`, and requires `{ available: true }`. History/live hints merge
+without losing earlier activity. Only matching current-task activity can open a
+panel automatically.
+Readiness and transient discovery failures get at most three attempts; authorization
+failures are not retried. No periodic readiness polling is added. Dismissal stays
+scoped to the current run. Only tab identity is stored in browser state; activity
+remains in the authorized run log. Failed history reads, unavailable views and
+access failures prevent automatic opening. Manual selection uses the viewer's
+own authorization and status handling. Missing or disabled plugins add no view.
+The plugin owns labels, content and controls. No private integration identifier
+belongs in Core.
 
 #### `taskDetailView`
 
@@ -296,92 +429,93 @@ A per-comment context menu item rendered in the "more" dropdown menu (⋮) on ea
 
 ### Launcher actions and render options
 
-| Launcher action | Description                           |
-| --------------- | ------------------------------------- |
-| `navigate`      | Navigate to a route (plugin or host). |
-| `openModal`     | Open a modal.                         |
-| `openDrawer`    | Open a drawer.                        |
-| `openPopover`   | Open a popover.                       |
-| `performAction` | Run an action (e.g. call plugin).     |
-| `deepLink`      | Deep link to plugin or external URL.  |
+| Launcher action | Description |
+|-----------------|-------------|
+| `navigate` | Navigate to a route (plugin or host). |
+| `openModal` | Open a modal. |
+| `openDrawer` | Open a drawer. |
+| `openPopover` | Open a popover. |
+| `performAction` | Run an action (e.g. call plugin). |
+| `deepLink` | Deep link to plugin or external URL. |
 
-| Render option | Values                                                         | Description                                      |
-| ------------- | -------------------------------------------------------------- | ------------------------------------------------ |
+| Render option | Values | Description |
+|---------------|--------|-------------|
 | `environment` | `hostInline`, `hostOverlay`, `hostRoute`, `external`, `iframe` | Container the launcher expects after activation. |
-| `bounds`      | `inline`, `compact`, `default`, `wide`, `full`                 | Size hint for overlays/drawers.                  |
+| `bounds` | `inline`, `compact`, `default`, `wide`, `full` | Size hint for overlays/drawers. |
 
 ### Capabilities
 
 Declare in `manifest.capabilities`. Grouped by scope:
 
-| Scope        | Capability                               |
-| ------------ | ---------------------------------------- |
-| **Company**  | `companies.read`                         |
-|              | `projects.read`                          |
-|              | `project.workspaces.read`                |
-|              | `issues.read`                            |
-|              | `issue.comments.read`                    |
-|              | `issue.documents.read`                   |
-|              | `issue.relations.read`                   |
-|              | `issue.subtree.read`                     |
-|              | `agents.read`                            |
-|              | `goals.read`                             |
-|              | `goals.create`                           |
-|              | `goals.update`                           |
-|              | `activity.read`                          |
-|              | `costs.read`                             |
-|              | `issues.orchestration.read`              |
-|              | `access.members.read`                    |
-|              | `access.invites.read`                    |
-|              | `authorization.grants.read`              |
-|              | `authorization.policies.read`            |
-|              | `authorization.audit.read`               |
-|              | `database.namespace.read`                |
-|              | `issues.create`                          |
-|              | `issues.update`                          |
-|              | `issues.checkout`                        |
-|              | `issues.wakeup`                          |
-|              | `issue.comments.create`                  |
-|              | `issue.comments.create_human_attributed` |
-|              | `issue.documents.write`                  |
-|              | `issue.relations.write`                  |
-|              | `activity.log.write`                     |
-|              | `metrics.write`                          |
-|              | `telemetry.track`                        |
-|              | `database.namespace.migrate`             |
-|              | `database.namespace.write`               |
-|              | `external.objects.detect`                |
-|              | `external.objects.read`                  |
-|              | `external.objects.write`                 |
-|              | `external.objects.refresh`               |
-| **Instance** | `instance.settings.register`             |
-|              | `plugin.state.read`                      |
-|              | `plugin.state.write`                     |
-| **Runtime**  | `events.subscribe`                       |
-|              | `events.emit`                            |
-|              | `jobs.schedule`                          |
-|              | `webhooks.receive`                       |
-|              | `api.routes.register`                    |
-|              | `http.outbound`                          |
-|              | `secrets.read-ref`                       |
-|              | `environment.drivers.register`           |
-|              | `local.folders`                          |
-| **Agent**    | `agent.tools.register`                   |
-|              | `agents.invoke`                          |
-|              | `access.members.write`                   |
-|              | `access.invites.write`                   |
-|              | `authorization.grants.write`             |
-|              | `authorization.policies.write`           |
-|              | `agent.sessions.create`                  |
-|              | `agent.sessions.list`                    |
-|              | `agent.sessions.send`                    |
-|              | `agent.sessions.close`                   |
-| **UI**       | `ui.sidebar.register`                    |
-|              | `ui.page.register`                       |
-|              | `ui.detailTab.register`                  |
-|              | `ui.dashboardWidget.register`            |
-|              | `ui.commentAnnotation.register`          |
-|              | `ui.action.register`                     |
+| Scope | Capability |
+|-------|------------|
+| **Company** | `companies.read` |
+| | `projects.read` |
+| | `project.workspaces.read` |
+| | `issues.read` |
+| | `issue.comments.read` |
+| | `issue.documents.read` |
+| | `issue.relations.read` |
+| | `issue.subtree.read` |
+| | `agents.read` |
+| | `goals.read` |
+| | `goals.create` |
+| | `goals.update` |
+| | `activity.read` |
+| | `costs.read` |
+| | `issues.orchestration.read` |
+| | `access.members.read` |
+| | `access.invites.read` |
+| | `authorization.grants.read` |
+| | `authorization.policies.read` |
+| | `authorization.audit.read` |
+| | `database.namespace.read` |
+| | `issues.create` |
+| | `issues.update` |
+| | `issues.checkout` |
+| | `issues.wakeup` |
+| | `issue.comments.create` |
+| | `issue.comments.create_human_attributed` |
+| | `issue.documents.write` |
+| | `issue.relations.write` |
+| | `activity.log.write` |
+| | `metrics.write` |
+| | `telemetry.track` |
+| | `database.namespace.migrate` |
+| | `database.namespace.write` |
+| | `external.objects.detect` |
+| | `external.objects.read` |
+| | `external.objects.write` |
+| | `external.objects.refresh` |
+| **Instance** | `instance.settings.register` |
+| | `plugin.state.read` |
+| | `plugin.state.write` |
+| **Runtime** | `events.subscribe` |
+| | `events.emit` |
+| | `jobs.schedule` |
+| | `webhooks.receive` |
+| | `api.routes.register` |
+| | `http.outbound` |
+| | `secrets.read-ref` |
+| | `environment.drivers.register` |
+| | `local.folders` |
+| **Agent** | `agent.tools.register` |
+| **Connectors** | `connectors.provide` |
+| | `agents.invoke` |
+| | `access.members.write` |
+| | `access.invites.write` |
+| | `authorization.grants.write` |
+| | `authorization.policies.write` |
+| | `agent.sessions.create` |
+| | `agent.sessions.list` |
+| | `agent.sessions.send` |
+| | `agent.sessions.close` |
+| **UI** | `ui.sidebar.register` |
+| | `ui.page.register` |
+| | `ui.detailTab.register` |
+| | `ui.dashboardWidget.register` |
+| | `ui.commentAnnotation.register` |
+| | `ui.action.register` |
 
 Full list in code: import `PLUGIN_CAPABILITIES` from `@taskcore/plugin-sdk`.
 
@@ -488,7 +622,7 @@ apiRoutes: [
     checkoutPolicy: "required-for-agent-in-progress",
     companyResolution: { from: "issue", param: "issueId" },
   },
-];
+]
 ```
 
 Implement `onApiRequest(input)` in the worker to handle the route. The host
@@ -501,13 +635,14 @@ headers?, body? }`.
 
 Workflow plugins can use `ctx.issues` for orchestration-grade issue operations without importing host server internals.
 
+A child issue always gets its own execution workspace, realized from the project base. It keeps the parent's project and workspace strategy, never the parent's checkout, branch or unmerged changes. `inheritExecutionWorkspaceFromIssueId` likewise copies only the source issue's project and workspace strategy.
+
 Expanded create/update fields include blockers, billing code, board or agent assignees, labels, namespaced plugin origins, request depth, and safe execution workspace fields:
 
 ```ts
 const child = await ctx.issues.create({
   companyId,
   parentId: missionIssueId,
-  inheritExecutionWorkspaceFromIssueId: missionIssueId,
   title: "Implement feature slice",
   status: "todo",
   assigneeAgentId: workerAgentId,
@@ -525,16 +660,8 @@ Blocker relationships are also exposed as first-class helpers:
 ```ts
 const relations = await ctx.issues.relations.get(child.id, companyId);
 await ctx.issues.relations.setBlockedBy(child.id, [planningIssueId], companyId);
-await ctx.issues.relations.addBlockers(
-  child.id,
-  [validationIssueId],
-  companyId,
-);
-await ctx.issues.relations.removeBlockers(
-  child.id,
-  [planningIssueId],
-  companyId,
-);
+await ctx.issues.relations.addBlockers(child.id, [validationIssueId], companyId);
+await ctx.issues.relations.removeBlockers(child.id, [planningIssueId], companyId);
 ```
 
 Subtree reads can include just the issue tree, or compact related data for orchestration dashboards:
@@ -568,15 +695,11 @@ await ctx.issues.requestWakeup(child.id, companyId, {
   contextSource: "missions.advance",
 });
 
-await ctx.issues.requestWakeups(
-  [featureIssueId, validationIssueId],
-  companyId,
-  {
-    reason: "mission_advance",
-    contextSource: "missions.advance",
-    idempotencyKeyPrefix: `mission:${missionIssueId}:advance`,
-  },
-);
+await ctx.issues.requestWakeups([featureIssueId, validationIssueId], companyId, {
+  reason: "mission_advance",
+  contextSource: "missions.advance",
+  idempotencyKeyPrefix: `mission:${missionIssueId}:advance`,
+});
 ```
 
 Use `ctx.issues.summaries.getOrchestration()` when a workflow needs compact reads across a root issue or subtree:
@@ -612,16 +735,16 @@ board user's comment does in the web app.
 
 Required capabilities:
 
-| API                                                                    | Capability                                                         |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ctx.issues.relations.get`                                             | `issue.relations.read`                                             |
-| `ctx.issues.relations.setBlockedBy` / `addBlockers` / `removeBlockers` | `issue.relations.write`                                            |
-| `ctx.issues.getSubtree`                                                | `issue.subtree.read`                                               |
-| `ctx.issues.assertCheckoutOwner`                                       | `issues.checkout`                                                  |
-| `ctx.issues.createComment`                                             | `issue.comments.create`                                            |
-| `ctx.issues.createComment` with `actorUserId`                          | `issue.comments.create` + `issue.comments.create_human_attributed` |
-| `ctx.issues.requestWakeup` / `requestWakeups`                          | `issues.wakeup`                                                    |
-| `ctx.issues.summaries.getOrchestration`                                | `issues.orchestration.read`                                        |
+| API | Capability |
+|-----|------------|
+| `ctx.issues.relations.get` | `issue.relations.read` |
+| `ctx.issues.relations.setBlockedBy` / `addBlockers` / `removeBlockers` | `issue.relations.write` |
+| `ctx.issues.getSubtree` | `issue.subtree.read` |
+| `ctx.issues.assertCheckoutOwner` | `issues.checkout` |
+| `ctx.issues.createComment` | `issue.comments.create` |
+| `ctx.issues.createComment` with `actorUserId` | `issue.comments.create` + `issue.comments.create_human_attributed` |
+| `ctx.issues.requestWakeup` / `requestWakeups` | `issues.wakeup` |
+| `ctx.issues.summaries.getOrchestration` | `issues.orchestration.read` |
 
 Plugin-originated mutations are logged with `actorType: "plugin"` and details fields `sourcePluginId`, `sourcePluginKey`, `initiatingActorType`, `initiatingActorId`, and `initiatingRunId` when a user or agent run initiated the plugin work.
 
@@ -659,12 +782,9 @@ interface SyncStatus {
 }
 
 export function SyncStatusWidget({ context }: PluginWidgetProps) {
-  const { data, loading, error, refresh } = usePluginData<SyncStatus>(
-    "sync-status",
-    {
-      companyId: context.companyId,
-    },
-  );
+  const { data, loading, error, refresh } = usePluginData<SyncStatus>("sync-status", {
+    companyId: context.companyId,
+  });
 
   if (loading) return <div>Loading…</div>;
   if (error) return <div>Error: {error.message}</div>;
@@ -686,10 +806,7 @@ Returns an async function that calls the worker's `performAction` handler. Throw
 
 ```tsx
 import { useState } from "react";
-import {
-  usePluginAction,
-  type PluginBridgeError,
-} from "@taskcore/plugin-sdk/ui";
+import { usePluginAction, type PluginBridgeError } from "@taskcore/plugin-sdk/ui";
 
 export function ResyncButton({ context }: PluginWidgetProps) {
   const resync = usePluginAction("resync");
@@ -735,11 +852,7 @@ export function IssueLinearLink({ context }: PluginDetailTabProps) {
   });
 
   if (!data?.url) return <p>No linked Linear issue.</p>;
-  return (
-    <a href={data.url} target="_blank" rel="noopener">
-      View in Linear
-    </a>
-  );
+  return <a href={data.url} target="_blank" rel="noopener">View in Linear</a>;
 }
 ```
 
@@ -772,18 +885,13 @@ interface ChatToken {
 }
 
 export function ChatMessages({ context }: PluginWidgetProps) {
-  const { events, connected, close } = usePluginStream<ChatToken>(
-    "chat-stream",
-    {
-      companyId: context.companyId ?? undefined,
-    },
-  );
+  const { events, connected, close } = usePluginStream<ChatToken>("chat-stream", {
+    companyId: context.companyId ?? undefined,
+  });
 
   return (
     <div>
-      {events.map((e, i) => (
-        <span key={i}>{e.text}</span>
-      ))}
+      {events.map((e, i) => <span key={i}>{e.text}</span>)}
       {connected && <span className="pulse" />}
       <button onClick={close}>Stop</button>
     </div>
@@ -812,15 +920,15 @@ await copyTextToClipboard("text to copy");
 Use the shared components when the plugin needs to look and behave like a native
 Taskcore surface:
 
-| Component             | Use when                                                                    |
-| --------------------- | --------------------------------------------------------------------------- |
-| `MarkdownBlock`       | Rendering markdown from plugin or host data                                 |
-| `MarkdownEditor`      | Editing markdown with the host editor treatment                             |
-| `FileTree`            | Showing serializable workspace/wiki/import paths                            |
-| `IssuesList`          | Embedding a company-scoped native issue list                                |
-| `AssigneePicker`      | Selecting an agent or board user with the same picker as the new issue pane |
-| `ProjectPicker`       | Selecting a project with the same picker as the new issue pane              |
-| `ManagedRoutinesList` | Showing plugin-managed routines in settings UI                              |
+| Component | Use when |
+|---|---|
+| `MarkdownBlock` | Rendering markdown from plugin or host data |
+| `MarkdownEditor` | Editing markdown with the host editor treatment |
+| `FileTree` | Showing serializable workspace/wiki/import paths |
+| `IssuesList` | Embedding a company-scoped native issue list |
+| `AssigneePicker` | Selecting an agent or board user with the same picker as the new issue pane |
+| `ProjectPicker` | Selecting a project with the same picker as the new issue pane |
+| `ManagedRoutinesList` | Showing plugin-managed routines in settings UI |
 
 #### Shared Markdown Components
 
@@ -922,19 +1030,19 @@ export function AssignmentControls({ companyId }: { companyId: string }) {
 
 Each slot type receives a typed props object with `context: PluginHostContext`. Import from `@taskcore/plugin-sdk/ui`.
 
-| Slot type                | Props interface                     | `context` extras                                                                                    |
-| ------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `page`                   | `PluginPageProps`                   | —                                                                                                   |
-| `sidebar`                | `PluginSidebarProps`                | —                                                                                                   |
-| `routeSidebar`           | `PluginRouteSidebarProps`           | —                                                                                                   |
-| `settingsPage`           | `PluginSettingsPageProps`           | —                                                                                                   |
-| `dashboardWidget`        | `PluginWidgetProps`                 | —                                                                                                   |
-| `globalToolbarButton`    | `PluginGlobalToolbarButtonProps`    | —                                                                                                   |
-| `detailTab`              | `PluginDetailTabProps`              | `entityId: string`, `entityType: string`                                                            |
-| `toolbarButton`          | `PluginToolbarButtonProps`          | `entityId: string`, `entityType: string`                                                            |
-| `commentAnnotation`      | `PluginCommentAnnotationProps`      | `entityId: string`, `entityType: "comment"`, `parentEntityId: string`, `projectId`, `companyPrefix` |
+| Slot type | Props interface | `context` extras |
+|-----------|----------------|------------------|
+| `page` | `PluginPageProps` | — |
+| `sidebar` | `PluginSidebarProps` | — |
+| `routeSidebar` | `PluginRouteSidebarProps` | — |
+| `settingsPage` | `PluginSettingsPageProps` | — |
+| `dashboardWidget` | `PluginWidgetProps` | — |
+| `globalToolbarButton` | `PluginGlobalToolbarButtonProps` | — |
+| `detailTab` | `PluginDetailTabProps` | `entityId: string`, `entityType: string` |
+| `toolbarButton` | `PluginToolbarButtonProps` | `entityId: string`, `entityType: string` |
+| `commentAnnotation` | `PluginCommentAnnotationProps` | `entityId: string`, `entityType: "comment"`, `parentEntityId: string`, `projectId`, `companyPrefix` |
 | `commentContextMenuItem` | `PluginCommentContextMenuItemProps` | `entityId: string`, `entityType: "comment"`, `parentEntityId: string`, `projectId`, `companyPrefix` |
-| `projectSidebarItem`     | `PluginProjectSidebarItemProps`     | `entityId: string`, `entityType: "project"`                                                         |
+| `projectSidebarItem` | `PluginProjectSidebarItemProps` | `entityId: string`, `entityType: "project"` |
 
 Example detail tab with entity context:
 
@@ -943,13 +1051,10 @@ import type { PluginDetailTabProps } from "@taskcore/plugin-sdk/ui";
 import { usePluginData } from "@taskcore/plugin-sdk/ui";
 
 export function AgentMetricsTab({ context }: PluginDetailTabProps) {
-  const { data, loading } = usePluginData<Record<string, string>>(
-    "agent-metrics",
-    {
-      agentId: context.entityId,
-      companyId: context.companyId,
-    },
-  );
+  const { data, loading } = usePluginData<Record<string, string>>("agent-metrics", {
+    agentId: context.entityId,
+    companyId: context.companyId,
+  });
 
   if (loading) return <div>Loading…</div>;
   if (!data) return <p>No metrics available.</p>;
@@ -1042,11 +1147,7 @@ export function FilesLink({ context }: PluginProjectSidebarItemProps) {
   const projectId = context.entityId;
   const projectRef = projectId; // or resolve from host; entityId is project id
   return (
-    <a
-      {...hostNavigation.linkProps(
-        `/projects/${projectRef}?tab=plugin:your-plugin:files`,
-      )}
-    >
+    <a {...hostNavigation.linkProps(`/projects/${projectRef}?tab=plugin:your-plugin:files`)}>
       Files
     </a>
   );
@@ -1085,7 +1186,10 @@ Project-scoped example (appears only on project detail pages):
 
 ```tsx
 import { useState } from "react";
-import { useHostContext, usePluginAction } from "@taskcore/plugin-sdk/ui";
+import {
+  useHostContext,
+  usePluginAction,
+} from "@taskcore/plugin-sdk/ui";
 
 export function SyncToolbarButton() {
   const context = useHostContext();
@@ -1135,11 +1239,7 @@ export function SyncToolbarButton() {
               <button type="button" onClick={() => setOpen(false)}>
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={() => void confirm()}
-                disabled={submitting}
-              >
+              <button type="button" onClick={() => void confirm()} disabled={submitting}>
                 {submitting ? "Running…" : "Run sync"}
               </button>
             </div>
@@ -1181,11 +1281,11 @@ const plugin = definePlugin({
 
 **API:**
 
-| Method                                 | Description                                                                                                   |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Method | Description |
+|--------|-------------|
 | `ctx.streams.open(channel, companyId)` | Open a named stream channel and associate it with a company. Sends a `streams.open` notification to the host. |
-| `ctx.streams.emit(channel, event)`     | Push an event to the channel. The `companyId` is automatically resolved from the prior `open()` call.         |
-| `ctx.streams.close(channel)`           | Close the channel and clear the company mapping. Sends a `streams.close` notification.                        |
+| `ctx.streams.emit(channel, event)` | Push an event to the channel. The `companyId` is automatically resolved from the prior `open()` call. |
+| `ctx.streams.close(channel)` | Close the channel and clear the company mapping. Sends a `streams.close` notification. |
 
 Stream notifications are fire-and-forget JSON-RPC messages (no `id` field). They are sent via `notifyHost()` synchronously during handler execution.
 
@@ -1219,9 +1319,7 @@ The agent doesn't know about streams — the worker decides what to relay. Encod
 ```ts
 ctx.actions.register("ask-agent", async (params) => {
   const { agentId, companyId, prompt } = params as {
-    agentId: string;
-    companyId: string;
-    prompt: string;
+    agentId: string; companyId: string; prompt: string;
   };
 
   const channel = `agent:${agentId}`;
@@ -1233,7 +1331,7 @@ ctx.actions.register("ask-agent", async (params) => {
     prompt,
     onEvent: (event) => {
       ctx.streams.emit(channel, {
-        type: event.eventType, // "chunk" | "done" | "error"
+        type: event.eventType,       // "chunk" | "done" | "error"
         text: event.message ?? "",
       });
     },
@@ -1255,18 +1353,9 @@ interface AgentEvent {
   text: string;
 }
 
-export function AgentChat({
-  agentId,
-  companyId,
-}: {
-  agentId: string;
-  companyId: string;
-}) {
+export function AgentChat({ agentId, companyId }: { agentId: string; companyId: string }) {
   const askAgent = usePluginAction("ask-agent");
-  const { events, connected, close } = usePluginStream<AgentEvent>(
-    `agent:${agentId}`,
-    { companyId },
-  );
+  const { events, connected, close } = usePluginStream<AgentEvent>(`agent:${agentId}`, { companyId });
   const [prompt, setPrompt] = useState("");
 
   async function send() {
@@ -1276,13 +1365,7 @@ export function AgentChat({
 
   return (
     <div>
-      <div>
-        {events
-          .filter((e) => e.type === "chunk")
-          .map((e, i) => (
-            <span key={i}>{e.text}</span>
-          ))}
-      </div>
+      <div>{events.filter(e => e.type === "chunk").map((e, i) => <span key={i}>{e.text}</span>)}</div>
       <input value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       <button onClick={send}>Send</button>
       {connected && <button onClick={close}>Stop</button>}
@@ -1328,11 +1411,7 @@ import manifest from "../src/manifest.js";
 
 const harness = createTestHarness({ manifest });
 await plugin.definition.setup(harness.ctx);
-await harness.emit(
-  "issue.created",
-  { issueId: "iss_1" },
-  { entityId: "iss_1", entityType: "issue" },
-);
+await harness.emit("issue.created", { issueId: "iss_1" }, { entityId: "iss_1", entityType: "issue" });
 ```
 
 ## Bundler presets
@@ -1359,7 +1438,6 @@ const server = await startPluginDevServer({ rootDir: process.cwd() });
 ```
 
 Dev server endpoints:
-
 - `GET /__taskcore__/health` returns `{ ok, rootDir, uiDir }`
 - `GET /__taskcore__/events` streams `reload` SSE events on UI build changes
 
@@ -1369,3 +1447,185 @@ An `appShellOverlay` slot uses `ui.action.register` and the standard
 `PluginWidgetProps` context. It survives navigation and unmounts on account or
 company changes, sign-out and onboarding. Plugins own panel accessibility and
 request cleanup. See [the distribution and lifecycle contract](../../../doc/plugins/DISTRIBUTION-PLUGINS.md).
+
+## Project storage and task workspaces
+
+A storage provider declares `workspaceProvider: { modes: ["isolated_workspace"],
+strategies: ["git_worktree"] }`, `workspaces.manage`, and
+`resourceLifecycle: ["project"]` (with `events.subscribe`). The same plugin must
+implement `onResourceLifecycle` and `onWorkspaceOperation`. Project lifecycle
+creates and retains the storage; workspace operations manage task checkouts in
+that storage. Execution remains a separate environment driver contract.
+
+`project.executionWorkspacePolicy.storageProviderPluginId` holds a project's storage:
+an installed plugin's UUID, or `null` or no value for Core/local storage. Core
+applies the installed company-enabled default once, when it creates the project. A
+provider claims that default by declaring, for example:
+
+```ts
+workspaceProvider: {
+  modes: ["isolated_workspace", "operator_branch"],
+  strategies: ["git_worktree"],
+  defaultForProjects: { mode: "isolated_workspace", strategy: "git_worktree" },
+}
+```
+
+The declared defaults must be supported by the provider. Installing a provider
+does not change existing projects. A Core/local project can move to a provider, and
+a plugin-backed project stays attached to that plugin: requests to change it fail,
+and it never falls back to local storage. Core applies missing mode and strategy
+settings without writing them. Explicit settings remain intact; incompatible
+settings fail with a configuration error. If more than one enabled provider claims
+the default, creating a project needs an explicit choice. Core sends a provider
+project lifecycle events only for projects attached to it, and acknowledges the
+others on its behalf. No company settings row means enabled, matching the normal
+plugin contract.
+
+New and imported tasks leave an unspecified project mode inherited. Provider-owned
+workspaces retain explicit project and task strategies in shared and operator-branch
+modes. If neither supplies a strategy, those modes use `project_primary`; an agent's
+Git strategy remains a fallback only for isolated mode.
+
+Project responses keep the stored `executionWorkspacePolicy` and expose the
+separate `workspaceProvider` configuration, including its source, effective policy,
+provider choices and configuration error. The project configuration UI supports
+inheritance, explicit plugins and Core/local storage. Conflicts remain readable so
+operators can resolve them through this flow.
+
+Core reserves an execution-workspace row and binds the task before calling
+`onWorkspaceOperation`. Source-free task directories do not prepare project storage. The resolved provider
+choice, including Core/local, stays fixed through source resolution and preparation.
+Existing workspaces, including local workspaces, retain their original owner. Changing defaults never migrates, resets or recreates them;
+normal retirement and cleanup gates still apply on disable/uninstall.
+
+The hook receives a company, project, source revision, execution-workspace ID,
+lifecycle generation, deadline, and stable operation ID. Run and agent IDs are
+optional context. A storage hook must work without an environment lease, a live
+agent, or a filesystem mount on Core. It must reconcile ambiguous retries before
+repeating side effects. Use the workspace ID and generation to fence provider
+operations; the operation ID identifies a retry of the same request.
+Fresh inspections get a new operation ID so provider result caches cannot reuse
+an earlier checkout status. Prepare and removal retries retain their IDs.
+
+- `prepare` creates or restores the checkout. It returns an opaque, durable
+  `WorkspaceProviderBinding`, a branch, and the starting commit. `branchMode:
+  "existing"` must use an existing logical branch and must never reset its history.
+  A provider may materialize a local ref from a confirmed existing remote branch. Retried preparation must keep
+  local work. Providers may reject modes or strategies they do not support.
+- `inspect` reports tracked, untracked, and ignored/local-only changes, the
+  current commit, merge state, and whether remote storage can recover it. Use
+  `null` when a remote recovery or merge check is unknown.
+- `remove` checks the expected commit again and confirms removal. Busy, failed,
+  unsafe, and uncertain removal must throw. Core requires a clean checkout and
+  affirmative remote recovery or merge evidence before requesting removal.
+
+References contain the installed plugin ID, project/source/workspace IDs, source
+revision, and opaque provider coordinates. They must not contain secrets. Core
+stores no local `cwd` for managed rows. `/workspaces/<id>` is a logical path in
+Core's existing run metadata; Core must not use it for filesystem access.
+
+For the initial execution integration, select a task-capable environment driver
+from the same plugin. Core validates declared modes and strategies before it
+reserves a workspace. Core pins the binding on the environment lease and supplies
+it as `PluginEnvironmentTaskParams.workspace`. The execution hook resolves the
+provider reference to guest mounts and the actual working directory. Core rejects
+an execution driver from a different plugin. Native execution also requires the
+plugin Runner task bridge; Core refuses to fall back to a host Runner when that
+bridge is unavailable. This does not require merging the
+storage and execution interfaces.
+
+Core's existing archive, reopen, and terminal cleanup fences also cover provider
+workspaces. The plugin must prevent project storage retirement while its task
+workspaces still contain local data. Repository source and storage owner changes
+are blocked while live managed workspaces depend on them. An authorized storage
+owner or source edit retires closed workspaces whose provider removal is confirmed;
+retired records cannot reopen. Inspection reconciles a pending restoration with
+its recorded request, advances its generation, and keeps the Core row closed.
+Cleanup must then inspect that generation afresh; it cannot reuse an earlier
+removal receipt. Direct removal refuses unresolved restoration intent.
+Core commits storage intent and recovery results with cleanup notifications so
+incremental terminal-workspace sweeps revisit changed records.
+Pending deletion is replayed before inspection, including after a lost removal
+result. File browsing and
+other Core-host filesystem operations are unavailable for managed storage.
+
+Use `createWorkspaceProviderHarness` from `@taskcore/plugin-sdk/testing` to
+validate hook inputs and outputs without allocating an execution environment.
+
+
+### Private project instance credentials
+
+Project lifecycle plugins can opt into `projects.instance-secrets` alongside
+`events.subscribe` and `resourceLifecycle: ["project"]`. Automatic project
+callbacks receive `event.instanceSecrets`; return an `instanceSecrets` patch
+with an acknowledged result. Core stores the patch in the existing native
+instance-secret system and acknowledges the event in one transaction. A null
+value removes a key. Retry and deferred results do not store patches.
+
+Each company/project/installed-plugin owns its credentials. Up to 16 lowercase
+snake_case keys may change per result; nonempty string values are limited to
+128 KiB each. Core rejects replies if configuration, project sources, lifecycle
+state, or secret versions changed during the callback. A duplicate response to
+an acknowledged event cannot overwrite credentials. Deleted projects allow
+removal only; their secrets are also deleted by the native owner foreign key.
+
+Trusted worker code can use
+`ctx.projects.getInstanceSecrets(projectId, companyId)` during a company-scoped
+invocation to read its credentials without an external service call. Archived
+or missing projects cannot be read this way. Values never appear in ordinary
+lifecycle inbox listings or the company secret catalog. Do not expose values
+through plugin entities, state, data handlers, UI, or logs. Agent instance
+secrets retain their existing lifecycle contract. Back up the tenant's existing
+local secrets master key together with its database.
+
+### Project Git credentials
+
+Trusted workspace providers can declare `projects.git-credentials` and call
+`ctx.projects.resolveGitCredential(projectId, workspaceId, companyId)` from the
+matching host-issued project lifecycle or workspace operation. Other invocations
+cannot obtain credentials through this method. The workspace must be a current
+repository in that project and company; plugins cannot supply arbitrary URLs.
+
+Background work uses a project writer's explicit consent to their own personal,
+company-installed GitHub Connector grant. It does not retain task context. Core
+checks the exact grant and its owner's active company membership on every use.
+Foreground preparation uses the active run's identity and trust policy instead.
+Public repositories return null and require no connection. Private repositories
+without authorization wait before provisioning. Repository visibility comes from
+the Connector catalog and retained project selections; legacy URL-only sources
+use anonymous discovery when visibility is unknown. A revoked or invalid private
+repository authorization fails closed. There is no fallback to another grant.
+Project consent follows the connection's current repository access, including
+sources added later, rather than a separate project repository approval list.
+The consenting user must retain project read access, and background credential
+export requires the project's existing trust policy to allow standard execution.
+Archived projects keep credential access only for host-issued workspace inspection
+and removal with existing consent; provisioning remains blocked.
+
+The return value is transient raw credential material with the Connector's
+existing permissions. This capability is for trusted execution infrastructure,
+not agent-facing tools or UI. Never expose or persist it. See
+[GitHub identity](../../../doc/execution-github-identity.md#project-authorization-for-background-repository-work).
+
+## Login on an existing computer
+
+A driver can use the existing login PTY hooks for a login on a saved agent's
+computer. Core sends `purpose: "login"`, a closed `loginCommandKey`, a stable
+`creationOperationId`, and an absolute `requestedExpiresAt` to lease acquisition.
+Release and destroy must retire only that login allocation and preserve the
+computer. Omitted purpose retains the existing execution behavior.
+
+Core supplies `expiresAt` to the PTY open and an `inputId` for each input write.
+Input, stop, and close retain the opening company context so provider callbacks
+can use company-scoped host services during cleanup.
+A provider that retries delivery must retain the input identity and bytes, and
+reject reuse of the identity with different input. A failed input call ends the
+Core login; Core does not silently replay an unconfirmed write.
+
+Providers can implement `onLoginPtyReadCredential` to export the fixed Codex
+credential artifact for a bound login lease. The result is
+`{ kind: "codex-auth-json", authJson }`; the request accepts no path or command.
+The worker advertises this optional method only when the hook exists. The host
+must check that method before using this read path, enforce a size limit, and
+keep credential bytes out of logs and public session responses. Existing sandbox
+providers can continue to use their descriptor-bound credential read.
