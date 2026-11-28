@@ -56,27 +56,9 @@ function iso(daysAgo: number): string {
 describe("rollupUpdates (lifetime)", () => {
   it("sums the whole ledger and excludes compile rows from the update count", () => {
     const rollup = rollupUpdates([
-      update({
-        kind: "full",
-        inputTokens: 3000,
-        outputTokens: 1000,
-        costCents: 3,
-        startedAt: iso(0),
-      }),
-      update({
-        kind: "compile",
-        inputTokens: 500,
-        outputTokens: 100,
-        costCents: 1,
-        startedAt: iso(0),
-      }),
-      update({
-        kind: "incremental",
-        inputTokens: 1000,
-        outputTokens: 200,
-        costCents: 2,
-        startedAt: iso(5),
-      }),
+      update({ kind: "full", inputTokens: 3000, outputTokens: 1000, costCents: 3, startedAt: iso(0) }),
+      update({ kind: "compile", inputTokens: 500, outputTokens: 100, costCents: 1, startedAt: iso(0) }),
+      update({ kind: "incremental", inputTokens: 1000, outputTokens: 200, costCents: 2, startedAt: iso(5) }),
     ]);
     // full + incremental = 2 updates (compile excluded from count)
     expect(rollup.updateCount).toBe(2);
@@ -88,40 +70,13 @@ describe("rollupUpdates (lifetime)", () => {
 
 describe("rollupUpdatesToday", () => {
   it("only counts updates started today and drops older ledger rows", () => {
-    const rollup = rollupUpdatesToday(
-      [
-        update({
-          kind: "full",
-          inputTokens: 2000,
-          outputTokens: 600,
-          costCents: 3,
-          startedAt: iso(0),
-        }),
-        update({
-          kind: "compile",
-          inputTokens: 400,
-          outputTokens: 100,
-          costCents: 1,
-          startedAt: iso(0),
-        }),
-        // yesterday + last week — must not be counted as "today"
-        update({
-          kind: "full",
-          inputTokens: 9999,
-          outputTokens: 9999,
-          costCents: 99,
-          startedAt: iso(1),
-        }),
-        update({
-          kind: "incremental",
-          inputTokens: 9999,
-          outputTokens: 9999,
-          costCents: 99,
-          startedAt: iso(7),
-        }),
-      ],
-      NOW,
-    );
+    const rollup = rollupUpdatesToday([
+      update({ kind: "full", inputTokens: 2000, outputTokens: 600, costCents: 3, startedAt: iso(0) }),
+      update({ kind: "compile", inputTokens: 400, outputTokens: 100, costCents: 1, startedAt: iso(0) }),
+      // yesterday + last week — must not be counted as "today"
+      update({ kind: "full", inputTokens: 9999, outputTokens: 9999, costCents: 99, startedAt: iso(1) }),
+      update({ kind: "incremental", inputTokens: 9999, outputTokens: 9999, costCents: 99, startedAt: iso(7) }),
+    ], NOW);
     // Only today's full rebuild counts as an update (compile excluded).
     expect(rollup.updateCount).toBe(1);
     // Today's tokens/cost include today's compile but not older days.
@@ -131,21 +86,10 @@ describe("rollupUpdatesToday", () => {
 
   it("uses the UTC day boundary used by the server token cap", () => {
     const now = new Date("2026-07-23T01:00:00.000Z");
-    const rollup = rollupUpdatesToday(
-      [
-        update({
-          startedAt: "2026-07-23T00:30:00.000Z",
-          inputTokens: 200,
-          outputTokens: 50,
-        }),
-        update({
-          startedAt: "2026-07-22T23:30:00.000Z",
-          inputTokens: 900,
-          outputTokens: 100,
-        }),
-      ],
-      now,
-    );
+    const rollup = rollupUpdatesToday([
+      update({ startedAt: "2026-07-23T00:30:00.000Z", inputTokens: 200, outputTokens: 50 }),
+      update({ startedAt: "2026-07-22T23:30:00.000Z", inputTokens: 900, outputTokens: 100 }),
+    ], now);
 
     expect(rollup.updateCount).toBe(1);
     expect(rollup.totalTokens).toBe(250);
@@ -154,20 +98,13 @@ describe("rollupUpdatesToday", () => {
 
 describe("estimateStatusCardCost", () => {
   it("manual mode = a single per-refresh rebuild", () => {
-    const est = estimateStatusCardCost({
-      mode: "manual",
-      triggers: {} as never,
-    });
+    const est = estimateStatusCardCost({ mode: "manual", triggers: {} as never });
     expect(est.primary).toContain("per refresh");
     expect(est.note).toMatch(/only cost/i);
   });
 
   it("interval mode scales with the interval and reacts to the daily token cap", () => {
-    const uncapped = estimateStatusCardCost({
-      mode: "interval",
-      intervalMinutes: 60,
-      triggers: {} as never,
-    });
+    const uncapped = estimateStatusCardCost({ mode: "interval", intervalMinutes: 60, triggers: {} as never });
     // 24h / 60min = 24 updates/day upper bound
     expect(uncapped.primary).toContain("Up to ~24 updates/day");
     expect(uncapped.primary).toContain("every 60 min");
@@ -184,12 +121,7 @@ describe("estimateStatusCardCost", () => {
   });
 
   it("reactive mode reports the per-hour ceiling", () => {
-    const est = estimateStatusCardCost({
-      mode: "reactive",
-      maxUpdatesPerHour: 4,
-      debounceSeconds: 60,
-      triggers: {} as never,
-    });
+    const est = estimateStatusCardCost({ mode: "reactive", maxUpdatesPerHour: 4, debounceSeconds: 60, triggers: {} as never });
     expect(est.primary).toContain("up to 4/hour");
     // 24h * 4/hr = 96 updates/day upper bound
     expect(est.primary).toContain("Up to ~96 updates/day");
