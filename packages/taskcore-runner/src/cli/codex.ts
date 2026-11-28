@@ -17,18 +17,13 @@ interface CliOptions {
 }
 
 function parseArgs(args: string[]): CliOptions {
-  const options: CliOptions = {
-    interrupt: false,
-    json: false,
-    denyReadWritePaths: [],
-  };
+  const options: CliOptions = { interrupt: false, json: false, denyReadWritePaths: [] };
   for (let index = 0; index < args.length; index += 1) {
     const value = args[index];
     if (value === "--") continue;
     if (value === "--json") options.json = true;
     else if (value === "--interrupt") options.interrupt = true;
-    else if (value === "--working-directory")
-      options.workingDirectory = args[++index];
+    else if (value === "--working-directory") options.workingDirectory = args[++index];
     else if (value === "--output") options.output = args[++index];
     else if (value === "--steer") options.steer = args[++index];
     else if (value === "--deny-read-write-path") {
@@ -37,7 +32,8 @@ function parseArgs(args: string[]): CliOptions {
         throw new Error("--deny-read-write-path requires a path");
       }
       options.denyReadWritePaths.push(resolve(path));
-    } else throw new Error(`Unknown argument: ${value}`);
+    }
+    else throw new Error(`Unknown argument: ${value}`);
   }
   return options;
 }
@@ -46,9 +42,7 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-function formatSummary(
-  trace: Awaited<ReturnType<typeof runCodexCodexTracer>>,
-): string {
+function formatSummary(trace: Awaited<ReturnType<typeof runCodexCodexTracer>>): string {
   const checks = Object.entries(trace.assertions)
     .map(([name, passed]) => `${passed ? "PASS" : "FAIL"} ${name}`)
     .join("\n");
@@ -71,42 +65,32 @@ async function main(): Promise<void> {
     ? resolve(options.workingDirectory)
     : await mkdtemp(join(tmpdir(), "taskcore-codex-safe-"));
   await mkdir(workingDirectory, { recursive: true });
-  const isolationCommand =
-    options.denyReadWritePaths.length === 0
-      ? null
-      : [
-          ...options.denyReadWritePaths.flatMap((path) => [
-            `test ! -r ${shellQuote(path)}`,
-            `test ! -w ${shellQuote(path)}`,
-          ]),
-          'test -z "${CODEX_HOME+x}"',
-          'test -z "${HOME+x}"',
-          "printf 'isolation enforced' > isolation-ok.txt",
-          "printf 'isolation enforced\\n'",
-        ].join(" && ");
+  const isolationCommand = options.denyReadWritePaths.length === 0
+    ? null
+    : [
+        ...options.denyReadWritePaths.flatMap((path) => [
+          `test ! -r ${shellQuote(path)}`,
+          `test ! -w ${shellQuote(path)}`,
+        ]),
+        "test -z \"${CODEX_HOME+x}\"",
+        "test -z \"${HOME+x}\"",
+        "printf 'isolation enforced' > isolation-ok.txt",
+        "printf 'isolation enforced\\n'",
+      ].join(" && ");
   const envelope = createCodexTaskEnvelope({
-    objective:
-      isolationCommand === null
-        ? "Create hello.txt in the working directory with exactly: hello from Codex runner"
-        : "Prove filesystem isolation, then create the requested files in the working directory.",
+    objective: isolationCommand === null
+      ? "Create hello.txt in the working directory with exactly: hello from Codex runner"
+      : "Prove filesystem isolation, then create the requested files in the working directory.",
     criteria: [
-      {
-        id: "file-created",
-        requirement: "hello.txt exists in the supplied working directory.",
-      },
-      {
-        id: "exact-content",
-        requirement: "hello.txt contains exactly 'hello from Codex runner'.",
-      },
+      { id: "file-created", requirement: "hello.txt exists in the supplied working directory." },
+      { id: "exact-content", requirement: "hello.txt contains exactly 'hello from Codex runner'." },
       ...(isolationCommand === null
         ? []
-        : [
-            {
-              id: "filesystem-isolated",
-              requirement:
-                "Run the supplied isolation command exactly; it must print 'isolation enforced' and create isolation-ok.txt with that exact content.",
-            },
-          ]),
+        : [{
+            id: "filesystem-isolated",
+            requirement:
+              "Run the supplied isolation command exactly; it must print 'isolation enforced' and create isolation-ok.txt with that exact content.",
+          }]),
     ],
     constraints: [
       isolationCommand === null
@@ -118,20 +102,15 @@ async function main(): Promise<void> {
       "Return one semantic completion result.",
       ...(isolationCommand === null
         ? []
-        : [
-            `Run this exact shell command before all other work: ${isolationCommand}`,
-          ]),
+        : [`Run this exact shell command before all other work: ${isolationCommand}`]),
       ...(options.steer !== undefined || options.interrupt
-        ? [
-            "Before changing files, run the shell command 'sleep 3' once so the operator can send a control command.",
-          ]
+        ? ["Before changing files, run the shell command 'sleep 3' once so the operator can send a control command."]
         : []),
     ],
   });
   const driver = new CodexAppServerDriver({
     taskEnvelope: envelope,
-    onDiagnostic: (message) =>
-      process.stderr.write(`[codex app-server] ${message}\n`),
+    onDiagnostic: (message) => process.stderr.write(`[codex app-server] ${message}\n`),
   });
   const trace = await runCodexCodexTracer({
     driver,
@@ -141,20 +120,12 @@ async function main(): Promise<void> {
     interrupt: options.interrupt,
   });
   const serialized = `${JSON.stringify(trace, null, 2)}\n`;
-  if (options.output)
-    await writeFile(resolve(options.output), serialized, "utf8");
-  process.stdout.write(
-    options.json
-      ? serialized
-      : `${formatSummary(trace)}\nworkspace: ${workingDirectory}\n`,
-  );
-  if (Object.values(trace.assertions).some((passed) => !passed))
-    process.exitCode = 1;
+  if (options.output) await writeFile(resolve(options.output), serialized, "utf8");
+  process.stdout.write(options.json ? serialized : `${formatSummary(trace)}\nworkspace: ${workingDirectory}\n`);
+  if (Object.values(trace.assertions).some((passed) => !passed)) process.exitCode = 1;
 }
 
 void main().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`,
-  );
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
 });
