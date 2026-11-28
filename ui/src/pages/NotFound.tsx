@@ -13,10 +13,7 @@ interface NotFoundPageProps {
   requestedPrefix?: string;
 }
 
-export function NotFoundPage({
-  scope = "global",
-  requestedPrefix,
-}: NotFoundPageProps) {
+export function NotFoundPage({ scope = "global", requestedPrefix }: NotFoundPageProps) {
   const location = useLocation();
   const { setBreadcrumbs } = useBreadcrumbs();
   const { companies, selectedCompany } = useCompany();
@@ -26,16 +23,11 @@ export function NotFoundPage({
   }, [setBreadcrumbs]);
 
   const fallbackCompany = selectedCompany ?? companies[0] ?? null;
-  const dashboardHref = fallbackCompany
-    ? `/${fallbackCompany.issuePrefix}/dashboard`
-    : "/";
+  const dashboardHref = fallbackCompany ? `/${fallbackCompany.issuePrefix}/dashboard` : "/";
   const currentPath = `${location.pathname}${location.search}${location.hash}`;
   const normalizedPrefix = requestedPrefix?.toUpperCase();
 
-  const title =
-    scope === "invalid_company_prefix"
-      ? "Organization not found"
-      : "Page not found";
+  const title = scope === "invalid_company_prefix" ? "Organization not found" : "Page not found";
   const description =
     scope === "invalid_company_prefix"
       ? `No organization matches prefix "${normalizedPrefix ?? "unknown"}".`
