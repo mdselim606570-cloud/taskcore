@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
 import { companyTransferRuns } from "@taskcore/db";
+import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
 
 // Durable run ledger for chunked company transfers. A run tracks one export
 // publish or import apply of a transfer container. Progress is recorded per
@@ -34,7 +36,12 @@ import { companyTransferRuns } from "@taskcore/db";
 
 export type CompanyTransferDirection = "export" | "import";
 export type CompanyTransferRunStatus =
-  "pending" | "running" | "applying" | "completed" | "failed" | "cancelled";
+  | "pending"
+  | "running"
+  | "applying"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 /**
  * Minimal structural view of a transfer manifest's part index: the ledger only
@@ -63,11 +70,7 @@ function asPartsIndex(manifest: unknown): CompanyTransferPartsIndex | null {
   return { chunks, blobs };
 }
 
-const RESUMABLE_STATUSES: CompanyTransferRunStatus[] = [
-  "pending",
-  "running",
-  "failed",
-];
+const RESUMABLE_STATUSES: CompanyTransferRunStatus[] = ["pending", "running", "failed"];
 /** Statuses under which container parts may still be recorded as completed. */
 const PART_UPLOAD_STATUSES: CompanyTransferRunStatus[] = ["pending", "running"];
 
@@ -108,24 +111,17 @@ export interface ResumeOrCreateTransferRunResult {
   alreadyCompleted: boolean;
 }
 
-function rowFromRecord(
-  record: typeof companyTransferRuns.$inferSelect,
-): CompanyTransferRunRow {
+function rowFromRecord(record: typeof companyTransferRuns.$inferSelect): CompanyTransferRunRow {
   return {
     ...record,
     direction: record.direction as CompanyTransferDirection,
     status: record.status as CompanyTransferRunStatus,
     manifest: record.manifest ?? null,
-    completedParts: Array.isArray(record.completedParts)
-      ? (record.completedParts as string[])
-      : [],
+    completedParts: Array.isArray(record.completedParts) ? (record.completedParts as string[]) : [],
   };
 }
 
-async function getRun(
-  db: Db,
-  runId: string,
-): Promise<CompanyTransferRunRow | null> {
+async function getRun(db: Db, runId: string): Promise<CompanyTransferRunRow | null> {
   const [record] = await db
     .select()
     .from(companyTransferRuns)
@@ -134,14 +130,27 @@ async function getRun(
   return record ? rowFromRecord(record) : null;
 }
 
+
+
+
+async function writeTransferRun<T>(db: Db, runId: string, write: (tx: Db) => Promise<T>): Promise<T> {
+  return db.transaction(async tx => {
+    await notifyDeliveryWork(tx, DELIVERY_QUEUES.importSpoolCleanup, runId);
+    return write(tx as unknown as Db);
+  });
+}
+
 export const companyTransferRunService = {
   getRun,
 
-  async getRunForActor(
-    db: Db,
-    runId: string,
-    actorKey: string,
-  ): Promise<CompanyTransferRunRow | null> {
+  async getCleanupState(db: Db, runId: string) {
+    const [run] = await db.select({ id: companyTransferRuns.id, companyId: companyTransferRuns.companyId,
+      status: companyTransferRuns.status, updatedAt: companyTransferRuns.updatedAt })
+      .from(companyTransferRuns).where(eq(companyTransferRuns.id, runId)).limit(1);
+    return run ?? null;
+  },
+
+  async getRunForActor(db: Db, runId: string, actorKey: string): Promise<CompanyTransferRunRow | null> {
     const run = await getRun(db, runId);
     return run && run.actorKey === actorKey ? run : null;
   },
@@ -154,10 +163,7 @@ export const companyTransferRunService = {
    * intact (an "applying" run resumes so a concurrent re-declaration never
    * spawns a duplicate, but `start` leaves it alone until the apply settles).
    */
-  async resumeOrCreate(
-    db: Db,
-    input: ResumeOrCreateTransferRunInput,
-  ): Promise<ResumeOrCreateTransferRunResult> {
+  async resumeOrCreate(db: Db, input: ResumeOrCreateTransferRunInput): Promise<ResumeOrCreateTransferRunResult> {
     return db.transaction(async (tx) => {
       const txDb = tx as unknown as Db;
       // No unique index backs the (actor, direction, content key) lookup, so
@@ -166,9 +172,7 @@ export const companyTransferRunService = {
       // on the key: the second caller waits here until the first commits and
       // then resumes the first caller's row.
       const lockKey = `${input.actorKey}|${input.direction}|${input.idempotencyKey}`;
-      await txDb.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
-      );
+      await txDb.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
       const matches = await txDb
         .select()
         .from(companyTransferRuns)
@@ -177,26 +181,21 @@ export const companyTransferRunService = {
             eq(companyTransferRuns.idempotencyKey, input.idempotencyKey),
             eq(companyTransferRuns.direction, input.direction),
             eq(companyTransferRuns.actorKey, input.actorKey),
-            inArray(companyTransferRuns.status, [
-              ...RESUMABLE_STATUSES,
-              "applying",
-              "completed",
-            ]),
+            inArray(companyTransferRuns.status, [...RESUMABLE_STATUSES, "applying", "completed"]),
           ),
         )
         .orderBy(desc(companyTransferRuns.createdAt))
         .limit(1);
       const existing = matches[0] ? rowFromRecord(matches[0]) : null;
       if (existing) {
-        return {
-          run: existing,
-          resumed: true,
-          alreadyCompleted: existing.status === "completed",
-        };
+        return { run: existing, resumed: true, alreadyCompleted: existing.status === "completed" };
       }
+      const id = randomUUID();
+      await notifyDeliveryWork(tx, DELIVERY_QUEUES.importSpoolCleanup, id);
       const [created] = await txDb
         .insert(companyTransferRuns)
         .values({
+          id,
           direction: input.direction,
           actorKey: input.actorKey,
           idempotencyKey: input.idempotencyKey,
@@ -204,11 +203,7 @@ export const companyTransferRunService = {
           companyId: input.companyId ?? null,
         })
         .returning();
-      return {
-        run: rowFromRecord(created!),
-        resumed: false,
-        alreadyCompleted: false,
-      };
+      return { run: rowFromRecord(created!), resumed: false, alreadyCompleted: false };
     });
   },
 
@@ -227,7 +222,7 @@ export const companyTransferRunService = {
     const index = asPartsIndex(manifest);
     const chunkCount = counts?.chunkCount ?? index?.chunks.length ?? 0;
     const blobCount = counts?.blobCount ?? index?.blobs.length ?? 0;
-    await db
+    await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
       .set({
         manifest,
@@ -236,7 +231,7 @@ export const companyTransferRunService = {
         blobCount,
         updatedAt: new Date(),
       })
-      .where(eq(companyTransferRuns.id, runId));
+      .where(eq(companyTransferRuns.id, runId)));
   },
 
   /**
@@ -249,42 +244,39 @@ export const companyTransferRunService = {
    * not run the apply.
    */
   async claimApply(db: Db, runId: string): Promise<boolean> {
-    const claimed = await db
+    const claimed = await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
       .set({ status: "applying", error: null, updatedAt: new Date() })
       .where(
-        and(
-          eq(companyTransferRuns.id, runId),
-          inArray(companyTransferRuns.status, RESUMABLE_STATUSES),
-        ),
+        and(eq(companyTransferRuns.id, runId), inArray(companyTransferRuns.status, RESUMABLE_STATUSES)),
       )
-      .returning({ id: companyTransferRuns.id });
+      .returning({ id: companyTransferRuns.id }));
     return claimed.length > 0;
   },
 
   async start(db: Db, runId: string): Promise<void> {
-    await db
+    await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
-      .set({
-        status: "running",
-        error: null,
-        startedAt: new Date(),
-        finishedAt: null,
-        updatedAt: new Date(),
-      })
+      .set({ status: "running", error: null, startedAt: new Date(), finishedAt: null, updatedAt: new Date() })
       .where(
-        and(
-          eq(companyTransferRuns.id, runId),
-          inArray(companyTransferRuns.status, RESUMABLE_STATUSES),
-        ),
-      );
+        and(eq(companyTransferRuns.id, runId), inArray(companyTransferRuns.status, RESUMABLE_STATUSES)),
+      ));
   },
 
   async attachCompany(db: Db, runId: string, companyId: string): Promise<void> {
-    await db
+    await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
       .set({ companyId, updatedAt: new Date() })
-      .where(eq(companyTransferRuns.id, runId));
+      .where(eq(companyTransferRuns.id, runId)));
+  },
+
+
+
+
+  async notePartUploadActivity(db: Db, runId: string): Promise<void> {
+    await writeTransferRun(db, runId, async tx => tx.update(companyTransferRuns)
+      .set({ updatedAt: new Date() })
+      .where(and(eq(companyTransferRuns.id, runId), inArray(companyTransferRuns.status, PART_UPLOAD_STATUSES))));
   },
 
   /**
@@ -295,33 +287,23 @@ export const companyTransferRunService = {
    * (e.g. the abandoned-spool sweep cancelled it) or is mid-apply, nothing is
    * recorded and `false` comes back so the caller can discard the part.
    */
-  async completePart(
-    db: Db,
-    runId: string,
-    partName: string,
-  ): Promise<boolean> {
+  async completePart(db: Db, runId: string, partName: string): Promise<boolean> {
     const partJson = JSON.stringify([partName]);
-    const updated = await db
+    const updated = await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
       .set({
         completedParts: sql`case when ${companyTransferRuns.completedParts} @> ${partJson}::jsonb then ${companyTransferRuns.completedParts} else ${companyTransferRuns.completedParts} || ${partJson}::jsonb end`,
         updatedAt: new Date(),
       })
       .where(
-        and(
-          eq(companyTransferRuns.id, runId),
-          inArray(companyTransferRuns.status, PART_UPLOAD_STATUSES),
-        ),
+        and(eq(companyTransferRuns.id, runId), inArray(companyTransferRuns.status, PART_UPLOAD_STATUSES)),
       )
-      .returning({ id: companyTransferRuns.id });
+      .returning({ id: companyTransferRuns.id }));
     return updated.length > 0;
   },
 
   /** Container part names the run still has to process, in manifest order. */
-  remainingParts(
-    run: CompanyTransferRunRow,
-    manifest: CompanyTransferPartsIndex,
-  ): string[] {
+  remainingParts(run: CompanyTransferRunRow, manifest: CompanyTransferPartsIndex): string[] {
     const completed = new Set(run.completedParts);
     const remaining: string[] = [];
     for (const chunk of manifest.chunks) {
@@ -334,15 +316,10 @@ export const companyTransferRunService = {
   },
 
   async complete(db: Db, runId: string): Promise<void> {
-    await db
+    await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
-      .set({
-        status: "completed",
-        error: null,
-        finishedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(companyTransferRuns.id, runId));
+      .set({ status: "completed", error: null, finishedAt: new Date(), updatedAt: new Date() })
+      .where(eq(companyTransferRuns.id, runId)));
   },
 
   /**
@@ -359,20 +336,10 @@ export const companyTransferRunService = {
    * filesystem deletion — and `resumeOrCreate` ignores it, so redeclaring the
    * same content afterwards starts a fresh run.
    */
-  async cancelIfIdle(
-    db: Db,
-    runId: string,
-    idleSince: Date,
-    error: string,
-  ): Promise<boolean> {
-    const claimed = await db
+  async cancelIfIdle(db: Db, runId: string, idleSince: Date, error: string): Promise<boolean> {
+    const claimed = await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
-      .set({
-        status: "cancelled",
-        error,
-        finishedAt: new Date(),
-        updatedAt: new Date(),
-      })
+      .set({ status: "cancelled", error, finishedAt: new Date(), updatedAt: new Date() })
       .where(
         and(
           eq(companyTransferRuns.id, runId),
@@ -380,7 +347,7 @@ export const companyTransferRunService = {
           lt(companyTransferRuns.updatedAt, idleSince),
         ),
       )
-      .returning({ id: companyTransferRuns.id });
+      .returning({ id: companyTransferRuns.id }));
     return claimed.length > 0;
   },
 
@@ -392,26 +359,12 @@ export const companyTransferRunService = {
    * completed run back to claimable and invite a duplicate import. When the
    * run already settled this is a no-op and returns false.
    */
-  async releaseApplyClaim(
-    db: Db,
-    runId: string,
-    error: string,
-  ): Promise<boolean> {
-    const released = await db
+  async releaseApplyClaim(db: Db, runId: string, error: string): Promise<boolean> {
+    const released = await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
-      .set({
-        status: "failed",
-        error,
-        finishedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(companyTransferRuns.id, runId),
-          eq(companyTransferRuns.status, "applying"),
-        ),
-      )
-      .returning({ id: companyTransferRuns.id });
+      .set({ status: "failed", error, finishedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(companyTransferRuns.id, runId), eq(companyTransferRuns.status, "applying")))
+      .returning({ id: companyTransferRuns.id }));
     return released.length > 0;
   },
 
@@ -424,45 +377,30 @@ export const companyTransferRunService = {
    * applies may be live (e.g. from a periodic sweep) would kill them.
    */
   async recoverStrandedApplyingRuns(db: Db): Promise<string[]> {
-    const recovered = await db
+    const recovered = await writeTransferRun(db, "*", async tx => tx
       .update(companyTransferRuns)
       .set({
         status: "failed",
-        error:
-          "apply interrupted by a restart — verify whether the import completed before retrying",
+        error: "apply interrupted by a restart — verify whether the import completed before retrying",
         finishedAt: new Date(),
         updatedAt: new Date(),
       })
       .where(eq(companyTransferRuns.status, "applying"))
-      .returning({ id: companyTransferRuns.id });
+      .returning({ id: companyTransferRuns.id }));
     return recovered.map((row) => row.id);
   },
 
   async fail(db: Db, runId: string, error: string): Promise<void> {
-    await db
+    await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
-      .set({
-        status: "failed",
-        error,
-        finishedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(companyTransferRuns.id, runId));
+      .set({ status: "failed", error, finishedAt: new Date(), updatedAt: new Date() })
+      .where(eq(companyTransferRuns.id, runId)));
   },
 
   async cancel(db: Db, runId: string): Promise<void> {
-    await db
+    await writeTransferRun(db, runId, async tx => tx
       .update(companyTransferRuns)
-      .set({
-        status: "cancelled",
-        finishedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(companyTransferRuns.id, runId),
-          inArray(companyTransferRuns.status, RESUMABLE_STATUSES),
-        ),
-      );
+      .set({ status: "cancelled", finishedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(companyTransferRuns.id, runId), inArray(companyTransferRuns.status, RESUMABLE_STATUSES))));
   },
 };
