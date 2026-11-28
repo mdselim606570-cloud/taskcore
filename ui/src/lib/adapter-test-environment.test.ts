@@ -271,9 +271,57 @@ describe("resolveManagedSandboxEnvironmentId", () => {
         metadata: { managedByTaskcore: true },
       }),
     ];
-    expect(resolveManagedSandboxEnvironmentId(environments)).toBe(
-      "sandbox-active",
-    );
+    expect(resolveManagedSandboxEnvironmentId(environments)).toBe("sandbox-active");
+  });
+});
+
+describe("managed plugin environments under managed-sandbox-only", () => {
+  const local = makeEnvironment({
+    id: "local-env",
+    driver: "local",
+    metadata: { managedByTaskcore: true, defaultForInstance: true },
+  });
+  // Listed first, so a lookup that only excluded `local` would pick it.
+  const pluginEnvironment = makeEnvironment({
+    id: "plugin-env",
+    name: "Remote Host",
+    driver: "plugin",
+    config: { pluginKey: "example.remote-host-plugin", driverKey: "tasks", driverConfig: {} },
+    metadata: {
+      managedByTaskcore: true,
+      managedPluginEnvironment: "example.remote-host-plugin:tasks",
+    },
+  });
+  const sandbox = makeEnvironment({
+    id: "sandbox-env",
+    name: "Taskcore Sandbox",
+    metadata: { managedByTaskcore: true, managedSandboxProvider: "daytona" },
+  });
+  const environments = [local, pluginEnvironment, sandbox];
+  const resolve = (agentDefaultEnvironmentId: string | null, instanceDefaultEnvironmentId: string | null) =>
+    resolveAdapterTestEnvironmentId({
+      agentDefaultEnvironmentId,
+      instanceDefaultEnvironmentId,
+      localDefaultEnvironmentId: resolveLocalDefaultEnvironmentId(environments),
+      managedSandboxOnly: true,
+      managedSandboxEnvironmentId: resolveManagedSandboxEnvironmentId(environments),
+      visibleEnvironmentIds: [pluginEnvironment.id, sandbox.id],
+    });
+
+  it("never mistakes the plugin row for the managed sandbox", () => {
+    expect(resolveManagedSandboxEnvironmentId(environments)).toBe("sandbox-env");
+    expect(resolveManagedSandboxEnvironmentId([local, pluginEnvironment])).toBeNull();
+  });
+
+  it("tests an agent without the plugin environment in the sandbox", () => {
+    expect(resolve("sandbox-env", "plugin-env")).toBe("sandbox-env");
+    // An instance that keeps local as its default: the redirect lands on the sandbox.
+    expect(resolve(null, null)).toBe("sandbox-env");
+  });
+
+  it("tests an agent on the plugin environment there", () => {
+    expect(resolve("plugin-env", null)).toBe("plugin-env");
+    expect(resolve(null, "plugin-env")).toBe("plugin-env");
   });
 });
 
@@ -292,11 +340,7 @@ describe("resolveLocalDefaultEnvironmentId", () => {
 
   it("ignores a local environment that is not the instance default", () => {
     const environments = [
-      makeEnvironment({
-        id: "local-1",
-        driver: "local",
-        metadata: { defaultForInstance: false },
-      }),
+      makeEnvironment({ id: "local-1", driver: "local", metadata: { defaultForInstance: false } }),
       makeEnvironment({ id: "local-2", driver: "local", metadata: null }),
     ];
     expect(resolveLocalDefaultEnvironmentId(environments)).toBeNull();
