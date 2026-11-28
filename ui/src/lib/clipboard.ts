@@ -3,13 +3,8 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   // HTTP on a non-localhost host (e.g. a Tailscale name) `writeText` may resolve
   // without actually writing, so gate on `isSecureContext` and otherwise fall
   // through to the execCommand path below.
-  const isSecure =
-    typeof window === "undefined" || window.isSecureContext !== false;
-  if (
-    isSecure &&
-    typeof navigator !== "undefined" &&
-    navigator.clipboard?.writeText
-  ) {
+  const isSecure = typeof window === "undefined" || window.isSecureContext !== false;
+  if (isSecure && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return;
@@ -35,19 +30,14 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   textarea.style.left = "-9999px";
   // Keep the fallback inside an open modal's focus trap; otherwise the modal
   // immediately takes focus back and the browser copies the wrong selection.
-  const container =
-    document.activeElement?.closest('[role="dialog"]') ??
-    document.querySelector(
-      'dialog[open], [role="dialog"][data-state="open"]',
-    ) ??
-    document.body;
+  const container = document.activeElement?.closest('[role="dialog"]')
+    ?? document.querySelector('dialog[open], [role="dialog"][data-state="open"]')
+    ?? document.body;
   container.appendChild(textarea);
 
-  const previouslyFocused = document.activeElement as
-    | (Element & {
-        focus?: (options?: FocusOptions) => void;
-      })
-    | null;
+  const previouslyFocused = document.activeElement as (Element & {
+    focus?: (options?: FocusOptions) => void;
+  }) | null;
   try {
     textarea.focus({ preventScroll: true });
     textarea.select();
@@ -56,10 +46,7 @@ export async function copyTextToClipboard(text: string): Promise<void> {
     if (!success) throw new Error("execCommand copy failed");
   } finally {
     textarea.remove();
-    if (
-      previouslyFocused !== document.activeElement &&
-      typeof previouslyFocused?.focus === "function"
-    ) {
+    if (previouslyFocused !== document.activeElement && typeof previouslyFocused?.focus === "function") {
       previouslyFocused.focus({ preventScroll: true });
     }
   }
