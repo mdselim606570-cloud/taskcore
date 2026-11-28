@@ -4,12 +4,7 @@
 
 export { execute } from "./execute.js";
 export { testEnvironment } from "./test.js";
-export {
-  detectModel,
-  parseModelFromConfig,
-  resolveProvider,
-  inferProviderFromModel,
-} from "./detect-model.js";
+export { detectModel, parseModelFromConfig, resolveProvider, inferProviderFromModel } from "./detect-model.js";
 export { getConfigSchema } from "./config-schema.js";
 export {
   listHermesSkills as listSkills,
@@ -20,9 +15,7 @@ export {
 import type { AdapterSessionCodec } from "@taskcore/adapter-utils";
 
 function readNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 /**
@@ -33,8 +26,7 @@ function readNonEmptyString(value: unknown): string | null {
  */
 export const sessionCodec: AdapterSessionCodec = {
   deserialize(raw: unknown) {
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-      return null;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
     const record = raw as Record<string, unknown>;
     const sessionId =
       readNonEmptyString(record.sessionId) ??
@@ -52,9 +44,6 @@ export const sessionCodec: AdapterSessionCodec = {
   },
   getDisplayId(params: Record<string, unknown> | null) {
     if (!params) return null;
-    return (
-      readNonEmptyString(params.sessionId) ??
-      readNonEmptyString(params.session_id)
-    );
+    return readNonEmptyString(params.sessionId) ?? readNonEmptyString(params.session_id);
   },
 };
