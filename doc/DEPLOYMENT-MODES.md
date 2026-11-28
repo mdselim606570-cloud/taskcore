@@ -1,9 +1,9 @@
 # Deployment Modes
 
-Status: Canonical deployment and auth mode model
+Status: Canonical deployment and auth mode model  
 Date: 2026-02-23
 
-### TaskCore Cloud sign-in
+### Taskcore Cloud sign-in
 
 Cloud-managed instances use Cloud for human sign-in. The instance `/auth`
 route waits for deployment metadata before rendering; it never renders the
@@ -23,6 +23,22 @@ show an error rather than treating the user as signed out.
 
 Self-hosted authenticated instances retain their instance sign-in form, and
 `local_trusted` instances retain their normal access path.
+
+The account create hook keeps `local:credential` on new email/password accounts
+so a surviving Better Auth 1.7.2 process can still sign those users in during an
+upgrade. This internal field is not client input. Better Auth 1.7.16 still owns
+account lookup and the unique `(provider_id, account_id)` key. Existing NULL
+issuer rows remain readable by the new version. Cloud workspace handoff creates
+users and sessions without account rows. No social provider is configured here;
+other providers retain their trusted internal issuer, or NULL when absent. This
+bridge does not claim old-reader compatibility for those unconfigured providers.
+
+Cloud stack Admins can change experimental settings on their dedicated instance.
+This permission comes from the current trusted Cloud stack role and does not
+grant other instance-admin powers. Members, Support users, and agents cannot
+change experiments. Operator-hidden settings and Cloud-managed feature values
+remain protected. Staging allows saved overrides for its editable experiments;
+production retains its managed feature policy.
 
 ## 1. Purpose
 
@@ -45,20 +61,20 @@ Taskcore now treats **bind** as a separate concern from auth:
 
 ## 2. Canonical Model
 
-| Runtime Mode    | Exposure  | Human auth        | Primary use                                            |
-| --------------- | --------- | ----------------- | ------------------------------------------------------ |
-| `local_trusted` | n/a       | No login required | Single-operator local machine workflow                 |
-| `authenticated` | `private` | Login required    | Private-network access (for example Tailscale/VPN/LAN) |
-| `authenticated` | `public`  | Login required    | Internet-facing/cloud deployment                       |
+| Runtime Mode | Exposure | Human auth | Primary use |
+|---|---|---|---|
+| `local_trusted` | n/a | No login required | Single-operator local machine workflow |
+| `authenticated` | `private` | Login required | Private-network access (for example Tailscale/VPN/LAN) |
+| `authenticated` | `public` | Login required | Internet-facing/cloud deployment |
 
 ## Reachability Model
 
-| Bind       | Meaning                              | Typical use                                    |
-| ---------- | ------------------------------------ | ---------------------------------------------- |
-| `loopback` | Listen on localhost only             | default local usage, reverse-proxy deployments |
-| `lan`      | Listen on all interfaces (`0.0.0.0`) | LAN/VPN/private-network access                 |
-| `tailnet`  | Listen on a detected Tailscale IP    | Tailscale-only access                          |
-| `custom`   | Listen on an explicit host/IP        | advanced interface-specific setups             |
+| Bind | Meaning | Typical use |
+|---|---|---|
+| `loopback` | Listen on localhost only | default local usage, reverse-proxy deployments |
+| `lan` | Listen on all interfaces (`0.0.0.0`) | LAN/VPN/private-network access |
+| `tailnet` | Listen on a detected Tailscale IP | Tailscale-only access |
+| `custom` | Listen on an explicit host/IP | advanced interface-specific setups |
 
 ## 3. Security Policy
 
@@ -67,6 +83,7 @@ Taskcore now treats **bind** as a separate concern from auth:
 - loopback-only host binding
 - no human login flow
 - optimized for fastest local startup
+- implicit board access belongs to the operator's own local processes. On Linux and macOS, a request that comes from inside an agent run's process tree receives no implicit board access and must authenticate with the run's own credentials. On Linux, a request whose process the server cannot inspect receives implicit board access only when every same-user process that the server cannot inspect has a readable operator parent chain outside any agent run. Requests over IPv4 and IPv6 loopback are covered. If the platform has no process inspection, or `/proc/net/tcp` and `/proc/net/tcp6` cannot be read, the server keeps the previous behavior and logs a warning. Other platforms keep the previous behavior.
 
 ## `authenticated + private`
 
@@ -85,7 +102,7 @@ Taskcore now treats **bind** as a separate concern from auth:
 - recommended bind is `loopback` behind a reverse proxy; direct `lan/custom` is advanced
 - local stdio MCP runtime slots fail closed by default; set `TASKCORE_TRUSTED_MCP_RUNTIME_HOST` only when a trusted worker/runtime host is configured to supervise those processes. Remote HTTP MCP remains the preferred public-hosted path.
 
-### TaskCore Cloud warm-pool identity
+### Taskcore Cloud warm-pool identity
 
 A Cloud-managed warm-pool process initially boots under a `pool-*` origin. It
 receives only Cloud's public verification set in
@@ -108,28 +125,26 @@ temporarily stale. Self-hosted deployments continue to use their configured
 Default onboarding remains interactive and flagless:
 
 ```sh
-pnpm taskcore onboard
+pnpm khulnasoft onboard
 ```
 
 Server prompt behavior:
 
 1. quickstart `--yes` defaults to `server.bind=loopback` and therefore `local_trusted/private`
 2. advanced server setup asks reachability first:
-
 - `Trusted local` → `bind=loopback`, `local_trusted/private`
 - `Private network` → `bind=lan`, `authenticated/private`
 - `Tailnet` → `bind=tailnet`, `authenticated/private`
 - `Custom` → manual mode/exposure/host entry
-
 3. raw host entry is only required for the `Custom` path
 4. explicit public URL is only required for `authenticated + public`
 
 Examples:
 
 ```sh
-pnpm taskcore onboard --yes
-npx taskcore onboard --yes --bind lan
-npx taskcore run --bind tailnet
+pnpm khulnasoft onboard --yes
+npx khulnasoft onboard --yes --bind lan
+npx khulnasoft run --bind tailnet
 ```
 
 `configure --section server` follows the same interactive behavior.
@@ -139,7 +154,7 @@ npx taskcore run --bind tailnet
 Default doctor remains flagless:
 
 ```sh
-pnpm taskcore doctor
+pnpm khulnasoft doctor
 ```
 
 Doctor reads configured mode/exposure and applies mode-aware checks. Optional override flags are secondary.
@@ -195,7 +210,7 @@ not an account-recovery or public-deployment mechanism.
 The CLI fallback remains supported in all authenticated setup states:
 
 ```sh
-pnpm taskcore auth bootstrap-ceo
+pnpm khulnasoft auth bootstrap-ceo
 ```
 
 That command prints a one-time first-admin invite URL. Browser claim and
@@ -221,6 +236,5 @@ future public-hosted setup design explicitly changes this policy.
 ## 11. Relationship to Other Docs
 
 - implementation plan: `doc/plans/2026-02-23-deployment-auth-mode-consolidation.md`
-- V1 contract: `doc/SPEC-implementation.md`
 - operator workflows: `doc/DEVELOPING.md` and `doc/CLI.md`
 - invite/join state map: `doc/spec/invite-flow.md`
