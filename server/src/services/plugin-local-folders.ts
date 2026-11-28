@@ -36,9 +36,7 @@ function problem(
 
 export function assertPluginLocalFolderKey(folderKey: string) {
   if (!LOCAL_FOLDER_KEY_PATTERN.test(folderKey)) {
-    throw badRequest(
-      "folderKey must start with a lowercase alphanumeric and contain only lowercase letters, digits, dots, colons, underscores, or hyphens",
-    );
+    throw badRequest("folderKey must start with a lowercase alphanumeric and contain only lowercase letters, digits, dots, colons, underscores, or hyphens");
   }
 }
 
@@ -46,10 +44,7 @@ export function findLocalFolderDeclaration(
   declarations: PluginLocalFolderDeclaration[] | undefined,
   folderKey: string,
 ) {
-  return (
-    declarations?.find((declaration) => declaration.folderKey === folderKey) ??
-    null
-  );
+  return declarations?.find((declaration) => declaration.folderKey === folderKey) ?? null;
 }
 
 export function requireLocalFolderDeclaration(
@@ -59,9 +54,7 @@ export function requireLocalFolderDeclaration(
   assertPluginLocalFolderKey(folderKey);
   const declaration = findLocalFolderDeclaration(declarations, folderKey);
   if (!declaration) {
-    throw badRequest(
-      "Local folder key is not declared by this plugin manifest",
-    );
+    throw badRequest("Local folder key is not declared by this plugin manifest");
   }
   return declaration;
 }
@@ -71,13 +64,9 @@ function normalizeRelativePath(relativePath: string): string {
     !relativePath ||
     path.isAbsolute(relativePath) ||
     relativePath.includes("\\") ||
-    relativePath
-      .split("/")
-      .some((segment) => segment === "" || segment === "." || segment === "..")
+    relativePath.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
   ) {
-    throw forbidden(
-      "Local folder relative paths must stay inside the configured root",
-    );
+    throw forbidden("Local folder relative paths must stay inside the configured root");
   }
   return relativePath;
 }
@@ -86,15 +75,11 @@ function validateRequiredPath(pathValue: string, label: string): string {
   try {
     return normalizeRelativePath(pathValue);
   } catch {
-    throw badRequest(
-      `${label} must contain only relative paths without traversal, empty segments, or backslashes`,
-    );
+    throw badRequest(`${label} must contain only relative paths without traversal, empty segments, or backslashes`);
   }
 }
 
-function normalizeListRelativePath(
-  relativePath: string | null | undefined,
-): string | null {
+function normalizeListRelativePath(relativePath: string | null | undefined): string | null {
   const trimmed = relativePath?.trim();
   if (!trimmed) return null;
   return normalizeRelativePath(trimmed);
@@ -114,27 +99,17 @@ function mergeFolderConfig(
   if (!pathValue) return null;
   return {
     path: pathValue,
-    access:
-      declaration?.access ?? override?.access ?? stored?.access ?? "readWrite",
+    access: declaration?.access ?? override?.access ?? stored?.access ?? "readWrite",
     requiredDirectories:
-      declaration?.requiredDirectories ??
-      override?.requiredDirectories ??
-      stored?.requiredDirectories ??
-      [],
+      declaration?.requiredDirectories ?? override?.requiredDirectories ?? stored?.requiredDirectories ?? [],
     requiredFiles:
-      declaration?.requiredFiles ??
-      override?.requiredFiles ??
-      stored?.requiredFiles ??
-      [],
+      declaration?.requiredFiles ?? override?.requiredFiles ?? stored?.requiredFiles ?? [],
     updatedAt: stored?.updatedAt,
   };
 }
 
-export function getStoredLocalFolders(
-  settingsJson: Record<string, unknown> | null | undefined,
-) {
-  const folders = (settingsJson as PluginLocalFolderSettingsJson | undefined)
-    ?.localFolders;
+export function getStoredLocalFolders(settingsJson: Record<string, unknown> | null | undefined) {
+  const folders = (settingsJson as PluginLocalFolderSettingsJson | undefined)?.localFolders;
   if (!folders || typeof folders !== "object") return {};
   return folders;
 }
@@ -191,9 +166,7 @@ export async function inspectPluginLocalFolder(input: {
       missingDirectories: requiredDirectories,
       missingFiles: requiredFiles,
       healthy: false,
-      problems: [
-        problem("not_configured", "No local folder path is configured."),
-      ],
+      problems: [problem("not_configured", "No local folder path is configured.")],
       checkedAt,
     };
   }
@@ -211,25 +184,13 @@ export async function inspectPluginLocalFolder(input: {
   let writable = false;
 
   if (!path.isAbsolute(config.path)) {
-    problems.push(
-      problem(
-        "not_absolute",
-        "Local folder path must be absolute.",
-        config.path,
-      ),
-    );
+    problems.push(problem("not_absolute", "Local folder path must be absolute.", config.path));
   }
 
   try {
     const stat = await fs.stat(configuredPath);
     if (!stat.isDirectory()) {
-      problems.push(
-        problem(
-          "not_directory",
-          "Configured local folder path is not a directory.",
-          configuredPath,
-        ),
-      );
+      problems.push(problem("not_directory", "Configured local folder path is not a directory.", configuredPath));
       markRequiredPathsMissing();
     } else {
       realPath = await fs.realpath(configuredPath);
@@ -237,114 +198,50 @@ export async function inspectPluginLocalFolder(input: {
         await fs.access(realPath, fsConstants.R_OK);
         readable = true;
       } catch {
-        problems.push(
-          problem(
-            "not_readable",
-            "Configured local folder is not readable.",
-            configuredPath,
-          ),
-        );
+        problems.push(problem("not_readable", "Configured local folder is not readable.", configuredPath));
       }
 
       if (access === "readWrite") {
         try {
           await fs.access(realPath, fsConstants.W_OK);
-          const probePath = path.join(
-            realPath,
-            `.taskcore-local-folder-probe-${process.pid}-${Date.now()}`,
-          );
+          const probePath = path.join(realPath, `.taskcore-local-folder-probe-${process.pid}-${Date.now()}`);
           await fs.writeFile(probePath, "");
           await fs.rm(probePath, { force: true });
           writable = true;
         } catch {
-          problems.push(
-            problem(
-              "not_writable",
-              "Configured local folder is not writable.",
-              configuredPath,
-            ),
-          );
+          problems.push(problem("not_writable", "Configured local folder is not writable.", configuredPath));
         }
       }
 
       for (const requiredDir of requiredDirectories) {
-        const requiredStatus = await inspectChildPath(
-          realPath,
-          requiredDir,
-          "directory",
-        );
+        const requiredStatus = await inspectChildPath(realPath, requiredDir, "directory");
         if (!requiredStatus.exists) {
           missingDirectories.push(requiredDir);
-          problems.push(
-            problem(
-              "missing_directory",
-              "Required directory is missing.",
-              requiredDir,
-            ),
-          );
+          problems.push(problem("missing_directory", "Required directory is missing.", requiredDir));
         } else if (!requiredStatus.contained) {
-          problems.push(
-            problem(
-              "symlink_escape",
-              "Required directory escapes the configured root.",
-              requiredDir,
-            ),
-          );
+          problems.push(problem("symlink_escape", "Required directory escapes the configured root.", requiredDir));
         } else if (!requiredStatus.matchesKind) {
           missingDirectories.push(requiredDir);
-          problems.push(
-            problem(
-              "missing_directory",
-              "Required path is not a directory.",
-              requiredDir,
-            ),
-          );
+          problems.push(problem("missing_directory", "Required path is not a directory.", requiredDir));
         }
       }
 
       for (const requiredFile of requiredFiles) {
-        const requiredStatus = await inspectChildPath(
-          realPath,
-          requiredFile,
-          "file",
-        );
+        const requiredStatus = await inspectChildPath(realPath, requiredFile, "file");
         if (!requiredStatus.exists) {
           missingFiles.push(requiredFile);
-          problems.push(
-            problem("missing_file", "Required file is missing.", requiredFile),
-          );
+          problems.push(problem("missing_file", "Required file is missing.", requiredFile));
         } else if (!requiredStatus.contained) {
-          problems.push(
-            problem(
-              "symlink_escape",
-              "Required file escapes the configured root.",
-              requiredFile,
-            ),
-          );
+          problems.push(problem("symlink_escape", "Required file escapes the configured root.", requiredFile));
         } else if (!requiredStatus.matchesKind) {
           missingFiles.push(requiredFile);
-          problems.push(
-            problem(
-              "missing_file",
-              "Required path is not a file.",
-              requiredFile,
-            ),
-          );
+          problems.push(problem("missing_file", "Required path is not a file.", requiredFile));
         }
       }
     }
   } catch (error) {
-    const code =
-      typeof error === "object" && error && "code" in error
-        ? String((error as { code?: unknown }).code)
-        : "";
-    problems.push(
-      problem(
-        code === "ENOENT" ? "missing" : "not_readable",
-        "Configured local folder cannot be inspected.",
-        configuredPath,
-      ),
-    );
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
+    problems.push(problem(code === "ENOENT" ? "missing" : "not_readable", "Configured local folder cannot be inspected.", configuredPath));
     if (code === "ENOENT") {
       markRequiredPathsMissing();
     }
@@ -363,7 +260,9 @@ export async function inspectPluginLocalFolder(input: {
     missingDirectories,
     missingFiles,
     healthy:
-      problems.length === 0 && readable && (access === "read" || writable),
+      problems.length === 0 &&
+      readable &&
+      (access === "read" || writable),
     problems,
     checkedAt,
   };
@@ -371,16 +270,10 @@ export async function inspectPluginLocalFolder(input: {
 
 function isInsideRoot(rootRealPath: string, candidateRealPath: string) {
   const relative = path.relative(rootRealPath, candidateRealPath);
-  return (
-    relative === "" ||
-    (!relative.startsWith("..") && !path.isAbsolute(relative))
-  );
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-async function assertPathInsideRoot(
-  rootRealPath: string,
-  candidatePath: string,
-) {
+async function assertPathInsideRoot(rootRealPath: string, candidatePath: string) {
   const candidateRealPath = await fs.realpath(candidatePath);
   if (!isInsideRoot(rootRealPath, candidateRealPath)) {
     throw forbidden("Local folder symlink escape is not allowed");
@@ -388,10 +281,7 @@ async function assertPathInsideRoot(
   return candidateRealPath;
 }
 
-async function ensureDirectoryInsideRoot(
-  rootRealPath: string,
-  relativePath: string,
-) {
+async function ensureDirectoryInsideRoot(rootRealPath: string, relativePath: string) {
   const normalized = normalizeRelativePath(relativePath);
   const segments = normalized.split("/");
   let currentRealPath = rootRealPath;
@@ -401,15 +291,10 @@ async function ensureDirectoryInsideRoot(
     try {
       const stat = await fs.stat(nextPath);
       if (!stat.isDirectory()) {
-        throw badRequest(
-          "Required directory path exists but is not a directory",
-        );
+        throw badRequest("Required directory path exists but is not a directory");
       }
     } catch (error) {
-      const code =
-        typeof error === "object" && error && "code" in error
-          ? String((error as { code?: unknown }).code)
-          : "";
+      const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
       if (code !== "ENOENT") throw error;
       await fs.mkdir(nextPath);
     }
@@ -435,18 +320,14 @@ export async function preparePluginLocalFolder(input: {
     input.overrideConfig,
   );
   const access = config?.access ?? input.declaration?.access ?? "readWrite";
-  if (!config?.path || access !== "readWrite" || !path.isAbsolute(config.path))
-    return;
+  if (!config?.path || access !== "readWrite" || !path.isAbsolute(config.path)) return;
 
   const configuredPath = path.resolve(config.path);
   try {
     const stat = await fs.stat(configuredPath);
     if (!stat.isDirectory()) return;
   } catch (error) {
-    const code =
-      typeof error === "object" && error && "code" in error
-        ? String((error as { code?: unknown }).code)
-        : "";
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
     if (code !== "ENOENT") return;
     try {
       await fs.mkdir(configuredPath, { recursive: true });
@@ -457,10 +338,7 @@ export async function preparePluginLocalFolder(input: {
   const rootRealPath = await fs.realpath(configuredPath);
 
   for (const requiredDir of config.requiredDirectories ?? []) {
-    await ensureDirectoryInsideRoot(
-      rootRealPath,
-      validateRequiredPath(requiredDir, "requiredDirectories"),
-    );
+    await ensureDirectoryInsideRoot(rootRealPath, validateRequiredPath(requiredDir, "requiredDirectories"));
   }
 }
 
@@ -471,14 +349,10 @@ async function inspectChildPath(
 ) {
   let resolvedPath: Awaited<ReturnType<typeof resolvePluginLocalFolderPath>>;
   try {
-    resolvedPath = await resolvePluginLocalFolderPath(
-      rootRealPath,
-      relativePath,
-      {
-        mustExist: true,
-        allowMissingLeaf: true,
-      },
-    );
+    resolvedPath = await resolvePluginLocalFolderPath(rootRealPath, relativePath, {
+      mustExist: true,
+      allowMissingLeaf: true,
+    });
   } catch {
     return { exists: true, contained: false, matchesKind: false };
   }
@@ -514,10 +388,7 @@ export async function resolvePluginLocalFolderPath(
     }
     return { absolutePath, realPath, exists: true };
   } catch (error) {
-    const code =
-      typeof error === "object" && error && "code" in error
-        ? String((error as { code?: unknown }).code)
-        : "";
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
     if (code !== "ENOENT" || options?.mustExist) {
       if (options?.allowMissingLeaf && code === "ENOENT") {
         return { absolutePath, realPath: absolutePath, exists: false };
@@ -534,13 +405,8 @@ export async function resolvePluginLocalFolderPath(
   }
 }
 
-export async function readPluginLocalFolderText(
-  rootPath: string,
-  relativePath: string,
-) {
-  const resolved = await resolvePluginLocalFolderPath(rootPath, relativePath, {
-    mustExist: true,
-  });
+export async function readPluginLocalFolderText(rootPath: string, relativePath: string) {
+  const resolved = await resolvePluginLocalFolderPath(rootPath, relativePath, { mustExist: true });
   const stat = await fs.stat(resolved.realPath);
   if (!stat.isFile()) {
     throw badRequest("Local folder read target must be a file");
@@ -550,18 +416,12 @@ export async function readPluginLocalFolderText(
 
 export async function listPluginLocalFolderEntries(
   rootPath: string,
-  options: {
-    relativePath?: string | null;
-    recursive?: boolean;
-    maxEntries?: number;
-  } = {},
+  options: { relativePath?: string | null; recursive?: boolean; maxEntries?: number } = {},
 ): Promise<PluginLocalFolderListing> {
   const rootRealPath = await fs.realpath(rootPath);
   const relativePath = normalizeListRelativePath(options.relativePath);
   const target = relativePath
-    ? await resolvePluginLocalFolderPath(rootRealPath, relativePath, {
-        mustExist: true,
-      })
+    ? await resolvePluginLocalFolderPath(rootRealPath, relativePath, { mustExist: true })
     : { absolutePath: rootRealPath, realPath: rootRealPath, exists: true };
   const targetStat = await fs.stat(target.realPath);
   if (!targetStat.isDirectory()) {
@@ -572,14 +432,9 @@ export async function listPluginLocalFolderEntries(
   const entries: PluginLocalFolderEntry[] = [];
   let truncated = false;
 
-  const visit = async (
-    directoryRealPath: string,
-    directoryRelativePath: string | null,
-  ) => {
+  const visit = async (directoryRealPath: string, directoryRelativePath: string | null) => {
     if (truncated) return;
-    const dirents = await fs.readdir(directoryRealPath, {
-      withFileTypes: true,
-    });
+    const dirents = await fs.readdir(directoryRealPath, { withFileTypes: true });
     dirents.sort((a, b) => a.name.localeCompare(b.name));
 
     for (const dirent of dirents) {
@@ -588,29 +443,17 @@ export async function listPluginLocalFolderEntries(
         return;
       }
 
-      const childRelativePath = directoryRelativePath
-        ? `${directoryRelativePath}/${dirent.name}`
-        : dirent.name;
-      let resolvedChild: Awaited<
-        ReturnType<typeof resolvePluginLocalFolderPath>
-      >;
+      const childRelativePath = directoryRelativePath ? `${directoryRelativePath}/${dirent.name}` : dirent.name;
+      let resolvedChild: Awaited<ReturnType<typeof resolvePluginLocalFolderPath>>;
       try {
-        resolvedChild = await resolvePluginLocalFolderPath(
-          rootRealPath,
-          childRelativePath,
-          { mustExist: true },
-        );
+        resolvedChild = await resolvePluginLocalFolderPath(rootRealPath, childRelativePath, { mustExist: true });
       } catch {
         continue;
       }
 
       const stat = await fs.stat(resolvedChild.realPath).catch(() => null);
       if (!stat) continue;
-      const kind = stat.isDirectory()
-        ? "directory"
-        : stat.isFile()
-          ? "file"
-          : null;
+      const kind = stat.isDirectory() ? "directory" : stat.isFile() ? "file" : null;
       if (!kind) continue;
 
       entries.push({
@@ -675,9 +518,7 @@ export async function writePluginLocalFolderTextAtomic(
   try {
     await resolvePluginLocalFolderPath(rootRealPath, relativePath);
     await fs.rename(tempPath, resolved.absolutePath);
-    await resolvePluginLocalFolderPath(rootRealPath, relativePath, {
-      mustExist: true,
-    });
+    await resolvePluginLocalFolderPath(rootRealPath, relativePath, { mustExist: true });
   } catch (error) {
     await fs.rm(tempPath, { force: true });
     throw error;
@@ -714,10 +555,7 @@ export async function deletePluginLocalFolderFile(
       allowMissingLeaf: true,
     });
   } catch (error) {
-    const code =
-      typeof error === "object" && error && "code" in error
-        ? String((error as { code?: unknown }).code)
-        : "";
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
     if (code !== "ENOENT") throw error;
     return inspectPluginLocalFolder({
       folderKey,
@@ -753,17 +591,8 @@ export async function deletePluginLocalFolderFile(
   });
 }
 
-export function defaultLocalFolderBasePath(
-  pluginKey: string,
-  companyId: string,
-) {
-  return path.join(
-    os.homedir(),
-    ".taskcore",
-    "plugin-data",
-    companyId,
-    pluginKey,
-  );
+export function defaultLocalFolderBasePath(pluginKey: string, companyId: string) {
+  return path.join(os.homedir(), ".taskcore", "plugin-data", companyId, pluginKey);
 }
 
 export function assertConfiguredLocalFolder(status: PluginLocalFolderStatus) {
@@ -775,14 +604,12 @@ export function assertConfiguredLocalFolder(status: PluginLocalFolderStatus) {
   }
 }
 
-export function assertWritableConfiguredLocalFolder(
-  status: PluginLocalFolderStatus,
-) {
+export function assertWritableConfiguredLocalFolder(status: PluginLocalFolderStatus) {
   if (!status.configured || !status.realPath || !status.readable) {
     throw notFound("Local folder is not configured or readable");
   }
-  const onlyMissingRequiredPaths = status.problems.every(
-    (item) => item.code === "missing_directory" || item.code === "missing_file",
+  const onlyMissingRequiredPaths = status.problems.every((item) =>
+    item.code === "missing_directory" || item.code === "missing_file"
   );
   if (!status.healthy && !onlyMissingRequiredPaths) {
     throw badRequest("Local folder is not healthy");
