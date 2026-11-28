@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Agent } from "@taskcore/shared";
-import {
-  sortAgentsByDefaultSidebarOrder,
-  sortAgentsByStoredOrder,
-} from "./agent-order";
+import { sortAgentsByDefaultSidebarOrder, sortAgentsByStoredOrder } from "./agent-order";
 
-function makeAgent(
-  overrides: Partial<Agent> & { id: string; name: string },
-): Agent {
+function makeAgent(overrides: Partial<Agent> & { id: string; name: string }): Agent {
   return {
     role: "general",
     reportsTo: null,
@@ -23,9 +18,7 @@ describe("sortAgentsByDefaultSidebarOrder", () => {
       makeAgent({ id: "ceo", name: "CEO", role: "ceo" }),
       makeAgent({ id: "ada", name: "Ada", role: "engineer" }),
     ];
-    const sorted = sortAgentsByDefaultSidebarOrder(agents, {
-      leadershipFirst: true,
-    });
+    const sorted = sortAgentsByDefaultSidebarOrder(agents, { leadershipFirst: true });
     expect(sorted.map((a) => a.id)).toEqual(["ceo", "ada", "board"]);
   });
 
@@ -47,9 +40,7 @@ describe("sortAgentsByDefaultSidebarOrder", () => {
       makeAgent({ id: "cto", name: "Tom", role: "cto" }),
       makeAgent({ id: "qa", name: "Amy", role: "qa" }),
     ];
-    const sorted = sortAgentsByDefaultSidebarOrder(agents, {
-      leadershipFirst: true,
-    });
+    const sorted = sortAgentsByDefaultSidebarOrder(agents, { leadershipFirst: true });
     // ceo, cto, cmo (leadership in priority order), then Amy, Zoe alphabetically.
     expect(sorted.map((a) => a.id)).toEqual(["ceo", "cto", "cmo", "qa", "eng"]);
   });
@@ -60,9 +51,7 @@ describe("sortAgentsByDefaultSidebarOrder", () => {
       makeAgent({ id: "eng", name: "Zoe", role: "engineer", reportsTo: "ceo" }),
       makeAgent({ id: "cto", name: "Tom", role: "cto", reportsTo: "ceo" }),
     ];
-    const sorted = sortAgentsByDefaultSidebarOrder(agents, {
-      leadershipFirst: true,
-    });
+    const sorted = sortAgentsByDefaultSidebarOrder(agents, { leadershipFirst: true });
     // Root CEO first, then its reports with the CTO (leadership) ahead of the engineer.
     expect(sorted.map((a) => a.id)).toEqual(["ceo", "cto", "eng"]);
   });
@@ -72,9 +61,7 @@ describe("sortAgentsByDefaultSidebarOrder", () => {
       makeAgent({ id: "ceo", name: "Sam", role: "ceo" }),
       makeAgent({ id: "board", name: "Board", role: "general" }),
     ];
-    const sorted = sortAgentsByStoredOrder(agents, ["board", "ceo"], {
-      leadershipFirst: true,
-    });
+    const sorted = sortAgentsByStoredOrder(agents, ["board", "ceo"], { leadershipFirst: true });
     expect(sorted.map((a) => a.id)).toEqual(["board", "ceo"]);
   });
 });
