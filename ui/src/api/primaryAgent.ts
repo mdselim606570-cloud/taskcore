@@ -1,15 +1,7 @@
-import type {
-  PrimaryAgentPreference,
-  UpdatePrimaryAgent,
-} from "@taskcore/shared";
+import type { PrimaryAgentPreference, UpdatePrimaryAgent } from "@taskcore/shared";
 import { api } from "./client";
 
 export const primaryAgentApi = {
-  get: (companyId: string) =>
-    api.get<PrimaryAgentPreference>(`/companies/${companyId}/primary-agent/me`),
-  set: (companyId: string, body: UpdatePrimaryAgent) =>
-    api.put<PrimaryAgentPreference>(
-      `/companies/${companyId}/primary-agent/me`,
-      body,
-    ),
+  get: (companyId: string) => api.get<PrimaryAgentPreference>(`/companies/${companyId}/primary-agent/me`),
+  set: (companyId: string, body: UpdatePrimaryAgent) => api.put<PrimaryAgentPreference>(`/companies/${companyId}/primary-agent/me`, body),
 };
