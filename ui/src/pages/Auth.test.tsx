@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { act as reactAct } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,6 +8,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "../lib/queryKeys";
 import { AuthPage } from "./Auth";
+import { CliAuthPage } from "./CliAuth";
+import { ApiError } from "../api/client";
 
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
@@ -94,10 +97,7 @@ describe("AuthPage", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     getSessionMock.mockResolvedValue(null);
-    healthMock.mockResolvedValue({
-      status: "ok",
-      deploymentMode: "authenticated",
-    });
+    healthMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated" });
     beginCloudSignInMock.mockReturnValue(true);
     signInEmailMock.mockResolvedValue(undefined);
     signUpEmailMock.mockResolvedValue(undefined);
@@ -127,33 +127,17 @@ describe("AuthPage", () => {
     return { root, queryClient };
   }
 
-  it.each(["https://my.taskcore.app", "https://my-staging.taskcore.app"])(
-    "recovers Cloud auth through %s without rendering an instance form",
-    async (origin) => {
-      healthMock.mockResolvedValue({
-        cloud: {
-          managed: true,
-          managedBy: "taskcore-cloud",
-          cloudBaseUrl: origin,
-          stackSlug: "team",
-        },
-      });
-      const { root } = await mount(
-        "/auth?next=%2FTEST%2Fissues%2FTEST-1%3Ftab%3Dactivity%23comment",
-      );
-      await vi.waitFor(() =>
-        expect(beginCloudSignInMock).toHaveBeenCalledTimes(1),
-      );
-      const target = new URL(beginCloudSignInMock.mock.calls[0][0]);
-      expect(target.origin).toBe(origin);
-      expect(target.pathname).toBe("/v1/stacks/team/entry-redirect");
-      expect(target.searchParams.get("returnTo")).toBe(
-        "/TEST/issues/TEST-1?tab=activity#comment",
-      );
-      expect(container.querySelector("form")).toBeNull();
-      await act(() => root.unmount());
-    },
-  );
+  it.each(["https://my.taskcore.app", "https://my-staging.taskcore.app"])("recovers Cloud auth through %s without rendering an instance form", async (origin) => {
+    healthMock.mockResolvedValue({ cloud: { managed: true, managedBy: "taskcore-cloud", cloudBaseUrl: origin, stackSlug: "team" } });
+    const { root } = await mount("/auth?next=%2FTEST%2Fissues%2FTEST-1%3Ftab%3Dactivity%23comment");
+    await vi.waitFor(() => expect(beginCloudSignInMock).toHaveBeenCalledTimes(1));
+    const target = new URL(beginCloudSignInMock.mock.calls[0][0]);
+    expect(target.origin).toBe(origin);
+    expect(target.pathname).toBe("/v1/stacks/team/entry-redirect");
+    expect(target.searchParams.get("returnTo")).toBe("/TEST/issues/TEST-1?tab=activity#comment");
+    expect(container.querySelector("form")).toBeNull();
+    await act(() => root.unmount());
+  });
 
   it("never flashes a form while deployment metadata is loading", async () => {
     healthMock.mockReturnValue(new Promise(() => {}));
@@ -166,44 +150,24 @@ describe("AuthPage", () => {
   it("fails closed when deployment metadata cannot be loaded", async () => {
     healthMock.mockRejectedValue(new Error("offline"));
     const { root } = await mount();
-    await vi.waitFor(() =>
-      expect(container.textContent).toContain("Unable to check sign-in"),
-    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Couldn't check sign-in"));
     expect(container.querySelector("form")).toBeNull();
     await act(() => root.unmount());
   });
 
   it("offers a manual Cloud retry after the automatic recovery limit", async () => {
-    healthMock.mockResolvedValue({
-      cloud: {
-        managed: true,
-        managedBy: "taskcore-cloud",
-        cloudBaseUrl: "https://my.taskcore.app",
-        stackSlug: "team",
-      },
-    });
+    healthMock.mockResolvedValue({ cloud: { managed: true, managedBy: "taskcore-cloud", cloudBaseUrl: "https://my.taskcore.app", stackSlug: "team" } });
     beginCloudSignInMock.mockReturnValue(false);
     const { root } = await mount();
-    await vi.waitFor(() =>
-      expect(container.textContent).toContain("Continue to Taskcore Cloud"),
-    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Continue to Taskcore Cloud"));
     expect(container.querySelector("form")).toBeNull();
     await act(() => root.unmount());
   });
 
   it("keeps incomplete Cloud configuration out of the instance form", async () => {
-    healthMock.mockResolvedValue({
-      cloud: {
-        managed: true,
-        managedBy: "taskcore-cloud",
-        cloudBaseUrl: null,
-        stackSlug: null,
-      },
-    });
+    healthMock.mockResolvedValue({ cloud: { managed: true, managedBy: "taskcore-cloud", cloudBaseUrl: null, stackSlug: null } });
     const { root } = await mount();
-    await vi.waitFor(() =>
-      expect(container.textContent).toContain("Cloud sign-in is unavailable"),
-    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Cloud sign-in is unavailable"));
     expect(container.querySelector("form")).toBeNull();
     expect(beginCloudSignInMock).not.toHaveBeenCalled();
     await act(() => root.unmount());
@@ -212,12 +176,8 @@ describe("AuthPage", () => {
   it("exposes password-manager metadata and a11y attributes on the sign-in form", async () => {
     const { root } = await mount();
 
-    const emailInput = container.querySelector(
-      'input[name="email"]',
-    ) as HTMLInputElement;
-    const passwordInput = container.querySelector(
-      'input[name="password"]',
-    ) as HTMLInputElement;
+    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement;
+    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement;
 
     expect(emailInput).not.toBeNull();
     expect(passwordInput).not.toBeNull();
@@ -259,12 +219,8 @@ describe("AuthPage", () => {
     });
     await flushReact();
 
-    const nameInput = container.querySelector(
-      'input[name="name"]',
-    ) as HTMLInputElement;
-    const passwordInput = container.querySelector(
-      'input[name="password"]',
-    ) as HTMLInputElement;
+    const nameInput = container.querySelector('input[name="name"]') as HTMLInputElement;
+    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement;
     expect(nameInput).not.toBeNull();
     expect(nameInput.getAttribute("autocomplete")).toBe("name");
     expect(nameInput.required).toBe(true);
@@ -282,12 +238,8 @@ describe("AuthPage", () => {
       HTMLInputElement.prototype,
       "value",
     )?.set;
-    const emailInput = container.querySelector(
-      'input[name="email"]',
-    ) as HTMLInputElement;
-    const passwordInput = container.querySelector(
-      'input[name="password"]',
-    ) as HTMLInputElement;
+    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement;
+    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement;
 
     await act(async () => {
       inputValueSetter!.call(emailInput, "jane@example.com");
@@ -296,15 +248,11 @@ describe("AuthPage", () => {
       passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    signInEmailMock.mockRejectedValueOnce(
-      new Error("Invalid email or password"),
-    );
+    signInEmailMock.mockRejectedValueOnce(new Error("Invalid email or password"));
 
     const form = container.querySelector("form") as HTMLFormElement;
     await act(async () => {
-      form.dispatchEvent(
-        new Event("submit", { bubbles: true, cancelable: true }),
-      );
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await flushReact();
     await flushReact();
@@ -328,6 +276,7 @@ describe("AuthPage", () => {
 
   it("invalidates anonymous health metadata after sign-in", async () => {
     const { root, queryClient } = await mount();
+    const invalidateQueriesSpy = vi.spyOn(queryClient, "invalidateQueries");
     queryClient.setQueryData(queryKeys.health, {
       status: "ok",
       deploymentMode: "authenticated",
@@ -337,12 +286,8 @@ describe("AuthPage", () => {
       HTMLInputElement.prototype,
       "value",
     )?.set;
-    const emailInput = container.querySelector(
-      'input[name="email"]',
-    ) as HTMLInputElement;
-    const passwordInput = container.querySelector(
-      'input[name="password"]',
-    ) as HTMLInputElement;
+    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement;
+    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement;
 
     await act(async () => {
       inputValueSetter!.call(emailInput, "jane@example.com");
@@ -353,9 +298,7 @@ describe("AuthPage", () => {
 
     const form = container.querySelector("form") as HTMLFormElement;
     await act(async () => {
-      form.dispatchEvent(
-        new Event("submit", { bubbles: true, cancelable: true }),
-      );
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await flushReact();
     await flushReact();
@@ -365,9 +308,161 @@ describe("AuthPage", () => {
       password: "supersecret",
     });
     expect(healthMock).toHaveBeenCalledTimes(2);
+    expect(invalidateQueriesSpy).toHaveBeenCalledWith({ queryKey: queryKeys.health });
 
     await act(async () => {
       root.unmount();
     });
+  });
+});
+
+describe("CliAuthPage rate-limit recovery", () => {
+  const challengeId = "00000000-0000-4000-8000-000000000429";
+  const challengeToken = "synthetic-cli-approval-fixture-token";
+  const challengePath = `/api/cli-auth/challenges/${challengeId}?token=${challengeToken}`;
+  const challengeQueryKey = ["cli-auth-challenge", challengeId, challengeToken];
+  const fetchCli = vi.fn<typeof fetch>();
+  let cliContainer: HTMLDivElement;
+  let cliRoot: ReturnType<typeof createRoot> | undefined;
+  let cliClient: QueryClient | undefined;
+
+  function response(body: unknown, status = 200) {
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  }
+
+  function pending(expiresAt = new Date(Date.now() + 10 * 60_000).toISOString()) {
+    return { id: challengeId, status: "pending", command: "khulnasoft auth login", clientName: "khulnasoft cli",
+      requestedAccess: "board", requestedCompanyId: null, requestedCompanyName: null, approvedAt: null,
+      cancelledAt: null, expiresAt, approvedByUser: null, requiresSignIn: false, canApprove: true, currentUserId: "operator" };
+  }
+
+  async function advance(milliseconds: number) {
+    await reactAct(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
+    await reactAct(async () => { await vi.advanceTimersByTimeAsync(0); });
+  }
+
+  async function mountCli() {
+    cliClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    cliRoot = createRoot(cliContainer);
+    await reactAct(async () => {
+      cliRoot!.render(<MemoryRouter initialEntries={[`/cli-auth/${challengeId}?token=${challengeToken}`]}>
+        <QueryClientProvider client={cliClient!}><Routes>
+          <Route path="/cli-auth/:id" element={<CliAuthPage />} />
+        </Routes></QueryClientProvider>
+      </MemoryRouter>);
+    });
+    await advance(0);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-15T20:00:00Z"));
+    fetchCli.mockReset();
+    vi.stubGlobal("fetch", fetchCli);
+    getSessionMock.mockResolvedValue({ user: { id: "operator" }, session: { id: "operator-session" } });
+    cliContainer = document.createElement("div");
+    document.body.appendChild(cliContainer);
+  });
+
+  afterEach(async () => {
+    await reactAct(async () => { cliRoot?.unmount(); });
+    cliClient?.clear();
+    cliRoot = undefined;
+    cliClient = undefined;
+    cliContainer.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("waits for the real API retry hint and recovers approval without a reload or automatic mutation", async () => {
+    fetchCli.mockResolvedValueOnce(response({ error: "Too many CLI auth requests", details: { retryAfterSeconds: 2 } }, 429))
+      .mockResolvedValueOnce(response(pending()));
+    await mountCli();
+    expect(fetchCli).toHaveBeenCalledTimes(1);
+    expect(cliContainer.textContent).toContain("Retrying shortly");
+    expect(cliContainer.textContent).not.toContain("CLI auth challenge unavailable");
+    await advance(1999);
+    expect(fetchCli).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(fetchCli).toHaveBeenCalledTimes(2);
+    expect(cliClient!.getQueryState(challengeQueryKey)).toMatchObject({ status: "success", fetchStatus: "idle", data: { status: "pending" } });
+    await advance(1);
+    expect(cliContainer.textContent).toContain("Approve Taskcore CLI access");
+    expect(fetchCli.mock.calls.map(([url, init]) => [String(url), init?.method]))
+      .toEqual([[challengePath, "GET"], [challengePath, "GET"]]);
+  });
+
+  it.each([400, 401, 403, 404, 410, 500])("does not retry an ordinary approval GET failure with HTTP%s", async status => {
+    fetchCli.mockImplementation(async () => response({ error: "Challenge unavailable" }, status));
+    await mountCli();
+    expect(cliContainer.querySelector('[data-query-view="error"]')).not.toBeNull();
+    expect(cliClient!.getQueryState(challengeQueryKey)?.error).toBeInstanceOf(ApiError);
+    await advance(10 * 60_000);
+    expect(fetchCli).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a nonzero fallback and stops after three retries when the actual challenge expiry is unknown", async () => {
+    fetchCli.mockImplementation(async () => response({ error: "Too many CLI auth requests" }, 429));
+    await mountCli();
+    expect(cliClient!.getQueryData(challengeQueryKey)).toBeUndefined();
+    await advance(59_999);
+    expect(fetchCli).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(fetchCli).toHaveBeenCalledTimes(2);
+    await advance(60_000);
+    expect(fetchCli).toHaveBeenCalledTimes(3);
+    await advance(60_000);
+    expect(fetchCli).toHaveBeenCalledTimes(4);
+    expect(cliClient!.getQueryState(challengeQueryKey)).toMatchObject({ status: "error", fetchStatus: "idle", error: { status: 429 } });
+    await advance(1);
+    expect(cliContainer.querySelector('[data-query-view="error"]')).not.toBeNull();
+    await advance(10 * 60_000);
+    expect(fetchCli).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not schedule a hinted retry beyond the actual expiry from an earlier successful read", async () => {
+    fetchCli.mockResolvedValueOnce(response(pending(new Date(Date.now() + 1500).toISOString())))
+      .mockImplementation(async () => response({ error: "Too many CLI auth requests", details: { retryAfterSeconds: 2 } }, 429));
+    await mountCli();
+    expect(cliContainer.textContent).toContain("Approve Taskcore CLI access");
+    await reactAct(async () => { void cliClient!.invalidateQueries({ queryKey: challengeQueryKey }); });
+    await advance(0);
+    expect(fetchCli).toHaveBeenCalledTimes(2);
+    expect(cliContainer.querySelector('[data-query-view="error"]')).not.toBeNull();
+    await advance(10 * 60_000);
+    expect(fetchCli).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not shorten a hint that falls outside the finite page retry window", async () => {
+    fetchCli.mockImplementation(async () => response({ error: "Too many CLI auth requests", details: { retryAfterSeconds: 600 } }, 429));
+    await mountCli();
+    expect(cliContainer.querySelector('[data-query-view="error"]')).not.toBeNull();
+    await advance(20 * 60_000);
+    expect(fetchCli).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries only the rate-limited read after one operator approval, without resubmitting it", async () => {
+    let reads = 0;
+    fetchCli.mockImplementation(async (_url, init) => {
+      if (init?.method === "POST") return response({ approved: true, status: "approved" });
+      reads += 1;
+      if (reads === 2) return response({ error: "Too many CLI auth requests", details: { retryAfterSeconds: 2 } }, 429);
+      return response({ ...pending(), status: reads > 2 ? "approved" : "pending" });
+    });
+    await mountCli();
+    const approve = [...cliContainer.querySelectorAll("button")].find(button => button.textContent === "Approve CLI access");
+    expect(approve).toBeDefined();
+    await reactAct(async () => { approve!.click(); });
+    await advance(0);
+    expect(fetchCli.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(reads).toBe(2);
+    await advance(2000);
+    expect(reads).toBe(3);
+    expect(cliClient!.getQueryState(challengeQueryKey)).toMatchObject({ status: "success", fetchStatus: "idle", data: { status: "approved" } });
+    await advance(1);
+    expect(cliContainer.textContent).toContain("CLI access approved");
+    expect(fetchCli.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url)))
+      .toEqual([`/api/cli-auth/challenges/${challengeId}/approve`]);
   });
 });
