@@ -13,7 +13,7 @@ Operational contract for the hosted `aws_secrets_manager` secret provider used b
   copy plaintext into Taskcore.
 - Per-company AWS provider vaults (named instances of `aws_secrets_manager`
   with their own region, namespace, prefix, KMS key id, and tags) are managed
-  in the board UI under `Company Settings → Secrets → Provider vaults`. See
+  in the board UI under `Company Settings → Secrets → Vaults`. See
   [Provider Vaults](../docs/deploy/secrets.md#provider-vaults) for the operator
   model and [Provider Vaults API](../docs/api/secrets.md#provider-vaults) for
   the routes. The bootstrap trust model in this document still applies — vault
@@ -39,7 +39,7 @@ Do not ask operators to paste AWS root credentials or long-lived IAM user access
 keys into the Taskcore board UI. Do not store those bootstrap keys in
 `company_secrets`.
 
-## TaskCore Cloud Bootstrap
+## Taskcore Cloud Bootstrap
 
 Taskcore Cloud must provision the AWS backing resources before any board user
 can create AWS-backed company secrets:
@@ -50,7 +50,7 @@ can create AWS-backed company secrets:
    and the configured KMS key.
 4. Configure the server runtime with the non-secret provider environment
    variables below.
-5. Run `taskcore doctor` or the provider health endpoint from the deployed
+5. Run `khulnasoft doctor` or the provider health endpoint from the deployed
    runtime and confirm that the provider reports the expected region, prefix,
    deployment id, KMS setting, and AWS SDK credential source.
 
