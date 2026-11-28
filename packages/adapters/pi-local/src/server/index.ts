@@ -1,15 +1,13 @@
+import { normalizeAdapterExecutionTargetSessionIdentity } from "@taskcore/adapter-utils/execution-target";
 import type { AdapterSessionCodec } from "@taskcore/adapter-utils";
 
 function readNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 export const sessionCodec: AdapterSessionCodec = {
   deserialize(raw: unknown) {
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-      return null;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
     const record = raw as Record<string, unknown>;
     const sessionId =
       readNonEmptyString(record.sessionId) ??
@@ -20,8 +18,10 @@ export const sessionCodec: AdapterSessionCodec = {
       readNonEmptyString(record.cwd) ??
       readNonEmptyString(record.workdir) ??
       readNonEmptyString(record.folder);
+    const remoteExecution = normalizeAdapterExecutionTargetSessionIdentity(record.remoteExecution);
     return {
       sessionId,
+      ...(remoteExecution ? { remoteExecution } : {}),
       ...(cwd ? { cwd } : {}),
     };
   },
@@ -36,8 +36,10 @@ export const sessionCodec: AdapterSessionCodec = {
       readNonEmptyString(params.cwd) ??
       readNonEmptyString(params.workdir) ??
       readNonEmptyString(params.folder);
+    const remoteExecution = normalizeAdapterExecutionTargetSessionIdentity(params.remoteExecution);
     return {
       sessionId,
+      ...(remoteExecution ? { remoteExecution } : {}),
       ...(cwd ? { cwd } : {}),
     };
   },
