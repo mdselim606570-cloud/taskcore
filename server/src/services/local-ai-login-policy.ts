@@ -1,18 +1,24 @@
 import type { DeploymentMode, DeploymentExposure } from "@taskcore/shared";
 
-/** Same server-host boundary as local stdio runtimes. */
-export function supportsLocalAiLogin(options: {
+export type LocalAiLoginPolicyOptions = {
   deploymentMode?: DeploymentMode;
   deploymentExposure?: DeploymentExposure;
   trustedLocalStdioRuntimeHost?: string | null;
-}) {
-  return (
-    options.deploymentMode !== "authenticated" ||
-    options.deploymentExposure !== "public" ||
-    Boolean(
-      options.trustedLocalStdioRuntimeHost ??
-      process.env.TASKCORE_TRUSTED_MCP_RUNTIME_HOST ??
-      process.env.TASKCORE_TOOL_RUNTIME_TRUSTED_HOST,
-    )
+};
+
+/** Same server-host boundary as local stdio runtimes. */
+export function supportsLocalAiLogin(options: LocalAiLoginPolicyOptions) {
+  return options.deploymentMode !== "authenticated" || options.deploymentExposure !== "public" || Boolean(
+    options.trustedLocalStdioRuntimeHost ?? process.env.TASKCORE_TRUSTED_MCP_RUNTIME_HOST ?? process.env.TASKCORE_TOOL_RUNTIME_TRUSTED_HOST,
   );
+}
+
+/**
+ * Antigravity Google sign-in launches Taskcore's pinned, isolated
+ * `agy_acp_server.par` closure with a private per-attempt home rather than
+ * touching an ambient host CLI, so authenticated public deployments can safely
+ * relay the user's pasted loopback redirect.
+ */
+export function supportsHostedGoogleAiLogin(_options: LocalAiLoginPolicyOptions = {}) {
+  return true;
 }
