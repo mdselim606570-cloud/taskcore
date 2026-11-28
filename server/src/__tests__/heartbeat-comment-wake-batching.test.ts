@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { WebSocketServer } from "ws";
+import { FAST_RESPONSE_AGENT_GUIDANCE } from "@taskcore/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   agents,
+  authUsers,
   agentWakeupRequests,
   chatActions,
   chatConversations,
@@ -31,11 +33,9 @@ import {
 } from "@taskcore/db";
 import { runningProcesses } from "../adapters/index.js";
 import { heartbeatService } from "../services/heartbeat.ts";
+import { hasPendingNativeChildCompletion } from "../services/native-runtime/native-child-completion-delivery.js";
 import { issueThreadInteractionService } from "../services/issue-thread-interactions.js";
-import {
-  isRetiredExternalChatQuestionSource,
-  questionResponseDeliveryService,
-} from "../services/question-response-delivery.js";
+import { isRetiredExternalChatQuestionSource, questionResponseDeliveryService } from "../services/question-response-delivery.js";
 import { SUCCESSFUL_RUN_HANDOFF_REQUIRED_NOTICE_BODY } from "../services/recovery/index.ts";
 import {
   getEmbeddedPostgresTestSupport,
@@ -71,9 +71,7 @@ async function closeDbClient(db: ReturnType<typeof createDb> | undefined) {
   await db?.$client?.end?.({ timeout: 0 });
 }
 
-async function createControlledGatewayServer(
-  beforeComplete?: (turn: number) => Promise<void>,
-) {
+async function createControlledGatewayServer(beforeComplete?: (turn: number) => Promise<void>) {
   const server = createServer();
   const wss = new WebSocketServer({ server });
   const agentPayloads: Array<Record<string, unknown>> = [];
@@ -204,6 +202,98 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     ReturnType<typeof startEmbeddedPostgresTestDatabase>
   > | null = null;
 
+  function wakeCompanyRow(
+    rowId: (typeof companies.$inferInsert)["id"],
+    issuePrefix: (typeof companies.$inferInsert)["issuePrefix"],
+  ): typeof companies.$inferInsert {
+    return {
+      id: rowId,
+      name: "Taskcore",
+      issuePrefix,
+      requireBoardApprovalForNewAgents: false,
+      defaultResponsibleUserId: "responsible-user",
+    };
+  }
+
+  function wakeUserCommentRow(
+    companyId: (typeof issueComments.$inferInsert)["companyId"],
+    issueId: (typeof issueComments.$inferInsert)["issueId"],
+    authorUserId: (typeof issueComments.$inferInsert)["authorUserId"],
+    body: (typeof issueComments.$inferInsert)["body"],
+  ): typeof issueComments.$inferInsert {
+    return {
+      companyId,
+      issueId,
+      authorUserId,
+      body,
+    };
+  }
+
+  function wakeGatewayAgentRow(
+    rowId: (typeof agents.$inferInsert)["id"],
+    companyId: (typeof agents.$inferInsert)["companyId"],
+    name: (typeof agents.$inferInsert)["name"],
+    gateway: { url: string },
+  ): typeof agents.$inferInsert {
+    return {
+      id: rowId,
+      companyId,
+      name,
+      role: "engineer",
+      status: "idle",
+      adapterType: "openclaw_gateway",
+      adapterConfig: {
+        url: gateway.url,
+        headers: {
+          "x-openclaw-token": "gateway-token",
+        },
+        payloadTemplate: {
+          message: "wake now",
+        },
+        waitTimeoutMs: 2_000,
+      },
+      runtimeConfig: {},
+      permissions: {},
+    };
+  }
+
+  function wakeIssueRow(
+    rowId: (typeof issues.$inferInsert)["id"],
+    companyId: (typeof issues.$inferInsert)["companyId"],
+    title: (typeof issues.$inferInsert)["title"],
+    assigneeAgentId: (typeof issues.$inferInsert)["assigneeAgentId"],
+    issuePrefix: string,
+  ): typeof issues.$inferInsert {
+    return {
+      id: rowId,
+      companyId,
+      title,
+      status: "todo",
+      priority: "medium",
+      responsibleUserId: "responsible-user",
+      assigneeAgentId,
+      issueNumber: 1,
+      identifier: `${issuePrefix}-1`,
+    };
+  }
+
+  function selectDeferredWakeForAgent(
+    companyId: (typeof agentWakeupRequests.$inferSelect)["companyId"],
+    agentId: (typeof agentWakeupRequests.$inferSelect)["agentId"],
+  ) {
+    return db
+      .select()
+      .from(agentWakeupRequests)
+      .where(
+        and(
+          eq(agentWakeupRequests.companyId, companyId),
+          eq(agentWakeupRequests.agentId, agentId),
+          eq(agentWakeupRequests.status, "deferred_issue_execution"),
+        ),
+      )
+      .then((rows) => rows[0] ?? null);
+  }
+
   beforeAll(async () => {
     const started = await startEmbeddedPostgresTestDatabase(
       "taskcore-heartbeat-comment-wake-",
@@ -222,6 +312,15 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     runningProcesses.clear();
   });
 
+  async function grantFixtureWorkspaceAccess(companyId: string, userIds: string[]) {
+    await db.insert(authUsers).values(userIds.map(id => ({
+      id, name: "Fixture commenter", email: `${id}@example.test`, createdAt: new Date(), updatedAt: new Date(),
+    }))).onConflictDoNothing();
+    await db.insert(companyMemberships).values(userIds.map(principalId => ({
+      companyId, principalId, principalType: "user", status: "active", membershipRole: "member",
+    })));
+  }
+
   async function readGatewayWakePayload(
     payload: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
@@ -229,10 +328,9 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     if (message.includes("```json\n")) {
       return parseWakePayloadFromMessage(message);
     }
-    const runId =
-      typeof payload.idempotencyKey === "string"
-        ? payload.idempotencyKey
-        : null;
+    const runId = typeof payload.idempotencyKey === "string"
+      ? payload.idempotencyKey
+      : null;
     if (!runId) throw new Error("Gateway payload did not include its run id");
     const run = await db
       .select({ contextSnapshot: heartbeatRuns.contextSnapshot })
@@ -240,14 +338,11 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       .where(eq(heartbeatRuns.id, runId))
       .then((rows) => rows[0] ?? null);
     const context = run?.contextSnapshot;
-    const wake =
-      context && typeof context === "object" && !Array.isArray(context)
-        ? (context as Record<string, unknown>).taskcoreWake
-        : null;
+    const wake = context && typeof context === "object" && !Array.isArray(context)
+      ? (context as Record<string, unknown>).taskcoreWake
+      : null;
     if (!wake || typeof wake !== "object" || Array.isArray(wake)) {
-      throw new Error(
-        "Gateway payload omitted JSON without a structured wake context",
-      );
+      throw new Error("Gateway payload omitted JSON without a structured wake context");
     }
     return wake as Record<string, unknown>;
   }
@@ -260,13 +355,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
     const heartbeat = heartbeatService(db);
 
-    await db.insert(companies).values({
-      id: companyId,
-      name: "Taskcore",
-      issuePrefix,
-      requireBoardApprovalForNewAgents: false,
-      defaultResponsibleUserId: "responsible-user",
-    });
+    await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
 
     await db.insert(agents).values({
       id: agentId,
@@ -336,17 +425,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
     expect(followupRun).toBeNull();
 
-    const deferred = await db
-      .select()
-      .from(agentWakeupRequests)
-      .where(
-        and(
-          eq(agentWakeupRequests.companyId, companyId),
-          eq(agentWakeupRequests.agentId, agentId),
-          eq(agentWakeupRequests.status, "deferred_issue_execution"),
-        ),
-      )
-      .then((rows) => rows[0] ?? null);
+    const deferred = await selectDeferredWakeForAgent(companyId, agentId);
 
     expect(deferred).not.toBeNull();
     expect(deferred?.reason).toBe("issue_execution_deferred");
@@ -382,13 +461,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
     const heartbeat = heartbeatService(db);
 
-    await db.insert(companies).values({
-      id: companyId,
-      name: "Taskcore",
-      issuePrefix,
-      requireBoardApprovalForNewAgents: false,
-      defaultResponsibleUserId: "responsible-user",
-    });
+    await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
 
     await db.insert(agents).values({
       id: agentId,
@@ -458,17 +531,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
     expect(followupRun).toBeNull();
 
-    const deferred = await db
-      .select()
-      .from(agentWakeupRequests)
-      .where(
-        and(
-          eq(agentWakeupRequests.companyId, companyId),
-          eq(agentWakeupRequests.agentId, agentId),
-          eq(agentWakeupRequests.status, "deferred_issue_execution"),
-        ),
-      )
-      .then((rows) => rows[0] ?? null);
+    const deferred = await selectDeferredWakeForAgent(companyId, agentId);
 
     expect(deferred).toMatchObject({
       reason: "issue_execution_deferred",
@@ -506,55 +569,16 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Batch wake comments",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Batch wake comments", agentId, issuePrefix));
 
       const comment1 = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "First comment",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "First comment"))
         .returning()
         .then((rows) => rows[0]);
       const firstRun = await heartbeat.wakeup(agentId, {
@@ -585,22 +609,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const comment2 = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Second comment",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Second comment"))
         .returning()
         .then((rows) => rows[0]);
       const comment3 = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Third comment",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Third comment"))
         .returning()
         .then((rows) => rows[0]);
 
@@ -637,31 +651,11 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       expect(thirdRun).toBeNull();
 
       await waitFor(async () => {
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-              eq(agentWakeupRequests.status, "deferred_issue_execution"),
-            ),
-          )
-          .then((rows) => rows[0] ?? null);
+        const deferred = await selectDeferredWakeForAgent(companyId, agentId);
         return Boolean(deferred);
       });
 
-      const deferredWake = await db
-        .select()
-        .from(agentWakeupRequests)
-        .where(
-          and(
-            eq(agentWakeupRequests.companyId, companyId),
-            eq(agentWakeupRequests.agentId, agentId),
-            eq(agentWakeupRequests.status, "deferred_issue_execution"),
-          ),
-        )
-        .then((rows) => rows[0] ?? null);
+      const deferredWake = await selectDeferredWakeForAgent(companyId, agentId);
 
       const deferredContext = (
         deferredWake?.payload as Record<string, unknown> | null
@@ -733,12 +727,8 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
   }, 120_000);
 
   it("cancels an empty deferred comment wake instead of promoting deleted input", async () => {
-    const gateway = await createControlledGatewayServer(async (turn) => {
-      if (turn === 1)
-        await db
-          .update(issues)
-          .set({ status: "done" })
-          .where(eq(issues.id, issueId));
+    const gateway = await createControlledGatewayServer(async turn => {
+      if (turn === 1) await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
     });
     const companyId = randomUUID();
     const agentId = randomUUID();
@@ -747,48 +737,13 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: { "x-openclaw-token": "gateway-token" },
-          payloadTemplate: { message: "wake now" },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Discard deferred follow-up",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Discard deferred follow-up", agentId, issuePrefix));
       const firstComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "First comment",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "First comment"))
         .returning()
         .then((rows) => rows[0]);
       const firstRun = await heartbeat.wakeup(agentId, {
@@ -817,12 +772,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const discardedComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Delete this before the current turn finishes",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Delete this before the current turn finishes"))
         .returning()
         .then((rows) => rows[0]);
       expect(
@@ -903,34 +853,10 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
 
       await db.insert(issues).values({
         id: issueId,
@@ -946,12 +872,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const comment1 = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Start work",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Start work"))
         .returning()
         .then((rows) => rows[0]);
       const firstRun = await heartbeat.wakeup(agentId, {
@@ -1025,38 +946,14 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       gateway.releaseFirstWait();
       await heartbeat.reconcileStrandedAssignedIssues();
       expect(gateway.getAgentPayloads()).toHaveLength(1);
-      const runs = await db
-        .select()
-        .from(heartbeatRuns)
-        .where(eq(heartbeatRuns.agentId, agentId));
-      expect(runs).toEqual([
-        expect.objectContaining({ id: firstRun!.id, status: "cancelled" }),
-      ]);
-      const [action] = await db
-        .select()
-        .from(issueRecoveryActions)
-        .where(eq(issueRecoveryActions.sourceIssueId, issueId));
-      expect(action).toMatchObject({
-        cause: "legacy_execution_requires_reconciliation",
-        ownerType: "board",
-        returnOwnerAgentId: agentId,
-      });
-      const [retained] = await db
-        .select()
-        .from(issueComments)
-        .where(eq(issueComments.id, queuedComment.id));
+      const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+      expect(runs).toEqual([expect.objectContaining({ id: firstRun!.id, status: "cancelled" })]);
+      const [action] = await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.sourceIssueId, issueId));
+      expect(action).toMatchObject({ cause: "legacy_execution_requires_reconciliation", ownerType: "board", returnOwnerAgentId: agentId });
+      const [retained] = await db.select().from(issueComments).where(eq(issueComments.id, queuedComment.id));
       expect(retained?.body).toBe("Queued follow-up");
-      const wakes = await db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.agentId, agentId));
-      expect(
-        wakes.some(
-          (wake) =>
-            wake.payload?.commentId === queuedComment.id &&
-            wake.status === "deferred_issue_execution",
-        ),
-      ).toBe(true);
+      const wakes = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, agentId));
+      expect(wakes.some(wake => wake.payload?.commentId === queuedComment.id && wake.status === "deferred_issue_execution")).toBe(true);
     } finally {
       gateway.releaseFirstWait();
       await gateway.close();
@@ -1072,55 +969,16 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Reopen after deferred comment",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Reopen after deferred comment", agentId, issuePrefix));
 
       const comment1 = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "First comment",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "First comment"))
         .returning()
         .then((rows) => rows[0]);
 
@@ -1152,12 +1010,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const comment2 = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Please handle this follow-up after you finish",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Please handle this follow-up after you finish"))
         .returning()
         .then((rows) => rows[0]);
 
@@ -1179,17 +1032,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       expect(deferredRun).toBeNull();
 
       await waitFor(async () => {
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-              eq(agentWakeupRequests.status, "deferred_issue_execution"),
-            ),
-          )
-          .then((rows) => rows[0] ?? null);
+        const deferred = await selectDeferredWakeForAgent(companyId, agentId);
         return Boolean(deferred);
       });
 
@@ -1265,364 +1108,78 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
   }, 120_000);
 
   it.each([
-    {
-      caseName: "delivers explicit agent feedback after completion",
-      targetAssignee: true,
-      terminalStatus: "done",
-      explicitResume: true,
-    },
-    {
-      caseName:
-        "cancels an assignee continuation without resume intent on completed work",
-      targetAssignee: true,
-      terminalStatus: "done",
-      explicitResume: false,
-    },
-    {
-      caseName: "cancels an assignee continuation on cancelled work",
-      targetAssignee: true,
-      terminalStatus: "cancelled",
-      explicitResume: true,
-    },
-  ] as const)(
-    "$caseName",
-    async ({ targetAssignee, terminalStatus, explicitResume }) => {
-      const gateway = await createControlledGatewayServer();
-      const companyId = randomUUID();
-      const assigneeAgentId = randomUUID();
-      const mentionedAgentId = randomUUID();
-      const issueId = randomUUID();
-      const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
-      const heartbeat = heartbeatService(db);
-      const targetAgentId = targetAssignee ? assigneeAgentId : mentionedAgentId;
-      const shouldReopen =
-        targetAssignee && terminalStatus === "done" && explicitResume;
-      const commentingAgentId = targetAssignee
-        ? mentionedAgentId
-        : assigneeAgentId;
-      const wakeReason = "issue_commented";
-
-      try {
-        await db.insert(companies).values({
-          id: companyId,
-          name: "Taskcore",
-          issuePrefix,
-          requireBoardApprovalForNewAgents: false,
-          defaultResponsibleUserId: "responsible-user",
-        });
-
-        await db.insert(agents).values([
-          {
-            id: assigneeAgentId,
-            companyId,
-            name: "Primary Agent",
-            role: "engineer",
-            status: "idle",
-            adapterType: "openclaw_gateway",
-            adapterConfig: {
-              url: gateway.url,
-              headers: {
-                "x-openclaw-token": "gateway-token",
-              },
-              payloadTemplate: {
-                message: "wake now",
-              },
-              waitTimeoutMs: 2_000,
-            },
-            runtimeConfig: {},
-            permissions: {},
-          },
-          {
-            id: mentionedAgentId,
-            companyId,
-            name: "Mentioned Agent",
-            role: "engineer",
-            status: "idle",
-            adapterType: "openclaw_gateway",
-            adapterConfig: {
-              url: gateway.url,
-              headers: {
-                "x-openclaw-token": "gateway-token",
-              },
-              payloadTemplate: {
-                message: "wake now",
-              },
-              waitTimeoutMs: 2_000,
-            },
-            runtimeConfig: {},
-            permissions: {},
-          },
-        ]);
-
-        await db.insert(issues).values({
-          id: issueId,
-          companyId,
-          title: "Agent feedback at completion boundary",
-          status: "todo",
-          priority: "medium",
-          responsibleUserId: "responsible-user",
-          assigneeAgentId,
-          issueNumber: 1,
-          identifier: `${issuePrefix}-1`,
-        });
-
-        const firstRun = await heartbeat.wakeup(assigneeAgentId, {
-          source: "assignment",
-          triggerDetail: "system",
-          reason: "issue_assigned",
-          payload: { issueId },
-          contextSnapshot: {
-            issueId,
-            taskId: issueId,
-            wakeReason: "issue_assigned",
-          },
-          requestedByActorType: "system",
-          requestedByActorId: null,
-        });
-
-        expect(firstRun).not.toBeNull();
-        await waitFor(async () => {
-          const run = await db
-            .select({ status: heartbeatRuns.status })
-            .from(heartbeatRuns)
-            .where(eq(heartbeatRuns.id, firstRun!.id))
-            .then((rows) => rows[0] ?? null);
-          return run?.status === "running";
-        });
-        await waitFor(() => gateway.getAgentPayloads().length === 1);
-
-        const comment = await db
-          .insert(issueComments)
-          .values({
-            companyId,
-            issueId,
-            authorAgentId: commentingAgentId,
-            createdByRunId: targetAssignee ? null : (firstRun?.id ?? null),
-            body: "@Mentioned Agent please review after I finish",
-          })
-          .returning()
-          .then((rows) => rows[0]);
-
-        const deferredRun = await heartbeat.wakeup(targetAgentId, {
-          source: "automation",
-          triggerDetail: "system",
-          reason: wakeReason,
-          payload: { issueId, commentId: comment.id },
-          contextSnapshot: {
-            issueId,
-            taskId: issueId,
-            commentId: comment.id,
-            wakeCommentId: comment.id,
-            wakeReason,
-            ...(explicitResume
-              ? { resumeIntent: true, followUpRequested: true }
-              : {}),
-            source: "comment.mention",
-          },
-          requestedByActorType: "agent",
-          requestedByActorId: commentingAgentId,
-        });
-
-        expect(deferredRun).toBeNull();
-
-        await waitFor(async () => {
-          const deferred = await db
-            .select()
-            .from(agentWakeupRequests)
-            .where(
-              and(
-                eq(agentWakeupRequests.companyId, companyId),
-                eq(agentWakeupRequests.agentId, targetAgentId),
-                eq(agentWakeupRequests.status, "deferred_issue_execution"),
-              ),
-            )
-            .then((rows) => rows[0] ?? null);
-          return Boolean(deferred);
-        });
-
-        // Running records admission. Wait for provider acceptance before
-        // simulating completion by that provider, or startup correctly rejects
-        // the already-closed task before this scenario reaches its follow-up.
-        await waitFor(() => gateway.getAgentPayloads().length >= 1);
-        await db
-          .update(issues)
-          .set({
-            status: terminalStatus,
-            completedAt: new Date(),
-            executionRunId: null,
-            executionAgentNameKey: null,
-            executionLockedAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(issues.id, issueId));
-
-        gateway.releaseFirstWait();
-
-        if (targetAssignee && !shouldReopen) {
-          await waitFor(async () => {
-            const cancelled = await db
-              .select()
-              .from(agentWakeupRequests)
-              .where(
-                and(
-                  eq(agentWakeupRequests.companyId, companyId),
-                  eq(agentWakeupRequests.agentId, targetAgentId),
-                  eq(agentWakeupRequests.status, "cancelled"),
-                ),
-              );
-            return cancelled.some(
-              (wake) =>
-                wake.error ===
-                "Deferred execution wake no longer applies to a terminal task",
-            );
-          });
-          const runs = await db
-            .select()
-            .from(heartbeatRuns)
-            .where(eq(heartbeatRuns.companyId, companyId));
-          expect(runs).toEqual([
-            expect.objectContaining({ id: firstRun!.id, status: "succeeded" }),
-          ]);
-          expect(gateway.getAgentPayloads()).toHaveLength(1);
-          const [closedIssue] = await db
-            .select()
-            .from(issues)
-            .where(eq(issues.id, issueId));
-          expect(closedIssue).toMatchObject({
-            status: terminalStatus,
-            executionRunId: null,
-          });
-          expect(closedIssue.completedAt).not.toBeNull();
-          const [retainedComment] = await db
-            .select()
-            .from(issueComments)
-            .where(eq(issueComments.id, comment.id));
-          expect(retainedComment.body).toContain(
-            "please review after I finish",
-          );
-          return;
-        }
-
-        await waitFor(() => gateway.getAgentPayloads().length === 2, 90_000);
-        await waitFor(async () => {
-          const runs = await db
-            .select()
-            .from(heartbeatRuns)
-            .where(eq(heartbeatRuns.companyId, companyId));
-          return (
-            runs.length === 2 && runs.every((run) => run.status === "succeeded")
-          );
-        }, 90_000);
-
-        const continuation = (
-          await db
-            .select()
-            .from(heartbeatRuns)
-            .where(
-              and(
-                eq(heartbeatRuns.companyId, companyId),
-                eq(heartbeatRuns.agentId, targetAgentId),
-              ),
-            )
-        ).find((run) => run.id !== firstRun!.id);
-        expect(continuation).toMatchObject({
-          agentId: targetAgentId,
-          contextSnapshot: expect.objectContaining({ issueId }),
-        });
-        const issueAfterPromotion = await db
-          .select({
-            status: issues.status,
-            completedAt: issues.completedAt,
-            assigneeAgentId: issues.assigneeAgentId,
-          })
-          .from(issues)
-          .where(eq(issues.id, issueId))
-          .then((rows) => rows[0] ?? null);
-
-        expect(issueAfterPromotion).toMatchObject({
-          status: shouldReopen ? "in_progress" : "done",
-          assigneeAgentId,
-        });
-        if (shouldReopen) expect(issueAfterPromotion?.completedAt).toBeNull();
-        else expect(issueAfterPromotion?.completedAt).not.toBeNull();
-
-        const secondPayload = gateway.getAgentPayloads()[1] ?? {};
-        expect(secondPayload.taskcore).toBeUndefined();
-        const secondWake = await readGatewayWakePayload(secondPayload);
-        expect(secondWake).toMatchObject({
-          reason: wakeReason,
-          commentIds: [comment.id],
-          latestCommentId: comment.id,
-          issue: {
-            id: issueId,
-            identifier: `${issuePrefix}-1`,
-            title: "Agent feedback at completion boundary",
-            status: shouldReopen ? "in_progress" : "done",
-            priority: "medium",
-          },
-        });
-        expect(String(secondPayload.message ?? "")).toContain(
-          "please review after I finish",
-        );
-      } finally {
-        gateway.releaseFirstWait();
-        await gateway.close();
-      }
-    },
-    120_000,
-  );
-
-  it("cancels a deferred wake containing only a comment authored by the closing run", async () => {
+    { caseName: "delivers explicit agent feedback after completion", targetAssignee: true, terminalStatus: "done", explicitResume: true, commenterCreatedTask: false },
+    // The delegating agent commented while the run it was waiting on was active.
+    // It receives the completed result; its comment does not reopen the task.
+    { caseName: "keeps a task done for its delegator's comment posted during the closing run", targetAssignee: true, terminalStatus: "done", explicitResume: true, commenterCreatedTask: true },
+    { caseName: "cancels an assignee continuation without resume intent on completed work", targetAssignee: true, terminalStatus: "done", explicitResume: false, commenterCreatedTask: false },
+    { caseName: "cancels an assignee continuation on cancelled work", targetAssignee: true, terminalStatus: "cancelled", explicitResume: true, commenterCreatedTask: false },
+  ] as const)("$caseName", async ({ targetAssignee, terminalStatus, explicitResume, commenterCreatedTask }) => {
     const gateway = await createControlledGatewayServer();
     const companyId = randomUUID();
-    const agentId = randomUUID();
+    const assigneeAgentId = randomUUID();
+    const mentionedAgentId = randomUUID();
     const issueId = randomUUID();
     const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
     const heartbeat = heartbeatService(db);
+    const targetAgentId = targetAssignee ? assigneeAgentId : mentionedAgentId;
+    const shouldReopen = targetAssignee && terminalStatus === "done" && explicitResume && !commenterCreatedTask;
+    const commentingAgentId = targetAssignee ? mentionedAgentId : assigneeAgentId;
+    const wakeReason = "issue_commented";
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Local CLI Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
+      await db.insert(agents).values([
+        {
+          id: assigneeAgentId,
+          companyId,
+          name: "Primary Agent",
+          role: "engineer",
+          status: "idle",
+          adapterType: "openclaw_gateway",
+          adapterConfig: {
+            url: gateway.url,
+            headers: {
+              "x-openclaw-token": "gateway-token",
+            },
+            payloadTemplate: {
+              message: "wake now",
+            },
+            waitTimeoutMs: 2_000,
           },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
+          runtimeConfig: {},
+          permissions: {},
         },
-        runtimeConfig: {},
-        permissions: {},
-      });
+        {
+          id: mentionedAgentId,
+          companyId,
+          name: "Mentioned Agent",
+          role: "engineer",
+          status: "idle",
+          adapterType: "openclaw_gateway",
+          adapterConfig: {
+            url: gateway.url,
+            headers: {
+              "x-openclaw-token": "gateway-token",
+            },
+            payloadTemplate: {
+              message: "wake now",
+            },
+            waitTimeoutMs: 2_000,
+          },
+          runtimeConfig: {},
+          permissions: {},
+        },
+      ]);
 
       await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Self-comment must not reopen",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
+        ...wakeIssueRow(issueId, companyId, "Agent feedback at completion boundary", assigneeAgentId, issuePrefix),
+        ...(commenterCreatedTask ? { createdByAgentId: commentingAgentId } : {}),
       });
 
-      const firstRun = await heartbeat.wakeup(agentId, {
+      const firstRun = await heartbeat.wakeup(assigneeAgentId, {
         source: "assignment",
         triggerDetail: "system",
         reason: "issue_assigned",
@@ -1647,52 +1204,40 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       });
       await waitFor(() => gateway.getAgentPayloads().length === 1);
 
-      // Local-CLI agents post comments under user auth, but stamp the heartbeat
-      // run id on each comment via createdByRunId. Simulate that here: a "user"
-      // comment that was actually authored by the run that is about to close
-      // the issue. Without the Path A guard this would trigger a reopen.
-      const selfComment = await db
+      const comment = await db
         .insert(issueComments)
         .values({
           companyId,
           issueId,
-          authorUserId: "local-cli-user",
-          createdByRunId: firstRun?.id ?? null,
-          body: "Closing comment from the same run",
+          authorAgentId: commentingAgentId,
+          createdByRunId: targetAssignee ? null : firstRun?.id ?? null,
+          body: "@Mentioned Agent please review after I finish",
         })
         .returning()
         .then((rows) => rows[0]);
 
-      const deferredRun = await heartbeat.wakeup(agentId, {
+      const deferredRun = await heartbeat.wakeup(targetAgentId, {
         source: "automation",
         triggerDetail: "system",
-        reason: "issue_commented",
-        payload: { issueId, commentId: selfComment.id },
+        reason: wakeReason,
+        payload: { issueId, commentId: comment.id },
         contextSnapshot: {
           issueId,
           taskId: issueId,
-          commentId: selfComment.id,
-          wakeCommentId: selfComment.id,
-          wakeReason: "issue_commented",
+          commentId: comment.id,
+          wakeCommentId: comment.id,
+          wakeReason,
+          ...(explicitResume ? { resumeIntent: true, followUpRequested: true } : {}),
+          source: "comment.mention",
         },
-        requestedByActorType: "user",
-        requestedByActorId: "local-cli-user",
+        requestedByActorType: "agent",
+        requestedByActorId: commentingAgentId,
       });
 
       expect(deferredRun).toBeNull();
 
       await waitFor(async () => {
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-              eq(agentWakeupRequests.status, "deferred_issue_execution"),
-            ),
-          )
-          .then((rows) => rows[0] ?? null);
+        const deferred = await selectDeferredWakeForAgent(companyId, targetAgentId);
         return Boolean(deferred);
       });
 
@@ -1703,7 +1248,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       await db
         .update(issues)
         .set({
-          status: "done",
+          status: terminalStatus,
           completedAt: new Date(),
           executionRunId: null,
           executionAgentNameKey: null,
@@ -1714,65 +1259,90 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       gateway.releaseFirstWait();
 
+      if (targetAssignee && !shouldReopen) {
+        await waitFor(async () => {
+          const cancelled = await db.select().from(agentWakeupRequests).where(and(
+            eq(agentWakeupRequests.companyId, companyId),
+            eq(agentWakeupRequests.agentId, targetAgentId),
+            eq(agentWakeupRequests.status, "cancelled"),
+          ));
+          return cancelled.some((wake) => wake.error === "Deferred execution wake no longer applies to a terminal task");
+        });
+        const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.companyId, companyId));
+        expect(runs).toEqual([expect.objectContaining({ id: firstRun!.id, status: "succeeded" })]);
+        expect(gateway.getAgentPayloads()).toHaveLength(1);
+        const [closedIssue] = await db.select().from(issues).where(eq(issues.id, issueId));
+        expect(closedIssue).toMatchObject({ status: terminalStatus, executionRunId: null });
+        expect(closedIssue.completedAt).not.toBeNull();
+        const [retainedComment] = await db.select().from(issueComments).where(eq(issueComments.id, comment.id));
+        expect(retainedComment.body).toContain("please review after I finish");
+        return;
+      }
+
+      await waitFor(() => gateway.getAgentPayloads().length === 2, 90_000);
       await waitFor(async () => {
-        const run = await db
+        const runs = await db
           .select()
           .from(heartbeatRuns)
-          .where(eq(heartbeatRuns.id, firstRun!.id))
-          .then((rows) => rows[0] ?? null);
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-            ),
-          )
-          .then(
-            (rows) =>
-              rows.find((request) => request.status === "cancelled") ?? null,
-          );
+          .where(eq(heartbeatRuns.companyId, companyId));
         return (
-          run?.status === "succeeded" &&
-          deferred?.error ===
-            "Deferred wake contained only comments authored by the finishing run"
+          runs.length === 2 && runs.every((run) => run.status === "succeeded")
         );
       }, 90_000);
 
-      expect(gateway.getAgentPayloads()).toHaveLength(1);
-      const runs = await db
-        .select()
-        .from(heartbeatRuns)
-        .where(eq(heartbeatRuns.agentId, agentId));
-      expect(runs).toHaveLength(1);
-
+      const continuation = (await db.select().from(heartbeatRuns).where(and(
+        eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.agentId, targetAgentId),
+      ))).find((run) => run.id !== firstRun!.id);
+      expect(continuation).toMatchObject({
+        agentId: targetAgentId,
+        contextSnapshot: expect.objectContaining({ issueId }),
+      });
       const issueAfterPromotion = await db
         .select({
           status: issues.status,
           completedAt: issues.completedAt,
+          assigneeAgentId: issues.assigneeAgentId,
         })
         .from(issues)
         .where(eq(issues.id, issueId))
         .then((rows) => rows[0] ?? null);
 
       expect(issueAfterPromotion).toMatchObject({
-        status: "done",
+        status: shouldReopen ? "in_progress" : "done",
+        assigneeAgentId,
       });
-      expect(issueAfterPromotion?.completedAt).not.toBeNull();
+      if (shouldReopen) expect(issueAfterPromotion?.completedAt).toBeNull();
+      else expect(issueAfterPromotion?.completedAt).not.toBeNull();
+
+      const secondPayload = gateway.getAgentPayloads()[1] ?? {};
+      expect(secondPayload.taskcore).toBeUndefined();
+      const secondWake = await readGatewayWakePayload(secondPayload);
+      expect(secondWake).toMatchObject({
+        reason: wakeReason,
+        commentIds: [comment.id],
+        latestCommentId: comment.id,
+        issue: {
+          id: issueId,
+          identifier: `${issuePrefix}-1`,
+          title: "Agent feedback at completion boundary",
+          status: shouldReopen ? "in_progress" : "done",
+          priority: "medium",
+        },
+      });
+      expect(String(secondPayload.message ?? "")).toContain(
+        "please review after I finish",
+      );
     } finally {
       gateway.releaseFirstWait();
       await gateway.close();
     }
   }, 120_000);
 
+
+
   it("promotes an interaction continuation with its full authoritative source comment after removing a coalesced self-comment", async () => {
-    const gateway = await createControlledGatewayServer(async (turn) => {
-      if (turn === 2)
-        await db
-          .update(issues)
-          .set({ status: "done" })
-          .where(eq(issues.id, issueId));
+    const gateway = await createControlledGatewayServer(async turn => {
+      if (turn === 2) await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
     });
     const companyId = randomUUID();
     const agentId = randomUUID();
@@ -1782,46 +1352,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "local-cli-user", "external-user"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Local CLI Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Local CLI Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Interaction continuation survives self-comment filtering",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Interaction continuation survives self-comment filtering", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -1865,12 +1401,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       ].join("\n");
       const sourceComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "external-user",
-          body: fullSourceInstruction,
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "external-user", fullSourceInstruction))
         .returning()
         .then((rows) => rows[0]);
 
@@ -1978,13 +1509,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     }
   }, 120_000);
 
-  it.each([
-    "linked",
-    "revoked",
-    "restart",
-    "unbound_marker",
-    "ordinary_cancellation",
-  ] as const)(
+  it.each(["linked", "revoked", "restart", "unbound_marker", "ordinary_cancellation"] as const)(
     "cancels a parked native chat source and authorizes its dedicated answer continuation (%s)",
     async (identityStatus) => {
       const gateway = await createControlledGatewayServer();
@@ -2004,13 +1529,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       const heartbeat = heartbeatService(db);
 
       try {
-        await db.insert(companies).values({
-          id: companyId,
-          name: "Taskcore",
-          issuePrefix,
-          requireBoardApprovalForNewAgents: false,
-          defaultResponsibleUserId: "responsible-user",
-        });
+        await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
         await db.insert(agents).values({
           id: agentId,
           companyId,
@@ -2103,8 +1622,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
           externalLabel: "Slack direct message",
           sessionGeneration: 1,
           isDirectMessage: true,
-          communicationGuidance:
-            "## Communication in Slack\nFrozen connection preference.",
+          communicationGuidance: "## Communication in Slack\nFrozen connection preference.",
           state: "active",
         });
         await db.insert(chatExternalPrincipals).values({
@@ -2122,13 +1640,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
           taskcoreUserId: userId,
           status: "linked",
         });
-        await db.insert(companyMemberships).values({
-          companyId,
-          principalType: "user",
-          principalId: userId,
-          status: "active",
-          membershipRole: "member",
-        });
+        await grantFixtureWorkspaceAccess(companyId, ["responsible-user", userId]);
         await db.insert(chatDeliveries).values({
           id: deliveryId,
           companyId,
@@ -2269,50 +1781,22 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
               ),
             );
         }
-        const retiredScope = {
-          companyId,
-          issueId,
-          agentId,
-          runId: sourceRunId,
-        };
-        if (
-          identityStatus === "unbound_marker" ||
-          identityStatus === "ordinary_cancellation"
-        ) {
+        const retiredScope = { companyId, issueId, agentId, runId: sourceRunId };
+        if (identityStatus === "unbound_marker" || identityStatus === "ordinary_cancellation") {
           await heartbeat.cancelRun(sourceRunId, "Fixture cancellation", {
-            errorCode:
-              identityStatus === "unbound_marker"
-                ? "external_chat_continuation"
-                : "cancelled",
-            resultJson: {
-              interactionId: randomUUID(),
-              externalChatContinuation: true,
-            },
+            errorCode: identityStatus === "unbound_marker" ? "external_chat_continuation" : "cancelled",
+            resultJson: { interactionId: randomUUID(), externalChatContinuation: true },
             suppressImmediateRecovery: true,
           });
-          expect(
-            await isRetiredExternalChatQuestionSource(db, retiredScope),
-          ).toBe(false);
-          const incidents = await db
-            .select()
-            .from(issueRecoveryActions)
-            .where(
-              and(
-                eq(issueRecoveryActions.companyId, companyId),
-                eq(issueRecoveryActions.sourceIssueId, issueId),
-              ),
-            );
-          expect(incidents).toEqual([
-            expect.objectContaining({
-              cause: "native_continuation_requires_reconciliation",
-            }),
-          ]);
-          expect(
-            await db
-              .select()
-              .from(agentWakeupRequests)
-              .where(eq(agentWakeupRequests.companyId, companyId)),
-          ).toHaveLength(0);
+          expect(await isRetiredExternalChatQuestionSource(db, retiredScope)).toBe(false);
+          const incidents = await db.select().from(issueRecoveryActions).where(and(
+            eq(issueRecoveryActions.companyId, companyId),
+            eq(issueRecoveryActions.sourceIssueId, issueId),
+          ));
+          expect(incidents).toEqual([expect.objectContaining({
+            cause: "native_continuation_requires_reconciliation",
+          })]);
+          expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, companyId))).toHaveLength(0);
           expect(gateway.getAgentPayloads()).toHaveLength(0);
           return;
         }
@@ -2336,22 +1820,10 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
             resolveNativeQuestion: resolver,
           });
           expect(await interruptedDelivery.deliver(answered.id)).toBeNull();
-          expect(
-            await isRetiredExternalChatQuestionSource(db, retiredScope),
-          ).toBe(true);
+          expect(await isRetiredExternalChatQuestionSource(db, retiredScope)).toBe(true);
           await heartbeatService(db).reconcileStrandedAssignedIssues();
-          expect(
-            await db
-              .select()
-              .from(agentWakeupRequests)
-              .where(eq(agentWakeupRequests.companyId, companyId)),
-          ).toHaveLength(0);
-          expect(
-            await db
-              .select()
-              .from(issueRecoveryActions)
-              .where(eq(issueRecoveryActions.companyId, companyId)),
-          ).toHaveLength(0);
+          expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, companyId))).toHaveLength(0);
+          expect(await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.companyId, companyId))).toHaveLength(0);
         }
         const answerDelivery = questionResponseDeliveryService(db, {
           heartbeat,
@@ -2364,56 +1836,19 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
           status: "fallback_queued",
           mode: "wake_fallback",
         });
-        expect(
-          await isRetiredExternalChatQuestionSource(db, retiredScope),
-        ).toBe(true);
-        expect(
-          await isRetiredExternalChatQuestionSource(db, {
-            ...retiredScope,
-            agentId: randomUUID(),
-          }),
-        ).toBe(false);
-        expect(
-          await isRetiredExternalChatQuestionSource(db, {
-            ...retiredScope,
-            issueId: randomUUID(),
-          }),
-        ).toBe(false);
-        expect(
-          await db
-            .select()
-            .from(issueRecoveryActions)
-            .where(
-              and(
-                eq(issueRecoveryActions.companyId, companyId),
-                eq(
-                  issueRecoveryActions.fingerprint,
-                  `native-continuation:${sourceRunId}`,
-                ),
-              ),
-            ),
-        ).toHaveLength(0);
-        const duplicateOutcomes = await Promise.all([
-          answerDelivery.deliver(answered.id),
-          answerDelivery.deliver(answered.id),
-        ]);
-        expect(
-          duplicateOutcomes.every((value) => value?.duplicate === true),
-        ).toBe(true);
-        expect(
-          await db
-            .select()
-            .from(agentWakeupRequests)
-            .where(
-              and(
-                eq(agentWakeupRequests.companyId, companyId),
-                eq(
-                  agentWakeupRequests.idempotencyKey,
-                  `question-response:${answered.id}`,
-                ),
-              ),
-            ),
-        ).toHaveLength(1);
+        expect(await isRetiredExternalChatQuestionSource(db, retiredScope)).toBe(true);
+        expect(await isRetiredExternalChatQuestionSource(db, { ...retiredScope, agentId: randomUUID() })).toBe(false);
+        expect(await isRetiredExternalChatQuestionSource(db, { ...retiredScope, issueId: randomUUID() })).toBe(false);
+        expect(await db.select().from(issueRecoveryActions).where(and(
+          eq(issueRecoveryActions.companyId, companyId),
+          eq(issueRecoveryActions.fingerprint, `native-continuation:${sourceRunId}`),
+        ))).toHaveLength(0);
+        const duplicateOutcomes = await Promise.all([answerDelivery.deliver(answered.id), answerDelivery.deliver(answered.id)]);
+        expect(duplicateOutcomes.every(value => value?.duplicate === true)).toBe(true);
+        expect(await db.select().from(agentWakeupRequests).where(and(
+          eq(agentWakeupRequests.companyId, companyId),
+          eq(agentWakeupRequests.idempotencyKey, `question-response:${answered.id}`),
+        ))).toHaveLength(1);
         await expect(
           db
             .select({ status: heartbeatRuns.status })
@@ -2448,6 +1883,9 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
           expect(deniedRun).toMatchObject({
             status: "failed",
             error: "reviewed_chat_execution_binding_not_authorized",
+            resultJson: expect.objectContaining({
+              reviewedChatBinding: { denialReason: "question_response_missing" },
+            }),
             contextSnapshot: expect.objectContaining({
               interactionId: answered.id,
               sourceRunId,
@@ -2475,8 +1913,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
             wakeCommentId: sourceComment.id,
             wakeCommentIds: [sourceComment.id],
             taskcoreExternalChatExecutionBound: true,
-            taskcoreTaskCommunicationGuidance:
-              "## Communication in Slack\nFrozen connection preference.",
+            taskcoreTaskCommunicationGuidance: `## Communication in Slack\nFrozen connection preference.\n\n${FAST_RESPONSE_AGENT_GUIDANCE}`,
             taskcoreExternalChatQuestionResponse: expect.objectContaining({
               schema: "taskcore.external_chat_question_response.v1",
               interactionId: answered.id,
@@ -2490,12 +1927,8 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
         expect(String(gateway.getAgentPayloads()[0]?.message ?? "")).toContain(
           "preserve this full source instruction",
         );
-        const restoredPrompt = String(
-          gateway.getAgentPayloads()[0]?.message ?? "",
-        );
-        expect(
-          restoredPrompt.match(/Frozen connection preference\./g),
-        ).toHaveLength(1);
+        const restoredPrompt = String(gateway.getAgentPayloads()[0]?.message ?? "");
+        expect(restoredPrompt.match(/Frozen connection preference\./g)).toHaveLength(1);
         expect(restoredPrompt).not.toContain("FORGED caller preference");
         expect(String(gateway.getAgentPayloads()[0]?.message ?? "")).toContain(
           "Preserve the original request's exact-output constraints literally.",
@@ -2571,46 +2004,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "local-cli-user", "user-1"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Local CLI Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Local CLI Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Human follow-up must survive mixed deferred batches",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Human follow-up must survive mixed deferred batches", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -2668,12 +2067,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const humanComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Real follow-up from a human after the run closes",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Real follow-up from a human after the run closes"))
         .returning()
         .then((rows) => rows[0]);
 
@@ -2696,17 +2090,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       expect(secondDeferredRun).toBeNull();
 
       await waitFor(async () => {
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-              eq(agentWakeupRequests.status, "deferred_issue_execution"),
-            ),
-          )
-          .then((rows) => rows[0] ?? null);
+        const deferred = await selectDeferredWakeForAgent(companyId, agentId);
         return Boolean(deferred);
       });
 
@@ -2781,6 +2165,211 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     }
   }, 120_000);
 
+  async function startAssignedRunWithDeferredChildCompletion(input: {
+    gateway: Awaited<ReturnType<typeof createControlledGatewayServer>>;
+    title: string;
+    firstRunComment?: boolean;
+  }) {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const issueId = randomUUID();
+    const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+    const heartbeat = heartbeatService(db);
+    await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+    await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
+    await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", input.gateway));
+    await db.insert(issues).values(wakeIssueRow(issueId, companyId, input.title, agentId, issuePrefix));
+
+    const firstRunComment = input.firstRunComment
+      ? await db.insert(issueComments)
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Start with this instruction"))
+        .returning().then((rows) => rows[0])
+      : null;
+    const firstRun = await heartbeat.wakeup(agentId, firstRunComment
+      ? {
+        source: "automation", triggerDetail: "system", reason: "issue_commented",
+        payload: { issueId, commentId: firstRunComment.id },
+        contextSnapshot: { issueId, taskId: issueId, commentId: firstRunComment.id, wakeCommentId: firstRunComment.id,
+          wakeReason: "issue_commented" },
+        requestedByActorType: "user", requestedByActorId: "user-1",
+      }
+      : {
+        source: "assignment", triggerDetail: "system", reason: "issue_assigned",
+        payload: { issueId }, contextSnapshot: { issueId, taskId: issueId, wakeReason: "issue_assigned" },
+        requestedByActorType: "user", requestedByActorId: "user-1",
+      });
+    expect(firstRun).not.toBeNull();
+    await waitFor(async () => {
+      const run = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns)
+        .where(eq(heartbeatRuns.id, firstRun!.id)).then((rows) => rows[0] ?? null);
+      return run?.status === "running";
+    });
+    await waitFor(() => input.gateway.getAgentPayloads().length >= 1);
+
+    const childCompletionIntentId = randomUUID();
+    const childCompletionWakeId = randomUUID();
+    const childCompletionContext = { issueId, taskId: issueId, wakeReason: "issue_children_completed",
+      nativeChildCompletionDecisionId: randomUUID(), completedChildIssueId: randomUUID() };
+    await db.insert(agentWakeupRequests).values([{
+      id: childCompletionIntentId, companyId, agentId, source: "automation", triggerDetail: "system",
+      reason: "issue_children_completed", status: "coalesced",
+      requestedByActorType: "system", requestedByActorId: "native-status-committer",
+      payload: { issueId, taskId: issueId }, finishedAt: new Date(),
+    }, {
+      id: childCompletionWakeId, companyId, agentId, source: "automation", triggerDetail: "system",
+      reason: "issue_execution_deferred", status: "deferred_issue_execution",
+      requestedByActorType: "system", requestedByActorId: `native-status-wake-dispatch:${childCompletionIntentId}`,
+      payload: { issueId, taskId: issueId, _taskcoreWakeContext: childCompletionContext },
+    }]);
+    return { companyId, agentId, issueId, heartbeat, firstRun: firstRun!, firstRunComment, childCompletionWakeId };
+  }
+
+  async function closeIssueAndFinishFirstRun(
+    gateway: Awaited<ReturnType<typeof createControlledGatewayServer>>,
+    issueId: string,
+    firstRunId: string,
+  ) {
+    await db.update(issues).set({
+      status: "done", completedAt: new Date(), executionRunId: null, executionAgentNameKey: null,
+      executionLockedAt: null, updatedAt: new Date(),
+    }).where(eq(issues.id, issueId));
+    gateway.releaseFirstWait();
+    await waitFor(async () => {
+      const run = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns)
+        .where(eq(heartbeatRuns.id, firstRunId)).then((rows) => rows[0] ?? null);
+      return run?.status === "succeeded";
+    }, 90_000);
+  }
+
+  it("keeps a pending child completion visible to the finish gate after a person's comment merges into its deferred wake", async () => {
+    const gateway = await createControlledGatewayServer();
+    try {
+      const { companyId, agentId, issueId, heartbeat, firstRun, childCompletionWakeId } =
+        await startAssignedRunWithDeferredChildCompletion({ gateway, title: "Child result and person comment behind a run" });
+      const pendingChildCompletion = () => hasPendingNativeChildCompletion(db, {
+        companyId, issueId, agentId, runId: firstRun.id, sourceIntentId: null,
+      });
+      expect(await pendingChildCompletion()).toBe(true);
+
+      const personComment = await db.insert(issueComments)
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Also include the summary table"))
+        .returning().then((rows) => rows[0]);
+      expect(await heartbeat.wakeup(agentId, {
+        source: "automation", triggerDetail: "system", reason: "issue_commented",
+        payload: { issueId, commentId: personComment.id },
+        contextSnapshot: { issueId, taskId: issueId, commentId: personComment.id, wakeCommentId: personComment.id,
+          wakeReason: "issue_commented" },
+        requestedByActorType: "user", requestedByActorId: "user-1",
+      })).toBeNull();
+      const merged = await selectDeferredWakeForAgent(companyId, agentId);
+      expect(merged?.id).toBe(childCompletionWakeId);
+      expect((merged?.payload as Record<string, unknown>)._taskcoreWakeContext).toMatchObject({
+        wakeReason: "issue_commented",
+        wakeReasons: ["issue_children_completed", "issue_commented"],
+        wakeCommentIds: [personComment.id],
+      });
+      expect(await pendingChildCompletion()).toBe(true);
+
+      await closeIssueAndFinishFirstRun(gateway, issueId, firstRun.id);
+      await waitFor(() => gateway.getAgentPayloads().length >= 2, 90_000);
+      const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId))
+        .orderBy(asc(heartbeatRuns.createdAt));
+      expect(runs[1]?.wakeupRequestId).toBe(childCompletionWakeId);
+      expect(String(gateway.getAgentPayloads()[1]?.message ?? "")).toContain("Also include the summary table");
+    } finally {
+      gateway.releaseFirstWait();
+      await gateway.close();
+    }
+  }, 120_000);
+
+  it("reopens a finished task when a person's comment joined a deferred system wake during the run", async () => {
+    const gateway = await createControlledGatewayServer();
+    try {
+      const { companyId, agentId, issueId, heartbeat, firstRun, childCompletionWakeId } =
+        await startAssignedRunWithDeferredChildCompletion({ gateway, title: "Person comment behind a child result" });
+
+      const personComment = await db.insert(issueComments)
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Additional requirement posted while the run was finishing"))
+        .returning().then((rows) => rows[0]);
+      const commentWake = await heartbeat.wakeup(agentId, {
+        source: "automation", triggerDetail: "system", reason: "issue_commented",
+        payload: { issueId, commentId: personComment.id },
+        contextSnapshot: { issueId, taskId: issueId, commentId: personComment.id, wakeCommentId: personComment.id,
+          wakeReason: "issue_commented" },
+        requestedByActorType: "user", requestedByActorId: "user-1",
+      });
+      expect(commentWake).toBeNull();
+      const merged = await selectDeferredWakeForAgent(companyId, agentId);
+      expect(merged).toMatchObject({ id: childCompletionWakeId, requestedByActorType: "system" });
+      expect(JSON.stringify(merged?.payload)).toContain(personComment.id);
+
+      await closeIssueAndFinishFirstRun(gateway, issueId, firstRun.id);
+
+      await waitFor(async () => {
+        const wake = await db.select({ status: agentWakeupRequests.status }).from(agentWakeupRequests)
+          .where(eq(agentWakeupRequests.id, childCompletionWakeId)).then((rows) => rows[0] ?? null);
+        return wake?.status !== "deferred_issue_execution";
+      }, 30_000);
+      const settledWake = await db.select({ status: agentWakeupRequests.status, error: agentWakeupRequests.error })
+        .from(agentWakeupRequests).where(eq(agentWakeupRequests.id, childCompletionWakeId)).then((rows) => rows[0] ?? null);
+      expect(settledWake?.error).toBeNull();
+      expect(settledWake?.status).not.toBe("cancelled");
+      await waitFor(() => gateway.getAgentPayloads().length >= 2, 90_000);
+      const issueAfter = await db.select({ status: issues.status, completedAt: issues.completedAt })
+        .from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0] ?? null);
+      expect(issueAfter).toMatchObject({ status: "in_progress", completedAt: null });
+      const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId))
+        .orderBy(asc(heartbeatRuns.createdAt));
+      expect(runs).toHaveLength(2);
+      expect(runs[1]?.wakeupRequestId).toBe(childCompletionWakeId);
+      expect(String(gateway.getAgentPayloads()[1]?.message ?? "")).toContain(
+        "Additional requirement posted while the run was finishing",
+      );
+    } finally {
+      gateway.releaseFirstWait();
+      await gateway.close();
+    }
+  }, 120_000);
+
+  it("keeps a finished task closed when the only person comment in a deferred system wake was the run's own input", async () => {
+    const gateway = await createControlledGatewayServer();
+    try {
+      const { companyId, agentId, issueId, heartbeat, firstRun, firstRunComment, childCompletionWakeId } =
+        await startAssignedRunWithDeferredChildCompletion({
+          gateway, title: "Delivered person comment behind a child result", firstRunComment: true,
+        });
+
+      const repeatedWake = await heartbeat.wakeup(agentId, {
+        source: "automation", triggerDetail: "system", reason: "issue_commented",
+        payload: { issueId, commentId: firstRunComment!.id },
+        contextSnapshot: { issueId, taskId: issueId, commentId: firstRunComment!.id, wakeCommentId: firstRunComment!.id,
+          wakeReason: "issue_commented" },
+        requestedByActorType: "user", requestedByActorId: "user-1",
+      });
+      expect(repeatedWake).toBeNull();
+      const merged = await selectDeferredWakeForAgent(companyId, agentId);
+      expect(merged?.id).toBe(childCompletionWakeId);
+      expect(JSON.stringify(merged?.payload)).toContain(firstRunComment!.id);
+
+      await closeIssueAndFinishFirstRun(gateway, issueId, firstRun.id);
+
+      await waitFor(async () => {
+        const wake = await db.select({ status: agentWakeupRequests.status }).from(agentWakeupRequests)
+          .where(eq(agentWakeupRequests.id, childCompletionWakeId)).then((rows) => rows[0] ?? null);
+        return wake?.status === "cancelled";
+      }, 90_000);
+      const issueAfter = await db.select({ status: issues.status }).from(issues)
+        .where(eq(issues.id, issueId)).then((rows) => rows[0] ?? null);
+      expect(issueAfter?.status).toBe("done");
+      const runs = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+      expect(runs.map((run) => run.id)).toEqual([firstRun.id]);
+      expect(gateway.getAgentPayloads()).toHaveLength(1);
+    } finally {
+      gateway.releaseFirstWait();
+      await gateway.close();
+    }
+  }, 120_000);
+
   it("cancels a deferred comment wake when its only queued comment is deleted before promotion", async () => {
     const gateway = await createControlledGatewayServer();
     const companyId = randomUUID();
@@ -2790,46 +2379,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Deleted follow-up must not reopen",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Deleted follow-up must not reopen", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -2858,12 +2413,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const queuedComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "Please look at this once you finish",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "Please look at this once you finish"))
         .returning()
         .then((rows) => rows[0]);
 
@@ -2886,17 +2436,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       expect(deferredRun).toBeNull();
 
       await waitFor(async () => {
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-              eq(agentWakeupRequests.status, "deferred_issue_execution"),
-            ),
-          )
-          .then((rows) => rows[0] ?? null);
+        const deferred = await selectDeferredWakeForAgent(companyId, agentId);
         return Boolean(deferred);
       });
 
@@ -2916,10 +2456,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       // The author retracts the comment before the first run finishes, so the
       // real comment-liveness query must find zero live comments left in the
       // queued batch.
-      await db
-        .update(issueComments)
-        .set({ deletedAt: new Date() })
-        .where(eq(issueComments.id, queuedComment.id));
+      await db.update(issueComments).set({ deletedAt: new Date() }).where(eq(issueComments.id, queuedComment.id));
 
       // Running records admission. Wait for provider acceptance before
       // simulating completion by that provider, or startup correctly rejects
@@ -2948,10 +2485,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       }, 90_000);
 
       const [cancelledWake] = await db
-        .select({
-          status: agentWakeupRequests.status,
-          error: agentWakeupRequests.error,
-        })
+        .select({ status: agentWakeupRequests.status, error: agentWakeupRequests.error })
         .from(agentWakeupRequests)
         .where(eq(agentWakeupRequests.id, deferredWakeId));
       expect(cancelledWake).toMatchObject({
@@ -2984,46 +2518,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "local-cli-user"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Local CLI Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Local CLI Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Self-authored note must not reopen",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Self-authored note must not reopen", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -3080,17 +2580,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       expect(deferredRun).toBeNull();
 
       await waitFor(async () => {
-        const deferred = await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(
-            and(
-              eq(agentWakeupRequests.companyId, companyId),
-              eq(agentWakeupRequests.agentId, agentId),
-              eq(agentWakeupRequests.status, "deferred_issue_execution"),
-            ),
-          )
-          .then((rows) => rows[0] ?? null);
+        const deferred = await selectDeferredWakeForAgent(companyId, agentId);
         return Boolean(deferred);
       });
 
@@ -3125,30 +2615,37 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       gateway.releaseFirstWait();
 
       await waitFor(async () => {
+        const run = await db
+          .select()
+          .from(heartbeatRuns)
+          .where(eq(heartbeatRuns.id, firstRun!.id))
+          .then((rows) => rows[0] ?? null);
         const [wake] = await db
           .select({ status: agentWakeupRequests.status })
           .from(agentWakeupRequests)
           .where(eq(agentWakeupRequests.id, queuedWake!.id));
-        return wake?.status === "cancelled";
+        return wake?.status === "cancelled" && run !== null && run.status !== "queued" && run.status !== "running";
       }, 90_000);
 
       const [cancelledWake] = await db
-        .select({
-          status: agentWakeupRequests.status,
-          error: agentWakeupRequests.error,
-        })
+        .select({ status: agentWakeupRequests.status, error: agentWakeupRequests.error })
         .from(agentWakeupRequests)
         .where(eq(agentWakeupRequests.id, queuedWake!.id));
       expect(cancelledWake).toMatchObject({
         status: "cancelled",
-        error:
-          "Deferred wake contained only comments authored by the finishing run",
+        error: "Deferred wake contained only comments authored by the finishing run",
       });
 
       // The only queued comment came from the run that just finished, so the
       // queue must not promote a second run for the same agent to re-read its
       // own note, and the issue must stay in the state the run's completion left it in.
       expect(gateway.getAgentPayloads()).toHaveLength(1);
+      const runs = await db
+        .select()
+        .from(heartbeatRuns)
+        .where(eq(heartbeatRuns.agentId, agentId));
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ id: firstRun!.id, status: "succeeded" });
       const issueAfterCompletion = await db
         .select({ status: issues.status, completedAt: issues.completedAt })
         .from(issues)
@@ -3163,12 +2660,8 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
   }, 120_000);
 
   it("promotes an interaction continuation after removing a coalesced self-authored comment", async () => {
-    const gateway = await createControlledGatewayServer(async (turn) => {
-      if (turn === 2)
-        await db
-          .update(issues)
-          .set({ status: "done" })
-          .where(eq(issues.id, issueId));
+    const gateway = await createControlledGatewayServer(async turn => {
+      if (turn === 2) await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
     });
     const companyId = randomUUID();
     const agentId = randomUUID();
@@ -3178,46 +2671,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "local-cli-user", "user-1"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Local CLI Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Local CLI Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Interaction continuation survives self-comment filtering",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Interaction continuation survives self-comment filtering", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -3255,49 +2714,45 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
         .returning()
         .then((rows) => rows[0]);
 
-      expect(
-        await heartbeat.wakeup(agentId, {
-          source: "automation",
-          triggerDetail: "system",
-          reason: "issue_commented",
-          payload: { issueId, commentId: selfComment.id },
-          contextSnapshot: {
-            issueId,
-            taskId: issueId,
-            commentId: selfComment.id,
-            wakeCommentId: selfComment.id,
-            wakeReason: "issue_commented",
-          },
-          requestedByActorType: "user",
-          requestedByActorId: "local-cli-user",
-        }),
-      ).toBeNull();
+      expect(await heartbeat.wakeup(agentId, {
+        source: "automation",
+        triggerDetail: "system",
+        reason: "issue_commented",
+        payload: { issueId, commentId: selfComment.id },
+        contextSnapshot: {
+          issueId,
+          taskId: issueId,
+          commentId: selfComment.id,
+          wakeCommentId: selfComment.id,
+          wakeReason: "issue_commented",
+        },
+        requestedByActorType: "user",
+        requestedByActorId: "local-cli-user",
+      })).toBeNull();
 
-      expect(
-        await heartbeat.wakeup(agentId, {
-          source: "automation",
-          triggerDetail: "system",
-          reason: "issue_commented",
-          payload: {
-            issueId,
-            interactionId,
-            interactionKind: "request_confirmation",
-            interactionStatus: "accepted",
-            mutation: "interaction",
-          },
-          contextSnapshot: {
-            issueId,
-            taskId: issueId,
-            interactionId,
-            interactionKind: "request_confirmation",
-            interactionStatus: "accepted",
-            wakeReason: "issue_commented",
-            source: "issue.interaction.respond",
-          },
-          requestedByActorType: "user",
-          requestedByActorId: "user-1",
-        }),
-      ).toBeNull();
+      expect(await heartbeat.wakeup(agentId, {
+        source: "automation",
+        triggerDetail: "system",
+        reason: "issue_commented",
+        payload: {
+          issueId,
+          interactionId,
+          interactionKind: "request_confirmation",
+          interactionStatus: "accepted",
+          mutation: "interaction",
+        },
+        contextSnapshot: {
+          issueId,
+          taskId: issueId,
+          interactionId,
+          interactionKind: "request_confirmation",
+          interactionStatus: "accepted",
+          wakeReason: "issue_commented",
+          source: "issue.interaction.respond",
+        },
+        requestedByActorType: "user",
+        requestedByActorId: "user-1",
+      })).toBeNull();
 
       gateway.releaseFirstWait();
 
@@ -3347,46 +2802,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Require a comment",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Require a comment", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -3407,7 +2828,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       const firstPayload = gateway.getAgentPayloads()[0] ?? {};
       expect(firstPayload.taskcore).toBeUndefined();
       expect(String(firstPayload.message ?? "")).toContain(
-        "## TaskCore Wake Payload",
+        "## Taskcore Wake Payload",
       );
       expect(String(firstPayload.message ?? "")).toContain(
         "Do not switch to another issue until you have handled this wake.",
@@ -3512,13 +2933,8 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user", "user-1"]);
 
       await db.insert(agents).values([
         {
@@ -3594,12 +3010,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       const mentionComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "@Mentioned Agent please inspect this after the current run.",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "@Mentioned Agent please inspect this after the current run."))
         .returning()
         .then((rows) => rows[0]);
 
@@ -3622,42 +3033,19 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
 
       expect(mentionRun).toBeNull();
 
-      expect(
-        await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(eq(agentWakeupRequests.agentId, mentionedAgentId)),
-      ).toEqual([]);
+      expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, mentionedAgentId))).toEqual([]);
       expect(gateway.getAgentPayloads()).toHaveLength(1);
       gateway.releaseFirstWait();
       await waitFor(async () => {
-        const runs = await db
-          .select()
-          .from(heartbeatRuns)
-          .where(eq(heartbeatRuns.agentId, primaryAgentId));
+        const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, primaryAgentId));
         // Terminal run status is persisted before comment policy and lock
         // cleanup. Observe release before checking the final queue state.
-        const [issue] = await db
-          .select({ executionRunId: issues.executionRunId })
-          .from(issues)
-          .where(eq(issues.id, issueId));
-        return (
-          runs.length === 2 &&
-          runs.every((run) => run.status === "succeeded") &&
-          issue.executionRunId === null
-        );
+        const [issue] = await db.select({ executionRunId: issues.executionRunId }).from(issues).where(eq(issues.id, issueId));
+        return runs.length === 2 && runs.every((run) => run.status === "succeeded") && issue.executionRunId === null;
       }, 90_000);
-      const mentionedRuns = await db
-        .select()
-        .from(heartbeatRuns)
-        .where(eq(heartbeatRuns.agentId, mentionedAgentId));
+      const mentionedRuns = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, mentionedAgentId));
       expect(mentionedRuns).toEqual([]);
-      expect(
-        await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(eq(agentWakeupRequests.agentId, mentionedAgentId)),
-      ).toEqual([]);
+      expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, mentionedAgentId))).toEqual([]);
 
       const issueAfterMention = await db
         .select({
@@ -3715,13 +3103,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
 
       await db.insert(agents).values([
         {
@@ -3766,26 +3148,11 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
         },
       ]);
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Mention should not steal execution ownership",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: primaryAgentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Mention should not steal execution ownership", primaryAgentId, issuePrefix));
 
       const mentionComment = await db
         .insert(issueComments)
-        .values({
-          companyId,
-          issueId,
-          authorUserId: "user-1",
-          body: "@Mentioned Agent please inspect this.",
-        })
+        .values(wakeUserCommentRow(companyId, issueId, "user-1", "@Mentioned Agent please inspect this."))
         .returning()
         .then((rows) => rows[0]);
 
@@ -3807,18 +3174,8 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       });
 
       expect(mentionRun).toBeNull();
-      expect(
-        await db
-          .select()
-          .from(heartbeatRuns)
-          .where(eq(heartbeatRuns.agentId, mentionedAgentId)),
-      ).toEqual([]);
-      expect(
-        await db
-          .select()
-          .from(agentWakeupRequests)
-          .where(eq(agentWakeupRequests.agentId, mentionedAgentId)),
-      ).toEqual([]);
+      expect(await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, mentionedAgentId))).toEqual([]);
+      expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, mentionedAgentId))).toEqual([]);
       expect(gateway.getAgentPayloads()).toEqual([]);
 
       const issueDuringMention = await db
@@ -3836,18 +3193,15 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
         executionRunId: null,
         executionAgentNameKey: null,
       });
+
     } finally {
       gateway.releaseFirstWait();
       await gateway.close();
     }
   }, 120_000);
   it("treats the automatic run summary as fallback-only when the run already posted a comment", async () => {
-    const gateway = await createControlledGatewayServer(async (turn) => {
-      if (turn === 2)
-        await db
-          .update(issues)
-          .set({ status: "done" })
-          .where(eq(issues.id, issueId));
+    const gateway = await createControlledGatewayServer(async turn => {
+      if (turn === 2) await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
     });
     const companyId = randomUUID();
     const agentId = randomUUID();
@@ -3856,46 +3210,12 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     const heartbeat = heartbeatService(db);
 
     try {
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix,
-        requireBoardApprovalForNewAgents: false,
-        defaultResponsibleUserId: "responsible-user",
-      });
+      await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
+      await grantFixtureWorkspaceAccess(companyId, ["responsible-user"]);
 
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Gateway Agent",
-        role: "engineer",
-        status: "idle",
-        adapterType: "openclaw_gateway",
-        adapterConfig: {
-          url: gateway.url,
-          headers: {
-            "x-openclaw-token": "gateway-token",
-          },
-          payloadTemplate: {
-            message: "wake now",
-          },
-          waitTimeoutMs: 2_000,
-        },
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await db.insert(agents).values(wakeGatewayAgentRow(agentId, companyId, "Gateway Agent", gateway));
 
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        title: "Use existing comment",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: "responsible-user",
-        assigneeAgentId: agentId,
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-      });
+      await db.insert(issues).values(wakeIssueRow(issueId, companyId, "Use existing comment", agentId, issuePrefix));
 
       const firstRun = await heartbeat.wakeup(agentId, {
         source: "assignment",
@@ -3946,14 +3266,9 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       expect(sourceRun?.issueCommentStatus).toBe("satisfied");
       expect(sourceRun?.issueCommentSatisfiedByCommentId).not.toBeNull();
 
-      await waitFor(async () =>
-        (
-          await db
-            .select()
-            .from(agentWakeupRequests)
-            .where(eq(agentWakeupRequests.companyId, companyId))
-        ).some((wake) => wake.reason === "issue_disposition_repair"),
-      );
+      await waitFor(async () => (await db.select().from(agentWakeupRequests)
+        .where(eq(agentWakeupRequests.companyId, companyId)))
+        .some(wake => wake.reason === "issue_disposition_repair"));
       await heartbeat.drainActiveRunExecutions();
 
       const comments = await db
@@ -3968,12 +3283,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
             comment.body === "Manual completion comment from the run.",
         ),
       ).toBe(true);
-      expect(
-        comments.some(
-          (comment) =>
-            comment.body === SUCCESSFUL_RUN_HANDOFF_REQUIRED_NOTICE_BODY,
-        ),
-      ).toBe(false);
+      expect(comments.some(comment => comment.body === SUCCESSFUL_RUN_HANDOFF_REQUIRED_NOTICE_BODY)).toBe(false);
       expect(
         comments.every((comment) => !comment.body.startsWith("## Run summary")),
       ).toBe(true);
@@ -3992,7 +3302,9 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
         wakeups.some((wakeup) => wakeup.reason === "missing_issue_comment"),
       ).toBe(false);
       expect(
-        wakeups.some((wakeup) => wakeup.reason === "issue_disposition_repair"),
+        wakeups.some(
+          (wakeup) => wakeup.reason === "issue_disposition_repair",
+        ),
       ).toBe(true);
     } finally {
       gateway.releaseFirstWait();
@@ -4013,13 +3325,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     // no-ops under suppression and would leave the promoted wake at "queued".
     const heartbeat = heartbeatService(db, { runtimeEnv: {} });
 
-    await db.insert(companies).values({
-      id: companyId,
-      name: "Taskcore",
-      issuePrefix,
-      requireBoardApprovalForNewAgents: false,
-      defaultResponsibleUserId: "responsible-user",
-    });
+    await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
     await db.insert(agents).values([
       {
         id: finishingAgentId,
@@ -4110,29 +3416,14 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     await heartbeat.cancelRun(runId, undefined, {
       errorCode: "workspace_busy",
       resultJson: {
-        executionRecovery: {
-          kind: "workspace_wait",
-          providerWorkStarted: false,
-        },
+        executionRecovery: { kind: "workspace_wait", providerWorkStarted: false },
       },
     });
 
     const [missingAgentWake, validWake, issueRow] = await Promise.all([
-      db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.id, missingAgentWakeId))
-        .then((rows) => rows[0]),
-      db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.id, validWakeId))
-        .then((rows) => rows[0]),
-      db
-        .select()
-        .from(issues)
-        .where(eq(issues.id, issueId))
-        .then((rows) => rows[0]),
+      db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, missingAgentWakeId)).then((rows) => rows[0]),
+      db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, validWakeId)).then((rows) => rows[0]),
+      db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]),
     ]);
 
     expect(missingAgentWake).toMatchObject({
@@ -4242,18 +3533,11 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     await heartbeat.cancelRun(runId, undefined, {
       errorCode: "workspace_busy",
       resultJson: {
-        executionRecovery: {
-          kind: "workspace_wait",
-          providerWorkStarted: false,
-        },
+        executionRecovery: { kind: "workspace_wait", providerWorkStarted: false },
       },
     });
 
-    const wake = await db
-      .select()
-      .from(agentWakeupRequests)
-      .where(eq(agentWakeupRequests.id, wakeId))
-      .then((rows) => rows[0]);
+    const wake = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, wakeId)).then((rows) => rows[0]);
     expect(wake).toMatchObject({
       status: "failed",
       error: "Deferred wake could not be promoted: agent is not invokable",
@@ -4272,13 +3556,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     // no-ops under suppression and would leave the promoted wake at "queued".
     const heartbeat = heartbeatService(db, { runtimeEnv: {} });
 
-    await db.insert(companies).values({
-      id: companyId,
-      name: "Taskcore",
-      issuePrefix,
-      requireBoardApprovalForNewAgents: false,
-      defaultResponsibleUserId: "responsible-user",
-    });
+    await db.insert(companies).values(wakeCompanyRow(companyId, issuePrefix));
     await db.insert(agents).values([
       {
         id: finishingAgentId,
@@ -4327,16 +3605,13 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       identifier: `${issuePrefix}-1`,
       executionRunId: runId,
     });
-    const [hold] = await db
-      .insert(issueTreeHolds)
-      .values({
-        companyId,
-        rootIssueId: issueId,
-        mode: "pause",
-        status: "active",
-        reason: "Investigating a regression",
-      })
-      .returning();
+    const [hold] = await db.insert(issueTreeHolds).values({
+      companyId,
+      rootIssueId: issueId,
+      mode: "pause",
+      status: "active",
+      reason: "Investigating a regression",
+    }).returning();
 
     const plainWakeId = randomUUID();
     await db.insert(agentWakeupRequests).values({
@@ -4352,16 +3627,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       payload: { issueId },
     });
 
-    const holdComment = await db
-      .insert(issueComments)
-      .values({
-        companyId,
-        issueId,
-        authorUserId: "hold-user",
-        body: "Please continue despite the hold",
-      })
-      .returning()
-      .then((rows) => rows[0]!);
+    const holdComment = await db.insert(issueComments).values(wakeUserCommentRow(companyId, issueId, "hold-user", "Please continue despite the hold")).returning().then((rows) => rows[0]!);
     const verifiedWakeId = randomUUID();
     await db.insert(agentWakeupRequests).values({
       id: verifiedWakeId,
@@ -4391,24 +3657,13 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     await heartbeat.cancelRun(runId, undefined, {
       errorCode: "workspace_busy",
       resultJson: {
-        executionRecovery: {
-          kind: "workspace_wait",
-          providerWorkStarted: false,
-        },
+        executionRecovery: { kind: "workspace_wait", providerWorkStarted: false },
       },
     });
 
     const [plainWake, verifiedWake] = await Promise.all([
-      db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.id, plainWakeId))
-        .then((rows) => rows[0]),
-      db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.id, verifiedWakeId))
-        .then((rows) => rows[0]),
+      db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, plainWakeId)).then((rows) => rows[0]),
+      db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, verifiedWakeId)).then((rows) => rows[0]),
     ]);
     expect(plainWake).toMatchObject({
       status: "cancelled",
@@ -4519,10 +3774,7 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
       heartbeat.cancelRun(runId, undefined, {
         errorCode: "workspace_busy",
         resultJson: {
-          executionRecovery: {
-            kind: "workspace_wait",
-            providerWorkStarted: false,
-          },
+          executionRecovery: { kind: "workspace_wait", providerWorkStarted: false },
         },
       }),
     ).rejects.toMatchObject({
@@ -4531,20 +3783,9 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
     });
 
     const [wake, issueRow, runs] = await Promise.all([
-      db
-        .select()
-        .from(agentWakeupRequests)
-        .where(eq(agentWakeupRequests.id, wakeId))
-        .then((rows) => rows[0]),
-      db
-        .select()
-        .from(issues)
-        .where(eq(issues.id, issueId))
-        .then((rows) => rows[0]),
-      db
-        .select()
-        .from(heartbeatRuns)
-        .where(eq(heartbeatRuns.companyId, companyId)),
+      db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, wakeId)).then((rows) => rows[0]),
+      db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]),
+      db.select().from(heartbeatRuns).where(eq(heartbeatRuns.companyId, companyId)),
     ]);
     expect(wake?.status).toBe("deferred_issue_execution");
     expect(issueRow?.executionRunId).toBe(runId);
