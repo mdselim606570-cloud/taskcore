@@ -14,24 +14,17 @@ import { ProcessConfigFields } from "./process/config-fields";
 import { OpenClawGatewayConfigFields } from "./openclaw-gateway/config-fields";
 import { HermesGatewayConfigFields } from "./hermes-gateway/config-fields";
 
-beforeAll(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-});
+beforeAll(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); });
 
 async function renderMarkup(node: ReactNode, expand?: string): Promise<string> {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => root.render(node));
-  if (expand)
-    await act(async () => {
-      container
-        .querySelector(`[aria-label="${expand}"]`)
-        ?.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-        );
-    });
-  const html = container.innerHTML;
+  if (expand) await act(async () => {
+    container.querySelector(`[aria-label="${expand}"]`)?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  const html = container.innerHTML + Array.from(document.body.children).filter(child => child !== container).map(child => child.outerHTML).join("");
   await act(async () => root.unmount());
   container.remove();
   return html;
@@ -42,6 +35,7 @@ async function renderSection(
   adapterType: string,
   section: AdapterConfigSection,
   config: Record<string, unknown> = {},
+  expand?: string,
 ) {
   return renderMarkup(
     <TooltipProvider>
@@ -59,6 +53,7 @@ async function renderSection(
         hideInstructionsFile
       />
     </TooltipProvider>,
+    expand,
   );
 }
 
@@ -98,20 +93,15 @@ describe("adapter configuration sections", () => {
 
   it("keeps ACP agent admission choices in the adapter section", async () => {
     const config = { provider: "acpx", acpxAgent: "claude" };
-    const adapter = await renderSection(
-      CodexLocalConfigFields,
-      "taskcore_runner",
-      "adapter",
-      config,
-    );
-    const policy = await renderSection(
-      CodexLocalConfigFields,
-      "taskcore_runner",
-      "runPolicy",
-      config,
-    );
+    const adapter = await renderSection(CodexLocalConfigFields, "taskcore_runner", "adapter", config, "ACP agent");
+    const policy = await renderSection(CodexLocalConfigFields, "taskcore_runner", "runPolicy", config);
 
-    expect(adapter).toContain('aria-label="ACP agent"');
+    const options = new DOMParser().parseFromString(adapter, "text/html").querySelectorAll('[role="option"]');
+    expect(Array.from(options, option => ({ label: option.textContent?.trim(), disabled: option.hasAttribute("data-disabled") })))
+      .toEqual(expect.arrayContaining([
+        { label: "Claude", disabled: false }, { label: "Pi", disabled: false },
+        { label: "Cursor", disabled: false }, { label: "GitHub Copilot", disabled: false },
+      ]));
     expect(adapter).not.toContain("Runner lifecycle");
     expect(policy).toContain("Runner lifecycle");
     expect(policy).not.toContain("ACP agent");
@@ -130,9 +120,9 @@ describe("adapter configuration sections", () => {
         agentCommand: "saved-command",
         warmHandleIdleMs: 1234,
       };
-      expect(
-        await renderSection(Component, type, "advanced", config),
-      ).toContain('value="saved-command"');
+      expect(await renderSection(Component, type, "advanced", config)).toContain(
+        'value="saved-command"',
+      );
       expect(
         await renderSection(Component, type, "configuration", config),
       ).not.toContain("ACP server command");
@@ -146,12 +136,7 @@ describe("adapter configuration sections", () => {
   it("keeps process command and arguments under Advanced with saved values", async () => {
     const config = { command: "node", args: ["worker.js", "--quiet"] };
     expect(
-      await renderSection(
-        ProcessConfigFields,
-        "process",
-        "configuration",
-        config,
-      ),
+      await renderSection(ProcessConfigFields, "process", "configuration", config),
     ).toBe("");
     const advanced = await renderSection(
       ProcessConfigFields,
@@ -173,9 +158,9 @@ describe("adapter configuration sections", () => {
       expect(
         await renderSection(Component, type, "configuration", config),
       ).not.toContain('value="37"');
-      expect(
-        await renderSection(Component, type, "runPolicy", config),
-      ).toContain('value="37"');
+      expect(await renderSection(Component, type, "runPolicy", config)).toContain(
+        'value="37"',
+      );
     },
   );
 });
