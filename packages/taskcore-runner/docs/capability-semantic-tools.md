@@ -2,7 +2,7 @@
 
 The semantic tool catalog is the transport-neutral surface an agent may call. It
 is a frozen set of JSON-schema descriptors — no HTTP method, path, or provider
-detail. Provider-specific shapes are produced only by _bindings_, so every
+detail. Provider-specific shapes are produced only by *bindings*, so every
 provider sees the same operation set.
 
 Each protocol action is single-sourced in its own module under
@@ -39,20 +39,30 @@ by src/catalog/catalog-docs.test.ts; update the catalog, not the numbers. -->
 `finish_task`, `block_task`, `request_review`, `write_document`,
 `request_human_input`, `register_deliverable`, `inspect_operation_result`.
 
+Active-task document tools use the task bound to the run: call `list_documents`
+with `{}` and `read_document` with `{key}`. The API bridge also exposes
+`get_task`, `list_task_documents`, `read_task_document`, `write_task_document`,
+and `comment_on_task` for explicitly selected authorized tasks. These require
+`taskId`, a UUID from task context, search, or creation. They do not infer a task
+from a document key. Their schemas identify the active-task alternative.
+MCP bridges return direct required-property descriptions with missing-field
+errors, so the caller can correct the request before execution. Validation and
+task permissions still apply to every retry.
+
 ### Optional tools (26), by group
 
-| Group                   | Tools                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------ |
-| discovery               | `search_tasks`, `list_agents`, `list_projects`, `list_goals`                   |
-| delegation_dependencies | `create_task`, `reassign_task`, `set_dependencies`                             |
-| governance              | `list_approvals`, `request_approval`, `decide_approval`, `comment_on_approval` |
-| cases                   | `list_cases`, `upsert_case`                                                    |
-| workspace_runtime       | `get_workspace_runtime`, `control_workspace_service`                           |
-| routines                | `list_routines`, `manage_routine`                                              |
-| company_skills          | `create_skill`, `update_skill`, `list_company_skills`, `sync_company_skills`   |
-| secrets                 | `list_secret_metadata`, `read_secret_value`                                    |
-| portability_admin       | `export_company`, `administer_company`                                         |
-| test_escape_hatch       | `generic_api_request`                                                          |
+| Group | Tools |
+| --- | --- |
+| discovery | `search_tasks`, `list_agents`, `list_projects`, `list_goals` |
+| delegation_dependencies | `create_task`, `reassign_task`, `set_dependencies` |
+| governance | `list_approvals`, `request_approval`, `decide_approval`, `comment_on_approval` |
+| cases | `list_cases`, `upsert_case` |
+| workspace_runtime | `get_workspace_runtime`, `control_workspace_service` |
+| routines | `list_routines`, `manage_routine` |
+| company_skills | `create_skill`, `update_skill`, `list_company_skills`, `sync_company_skills` |
+| secrets | `list_secret_metadata`, `read_secret_value` |
+| portability_admin | `export_company`, `administer_company` |
+| test_escape_hatch | `generic_api_request` |
 
 ## Descriptor shape
 
@@ -64,8 +74,8 @@ input/output JSON schemas, `disposition`, an optional `optionalGroup`,
 rules, and an abstract `mockCommandMapping`.
 
 The `mockCommandMapping` is one of `context_read`, `snapshot_read`,
-`semantic_command`, `operation_result`, or `mock_extension` — describing _what_
-the tool does against the mock, never _how_ a transport would carry it.
+`semantic_command`, `operation_result`, or `mock_extension` — describing *what*
+the tool does against the mock, never *how* a transport would carry it.
 
 ## Transport neutrality
 
@@ -73,9 +83,9 @@ Bindings, not descriptors, produce provider shapes, both derived from the same
 `visibleTools.tools` array:
 
 - `CapabilityFakeAgentToolBinding` emits `{operationId, description, inputSchema,
-outputSchema}`.
+  outputSchema}`.
 - `CapabilityCodexToolBinding` emits `{type: "function", name, description, strict:
-true, parameters}`.
+  true, parameters}`.
 
 Because both bindings derive from one array, the fake-agent and Codex operation
 surfaces are byte-identical. The [conformance suite](capability-eval-conformance.md)
