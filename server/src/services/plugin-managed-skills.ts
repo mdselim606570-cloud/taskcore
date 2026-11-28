@@ -1,7 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
-import { pluginManagedResources } from "@taskcore/db";
-import { normalizeAgentUrlKey } from "@taskcore/shared";
+import {
+  pluginManagedResources,
+} from "@taskcore/db";
+import { joinFrontmatterBlock, normalizeAgentUrlKey, splitFrontmatterBlock } from "@taskcore/shared";
 import type {
   CompanySkill,
   TaskcorePluginManifestV1,
@@ -28,6 +30,11 @@ function canonicalSkillKey(pluginKey: string, skillKey: string) {
   return `plugin/${pluginKeySlug(pluginKey)}/${skillKey}`;
 }
 
+function managedSkillName(pluginKey: string, declaration: PluginManagedSkillDeclaration) {
+  const shortPlugin = pluginKeySlug(pluginKey.split(".").at(-1)!).replace(/^plugin-/, "");
+  return `plugin-${shortPlugin}-${normalizeAgentUrlKey(declaration.slug ?? declaration.skillKey) ?? declaration.skillKey}`;
+}
+
 function yamlString(value: string) {
   return JSON.stringify(value);
 }
@@ -36,12 +43,11 @@ function buildDefaultMarkdown(
   pluginKey: string,
   declaration: PluginManagedSkillDeclaration,
 ) {
-  const description =
-    declaration.description?.trim() ||
-    `${declaration.displayName} plugin skill.`;
+  const description = declaration.description?.trim() || `${declaration.displayName} plugin skill.`;
   return [
     "---",
-    `name: ${yamlString(declaration.displayName)}`,
+    `name: ${yamlString(managedSkillName(pluginKey, declaration))}`,
+    `slug: ${yamlString(managedSkillName(pluginKey, declaration))}`,
     `description: ${yamlString(description)}`,
     `key: ${yamlString(canonicalSkillKey(pluginKey, declaration.skillKey))}`,
     "---",
@@ -53,19 +59,24 @@ function buildDefaultMarkdown(
   ].join("\n");
 }
 
-function withManagedSkillKey(markdown: string, canonicalKey: string) {
-  const keyLine = `key: ${yamlString(canonicalKey)}`;
-  const normalized = markdown.replace(/\r\n/g, "\n");
-  const frontmatter = /^---\n([\s\S]*?)\n---(\n?)/.exec(normalized);
-  if (!frontmatter) {
-    return ["---", keyLine, "---", "", normalized].join("\n");
-  }
-
-  const currentBody = frontmatter[1] ?? "";
-  const nextBody = /^key\s*:/m.test(currentBody)
-    ? currentBody.replace(/^key\s*:.*$/m, keyLine)
-    : [currentBody, keyLine].filter(Boolean).join("\n");
-  return `---\n${nextBody}\n---${frontmatter[2] ?? ""}${normalized.slice(frontmatter[0].length)}`;
+function withManagedSkillKey(markdown: string, canonicalKey: string, name: string) {
+  const block = splitFrontmatterBlock(markdown.replace(/\r\n/g, "\n"));
+  const fields: Record<string, string> = { key: canonicalKey, name, slug: name };
+  const seen = new Set<string>();
+  let continuation = false;
+  const lines = block.frontmatterText.split("\n").flatMap(line => {
+    const field = /^(key|name|slug|"(?:key|name|slug)"|'(?:key|name|slug)')\s*:/.exec(line);
+    if (field) {
+      const key = field[1].replace(/["']/g, "");
+      seen.add(key); continuation = true;
+      return [`${key}: ${yamlString(fields[key])}`];
+    }
+    if (continuation && /^(?:\s|$)/.test(line)) return [];
+    continuation = false;
+    return [line];
+  });
+  for (const [key, value] of Object.entries(fields)) if (!seen.has(key)) lines.push(`${key}: ${yamlString(value)}`);
+  return joinFrontmatterBlock({ ...block, hasFrontmatter: true, frontmatterText: lines.join("\n") });
 }
 
 function buildPackageFiles(
@@ -76,7 +87,7 @@ function buildPackageFiles(
   const canonicalKey = canonicalSkillKey(pluginKey, declaration.skillKey);
   const files: Record<string, string> = {
     [`${root}/SKILL.md`]: declaration.markdown?.trim()
-      ? withManagedSkillKey(declaration.markdown, canonicalKey)
+      ? withManagedSkillKey(declaration.markdown, canonicalKey, managedSkillName(pluginKey, declaration))
       : buildDefaultMarkdown(pluginKey, declaration),
   };
   for (const file of declaration.files ?? []) {
@@ -94,9 +105,7 @@ function buildDeclaredSkillFiles(
   const prefix = `${root}/`;
   const files: Record<string, string> = {};
   for (const [filePath, content] of Object.entries(packageFiles)) {
-    files[
-      filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath
-    ] = content;
+    files[filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath] = content;
   }
   return files;
 }
@@ -108,10 +117,13 @@ function buildSkillDefaults(
   return {
     skillKey: declaration.skillKey,
     displayName: declaration.displayName,
-    slug: declaration.slug ?? declaration.skillKey,
+    slug: managedSkillName(pluginKey, declaration),
     description: declaration.description ?? null,
     canonicalKey: canonicalSkillKey(pluginKey, declaration.skillKey),
-    files: ["SKILL.md", ...(declaration.files ?? []).map((file) => file.path)],
+    files: [
+      "SKILL.md",
+      ...(declaration.files ?? []).map((file) => file.path),
+    ],
   };
 }
 
@@ -153,9 +165,7 @@ export function pluginManagedSkillService(
   const skills = companySkillService(db);
 
   function declarationFor(skillKey: string) {
-    const declaration = options.manifest?.skills?.find(
-      (skill) => skill.skillKey === skillKey,
-    );
+    const declaration = options.manifest?.skills?.find((skill) => skill.skillKey === skillKey);
     if (!declaration) {
       throw notFound(`Managed skill declaration not found: ${skillKey}`);
     }
@@ -166,14 +176,12 @@ export function pluginManagedSkillService(
     return db
       .select()
       .from(pluginManagedResources)
-      .where(
-        and(
-          eq(pluginManagedResources.companyId, companyId),
-          eq(pluginManagedResources.pluginId, options.pluginId),
-          eq(pluginManagedResources.resourceKind, MANAGED_SKILL_RESOURCE_KIND),
-          eq(pluginManagedResources.resourceKey, skillKey),
-        ),
-      )
+      .where(and(
+        eq(pluginManagedResources.companyId, companyId),
+        eq(pluginManagedResources.pluginId, options.pluginId),
+        eq(pluginManagedResources.resourceKind, MANAGED_SKILL_RESOURCE_KIND),
+        eq(pluginManagedResources.resourceKey, skillKey),
+      ))
       .then((rows) => rows[0] ?? null);
   }
 
@@ -227,10 +235,7 @@ export function pluginManagedSkillService(
     declaration: PluginManagedSkillDeclaration,
   ): Promise<PluginManagedSkillResolution["defaultDrift"]> {
     if (!skill) return null;
-    const declaredFiles = buildDeclaredSkillFiles(
-      options.pluginKey,
-      declaration,
-    );
+    const declaredFiles = buildDeclaredSkillFiles(options.pluginKey, declaration);
     const currentFiles: Record<string, string | null> = {};
     const paths = new Set([
       ...Object.keys(declaredFiles),
@@ -243,20 +248,14 @@ export function pluginManagedSkillService(
         continue;
       }
       try {
-        currentFiles[filePath] =
-          (await skills.readFile(companyId, skill.id, filePath))?.content ??
-          null;
+        currentFiles[filePath] = (await skills.readFile(companyId, skill.id, filePath))?.content ?? null;
       } catch {
         currentFiles[filePath] = null;
       }
     }
 
     const changedFiles = [...paths]
-      .filter(
-        (filePath) =>
-          (currentFiles[filePath] ?? null) !==
-          (declaredFiles[filePath] ?? null),
-      )
+      .filter((filePath) => (currentFiles[filePath] ?? null) !== (declaredFiles[filePath] ?? null))
       .sort((left, right) => left.localeCompare(right));
     return changedFiles.length > 0 ? { changedFiles } : null;
   }
@@ -282,13 +281,9 @@ export function pluginManagedSkillService(
     declaration: PluginManagedSkillDeclaration,
     mode: "reconcile" | "reset",
   ) {
-    const beforeByKey =
-      mode === "reconcile"
-        ? await skills.getByKey(
-            companyId,
-            canonicalSkillKey(options.pluginKey, declaration.skillKey),
-          )
-        : null;
+    const beforeByKey = mode === "reconcile"
+      ? await skills.getByKey(companyId, canonicalSkillKey(options.pluginKey, declaration.skillKey))
+      : null;
     if (beforeByKey) {
       await upsertBinding(companyId, declaration, beforeByKey.id);
       return { skill: beforeByKey, status: "relinked" as const };
@@ -296,24 +291,18 @@ export function pluginManagedSkillService(
     const results = await skills.importPackageFiles(
       companyId,
       buildPackageFiles(options.pluginKey, declaration),
-      { onConflict: "replace" },
+      { onConflict: "replace", allowSlugCollision: true },
     );
-    const imported =
-      results.find(
-        (result) =>
-          result.skill.key ===
-            canonicalSkillKey(options.pluginKey, declaration.skillKey) ||
-          result.originalSlug === (declaration.slug ?? declaration.skillKey) ||
-          result.originalSlug === declaration.skillKey,
-      )?.skill ??
-      results[0]?.skill ??
-      null;
+    const imported = results.find((result) =>
+      result.skill.key === canonicalSkillKey(options.pluginKey, declaration.skillKey)
+      || result.originalSlug === (declaration.slug ?? declaration.skillKey)
+      || result.originalSlug === declaration.skillKey
+    )?.skill ?? results[0]?.skill ?? null;
     if (!imported) {
       throw notFound(`Managed skill was not imported: ${declaration.skillKey}`);
     }
     await upsertBinding(companyId, declaration, imported.id);
-    const status: PluginManagedSkillResolution["status"] =
-      mode === "reset" ? "reset" : "created";
+    const status: PluginManagedSkillResolution["status"] = mode === "reset" ? "reset" : "created";
     return { skill: imported, status };
   }
 
@@ -322,12 +311,7 @@ export function pluginManagedSkillService(
     const binding = await getBinding(companyId, skillKey);
     if (!binding) return resolvedSkill(companyId, declaration, null, "missing");
     const skill = await getSkill(companyId, binding.resourceId);
-    return resolvedSkill(
-      companyId,
-      declaration,
-      skill,
-      skill ? "resolved" : "missing",
-    );
+    return resolvedSkill(companyId, declaration, skill, skill ? "resolved" : "missing");
   }
 
   async function reconcile(skillKey: string, companyId: string) {
@@ -337,11 +321,7 @@ export function pluginManagedSkillService(
       await upsertBinding(companyId, declaration, current.skill.id);
       return current;
     }
-    const imported = await importDeclaredSkill(
-      companyId,
-      declaration,
-      "reconcile",
-    );
+    const imported = await importDeclaredSkill(companyId, declaration, "reconcile");
     await logActivity(db, {
       companyId,
       actorType: "plugin",
@@ -355,12 +335,7 @@ export function pluginManagedSkillService(
         status: imported.status,
       },
     });
-    return resolvedSkill(
-      companyId,
-      declaration,
-      imported.skill,
-      imported.status,
-    );
+    return resolvedSkill(companyId, declaration, imported.skill, imported.status);
   }
 
   async function reset(skillKey: string, companyId: string) {
