@@ -7,13 +7,11 @@ const BOUND_EXTERNAL_CHAT_PROVIDERS = [
   "microsoft-teams",
   "telegram",
   "imessage-photon",
+  "speko",
 ] as const;
 
 export function boundExternalChatProvider(source: unknown) {
-  return (
-    BOUND_EXTERNAL_CHAT_PROVIDERS.find(
-      (provider) =>
-        source === `chat:${provider}` || source === `chat:${provider}:recovery`,
-    ) ?? null
-  );
+  return BOUND_EXTERNAL_CHAT_PROVIDERS.find(
+    (provider) => source === `chat:${provider}` || source === `chat:${provider}:recovery`,
+  ) ?? null;
 }
