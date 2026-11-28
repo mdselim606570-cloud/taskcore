@@ -40,24 +40,19 @@ describe("resolveProtocol", () => {
     [undefined, "grpc", "@opentelemetry/exporter-trace-otlp-grpc"],
     ["", "grpc", "@opentelemetry/exporter-trace-otlp-grpc"],
     ["grpc", "grpc", "@opentelemetry/exporter-trace-otlp-grpc"],
-    [
-      "http/protobuf",
-      "http/protobuf",
-      "@opentelemetry/exporter-trace-otlp-proto",
-    ],
+    ["http/protobuf", "http/protobuf", "@opentelemetry/exporter-trace-otlp-proto"],
     ["http/json", "http/json", "@opentelemetry/exporter-trace-otlp-http"],
     ["HTTP/JSON", "http/json", "@opentelemetry/exporter-trace-otlp-http"],
-  ])(
-    "maps OTEL_EXPORTER_OTLP_PROTOCOL=%s to %s",
-    async (raw, protocol, packageName) => {
-      if (raw === undefined) delete process.env[PROTOCOL_ENV];
-      else process.env[PROTOCOL_ENV] = raw;
+    // Surrounding space is trimmed before the switch, not only letter case.
+    ["  HTTP/PROTOBUF  ", "http/protobuf", "@opentelemetry/exporter-trace-otlp-proto"],
+  ])("maps OTEL_EXPORTER_OTLP_PROTOCOL=%s to %s", async (raw, protocol, packageName) => {
+    if (raw === undefined) delete process.env[PROTOCOL_ENV];
+    else process.env[PROTOCOL_ENV] = raw;
 
-      const { resolveProtocol } = await importFreshInstrumentation();
+    const { resolveProtocol } = await importFreshInstrumentation();
 
-      expect(resolveProtocol()).toEqual({ protocol, packageName });
-    },
-  );
+    expect(resolveProtocol()).toEqual({ protocol, packageName });
+  });
 
   it("warns and falls back to grpc on an unrecognized protocol", async () => {
     process.env[PROTOCOL_ENV] = "carrier-pigeon";
@@ -67,10 +62,15 @@ describe("resolveProtocol", () => {
 
     const { resolveProtocol } = await importFreshInstrumentation();
 
-    expect(resolveProtocol().protocol).toBe("grpc");
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("carrier-pigeon"),
-    );
+    // The fallback must also select the grpc exporter package, not just a
+    // grpc-labeled protocol.
+    expect(resolveProtocol()).toEqual({
+      protocol: "grpc",
+      packageName: "@opentelemetry/exporter-trace-otlp-grpc",
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("carrier-pigeon"));
+    // One unknown input logs exactly one warning, not one per lookup.
+    expect(warn).toHaveBeenCalledOnce();
   });
 });
 
@@ -101,13 +101,9 @@ describe("checkExactPeerVersions", () => {
   it("passes when the installed version matches the declared version exactly", async () => {
     const { checkExactPeerVersions } = await importFreshInstrumentation();
     const require = createRequire(import.meta.url);
-    const vitestVersion = (
-      require("vitest/package.json") as { version: string }
-    ).version;
+    const vitestVersion = (require("vitest/package.json") as { version: string }).version;
 
-    const result = checkExactPeerVersions(["vitest"], {
-      vitest: vitestVersion,
-    });
+    const result = checkExactPeerVersions(["vitest"], { vitest: vitestVersion });
 
     expect(result).toEqual({ ok: true });
   });
@@ -115,18 +111,13 @@ describe("checkExactPeerVersions", () => {
   it("reports a package as missing when it cannot be resolved", async () => {
     const { checkExactPeerVersions } = await importFreshInstrumentation();
 
-    const result = checkExactPeerVersions(
-      ["@taskcore/does-not-exist-anywhere"],
-      {
-        "@taskcore/does-not-exist-anywhere": "1.0.0",
-      },
-    );
+    const result = checkExactPeerVersions(["@taskcore/does-not-exist-anywhere"], {
+      "@taskcore/does-not-exist-anywhere": "1.0.0",
+    });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.diagnostic).toContain(
-        "@opentelemetry/* packages are not installed",
-      );
+      expect(result.diagnostic).toContain("@opentelemetry/* packages are not installed");
       expect(result.diagnostic).toContain("@taskcore/does-not-exist-anywhere");
     }
   });
@@ -134,9 +125,7 @@ describe("checkExactPeerVersions", () => {
   it("reports a package as mismatched when the installed version differs from the declared version", async () => {
     const { checkExactPeerVersions } = await importFreshInstrumentation();
     const require = createRequire(import.meta.url);
-    const vitestVersion = (
-      require("vitest/package.json") as { version: string }
-    ).version;
+    const vitestVersion = (require("vitest/package.json") as { version: string }).version;
 
     const result = checkExactPeerVersions(["vitest"], {
       vitest: "0.0.0-not-the-installed-version",
@@ -144,13 +133,9 @@ describe("checkExactPeerVersions", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.diagnostic).toContain(
-        "a package is installed at an unsupported version",
-      );
+      expect(result.diagnostic).toContain("a package is installed at an unsupported version");
       expect(result.diagnostic).toContain(`vitest@${vitestVersion}`);
-      expect(result.diagnostic).toContain(
-        "expected 0.0.0-not-the-installed-version",
-      );
+      expect(result.diagnostic).toContain("expected 0.0.0-not-the-installed-version");
     }
   });
 });
@@ -205,12 +190,9 @@ describe("bootstrapOtel post-gate load failure", () => {
     // that passed the gate but failed to load.
     const FAKE_ROOT = "/fake-otel-pkg";
     const require = createRequire(import.meta.url);
-    const peerDependencies =
-      (
-        require("../../package.json") as {
-          peerDependencies?: Record<string, string>;
-        }
-      ).peerDependencies ?? {};
+    const peerDependencies = (
+      require("../../package.json") as { peerDependencies?: Record<string, string> }
+    ).peerDependencies ?? {};
 
     vi.resetModules();
     vi.doMock("node:fs", async (importOriginal) => {
@@ -218,15 +200,10 @@ describe("bootstrapOtel post-gate load failure", () => {
       return {
         ...actual,
         existsSync: (path: unknown) =>
-          String(path).startsWith(FAKE_ROOT)
-            ? true
-            : actual.existsSync(path as never),
+          String(path).startsWith(FAKE_ROOT) ? true : actual.existsSync(path as never),
         readFileSync: (path: unknown, options?: unknown) => {
           const asString = String(path);
-          if (
-            asString.startsWith(FAKE_ROOT) &&
-            asString.endsWith("package.json")
-          ) {
+          if (asString.startsWith(FAKE_ROOT) && asString.endsWith("package.json")) {
             const name = decodeURIComponent(
               asString.slice(FAKE_ROOT.length + 1, -"/package.json".length),
             );
@@ -281,15 +258,20 @@ describe("getStartupTracer", () => {
     // startup seam calls, so the caller needs no null check.
     expect(tracer).not.toBeNull();
     expect(typeof tracer.startSpan).toBe("function");
-    // A no-op tracer must open and end a span without throwing.
-    expect(() => tracer.startSpan("workspace.resolve").end()).not.toThrow();
+    // A no-op tracer must carry attribute, status, and end calls without
+    // throwing: the startup seam sets attributes and status before it ends.
+    expect(() => {
+      const span = tracer.startSpan("workspace.resolve");
+      span.setAttribute("k", "v");
+      span.setStatus({ code: 0 });
+      span.end();
+    }).not.toThrow();
   });
 
   it("loads no OTel SDK package when the endpoint is unset", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const { getStartupTracer, instrumentationReady } =
-      await importFreshInstrumentation();
+    const { getStartupTracer, instrumentationReady } = await importFreshInstrumentation();
 
     // The endpoint is unset, so the bootstrap never runs and no SDK package
     // import is attempted; readiness resolves at once.
@@ -305,10 +287,27 @@ describe("getStartupTracer", () => {
     // The bootstrap "packages are not installed" diagnostic must not fire on
     // this path. That message comes only from the endpoint-set bootstrap.
     for (const call of warn.mock.calls) {
-      expect(String(call[0])).not.toContain(
-        "@opentelemetry/* packages are not installed",
-      );
+      expect(String(call[0])).not.toContain("@opentelemetry/* packages are not installed");
     }
+  });
+});
+
+describe("getStartupTraceContext", () => {
+  it("returns a tracer and a parent-context helper that never throw when the endpoint is unset", async () => {
+    const { getStartupTraceContext } = await importFreshInstrumentation();
+
+    const traceContext = getStartupTraceContext();
+
+    // The tracer handle carries the same span surface as getStartupTracer.
+    expect(() => {
+      const span = traceContext.tracer.startSpan("runtime.exec");
+      span.setAttribute("k", "v");
+      span.setStatus({ code: 0 });
+      span.end();
+    }).not.toThrow();
+    // The helper never throws. It returns a parent token when the api
+    // resolves, or `undefined` from the no-op fallback when it does not.
+    expect(() => traceContext.contextWithSpan({})).not.toThrow();
   });
 });
 
@@ -342,27 +341,25 @@ const otelSdk = (() => {
     const require = createRequire(import.meta.url);
     return {
       api: require("@opentelemetry/api") as typeof import("@opentelemetry/api"),
-      sdk: require("@opentelemetry/sdk-trace-base") as typeof import("@opentelemetry/sdk-trace-base"),
+      sdk: require("@opentelemetry/sdk-trace") as typeof import("@opentelemetry/sdk-trace"),
     };
   } catch {
     return null;
   }
 })();
 
-const hrTimeToMs = (time: [number, number]): number =>
-  time[0] * 1000 + time[1] / 1e6;
+const hrTimeToMs = (time: [number, number]): number => time[0] * 1000 + time[1] / 1e6;
 
 describe.skipIf(!otelSdk)("recordProviderPluginSpan native duration", () => {
   it("opens the span at the true start time and ends it at the true end time", async () => {
     const { api, sdk } = otelSdk!;
     const exporter = new sdk.InMemorySpanExporter();
-    const provider = new sdk.BasicTracerProvider({
-      spanProcessors: [new sdk.SimpleSpanProcessor(exporter)],
+    const provider = new sdk.TracerProvider({
+      spanProcessors: [new sdk.SimpleSpanProcessor({ exporter })],
     });
     api.trace.setGlobalTracerProvider(provider);
     try {
-      const { recordProviderPluginSpan } =
-        await import("../instrumentation.js");
+      const { recordProviderPluginSpan } = await import("../instrumentation.js");
       const startTimeMs = Date.now() - 4500;
       const endTimeMs = startTimeMs + 4500;
       recordProviderPluginSpan({
@@ -380,31 +377,42 @@ describe.skipIf(!otelSdk)("recordProviderPluginSpan native duration", () => {
       expect(finished).toHaveLength(1);
       const span = finished[0]!;
       expect(span.name).toBe("sandbox.daytona.ensureDirectory");
-      expect(Math.round(hrTimeToMs(span.startTime as [number, number]))).toBe(
-        startTimeMs,
-      );
-      expect(Math.round(hrTimeToMs(span.endTime as [number, number]))).toBe(
-        endTimeMs,
-      );
+      expect(Math.round(hrTimeToMs(span.startTime as [number, number]))).toBe(startTimeMs);
+      expect(Math.round(hrTimeToMs(span.endTime as [number, number]))).toBe(endTimeMs);
       // The native width equals the true wall-clock difference, not near zero.
-      expect(Math.round(hrTimeToMs(span.duration as [number, number]))).toBe(
-        4500,
-      );
+      expect(Math.round(hrTimeToMs(span.duration as [number, number]))).toBe(4500);
     } finally {
       api.trace.disable();
     }
   });
 
+  it("exports an earlier lifecycle as a separate trace linked to its observer",async()=>{
+    const {api,sdk}=otelSdk!;
+    const exporter=new sdk.InMemorySpanExporter();
+    const provider=new sdk.TracerProvider({spanProcessors:[new sdk.SimpleSpanProcessor({ exporter })]});
+    api.trace.setGlobalTracerProvider(provider);
+    try {
+      const {recordProviderPluginSpan}=await import("../instrumentation.js");
+      const parent={traceId:"0af7651916cd43dd8448eb211c80319c",spanId:"b7ad6b7169203331",traceFlags:1};
+      const end=Date.now()-100;
+      recordProviderPluginSpan({name:"plugin.remote.lifecycle",parent,linked:true,attributes:{},startTimeMs:end-500,endTimeMs:end});
+      const span=exporter.getFinishedSpans()[0]!;
+      expect(span.parentSpanContext).toBeUndefined();
+      expect(span.spanContext().traceId).not.toBe(parent.traceId);
+      expect(span.links[0].context).toMatchObject(parent);
+      expect(Math.round(hrTimeToMs(span.duration as [number,number]))).toBe(500);
+    } finally {api.trace.disable();}
+  });
+
   it("opens and ends the span now when the timestamp pair is absent", async () => {
     const { api, sdk } = otelSdk!;
     const exporter = new sdk.InMemorySpanExporter();
-    const provider = new sdk.BasicTracerProvider({
-      spanProcessors: [new sdk.SimpleSpanProcessor(exporter)],
+    const provider = new sdk.TracerProvider({
+      spanProcessors: [new sdk.SimpleSpanProcessor({ exporter })],
     });
     api.trace.setGlobalTracerProvider(provider);
     try {
-      const { recordProviderPluginSpan } =
-        await import("../instrumentation.js");
+      const { recordProviderPluginSpan } = await import("../instrumentation.js");
       recordProviderPluginSpan({
         name: "sandbox.daytona.pack",
         parent: {
@@ -417,11 +425,26 @@ describe.skipIf(!otelSdk)("recordProviderPluginSpan native duration", () => {
       const finished = exporter.getFinishedSpans();
       expect(finished).toHaveLength(1);
       // The synchronous open-and-end path yields a near-zero native width.
-      expect(
-        hrTimeToMs(finished[0]!.duration as [number, number]),
-      ).toBeLessThan(1000);
+      expect(hrTimeToMs(finished[0]!.duration as [number, number])).toBeLessThan(1000);
     } finally {
       api.trace.disable();
     }
   });
+});
+
+it("gives a linked lifecycle an explicit root context and a host-owned observer link",async()=>{
+ const root={},active={};const end=vi.fn();
+ const startSpan=vi.fn(()=>({end,setStatus:vi.fn(),spanContext:()=>({traceId:"a".repeat(32),spanId:"b".repeat(16),traceFlags:1})}));
+ const setSpanContext=vi.fn(()=>active);
+ vi.doMock("node:module",()=>({createRequire:()=>()=>({ROOT_CONTEXT:root,context:{active:()=>active},trace:{getTracer:()=>({startSpan}),setSpanContext}})}));
+ try {
+  const {recordProviderPluginSpan}=await importFreshInstrumentation();
+  const parent={traceId:"0af7651916cd43dd8448eb211c80319c",spanId:"b7ad6b7169203331",traceFlags:1};
+  recordProviderPluginSpan({name:"plugin.remote.lifecycle",parent,linked:true,attributes:{},startTimeMs:100,endTimeMs:500});
+  expect(startSpan).toHaveBeenCalledWith("plugin.remote.lifecycle",{attributes:{},startTime:100,links:[{context:{...parent,isRemote:true}}]},root);
+  expect(setSpanContext).not.toHaveBeenCalled();expect(end).toHaveBeenCalledWith(500);
+  startSpan.mockClear();
+  recordProviderPluginSpan({name:"plugin.remote.lifecycle",parent:{...parent,traceFlags:0},linked:true,attributes:{},startTimeMs:100,endTimeMs:500});
+  expect(startSpan).not.toHaveBeenCalled();
+ } finally {vi.doUnmock("node:module");vi.resetModules();}
 });
