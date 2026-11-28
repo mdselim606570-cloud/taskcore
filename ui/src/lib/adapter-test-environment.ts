@@ -72,9 +72,7 @@ export function resolveAdapterTestEnvironmentId(input: {
     resolved === null ||
     input.visibleEnvironmentIds.includes(resolved);
   const landsOnLocal =
-    resolved === null ||
-    resolved === localDefaultId ||
-    !resolvedNamesVisibleEnvironment;
+    resolved === null || resolved === localDefaultId || !resolvedNamesVisibleEnvironment;
   if (!landsOnLocal) {
     return resolved;
   }
@@ -88,9 +86,9 @@ export function resolveAdapterTestEnvironmentId(input: {
  * Find the active managed sandbox environment id in an environment list. The
  * platform provisioner stamps the managed environment with
  * `metadata.managedByTaskcore` (see `isPlatformManagedEnvironment`). The
- * local-default environment also carries that stamp, so this function excludes
- * the `local` driver and returns the non-local managed environment. The function
- * selects only an `active` environment, never an `archived` one, so the Test
+ * local-default environment and managed plugin environment rows also carry
+ * that stamp, so this function requires the `sandbox` driver and never
+ * mistakes a plugin row for the managed sandbox. The function selects only an `active` environment, never an `archived` one, so the Test
  * resolution matches the server run-time resolver that requires an active
  * managed sandbox (see `findManagedSandboxEnvironment`). The Test resolution
  * uses this id as the redirect target under the managed-sandbox-only policy. The
@@ -103,7 +101,7 @@ export function resolveManagedSandboxEnvironmentId(
   if (!environments) return null;
   const managed = environments.find(
     (environment) =>
-      environment.driver !== "local" &&
+      environment.driver === "sandbox" &&
       environment.status === "active" &&
       environment.metadata?.managedByTaskcore === true,
   );
@@ -124,8 +122,7 @@ export function resolveLocalDefaultEnvironmentId(
   if (!environments) return null;
   const local = environments.find(
     (environment) =>
-      environment.driver === "local" &&
-      environment.metadata?.defaultForInstance === true,
+      environment.driver === "local" && environment.metadata?.defaultForInstance === true,
   );
   return local?.id ?? null;
 }
