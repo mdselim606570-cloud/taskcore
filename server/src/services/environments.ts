@@ -1,5 +1,18 @@
+import { createReusableLeaseHandoff, preserveReusableLeaseHandoff, SUPERSEDED_REUSABLE_SANDBOX_KEY, withoutReusableLeaseHandoff } from "./environment-lease-handoff.js";
+import { promoteDeferredWorkIntents } from "./work-intent-outbox.js";
+import { clearRemoteWorkspaceLocationForReleasedLease } from "./remote-workspace-snapshot-retention.js";
+import { notifyNativeEnvironmentSettlement } from "./native-environment-settlement-notifications.js";
+import { notifyRetainedNativeSessionCleanup } from "./retained-native-session-cleanup-notifications.js";
+import { notifyChatInboundWakeNotices } from "./chat-inbound-wake-notice-notifications.js";
+import { notifyEnvironmentCleanup } from "./environment-cleanup-notifications.js";
+import { notifyDeferredExecutionWork } from "./deferred-execution-notifications.js";
+import { withoutCleanupVerification } from "./cleanup-verification-proof.js";
+import { withEnvironmentLeaseController } from "./environment-lease-controller.js";
+import { retryTransientLockContention } from "./transient-lock-contention.js";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+
+import { SANDBOX_PLATFORM_PROBE_METADATA_KEY } from "./environment-custom-image-runtime.js";
+import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@taskcore/db";
 import {
   agents,
@@ -8,8 +21,10 @@ import {
   companySecretBindings,
   environmentCustomImageSetupSessions,
   environmentLeases,
+  sandboxCreationOperations,
   environments,
   executionWorkspaces,
+  heartbeatRuns,
   instanceSettings,
   issues,
   projects,
@@ -38,6 +53,66 @@ import {
   stockHash,
   type ManagedResourceStockStatus,
 } from "./managed-resource-drift.js";
+import {
+  archiveManagedPluginEnvironment as archiveManagedPluginEnvironmentRow,
+  ensureManagedPluginEnvironment as ensureManagedPluginEnvironmentRow,
+  findManagedPluginEnvironment as findManagedPluginEnvironmentRow,
+  type ManagedPluginEnvironmentInput,
+  type ManagedPluginEnvironmentReconcileAction,
+} from "./managed-plugin-environments.js";
+
+/** Lease policies whose sandbox outlives its run: a reusable warm sandbox, and a
+ * retain-on-failure sandbox kept stopped as a workspace-restore source. The
+ * delete blast radius, the atomic delete guard and the consented teardown must
+ * all use this one list, or a delete can orphan a sandbox. */
+export const KEPT_SANDBOX_LEASE_POLICIES = ["reuse_by_environment", "retain_on_failure"] as const;
+
+/**
+ * Record a started sandbox as its creation operation's lease. The provider has
+ * already created the sandbox, so losing a lock race here must not fail the
+ * run. This transaction locks the run row, then the lease insert takes a
+ * key-share lock on its parent issue and workspace; a writer holding one of
+ * those and then waiting for the run closes a lock cycle and PostgreSQL aborts
+ * this transaction. The rollback is whole (the operation stays `pending` and
+ * no lease row exists), so a bounded fresh attempt re-proves every check.
+ * `attach` must therefore only write through `tx`.
+ */
+export async function attachSandboxCreation(db: Db, id: string, scope: { companyId: string; environmentId: string; heartbeatRunId?: string | null },
+  attach: (tx: Db) => Promise<EnvironmentLease>): Promise<EnvironmentLease> {
+  return retryTransientLockContention(() => db.transaction(async tx => {
+    await assertEnvironmentCompanyBinding(tx as unknown as Db, scope.environmentId, scope.companyId);
+    const [operation] = await tx.select().from(sandboxCreationOperations)
+      .where(and(eq(sandboxCreationOperations.id, id), eq(sandboxCreationOperations.companyId, scope.companyId),
+        eq(sandboxCreationOperations.originalEnvironmentId, scope.environmentId))).for("update");
+    if (scope.heartbeatRunId) {
+      const [run] = await tx.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
+        eq(heartbeatRuns.id, scope.heartbeatRunId), eq(heartbeatRuns.companyId, scope.companyId), eq(heartbeatRuns.status, "running"),
+      )).for("update");
+      if (!run || operation?.runId !== scope.heartbeatRunId) throw new Error("Sandbox creation run authority changed");
+    }
+    if (operation?.state === "attached" && operation.leaseId) {
+      const existing = await environmentService(tx as unknown as Db).getLeaseById(operation.leaseId);
+      if (existing?.status === "active") return existing;
+    }
+    if (!operation || operation.state !== "pending") throw new Error("Sandbox creation ownership has already transferred");
+    const lease = await attach(tx as unknown as Db);
+    await notifyEnvironmentCleanup(tx, { companyId: scope.companyId, runId: operation.runId });
+    await tx.update(sandboxCreationOperations).set({ state: "attached", leaseId: lease.id, updatedAt: new Date() })
+      .where(eq(sandboxCreationOperations.id, id));
+    return lease;
+  }));
+}
+
+export async function assertEnvironmentCompanyBinding(db: Db, environmentId: string, companyId: string): Promise<void> {
+  const [environment] = await db.select({ id: environments.id }).from(environments)
+    .where(eq(environments.id, environmentId)).for("update");
+  if (!environment) throw new Error("Sandbox creation environment no longer exists");
+  const bindings = await db.select({ companyId: builtInManagedResources.companyId }).from(builtInManagedResources)
+    .where(and(eq(builtInManagedResources.resourceKind, "environment"), eq(builtInManagedResources.resourceId, environmentId)));
+  if (bindings.length && !bindings.some(binding => binding.companyId === companyId)) {
+    throw forbidden("The selected environment belongs to another company.", { code: "environment_company_mismatch" });
+  }
+}
 
 type EnvironmentRow = typeof environments.$inferSelect;
 type EnvironmentLeaseRow = typeof environmentLeases.$inferSelect;
@@ -52,11 +127,7 @@ const DEFAULT_KUBERNETES_ENVIRONMENT_DESCRIPTION =
 const KUBERNETES_PROVIDER_KEY = "kubernetes";
 /** Metadata marker for the company's managed-by-config Kubernetes sandbox environment. */
 const KUBERNETES_MANAGED_MARKER = "managedKubernetesSandbox";
-const ACTIVE_CUSTOM_IMAGE_SETUP_STATUSES = [
-  "starting",
-  "waiting_for_user",
-  "capturing",
-] as const;
+const ACTIVE_CUSTOM_IMAGE_SETUP_STATUSES = ["starting", "waiting_for_user", "capturing"] as const;
 
 /**
  * Configuration accepted by `ensureKubernetesEnvironment`. Mirrors the keys of
@@ -109,22 +180,14 @@ export interface ManagedSandboxEnvironmentInput {
   extraMetadata?: Record<string, unknown>;
   /** Version label recorded with the stock binding; hashes remain the drift authority. */
   stockVersion?: string;
-  /**
-   * Asserts the caller's deployment gives no operator any path to hand-edit
-   * this row (currently only true for the TASKCORE_MANAGED_CONFIG applier,
-   * where `enableManagedSandboxOnly` removes the tenant's own environment
-   * choice entirely). When set, a plain content-hash mismatch against a real
-   * prior binding is treated as ordinary stock drift instead of an operator
-   * customization to protect — see the `operator_modified` handling below.
-   * Leave unset for any caller (self-hosted `kubernetes-execution-mode`
-   * bootstrap, tests, admin routes) where an operator could realistically
-   * have edited the row through the normal environments UI/API.
-   */
   platformFullyManaged?: boolean;
 }
 
 export type ManagedSandboxEnvironmentReconcileAction =
-  "added" | "updated" | "unchanged" | "skipped";
+  | "added"
+  | "updated"
+  | "unchanged"
+  | "skipped";
 
 export interface ManagedSandboxEnvironmentReconcileResult {
   environment: Environment;
@@ -136,20 +199,12 @@ export interface ManagedSandboxEnvironmentReconcileResult {
   stockHash: string;
 }
 
-function cloneRecord(
-  value: unknown,
-  fallback: Record<string, unknown> | null = null,
-): Record<string, unknown> | null {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return fallback;
+function cloneRecord(value: unknown, fallback: Record<string, unknown> | null = null): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
   return { ...(value as Record<string, unknown>) };
 }
 
-function readEnum<T extends string>(
-  value: string | null,
-  allowed: readonly T[],
-  fieldName: string,
-): T | null {
+function readEnum<T extends string>(value: string | null, allowed: readonly T[], fieldName: string): T | null {
   if (value === null) return null;
   if ((allowed as readonly string[]).includes(value)) return value as T;
   throw new Error(`Unexpected ${fieldName} value: ${value}`);
@@ -162,11 +217,9 @@ function hasConstraintName(error: unknown, constraintName: string): boolean {
     constraint_name?: unknown;
     cause?: unknown;
   };
-  return (
-    candidate.constraint === constraintName ||
-    candidate.constraint_name === constraintName ||
-    hasConstraintName(candidate.cause, constraintName)
-  );
+  return candidate.constraint === constraintName
+    || candidate.constraint_name === constraintName
+    || hasConstraintName(candidate.cause, constraintName);
 }
 
 function toEnvironment(row: EnvironmentRow): Environment {
@@ -174,12 +227,8 @@ function toEnvironment(row: EnvironmentRow): Environment {
     id: row.id,
     name: row.name,
     description: row.description ?? null,
-    driver:
-      readEnum(row.driver, ENVIRONMENT_DRIVERS, "environment driver") ??
-      "local",
-    status:
-      readEnum(row.status, ENVIRONMENT_STATUSES, "environment status") ??
-      "active",
+    driver: readEnum(row.driver, ENVIRONMENT_DRIVERS, "environment driver") ?? "local",
+    status: readEnum(row.status, ENVIRONMENT_STATUSES, "environment status") ?? "active",
     config: cloneRecord(row.config, {}) ?? {},
     envVars: cloneRecord(row.envVars, {}) ?? {},
     metadata: cloneRecord(row.metadata),
@@ -219,14 +268,13 @@ function resolveKubernetesConfig(
   maybeConfig?: KubernetesEnvironmentConfigInput,
 ): KubernetesEnvironmentConfigInput {
   if (typeof companyIdOrConfig === "string") {
-    if (!maybeConfig)
-      throw new Error("Kubernetes environment config is required");
+    if (!maybeConfig) throw new Error("Kubernetes environment config is required");
     return maybeConfig;
   }
   return companyIdOrConfig;
 }
 
-function toEnvironmentLease(row: EnvironmentLeaseRow): EnvironmentLease {
+export function toEnvironmentLease(row: EnvironmentLeaseRow): EnvironmentLease {
   return {
     id: row.id,
     companyId: row.companyId,
@@ -234,18 +282,8 @@ function toEnvironmentLease(row: EnvironmentLeaseRow): EnvironmentLease {
     executionWorkspaceId: row.executionWorkspaceId ?? null,
     issueId: row.issueId ?? null,
     heartbeatRunId: row.heartbeatRunId ?? null,
-    status:
-      readEnum(
-        row.status,
-        ENVIRONMENT_LEASE_STATUSES,
-        "environment lease status",
-      ) ?? "active",
-    leasePolicy:
-      readEnum(
-        row.leasePolicy,
-        ENVIRONMENT_LEASE_POLICIES,
-        "environment lease policy",
-      ) ?? "ephemeral",
+    status: readEnum(row.status, ENVIRONMENT_LEASE_STATUSES, "environment lease status") ?? "active",
+    leasePolicy: readEnum(row.leasePolicy, ENVIRONMENT_LEASE_POLICIES, "environment lease policy") ?? "ephemeral",
     provider: row.provider ?? null,
     providerLeaseId: row.providerLeaseId ?? null,
     acquiredAt: row.acquiredAt,
@@ -264,26 +302,19 @@ function toEnvironmentLease(row: EnvironmentLeaseRow): EnvironmentLease {
   };
 }
 
-function countFromRows(
-  rows: Array<{ count: number | string | null | undefined }>,
-): number {
+function countFromRows(rows: Array<{ count: number | string | null | undefined }>): number {
   return Number(rows[0]?.count ?? 0);
 }
 
 type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
-type EnvironmentWriteDb = Pick<
-  Db | DbTransaction,
-  "select" | "insert" | "update" | "delete"
->;
+type EnvironmentWriteDb = Pick<Db | DbTransaction, "select" | "insert" | "update" | "delete">;
 
 const MANAGED_ENVIRONMENT_BUNDLE_KEY = "managed-sandbox-environment";
 const MANAGED_ENVIRONMENT_RESOURCE_KIND = "environment";
 const MANAGED_ENVIRONMENT_RESOURCE_KEY = "managed-sandbox";
 const MANAGED_ENVIRONMENT_STOCK_VERSION = "managed-environment-v1";
-const MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_METADATA_KEY =
-  "_taskcoreManagedArchiveToken";
-const MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY =
-  "_taskcoreManagedArchiveToken";
+const MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_METADATA_KEY = "_taskcoreManagedArchiveToken";
+const MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY = "_taskcoreManagedArchiveToken";
 
 function managedEnvironmentBaselineDefaults(
   defaultsJson: Record<string, unknown>,
@@ -319,28 +350,20 @@ function managedMetadataKeys(
   return [...keys].sort((left, right) => left.localeCompare(right));
 }
 
-function managedEnvironmentStock(
-  input: {
-    name: string;
-    description: string | null;
-    config: Record<string, unknown>;
-    metadata: Record<string, unknown> | null;
-    status: string;
-  },
-  metadataKeys: readonly string[],
-): Record<string, unknown> {
+function managedEnvironmentStock(input: {
+  name: string;
+  description: string | null;
+  config: Record<string, unknown>;
+  metadata: Record<string, unknown> | null;
+  status: string;
+}, metadataKeys: readonly string[]): Record<string, unknown> {
   const metadata = input.metadata ?? {};
   return {
     name: input.name,
     description: input.description,
     config: input.config,
     metadata: Object.fromEntries(
-      metadataKeys.map((key) => [
-        key,
-        Object.prototype.hasOwnProperty.call(metadata, key)
-          ? metadata[key]
-          : null,
-      ]),
+      metadataKeys.map((key) => [key, Object.prototype.hasOwnProperty.call(metadata, key) ? metadata[key] : null]),
     ),
     status: input.status,
   };
@@ -353,13 +376,19 @@ function mergeManagedEnvironmentMetadata(
 ): Record<string, unknown> {
   const merged = { ...(current ?? {}) };
   for (const key of keys) {
-    const value = Object.prototype.hasOwnProperty.call(desired, key)
-      ? desired[key]
-      : null;
+    const value = Object.prototype.hasOwnProperty.call(desired, key) ? desired[key] : null;
     if (value === null || value === undefined) delete merged[key];
     else merged[key] = value;
   }
   return merged;
+}
+
+function preserveInvalidatedSnapshotProofs(replacement: SQL): SQL {
+  const proofs = sql`(select coalesce(jsonb_object_agg(entry.key, entry.value || '{"invalidated":true}'::jsonb), '{}'::jsonb)
+    from jsonb_each(coalesce(${environments.metadata}->${SANDBOX_PLATFORM_PROBE_METADATA_KEY}, '{}'::jsonb)) as entry
+    where entry.value->>'v' = '2')`;
+  return sql`case when ${proofs} = '{}'::jsonb then ${replacement}
+    else coalesce(${replacement}, '{}'::jsonb) || jsonb_build_object(${SANDBOX_PLATFORM_PROBE_METADATA_KEY}::text, ${proofs}) end`;
 }
 
 export function environmentService(db: Db) {
@@ -400,10 +429,7 @@ export function environmentService(db: Db) {
       async (tx): Promise<ManagedSandboxEnvironmentReconcileResult> => {
         const companyIds = input.companyId
           ? [input.companyId]
-          : await tx
-              .select({ id: companies.id })
-              .from(companies)
-              .then((rows) => rows.map((row) => row.id));
+          : await tx.select({ id: companies.id }).from(companies).then((rows) => rows.map((row) => row.id));
         activityCompanyIds = companyIds;
 
         // Take the sandbox-row lock BEFORE reading the stock bindings. Two
@@ -425,36 +451,19 @@ export function environmentService(db: Db) {
 
         const bindingConditions = and(
           eq(builtInManagedResources.bundleKey, MANAGED_ENVIRONMENT_BUNDLE_KEY),
-          eq(
-            builtInManagedResources.resourceKind,
-            MANAGED_ENVIRONMENT_RESOURCE_KIND,
-          ),
-          eq(
-            builtInManagedResources.resourceKey,
-            MANAGED_ENVIRONMENT_RESOURCE_KEY,
-          ),
-          ...(companyIds.length > 0
-            ? [inArray(builtInManagedResources.companyId, companyIds)]
-            : []),
+          eq(builtInManagedResources.resourceKind, MANAGED_ENVIRONMENT_RESOURCE_KIND),
+          eq(builtInManagedResources.resourceKey, MANAGED_ENVIRONMENT_RESOURCE_KEY),
+          ...(companyIds.length > 0 ? [inArray(builtInManagedResources.companyId, companyIds)] : []),
         );
-        const bindings =
-          companyIds.length > 0
-            ? await tx
-                .select()
-                .from(builtInManagedResources)
-                .where(bindingConditions)
-            : [];
+        const bindings = companyIds.length > 0
+          ? await tx.select().from(builtInManagedResources).where(bindingConditions)
+          : [];
         trackingInitialized = bindings.length < companyIds.length;
         const keys = managedMetadataKeys(desiredMetadata, bindings);
 
-        let row =
-          sandboxRows.find(
-            (candidate) =>
-              (candidate.metadata as Record<string, unknown> | null)
-                ?.managedByTaskcore === true,
-          ) ??
-          sandboxRows.find((candidate) => candidate.name === input.name) ??
-          null;
+        let row = sandboxRows.find(
+          (candidate) => (candidate.metadata as Record<string, unknown> | null)?.managedByTaskcore === true,
+        ) ?? sandboxRows.find((candidate) => candidate.name === input.name) ?? null;
 
         const writeBindings = async (
           environmentId: string,
@@ -466,9 +475,8 @@ export function environmentService(db: Db) {
           const targetCompanyIds = replace
             ? companyIds
             : companyIds.filter(
-                (companyId) =>
-                  !bindings.some((binding) => binding.companyId === companyId),
-              );
+              (companyId) => !bindings.some((binding) => binding.companyId === companyId),
+            );
           if (targetCompanyIds.length === 0) return;
           const values = targetCompanyIds.map((companyId) => ({
             companyId,
@@ -530,11 +538,7 @@ export function environmentService(db: Db) {
               status: "active",
               config: desiredConfig,
               envVars: {},
-              metadata: mergeManagedEnvironmentMetadata(
-                null,
-                desiredMetadata,
-                keys,
-              ),
+              metadata: mergeManagedEnvironmentMetadata(null, desiredMetadata, keys),
               createdAt: now,
               updatedAt: now,
             })
@@ -545,16 +549,13 @@ export function environmentService(db: Db) {
             .returning()
             .then((rows) => rows[0] ?? null);
           if (inserted) {
-            const stock = managedEnvironmentStock(
-              {
-                name: inserted.name,
-                description: inserted.description ?? null,
-                config: inserted.config,
-                metadata: inserted.metadata,
-                status: inserted.status,
-              },
-              keys,
-            );
+            const stock = managedEnvironmentStock({
+              name: inserted.name,
+              description: inserted.description ?? null,
+              config: inserted.config,
+              metadata: inserted.metadata,
+              status: inserted.status,
+            }, keys);
             const latestStockHash = stockHash(stock);
             await writeBindings(
               inserted.id,
@@ -577,15 +578,11 @@ export function environmentService(db: Db) {
             .where(eq(environments.driver, "sandbox"))
             .for("update")
             .then(
-              (rows) =>
-                rows.find(
-                  (candidate) =>
-                    (candidate.metadata as Record<string, unknown> | null)
-                      ?.managedByTaskcore === true,
-                ) ?? null,
+              (rows) => rows.find(
+                (candidate) => (candidate.metadata as Record<string, unknown> | null)?.managedByTaskcore === true,
+              ) ?? null,
             );
-          if (!row)
-            throw new Error("Failed to ensure managed sandbox environment");
+          if (!row) throw new Error("Failed to ensure managed sandbox environment");
         }
 
         const nameOwner = await tx
@@ -593,36 +590,26 @@ export function environmentService(db: Db) {
           .from(environments)
           .where(eq(environments.name, input.name))
           .then((rows) => rows[0] ?? null);
-        const desiredName =
-          nameOwner && nameOwner.id !== row.id ? row.name : input.name;
-        const desiredStock = managedEnvironmentStock(
-          {
-            name: desiredName,
-            description: input.description ?? null,
-            config: desiredConfig,
-            metadata: desiredMetadata,
-            status: "active",
-          },
-          keys,
-        );
+        const desiredName = nameOwner && nameOwner.id !== row.id ? row.name : input.name;
+        const desiredStock = managedEnvironmentStock({
+          name: desiredName,
+          description: input.description ?? null,
+          config: desiredConfig,
+          metadata: desiredMetadata,
+          status: "active",
+        }, keys);
         const latestStockHash = stockHash(desiredStock);
-        const currentStock = managedEnvironmentStock(
-          {
-            name: row.name,
-            description: row.description ?? null,
-            config: row.config,
-            metadata: row.metadata,
-            status: row.status,
-          },
-          keys,
-        );
+        const currentStock = managedEnvironmentStock({
+          name: row.name,
+          description: row.description ?? null,
+          config: row.config,
+          metadata: row.metadata,
+          status: row.status,
+        }, keys);
         const currentHash = stockHash(currentStock);
-        const matchingBindings = bindings.filter(
-          (binding) => binding.resourceId === row!.id,
-        );
-        const rowArchiveToken = (
-          row.metadata as Record<string, unknown> | null
-        )?.[MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_METADATA_KEY];
+        const matchingBindings = bindings.filter((binding) => binding.resourceId === row!.id);
+        const rowArchiveToken = (row.metadata as Record<string, unknown> | null)
+          ?.[MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_METADATA_KEY];
         let stockStatus = resourceStatus({
           resourceId: row.id,
           currentHash,
@@ -631,60 +618,38 @@ export function environmentService(db: Db) {
         });
         if (stockStatus === "operator_modified") {
           const stockControlledBinding = matchingBindings.find(
-            (binding) =>
-              resourceStatus({
-                resourceId: row!.id,
-                currentHash,
-                bindingStockHash: binding.stockHash,
-                latestStockHash,
-              }) === "stock_update_available",
+            (binding) => resourceStatus({
+              resourceId: row!.id,
+              currentHash,
+              bindingStockHash: binding.stockHash,
+              latestStockHash,
+            }) === "stock_update_available",
           );
           if (stockControlledBinding) stockStatus = "stock_update_available";
         }
-        const operatorReaffirmedArchive =
-          row.status === "archived" &&
-          matchingBindings.some((binding) => {
-            const bindingToken =
-              binding.defaultsJson[
-                MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY
-              ];
-            return (
-              binding.defaultsJson.status === "archived" &&
+        const operatorReaffirmedArchive = row.status === "archived" && matchingBindings.some(
+          (binding) => {
+            const bindingToken = binding.defaultsJson[MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY];
+            return binding.defaultsJson.status === "archived" &&
               typeof bindingToken === "string" &&
-              bindingToken !== rowArchiveToken
-            );
-          });
+              bindingToken !== rowArchiveToken;
+          },
+        );
         if (operatorReaffirmedArchive) stockStatus = "operator_modified";
 
-        // `platformFullyManaged` callers (currently: the TASKCORE_MANAGED_CONFIG
-        // applier) assert that nothing in their deployment can hand-edit this
-        // row — the product gives a cloud-harness tenant no path to it, unlike
-        // the general self-hosted contract this function otherwise protects
-        // (see "classifies operator drift" in environment-service.test.ts,
-        // which exercises a real operator edit and must keep winning). Under
-        // that assertion, a plain content-hash mismatch against a real prior
-        // binding can only be drift between two platform-driven reconciliation
-        // passes (e.g. a stock hash recorded by an older app build before a
-        // later stock field was added), never a customization to protect —
-        // apply it like any other stock-outdated row.
-        //
-        // Two things the bypass must never touch:
-        // - A row with NO matching binding. `row` can be a same-name sandbox
-        //   row that was never Taskcore-managed (the fallback lookup above).
-        //   It also reads as `operator_modified`, but there is no prior
-        //   platform pass to have drifted from — adopting it would overwrite
-        //   a tenant-created environment and stamp it managed. Require a
-        //   binding for this exact row, so "prior binding" is enforced, not
-        //   just documented.
-        // - Archive-reaffirmation. A `sandbox_image` update must never
-        //   resurrect a row something else deliberately kept archived after
-        //   Taskcore's own provider-unavailability archival, so that path
-        //   still skips below regardless of this flag.
+        const platformOwnedRow = row.metadata?.managedByTaskcore === true;
+        const platformArchivedRow = row.status === "archived" &&
+          typeof rowArchiveToken === "string" &&
+          matchingBindings.some((binding) =>
+            binding.defaultsJson.status === "archived" &&
+            binding.defaultsJson[MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY] === rowArchiveToken,
+          );
         if (
           input.platformFullyManaged &&
           stockStatus === "operator_modified" &&
           !operatorReaffirmedArchive &&
-          matchingBindings.length > 0
+          platformOwnedRow &&
+          (row.status === "active" || platformArchivedRow)
         ) {
           stockStatus = "stock_update_available";
         }
@@ -702,17 +667,12 @@ export function environmentService(db: Db) {
           // operator-modified field intact and leave the stock update pending.
           // A manually archived row still has an active binding baseline, so
           // it remains operator_modified and is not reactivated here.
-          const archivedByReconciler =
-            row.status === "archived" &&
+          const archivedByReconciler = row.status === "archived" &&
             typeof rowArchiveToken === "string" &&
             matchingBindings.some((binding) => {
               const bindingDefaults = binding.defaultsJson;
-              return (
-                bindingDefaults.status === "archived" &&
-                bindingDefaults[
-                  MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY
-                ] === rowArchiveToken
-              );
+              return bindingDefaults.status === "archived" &&
+                bindingDefaults[MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_DEFAULTS_KEY] === rowArchiveToken;
             });
           if (archivedByReconciler) {
             const reactivated = await tx
@@ -722,18 +682,11 @@ export function environmentService(db: Db) {
                 metadata: withoutManagedEnvironmentArchiveToken(row.metadata),
                 updatedAt: new Date(),
               })
-              .where(
-                and(
-                  eq(environments.id, row.id),
-                  eq(environments.status, "archived"),
-                ),
-              )
+              .where(and(eq(environments.id, row.id), eq(environments.status, "archived")))
               .returning()
               .then((rows) => rows[0] ?? null);
             if (!reactivated) {
-              throw new Error(
-                "Managed sandbox environment changed during reactivation",
-              );
+              throw new Error("Managed sandbox environment changed during reactivation");
             }
             row = reactivated;
             providerReactivated = true;
@@ -751,12 +704,10 @@ export function environmentService(db: Db) {
                   defaultsJson: reactivatedDefaults,
                   updatedAt: new Date(),
                 })
-                .where(
-                  and(
-                    eq(builtInManagedResources.id, binding.id),
-                    eq(builtInManagedResources.resourceId, row.id),
-                  ),
-                );
+                .where(and(
+                  eq(builtInManagedResources.id, binding.id),
+                  eq(builtInManagedResources.resourceId, row.id),
+                ));
               if (binding.id === baseline?.id) {
                 baselineDefaults = reactivatedDefaults;
                 baselineHash = reactivatedHash;
@@ -765,9 +716,7 @@ export function environmentService(db: Db) {
           }
           await writeBindings(
             row.id,
-            baseline?.stockVersion ??
-              input.stockVersion ??
-              MANAGED_ENVIRONMENT_STOCK_VERSION,
+            baseline?.stockVersion ?? input.stockVersion ?? MANAGED_ENVIRONMENT_STOCK_VERSION,
             baselineHash,
             baselineDefaults,
             false,
@@ -805,22 +754,17 @@ export function environmentService(db: Db) {
             description: input.description ?? null,
             config: desiredConfig,
             metadata: withoutManagedEnvironmentArchiveToken(
-              mergeManagedEnvironmentMetadata(
-                row.metadata,
-                desiredMetadata,
-                keys,
-              ),
+              mergeManagedEnvironmentMetadata(row.metadata, desiredMetadata, keys),
             ),
             status: "active",
-            updatedAt: new Date(),
+            updatedAt: row.status === "active" && stockHash(row.config) === stockHash(desiredConfig)
+              ? row.updatedAt
+              : new Date(),
           })
           .where(eq(environments.id, row.id))
           .returning()
           .then((rows) => rows[0] ?? null);
-        if (!updated)
-          throw new Error(
-            "Managed sandbox environment changed during reconciliation",
-          );
+        if (!updated) throw new Error("Managed sandbox environment changed during reconciliation");
         await writeBindings(
           updated.id,
           input.stockVersion ?? MANAGED_ENVIRONMENT_STOCK_VERSION,
@@ -838,34 +782,29 @@ export function environmentService(db: Db) {
       },
     );
     if (reconciliation.action !== "unchanged" || trackingInitialized) {
-      const action =
-        reconciliation.action === "added"
-          ? "environment.managed_stock_added"
-          : reconciliation.action === "updated"
-            ? "environment.managed_stock_updated"
-            : reconciliation.action === "skipped"
-              ? "environment.managed_stock_skipped"
-              : "environment.managed_stock_tracking_initialized";
-      await Promise.all(
-        activityCompanyIds.map((companyId) =>
-          logActivity(db, {
-            companyId,
-            actorType: "system",
-            actorId: "managed-environment-reconciler",
-            action,
-            entityType: "environment",
-            entityId: reconciliation.environment.id,
-            details: {
-              provider: input.provider,
-              reconciliationAction: reconciliation.action,
-              stockStatus: reconciliation.stockStatus,
-              updateAvailable: reconciliation.updateAvailable,
-              stockHash: reconciliation.stockHash,
-              providerReactivated,
-            },
-          }),
-        ),
-      );
+      const action = reconciliation.action === "added"
+        ? "environment.managed_stock_added"
+        : reconciliation.action === "updated"
+          ? "environment.managed_stock_updated"
+          : reconciliation.action === "skipped"
+            ? "environment.managed_stock_skipped"
+            : "environment.managed_stock_tracking_initialized";
+      await Promise.all(activityCompanyIds.map((companyId) => logActivity(db, {
+        companyId,
+        actorType: "system",
+        actorId: "managed-environment-reconciler",
+        action,
+        entityType: "environment",
+        entityId: reconciliation.environment.id,
+        details: {
+          provider: input.provider,
+          reconciliationAction: reconciliation.action,
+          stockStatus: reconciliation.stockStatus,
+          updateAvailable: reconciliation.updateAvailable,
+          stockHash: reconciliation.stockHash,
+          providerReactivated,
+        },
+      })));
     }
     return reconciliation;
   };
@@ -885,10 +824,9 @@ export function environmentService(db: Db) {
    * Returns the archived environment, or null when there is no active
    * managed row for this provider.
    */
-  const archiveManagedSandboxEnvironment = async (input: {
-    provider: string;
-    companyId?: string;
-  }): Promise<Environment | null> => {
+  const archiveManagedSandboxEnvironment = async (
+    input: { provider: string; companyId?: string },
+  ): Promise<Environment | null> => {
     let activityCompanyIds: string[] = [];
     const archived = await db.transaction(async (tx) => {
       const existing = await tx
@@ -897,12 +835,9 @@ export function environmentService(db: Db) {
         .where(eq(environments.driver, "sandbox"))
         .for("update")
         .then(
-          (rows) =>
-            rows.find(
-              (row) =>
-                (row.metadata as Record<string, unknown> | null)
-                  ?.managedByTaskcore === true,
-            ) ?? null,
+          (rows) => rows.find(
+            (row) => (row.metadata as Record<string, unknown> | null)?.managedByTaskcore === true,
+          ) ?? null,
         );
       if (!existing || existing.status !== "active") return null;
       const rowProvider = (existing.metadata as Record<string, unknown> | null)
@@ -911,35 +846,20 @@ export function environmentService(db: Db) {
 
       const companyIds = input.companyId
         ? [input.companyId]
-        : await tx
-            .select({ id: companies.id })
-            .from(companies)
-            .then((rows) => rows.map((row) => row.id));
+        : await tx.select({ id: companies.id }).from(companies).then((rows) => rows.map((row) => row.id));
       activityCompanyIds = companyIds;
-      const bindings =
-        companyIds.length > 0
-          ? await tx
-              .select()
-              .from(builtInManagedResources)
-              .where(
-                and(
-                  inArray(builtInManagedResources.companyId, companyIds),
-                  eq(
-                    builtInManagedResources.bundleKey,
-                    MANAGED_ENVIRONMENT_BUNDLE_KEY,
-                  ),
-                  eq(
-                    builtInManagedResources.resourceKind,
-                    MANAGED_ENVIRONMENT_RESOURCE_KIND,
-                  ),
-                  eq(
-                    builtInManagedResources.resourceKey,
-                    MANAGED_ENVIRONMENT_RESOURCE_KEY,
-                  ),
-                  eq(builtInManagedResources.resourceId, existing.id),
-                ),
-              )
-          : [];
+      const bindings = companyIds.length > 0
+        ? await tx
+          .select()
+          .from(builtInManagedResources)
+          .where(and(
+            inArray(builtInManagedResources.companyId, companyIds),
+            eq(builtInManagedResources.bundleKey, MANAGED_ENVIRONMENT_BUNDLE_KEY),
+            eq(builtInManagedResources.resourceKind, MANAGED_ENVIRONMENT_RESOURCE_KIND),
+            eq(builtInManagedResources.resourceKey, MANAGED_ENVIRONMENT_RESOURCE_KEY),
+            eq(builtInManagedResources.resourceId, existing.id),
+          ))
+        : [];
       const archiveToken = randomUUID();
       const archivedMetadata = {
         ...(existing.metadata ?? {}),
@@ -952,12 +872,7 @@ export function environmentService(db: Db) {
           metadata: archivedMetadata,
           updatedAt: new Date(),
         })
-        .where(
-          and(
-            eq(environments.id, existing.id),
-            eq(environments.status, "active"),
-          ),
-        )
+        .where(and(eq(environments.id, existing.id), eq(environments.status, "active")))
         .returning()
         .then((rows) => rows[0] ?? null);
       if (!archived) return null;
@@ -980,44 +895,54 @@ export function environmentService(db: Db) {
             },
             updatedAt: new Date(),
           })
-          .where(
-            and(
-              eq(builtInManagedResources.id, binding.id),
-              eq(builtInManagedResources.resourceId, existing.id),
-            ),
-          );
+          .where(and(
+            eq(builtInManagedResources.id, binding.id),
+            eq(builtInManagedResources.resourceId, existing.id),
+          ));
       }
       return toEnvironment(archived);
     });
     if (archived) {
-      await Promise.all(
-        activityCompanyIds.map((companyId) =>
-          logActivity(db, {
-            companyId,
-            actorType: "system",
-            actorId: "managed-environment-reconciler",
-            action: "environment.managed_provider_unavailable_archived",
-            entityType: "environment",
-            entityId: archived.id,
-            details: { provider: input.provider },
-          }),
-        ),
-      );
+      await Promise.all(activityCompanyIds.map((companyId) => logActivity(db, {
+        companyId,
+        actorType: "system",
+        actorId: "managed-environment-reconciler",
+        action: "environment.managed_provider_unavailable_archived",
+        entityType: "environment",
+        entityId: archived.id,
+        details: { provider: input.provider },
+      })));
     }
     return archived;
   };
 
   return {
+    recordSandboxPlatformProbe: async (input: {
+      environmentId: string;
+      companyId: string;
+      config: Record<string, unknown>;
+      proof: Record<string, unknown> | null;
+    }): Promise<boolean> => {
+      const existing = sql`coalesce(${environments.metadata}->${SANDBOX_PLATFORM_PROBE_METADATA_KEY}, '{}'::jsonb)`;
+      const previous = sql`${existing}->${input.companyId}`;
+      const probes = input.proof === null
+        ? sql`case when ${previous}->>'v' = '2'
+          then jsonb_set(${existing}, ARRAY[${input.companyId}]::text[], ${previous} || '{"invalidated":true}'::jsonb, true)
+          else ${existing} - ${input.companyId} end`
+        : sql`${existing} || ${JSON.stringify({ [input.companyId]: input.proof })}::jsonb`;
+      const rows = await db.update(environments).set({
+        metadata: sql`jsonb_set(coalesce(${environments.metadata}, '{}'::jsonb), ARRAY[${SANDBOX_PLATFORM_PROBE_METADATA_KEY}]::text[], ${probes}, true)`,
+      }).where(and(eq(environments.id, input.environmentId), eq(environments.driver, "sandbox"), eq(environments.config, input.config))).returning({ id: environments.id });
+      return rows.length > 0;
+    },
     list: async (
       companyIdOrFilters?: string | EnvironmentListFilters,
       maybeFilters?: EnvironmentListFilters,
     ): Promise<Environment[]> => {
       const filters = resolveListFilters(companyIdOrFilters, maybeFilters);
       const conditions = [];
-      if (filters.status)
-        conditions.push(eq(environments.status, filters.status));
-      if (filters.driver)
-        conditions.push(eq(environments.driver, filters.driver));
+      if (filters.status) conditions.push(eq(environments.status, filters.status));
+      if (filters.driver) conditions.push(eq(environments.driver, filters.driver));
       const rows = await db
         .select()
         .from(environments)
@@ -1027,11 +952,7 @@ export function environmentService(db: Db) {
     },
 
     getById: async (id: string): Promise<Environment | null> => {
-      const row = await db
-        .select()
-        .from(environments)
-        .where(eq(environments.id, id))
-        .then((rows) => rows[0] ?? null);
+      const row = await db.select().from(environments).where(eq(environments.id, id)).then((rows) => rows[0] ?? null);
       return row ? toEnvironment(row) : null;
     },
 
@@ -1048,10 +969,7 @@ export function environmentService(db: Db) {
         .from(builtInManagedResources)
         .where(
           and(
-            eq(
-              builtInManagedResources.resourceKind,
-              MANAGED_ENVIRONMENT_RESOURCE_KIND,
-            ),
+            eq(builtInManagedResources.resourceKind, MANAGED_ENVIRONMENT_RESOURCE_KIND),
             eq(builtInManagedResources.resourceId, environmentId),
           ),
         );
@@ -1059,6 +977,7 @@ export function environmentService(db: Db) {
     },
 
     getLeaseById: async (id: string): Promise<EnvironmentLease | null> => {
+      if (!id.trim()) return null;
       const row = await db
         .select()
         .from(environmentLeases)
@@ -1082,9 +1001,7 @@ export function environmentService(db: Db) {
      * the marker. Self-hosted instances keep the historical behavior:
      * an existing row is returned untouched.
      */
-    ensureLocalEnvironment: async (
-      _companyId?: string,
-    ): Promise<Environment> => {
+    ensureLocalEnvironment: async (_companyId?: string): Promise<Environment> => {
       const now = new Date();
       const insert = () =>
         db
@@ -1125,14 +1042,8 @@ export function environmentService(db: Db) {
       if (!existing) {
         throw new Error("Failed to ensure local environment");
       }
-      const existingMetadata = (existing.metadata ?? {}) as Record<
-        string,
-        unknown
-      >;
-      if (
-        isCloudManagedInstance() &&
-        existingMetadata.managedByTaskcore !== true
-      ) {
+      const existingMetadata = (existing.metadata ?? {}) as Record<string, unknown>;
+      if (isCloudManagedInstance() && existingMetadata.managedByTaskcore !== true) {
         const adopted = await db
           .update(environments)
           .set({
@@ -1152,6 +1063,35 @@ export function environmentService(db: Db) {
     archiveManagedSandboxEnvironment,
 
     /**
+     * Ensure the instance-level row of one managed-config plugin entry,
+     * validating its driver config through the plugin environment validator.
+     * Adopts an unmarked row for the same plugin and driver (see
+     * `managed-plugin-environments.ts`).
+     */
+    ensureManagedPluginEnvironment: async (
+      input: ManagedPluginEnvironmentInput,
+    ): Promise<{ environment: Environment; action: ManagedPluginEnvironmentReconcileAction }> => {
+      const result = await ensureManagedPluginEnvironmentRow(db, input);
+      return { environment: toEnvironment(result.row), action: result.action };
+    },
+
+    /** Archive the active row of a managed plugin entry whose plugin is not running. */
+    archiveManagedPluginEnvironment: async (
+      input: { pluginKey: string; driverKey: string },
+    ): Promise<Environment | null> => {
+      const row = await archiveManagedPluginEnvironmentRow(db, input);
+      return row ? toEnvironment(row) : null;
+    },
+
+    /** The marked row of a managed plugin entry, archived or not. */
+    findManagedPluginEnvironment: async (
+      input: { pluginKey: string; driverKey: string },
+    ): Promise<Environment | null> => {
+      const row = await findManagedPluginEnvironmentRow(db, input);
+      return row ? toEnvironment(row) : null;
+    },
+
+    /**
      * Idempotently ensure a managed Kubernetes sandbox environment exists for
      * an instance, configured from instance/operator-supplied config. A thin
      * wrapper over `ensureManagedSandboxEnvironment` that pins the provider to
@@ -1165,8 +1105,7 @@ export function environmentService(db: Db) {
     ): Promise<Environment> => {
       const config = resolveKubernetesConfig(companyIdOrConfig, maybeConfig);
       return ensureManagedSandboxEnvironment({
-        companyId:
-          typeof companyIdOrConfig === "string" ? companyIdOrConfig : undefined,
+        companyId: typeof companyIdOrConfig === "string" ? companyIdOrConfig : undefined,
         name: DEFAULT_KUBERNETES_ENVIRONMENT_NAME,
         description: DEFAULT_KUBERNETES_ENVIRONMENT_DESCRIPTION,
         provider: KUBERNETES_PROVIDER_KEY,
@@ -1180,9 +1119,7 @@ export function environmentService(db: Db) {
      * exists. Read-only counterpart to `ensureKubernetesEnvironment` used by the
      * per-run execution guard (which must not silently create config-less envs).
      */
-    findKubernetesEnvironment: async (
-      _companyId?: string,
-    ): Promise<Environment | null> => {
+    findKubernetesEnvironment: async (_companyId?: string): Promise<Environment | null> => {
       const rows = await db
         .select()
         .from(environments)
@@ -1195,9 +1132,7 @@ export function environmentService(db: Db) {
         .orderBy(desc(environments.updatedAt));
       const match = rows.find(
         (row) =>
-          (row.metadata as Record<string, unknown> | null)?.[
-            KUBERNETES_MANAGED_MARKER
-          ] === true,
+          (row.metadata as Record<string, unknown> | null)?.[KUBERNETES_MANAGED_MARKER] === true,
       );
       return match ? toEnvironment(match) : null;
     },
@@ -1230,9 +1165,7 @@ export function environmentService(db: Db) {
         )
         .orderBy(desc(environments.updatedAt));
       const match = rows.find(
-        (row) =>
-          (row.metadata as Record<string, unknown> | null)
-            ?.managedByTaskcore === true,
+        (row) => (row.metadata as Record<string, unknown> | null)?.managedByTaskcore === true,
       );
       return match ? toEnvironment(match) : null;
     },
@@ -1252,9 +1185,7 @@ export function environmentService(db: Db) {
           driver: input.driver,
           status: input.status ?? "active",
           config: input.config ?? {},
-          envVars:
-            (input as CreateEnvironment & { envVars?: Record<string, unknown> })
-              .envVars ?? {},
+          envVars: (input as CreateEnvironment & { envVars?: Record<string, unknown> }).envVars ?? {},
           metadata: input.metadata ?? null,
           createdAt: now,
           updatedAt: now,
@@ -1263,14 +1194,10 @@ export function environmentService(db: Db) {
         .then((rows) => rows[0] ?? null)
         .catch((error) => {
           if (hasConstraintName(error, "environments_name_idx")) {
-            throw conflict(
-              `An environment named "${input.name}" already exists for this instance.`,
-            );
+            throw conflict(`An environment named "${input.name}" already exists for this instance.`);
           }
           if (hasConstraintName(error, "environments_local_driver_idx")) {
-            throw conflict(
-              "A local environment already exists for this instance.",
-            );
+            throw conflict("A local environment already exists for this instance.");
           }
           throw error;
         });
@@ -1290,44 +1217,45 @@ export function environmentService(db: Db) {
         updatedAt: new Date(),
       };
       if (patch.name !== undefined) values.name = patch.name;
-      if (patch.description !== undefined)
-        values.description = patch.description ?? null;
+      if (patch.description !== undefined) values.description = patch.description ?? null;
       if (patch.driver !== undefined) values.driver = patch.driver;
       if (patch.status !== undefined) values.status = patch.status;
       if (patch.config !== undefined) values.config = patch.config;
       if ("envVars" in patch && patch.envVars !== undefined) {
         values.envVars = (patch.envVars ?? {}) as Record<string, unknown>;
       }
+      const changesTarget = patch.config !== undefined || patch.driver !== undefined;
+      let metadataUpdate: SQL | undefined;
       if (patch.metadata !== undefined) {
-        values.metadata = withoutManagedEnvironmentArchiveToken(
-          patch.metadata ?? null,
-        );
-      } else if (patch.status !== undefined) {
-        const existingMetadata = await writeDb
-          .select({ metadata: environments.metadata })
-          .from(environments)
-          .where(eq(environments.id, id))
-          .then((rows) => rows[0]?.metadata ?? null);
-        values.metadata =
-          withoutManagedEnvironmentArchiveToken(existingMetadata);
+        const userMetadata = withoutManagedEnvironmentArchiveToken(patch.metadata ?? null);
+        if (userMetadata) delete userMetadata[SANDBOX_PLATFORM_PROBE_METADATA_KEY];
+        if (changesTarget) {
+          const replacement = userMetadata === null ? sql`null::jsonb` : sql`${JSON.stringify(userMetadata)}::jsonb`;
+          metadataUpdate = preserveInvalidatedSnapshotProofs(replacement);
+        } else {
+          const replacement = userMetadata === null ? sql`null::jsonb` : sql`${JSON.stringify(userMetadata)}::jsonb`;
+          metadataUpdate = sql`case when ${environments.metadata} ? ${SANDBOX_PLATFORM_PROBE_METADATA_KEY}
+            then coalesce(${replacement}, '{}'::jsonb) || jsonb_build_object(
+              ${SANDBOX_PLATFORM_PROBE_METADATA_KEY}::text, ${environments.metadata}->${SANDBOX_PLATFORM_PROBE_METADATA_KEY})
+            else ${replacement} end`;
+        }
+      } else if (changesTarget || patch.status !== undefined) {
+        metadataUpdate = sql`${environments.metadata} - ${MANAGED_ENVIRONMENT_ARCHIVE_TOKEN_METADATA_KEY}`;
+        if (changesTarget) metadataUpdate = preserveInvalidatedSnapshotProofs(sql`${metadataUpdate} - ${SANDBOX_PLATFORM_PROBE_METADATA_KEY}`);
       }
 
       const row = await writeDb
         .update(environments)
-        .set(values)
+        .set({ ...values, ...(metadataUpdate ? { metadata: metadataUpdate } : {}) })
         .where(eq(environments.id, id))
         .returning()
         .then((rows) => rows[0] ?? null)
         .catch((error) => {
           if (hasConstraintName(error, "environments_name_idx")) {
-            throw conflict(
-              `An environment named "${patch.name}" already exists for this instance.`,
-            );
+            throw conflict(`An environment named "${patch.name}" already exists for this instance.`);
           }
           if (hasConstraintName(error, "environments_local_driver_idx")) {
-            throw conflict(
-              "A local environment already exists for this instance.",
-            );
+            throw conflict("A local environment already exists for this instance.");
           }
           throw error;
         });
@@ -1366,16 +1294,17 @@ export function environmentService(db: Db) {
               where ${environmentLeases.environmentId} = ${environments.id}
                 and ${environmentLeases.status} = 'pending_cleanup'
             )`,
-            // A reusable lease keeps a live provider sandbox after a run
-            // releases it. Deleting the environment would set its reference to
+            // A reusable lease keeps a provider sandbox after a run releases
+            // it, including when the run failed but release succeeded.
+            // Deleting the environment would set its reference to
             // null, and both the normal release path and scoped reusable cleanup
             // require that environment context. Refuse the delete atomically
             // until the owning issue/workspace destroys the reusable sandbox.
             sql`not exists (
               select 1 from ${environmentLeases}
               where ${environmentLeases.environmentId} = ${environments.id}
-                and ${environmentLeases.leasePolicy} = 'reuse_by_environment'
-                and ${environmentLeases.status} in ('active', 'released', 'retained')
+                and ${inArray(environmentLeases.leasePolicy, [...KEPT_SANDBOX_LEASE_POLICIES])}
+                and ${environmentLeases.status} in ('active', 'released', 'retained', 'failed')
             )`,
           ),
         )
@@ -1391,9 +1320,7 @@ export function environmentService(db: Db) {
      * delete guard and the provider-change guard call this to protect that
      * reference.
      */
-    hasUnresolvedPendingCleanupLeases: async (
-      environmentId: string,
-    ): Promise<boolean> => {
+    hasUnresolvedPendingCleanupLeases: async (environmentId: string): Promise<boolean> => {
       const rows = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(environmentLeases)
@@ -1406,9 +1333,7 @@ export function environmentService(db: Db) {
       return countFromRows(rows) > 0;
     },
 
-    getDeleteBlastRadius: async (
-      id: string,
-    ): Promise<EnvironmentDeleteBlastRadius | null> => {
+    getDeleteBlastRadius: async (id: string): Promise<EnvironmentDeleteBlastRadius | null> => {
       const environment = await db
         .select({
           id: environments.id,
@@ -1442,21 +1367,15 @@ export function environmentService(db: Db) {
         db
           .select({ count: sql<number>`count(*)::int` })
           .from(executionWorkspaces)
-          .where(
-            sql`${executionWorkspaces.metadata} -> 'config' ->> 'environmentId' = ${id}`,
-          ),
+          .where(sql`${executionWorkspaces.metadata} -> 'config' ->> 'environmentId' = ${id}`),
         db
           .select({ count: sql<number>`count(*)::int` })
           .from(issues)
-          .where(
-            sql`${issues.executionWorkspaceSettings} ->> 'environmentId' = ${id}`,
-          ),
+          .where(sql`${issues.executionWorkspaceSettings} ->> 'environmentId' = ${id}`),
         db
           .select({ count: sql<number>`count(*)::int` })
           .from(projects)
-          .where(
-            sql`${projects.executionWorkspacePolicy} ->> 'environmentId' = ${id}`,
-          ),
+          .where(sql`${projects.executionWorkspacePolicy} ->> 'environmentId' = ${id}`),
         db
           .select({ count: sql<number>`count(*)::int` })
           .from(companySecretBindings)
@@ -1487,6 +1406,7 @@ export function environmentService(db: Db) {
         db
           .select({
             leaseId: environmentLeases.id,
+            leasePolicy: environmentLeases.leasePolicy,
             executionWorkspaceId: environmentLeases.executionWorkspaceId,
             executionWorkspaceName: executionWorkspaces.name,
             issueId: environmentLeases.issueId,
@@ -1494,20 +1414,13 @@ export function environmentService(db: Db) {
             issueTitle: issues.title,
           })
           .from(environmentLeases)
-          .leftJoin(
-            executionWorkspaces,
-            eq(environmentLeases.executionWorkspaceId, executionWorkspaces.id),
-          )
+          .leftJoin(executionWorkspaces, eq(environmentLeases.executionWorkspaceId, executionWorkspaces.id))
           .leftJoin(issues, eq(environmentLeases.issueId, issues.id))
           .where(
             and(
               eq(environmentLeases.environmentId, id),
-              eq(environmentLeases.leasePolicy, "reuse_by_environment"),
-              inArray(environmentLeases.status, [
-                "active",
-                "released",
-                "retained",
-              ]),
+              inArray(environmentLeases.leasePolicy, [...KEPT_SANDBOX_LEASE_POLICIES]),
+              inArray(environmentLeases.status, ["active", "released", "retained", "failed"]),
             ),
           ),
         db
@@ -1516,9 +1429,7 @@ export function environmentService(db: Db) {
           .where(
             and(
               eq(environmentCustomImageSetupSessions.environmentId, id),
-              inArray(environmentCustomImageSetupSessions.status, [
-                ...ACTIVE_CUSTOM_IMAGE_SETUP_STATUSES,
-              ]),
+              inArray(environmentCustomImageSetupSessions.status, [...ACTIVE_CUSTOM_IMAGE_SETUP_STATUSES]),
             ),
           ),
       ]);
@@ -1526,16 +1437,15 @@ export function environmentService(db: Db) {
       const isManagedLocal = environment.driver === "local";
       const isInstanceDefault = countFromRows(instanceDefaultRows) > 0;
       const pendingCleanupLeaseCount = countFromRows(pendingCleanupLeaseRows);
-      const reusableSandboxLeaseHolders = reusableSandboxLeaseRows.map(
-        (row) => ({
-          leaseId: row.leaseId,
-          executionWorkspaceId: row.executionWorkspaceId,
-          executionWorkspaceName: row.executionWorkspaceName,
-          issueId: row.issueId,
-          issueIdentifier: row.issueIdentifier,
-          issueTitle: row.issueTitle,
-        }),
-      );
+      const reusableSandboxLeaseHolders = reusableSandboxLeaseRows.map((row) => ({
+        leaseId: row.leaseId,
+        leasePolicy: row.leasePolicy,
+        executionWorkspaceId: row.executionWorkspaceId,
+        executionWorkspaceName: row.executionWorkspaceName,
+        issueId: row.issueId,
+        issueIdentifier: row.issueIdentifier,
+        issueTitle: row.issueTitle,
+      }));
       const reusableSandboxLeaseCount = reusableSandboxLeaseHolders.length;
       const deleteBlockedReasons: EnvironmentDeleteBlockedReason[] = [];
       if (isManagedLocal) deleteBlockedReasons.push("managed_local");
@@ -1545,10 +1455,8 @@ export function environmentService(db: Db) {
       // delete keeps the lease but drops its environment reference. Block the
       // delete until the sweep resolves the lease, so the operator resolves the
       // cleanup first and the lease keeps its environment link.
-      if (pendingCleanupLeaseCount > 0)
-        deleteBlockedReasons.push("pending_sandbox_cleanup");
-      if (reusableSandboxLeaseCount > 0)
-        deleteBlockedReasons.push("reusable_sandbox_lease");
+      if (pendingCleanupLeaseCount > 0) deleteBlockedReasons.push("pending_sandbox_cleanup");
+      if (reusableSandboxLeaseCount > 0) deleteBlockedReasons.push("reusable_sandbox_lease");
       const activeLeaseCount = countFromRows(activeLeaseRows);
       const activeCustomImageSetupSessionCount = countFromRows(activeSetupRows);
 
@@ -1563,9 +1471,7 @@ export function environmentService(db: Db) {
           isManagedLocal,
           isInstanceDefault,
           agentDefaultCount: countFromRows(agentDefaultRows),
-          executionWorkspaceSelectionCount: countFromRows(
-            executionWorkspaceRows,
-          ),
+          executionWorkspaceSelectionCount: countFromRows(executionWorkspaceRows),
           issueSelectionCount: countFromRows(issueRows),
           projectSelectionCount: countFromRows(projectRows),
           secretBindingCount: countFromRows(secretBindingRows),
@@ -1573,8 +1479,7 @@ export function environmentService(db: Db) {
         activeRuntimeUse: {
           activeLeaseCount,
           activeCustomImageSetupSessionCount,
-          hasActiveRuntimeUse:
-            activeLeaseCount > 0 || activeCustomImageSetupSessionCount > 0,
+          hasActiveRuntimeUse: activeLeaseCount > 0 || activeCustomImageSetupSessionCount > 0,
         },
       };
     },
@@ -1586,20 +1491,17 @@ export function environmentService(db: Db) {
       } = {},
     ): Promise<EnvironmentLease[]> => {
       const conditions = [eq(environmentLeases.environmentId, environmentId)];
-      if (filters.status)
-        conditions.push(eq(environmentLeases.status, filters.status));
+      if (filters.status) conditions.push(eq(environmentLeases.status, filters.status));
       const rows = await db
         .select()
         .from(environmentLeases)
         .where(and(...conditions))
-        .orderBy(
-          desc(environmentLeases.lastUsedAt),
-          desc(environmentLeases.createdAt),
-        );
+        .orderBy(desc(environmentLeases.lastUsedAt), desc(environmentLeases.createdAt));
       return rows.map(toEnvironmentLease);
     },
 
     acquireLease: async (input: {
+      creationOperationId?: string;
       companyId: string;
       environmentId: string;
       executionWorkspaceId?: string | null;
@@ -1637,8 +1539,15 @@ export function environmentService(db: Db) {
        */
       assertCompanyBinding?: boolean;
     }): Promise<EnvironmentLease> => {
+      if (input.creationOperationId) {
+        const { creationOperationId, ...leaseInput } = input;
+        return attachSandboxCreation(db, creationOperationId, { companyId: input.companyId, environmentId: input.environmentId, heartbeatRunId: input.heartbeatRunId },
+          tx => environmentService(tx).acquireLease({ ...leaseInput, assertCompanyBinding: true }));
+      }
       const now = new Date();
+      const replacementLeaseId = input.replacesReusableLeaseId ? randomUUID() : null;
       const values = {
+        ...(replacementLeaseId ? { id: replacementLeaseId } : {}),
         companyId: input.companyId,
         environmentId: input.environmentId,
         executionWorkspaceId: input.executionWorkspaceId ?? null,
@@ -1654,15 +1563,14 @@ export function environmentService(db: Db) {
         releasedAt: null,
         failureReason: null,
         cleanupStatus: null,
-        metadata: input.metadata ?? null,
+        // The holder stamp is written with the row that makes the lease active.
+        metadata: withEnvironmentLeaseController(withoutReusableLeaseHandoff(withoutCleanupVerification(input.metadata))),
         createdAt: now,
         updatedAt: now,
       };
       if (
         (input.replacesReusableLeaseId || input.reusesReusableLeaseId) &&
-        ((!input.executionWorkspaceId &&
-          (!input.issueId || typeof input.metadata?.agentId !== "string")) ||
-          !input.providerLeaseId)
+        ((!input.executionWorkspaceId && (!input.issueId || typeof input.metadata?.agentId !== "string")) || !input.providerLeaseId)
       ) {
         throw new Error(
           "A reusable lease handoff requires a workspace or agent-bound task, and a provider lease id.",
@@ -1683,51 +1591,14 @@ export function environmentService(db: Db) {
         input.replacesReusableLeaseId ||
         input.reusesReusableLeaseId
           ? await db.transaction(async (tx) => {
+              if (input.heartbeatRunId) await notifyNativeEnvironmentSettlement(tx, {
+                companyId: input.companyId, runId: input.heartbeatRunId,
+              });
               if (input.assertCompanyBinding) {
-                // Lock the environment row first. Managed reconciliation locks the
-                // same sandbox environment rows with `for update` before it writes a
-                // company binding, so this lock serializes the two transactions on
-                // this row and closes the time-of-check to time-of-use window.
-                await tx
-                  .select({ id: environments.id })
-                  .from(environments)
-                  .where(eq(environments.id, input.environmentId))
-                  .for("update");
-                // Re-read the company binding inside the locked transaction. A
-                // binding a reconciliation committed after the route guard now
-                // appears here. Reject a foreign-company environment before the
-                // insert, so the login holds no lease.
-                const boundRows = await tx
-                  .select({ companyId: builtInManagedResources.companyId })
-                  .from(builtInManagedResources)
-                  .where(
-                    and(
-                      eq(
-                        builtInManagedResources.resourceKind,
-                        MANAGED_ENVIRONMENT_RESOURCE_KIND,
-                      ),
-                      eq(
-                        builtInManagedResources.resourceId,
-                        input.environmentId,
-                      ),
-                    ),
-                  );
-                const boundCompanyIds = Array.from(
-                  new Set(boundRows.map((boundRow) => boundRow.companyId)),
-                );
-                if (
-                  boundCompanyIds.length > 0 &&
-                  !boundCompanyIds.includes(input.companyId)
-                ) {
-                  throw forbidden(
-                    "The selected environment belongs to another company.",
-                    {
-                      code: "environment_company_mismatch",
-                    },
-                  );
-                }
+                await assertEnvironmentCompanyBinding(tx as unknown as Db, input.environmentId, input.companyId);
               }
               if (input.replacesReusableLeaseId) {
+                await notifyChatInboundWakeNotices(tx, { companyId: input.companyId });
                 const retired = await tx
                   .update(environmentLeases)
                   .set({
@@ -1742,11 +1613,9 @@ export function environmentService(db: Db) {
                       eq(environmentLeases.id, input.replacesReusableLeaseId),
                       eq(environmentLeases.companyId, input.companyId),
                       eq(environmentLeases.environmentId, input.environmentId),
+                      sql`${environmentLeases.provider} is not distinct from ${input.provider ?? null}`,
                       input.executionWorkspaceId
-                        ? eq(
-                            environmentLeases.executionWorkspaceId,
-                            input.executionWorkspaceId,
-                          )
+                        ? eq(environmentLeases.executionWorkspaceId, input.executionWorkspaceId)
                         : and(
                             isNull(environmentLeases.executionWorkspaceId),
                             eq(environmentLeases.issueId, input.issueId!),
@@ -1761,16 +1630,28 @@ export function environmentService(db: Db) {
                         "released",
                         "retained",
                       ]),
+                      // A source whose harness backup was restored into another
+                      // lease holds older session state. That claim and this
+                      // handoff compete on this row, so only one of them wins.
+                      sql`not (coalesce(${environmentLeases.metadata}, '{}'::jsonb) ? ${SUPERSEDED_REUSABLE_SANDBOX_KEY})`,
+                      sql`not (coalesce(${environmentLeases.metadata}, '{}'::jsonb) ? 'portableTaskSuccessor')`,
                     ),
                   )
-                  .returning({ id: environmentLeases.id });
+                  .returning();
                 if (retired.length !== 1) {
                   throw conflict(
                     "Reusable sandbox lease ownership changed during acquisition.",
                   );
                 }
+                const handoff = createReusableLeaseHandoff(retired[0]!, { ...values, id: replacementLeaseId! });
+                values.metadata = { ...values.metadata, reusableLeasePredecessor: handoff };
+                await tx.update(environmentLeases).set({ metadata: {
+                  ...retired[0]!.metadata, reusableLeaseSuccessor: handoff,
+                } }).where(eq(environmentLeases.id, retired[0]!.id));
               }
               if (input.reusesReusableLeaseId) {
+                const [previous] = await tx.select({ metadata: environmentLeases.metadata }).from(environmentLeases)
+                  .where(and(eq(environmentLeases.id, input.reusesReusableLeaseId), eq(environmentLeases.companyId, input.companyId))).for("update");
                 const reacquired = await tx
                   .update(environmentLeases)
                   .set({
@@ -1780,7 +1661,8 @@ export function environmentService(db: Db) {
                     expiresAt: input.expiresAt ?? null,
                     failureReason: null,
                     cleanupStatus: null,
-                    metadata: input.metadata ?? null,
+                    metadata: withEnvironmentLeaseController(
+                      preserveReusableLeaseHandoff(previous?.metadata ?? null, withoutCleanupVerification(input.metadata))),
                     updatedAt: now,
                   })
                   .where(
@@ -1789,10 +1671,7 @@ export function environmentService(db: Db) {
                       eq(environmentLeases.companyId, input.companyId),
                       eq(environmentLeases.environmentId, input.environmentId),
                       input.executionWorkspaceId
-                        ? eq(
-                            environmentLeases.executionWorkspaceId,
-                            input.executionWorkspaceId,
-                          )
+                        ? eq(environmentLeases.executionWorkspaceId, input.executionWorkspaceId)
                         : and(
                             isNull(environmentLeases.executionWorkspaceId),
                             eq(environmentLeases.issueId, input.issueId!),
@@ -1829,11 +1708,12 @@ export function environmentService(db: Db) {
                 .returning()
                 .then((rows) => rows[0] ?? null);
             })
-          : await db
-              .insert(environmentLeases)
-              .values(values)
-              .returning()
-              .then((rows) => rows[0] ?? null);
+          : await db.transaction(async tx => {
+              if (input.heartbeatRunId) await notifyNativeEnvironmentSettlement(tx, {
+                companyId: input.companyId, runId: input.heartbeatRunId,
+              });
+              return tx.insert(environmentLeases).values(values).returning().then(rows => rows[0] ?? null);
+            });
       if (!row) {
         throw new Error("Failed to acquire environment lease");
       }
@@ -1842,10 +1722,7 @@ export function environmentService(db: Db) {
 
     releaseLease: async (
       id: string,
-      status: Extract<
-        EnvironmentLeaseStatus,
-        "released" | "expired" | "failed" | "retained" | "pending_cleanup"
-      > = "released",
+      status: Extract<EnvironmentLeaseStatus, "released" | "expired" | "failed" | "retained" | "pending_cleanup"> = "released",
       options?: {
         expectedPendingCleanupAttemptId?: string;
         failureReason?: string;
@@ -1854,38 +1731,76 @@ export function environmentService(db: Db) {
       },
     ) => {
       const now = new Date();
-      const row = await db
-        .update(environmentLeases)
+      const releaseMetadata = options?.remoteExecutionTermination
+        ? sql`coalesce(${environmentLeases.metadata}, '{}'::jsonb) || ${JSON.stringify({ remoteExecutionTermination: options.remoteExecutionTermination })}::jsonb`
+        : sql`${environmentLeases.metadata} - 'remoteExecutionTermination'`;
+      const cleanupSettled = options?.expectedPendingCleanupAttemptId && options.cleanupStatus === "success"
+        && status !== "pending_cleanup";
+      const row = await db.transaction(async tx => {
+        if (options?.remoteExecutionTermination?.state === "destroyed") {
+          // Workspace preparation locks its authority before the lease. Keep
+          // that order when confirmed destruction clears the same authority.
+          const [identity] = await tx.select({ companyId: environmentLeases.companyId }).from(environmentLeases)
+            .where(eq(environmentLeases.id, id));
+          if (identity) await tx.select({ id: executionWorkspaces.id }).from(executionWorkspaces).where(and(
+            eq(executionWorkspaces.companyId, identity.companyId),
+            sql`${executionWorkspaces.metadata}->'remoteWorkspace'->'location'->>'leaseId' = ${id}`,
+          )).orderBy(asc(executionWorkspaces.id)).for("update");
+        }
+        const condition = and(eq(environmentLeases.id, id), options?.expectedPendingCleanupAttemptId
+          ? and(eq(environmentLeases.status, "pending_cleanup"),
+              sql`${environmentLeases.metadata}->>'pendingCleanupAttemptId' = ${options.expectedPendingCleanupAttemptId}`)
+          : undefined);
+        const [previous] = await tx.select({ companyId: environmentLeases.companyId, issueId: environmentLeases.issueId,
+          heartbeatRunId: environmentLeases.heartbeatRunId, status: environmentLeases.status,
+          cleanupStatus: environmentLeases.cleanupStatus, releasedAt: environmentLeases.releasedAt,
+          creationOperationId: sql<string | null>`${environmentLeases.metadata}->>'creationOperationId'`,
+        }).from(environmentLeases).where(condition).for("update");
+        if (!previous) return null;
+        await notifyEnvironmentCleanup(tx, { companyId: previous.companyId, runId: previous.heartbeatRunId ?? undefined, leaseId: id });
+        if (previous.heartbeatRunId && (previous.status !== status ||
+            (options?.cleanupStatus !== undefined && previous.cleanupStatus !== options.cleanupStatus) ||
+            (status !== "retained" && !previous.releasedAt))) {
+          await notifyChatInboundWakeNotices(tx, {
+            companyId: previous.companyId, issueId: previous.issueId ?? undefined, runId: previous.heartbeatRunId,
+          });
+        }
+        if (previous.heartbeatRunId && ["active", "pending_cleanup"].includes(previous.status)
+            && status !== "pending_cleanup") {
+          await notifyRetainedNativeSessionCleanup(tx, {
+            companyId: previous.companyId, runId: previous.heartbeatRunId,
+          });
+          // Messages saved behind a finished run wait for its cleanup to
+          // settle. Reconsider them through normal deferred admission.
+          await notifyDeferredExecutionWork(tx, { companyId: previous.companyId });
+          await promoteDeferredWorkIntents(tx, { companyId: previous.companyId, trigger: "lock_released", issueId: previous.issueId,
+            runId: previous.heartbeatRunId });
+        }
+        if (previous.creationOperationId && previous.status === "pending_cleanup" && options?.cleanupStatus === "success" && status !== "pending_cleanup") {
+          await tx.update(sandboxCreationOperations).set({ state: "resolved", updatedAt: now })
+            .where(and(eq(sandboxCreationOperations.id, previous.creationOperationId), eq(sandboxCreationOperations.companyId, previous.companyId),
+              eq(sandboxCreationOperations.leaseId, id), eq(sandboxCreationOperations.state, "cleanup_pending")));
+        }
+        const released = await tx.update(environmentLeases)
         .set({
           status,
           releasedAt: status === "retained" ? null : now,
           lastUsedAt: now,
           updatedAt: now,
-          ...(options?.failureReason !== undefined
-            ? { failureReason: options.failureReason }
-            : {}),
-          ...(options?.cleanupStatus !== undefined
-            ? { cleanupStatus: options.cleanupStatus }
-            : {}),
+          ...(options?.failureReason !== undefined ? { failureReason: options.failureReason } : {}),
+          ...(options?.cleanupStatus !== undefined ? { cleanupStatus: options.cleanupStatus } : {}),
           // A later release without a receipt cannot reuse an earlier stop's
           // authority (for example after a same-run lease resume).
-          metadata: options?.remoteExecutionTermination
-            ? sql`coalesce(${environmentLeases.metadata}, '{}'::jsonb) || ${JSON.stringify({ remoteExecutionTermination: options.remoteExecutionTermination })}::jsonb`
-            : sql`${environmentLeases.metadata} - 'remoteExecutionTermination'`,
+          metadata: cleanupSettled
+            ? sql`coalesce(${releaseMetadata}, '{}'::jsonb) || '{"pendingCleanupInFlight":false,"pendingCleanupLeaseExpiresAtMs":0}'::jsonb`
+            : releaseMetadata,
         })
-        .where(
-          and(
-            eq(environmentLeases.id, id),
-            options?.expectedPendingCleanupAttemptId
-              ? and(
-                  eq(environmentLeases.status, "pending_cleanup"),
-                  sql`${environmentLeases.metadata}->>'pendingCleanupAttemptId' = ${options.expectedPendingCleanupAttemptId}`,
-                )
-              : undefined,
-          ),
-        )
+        .where(condition)
         .returning()
         .then((rows) => rows[0] ?? null);
+        if (released) await clearRemoteWorkspaceLocationForReleasedLease({ db: tx, lease: toEnvironmentLease(released) });
+        return released;
+      });
       return row ? toEnvironmentLease(row) : null;
     },
 
@@ -1934,6 +1849,7 @@ export function environmentService(db: Db) {
           .where(eq(environments.id, input.environmentId))
           .for("update");
         const environmentIdForRow = environmentRows[0]?.id ?? null;
+        await notifyEnvironmentCleanup(tx, { companyId: input.companyId, runId: input.heartbeatRunId ?? undefined });
         return tx
           .insert(environmentLeases)
           .values({
@@ -1952,7 +1868,7 @@ export function environmentService(db: Db) {
             releasedAt: now,
             failureReason: input.failureReason,
             cleanupStatus: "failed",
-            metadata: input.metadata ?? null,
+            metadata: withoutReusableLeaseHandoff(withoutCleanupVerification(input.metadata)),
             createdAt: now,
             updatedAt: now,
           })
@@ -1969,29 +1885,41 @@ export function environmentService(db: Db) {
       id: string,
       metadata: Record<string, unknown> | null,
     ): Promise<EnvironmentLease | null> => {
-      const row = await db
-        .update(environmentLeases)
+      const row = await db.transaction(async tx => {
+        const [lease] = await tx.select({ companyId: environmentLeases.companyId, heartbeatRunId: environmentLeases.heartbeatRunId, metadata: environmentLeases.metadata })
+          .from(environmentLeases).where(eq(environmentLeases.id, id)).for("update");
+        if (!lease) return null;
+        await notifyEnvironmentCleanup(tx, { companyId: lease.companyId, runId: lease.heartbeatRunId ?? undefined, leaseId: id });
+        return tx.update(environmentLeases)
         .set({
-          metadata,
+          metadata: preserveReusableLeaseHandoff(lease.metadata, withoutCleanupVerification(metadata)),
           lastUsedAt: new Date(),
           updatedAt: new Date(),
         })
         .where(eq(environmentLeases.id, id))
         .returning()
         .then((rows) => rows[0] ?? null);
+      });
       return row ? toEnvironmentLease(row) : null;
     },
 
     releaseLeasesForRun: async (
       heartbeatRunId: string,
-      status: Extract<
-        EnvironmentLeaseStatus,
-        "released" | "expired" | "failed"
-      > = "released",
+      status: Extract<EnvironmentLeaseStatus, "released" | "expired" | "failed"> = "released",
     ): Promise<EnvironmentLease[]> => {
       const now = new Date();
-      const rows = await db
-        .update(environmentLeases)
+      const rows = await db.transaction(async tx => {
+        const [run] = await tx.select({ companyId: heartbeatRuns.companyId,
+          issueId: sql<string | null>`coalesce(${heartbeatRuns.nativeIssueId}::text, ${heartbeatRuns.contextSnapshot}->>'issueId')` })
+          .from(heartbeatRuns).where(eq(heartbeatRuns.id, heartbeatRunId)).limit(1);
+        if (run) {
+          await notifyEnvironmentCleanup(tx, { companyId: run.companyId, runId: heartbeatRunId });
+          await notifyRetainedNativeSessionCleanup(tx, { companyId: run.companyId, runId: heartbeatRunId });
+          await notifyDeferredExecutionWork(tx, { companyId: run.companyId });
+          await promoteDeferredWorkIntents(tx, { companyId: run.companyId, trigger: "lock_released",
+            issueId: run.issueId && /^[0-9a-f-]{36}$/i.test(run.issueId) ? run.issueId : null, runId: heartbeatRunId });
+        }
+        return tx.update(environmentLeases)
         .set({
           status,
           releasedAt: now,
@@ -2005,6 +1933,7 @@ export function environmentService(db: Db) {
           ),
         )
         .returning();
+      });
       return rows.map(toEnvironmentLease);
     },
   };
