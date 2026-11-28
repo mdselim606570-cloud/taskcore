@@ -1,6 +1,7 @@
 import type { IssueAttachment } from "@taskcore/shared";
 import { isMarkdownAttachmentContent } from "@taskcore/shared";
 import { isImageLikeOutput, isVideoLikeOutput } from "./issue-output";
+import { isPatchFile } from "./patch";
 import { isHtmlPreview } from "./html-preview";
 
 type AttachmentPathLike = {
@@ -9,15 +10,11 @@ type AttachmentPathLike = {
   downloadPath?: string;
 };
 
-function normalizedContentType(
-  attachment: Pick<IssueAttachment, "contentType">,
-) {
+function normalizedContentType(attachment: Pick<IssueAttachment, "contentType">) {
   return attachment.contentType.toLowerCase().split(";")[0]?.trim() ?? "";
 }
 
-export function attachmentFilename(
-  attachment: Pick<IssueAttachment, "id" | "originalFilename">,
-) {
+export function attachmentFilename(attachment: Pick<IssueAttachment, "id" | "originalFilename">) {
   return attachment.originalFilename ?? attachment.id;
 }
 
@@ -29,15 +26,9 @@ export function attachmentDownloadPath(attachment: AttachmentPathLike) {
   return attachment.downloadPath ?? `${attachment.contentPath}?download=1`;
 }
 
-export function isImageAttachment(
-  attachment: Pick<IssueAttachment, "contentType"> &
-    Partial<Pick<IssueAttachment, "originalFilename">>,
-) {
+export function isImageAttachment(attachment: Pick<IssueAttachment, "contentType"> & Partial<Pick<IssueAttachment, "originalFilename">>) {
   const type = normalizedContentType(attachment);
-  return (
-    isImageLikeOutput(type, attachment.originalFilename) &&
-    !/^image\/hei[cf](?:-sequence)?$/.test(type)
-  );
+  return isImageLikeOutput(type, attachment.originalFilename) && !/^image\/hei[cf](?:-sequence)?$/.test(type);
 }
 
 export function isVideoAttachment(
@@ -57,16 +48,11 @@ export function isTextAttachment(attachment: {
   originalFilename?: string | null;
 }) {
   const type = attachment.contentType.toLowerCase().split(";")[0].trim();
-  return (
-    isMarkdownAttachmentContent(attachment) ||
-    isHtmlPreview(type, attachment.originalFilename) ||
-    type.startsWith("text/") ||
-    /^(application\/(json|xml|javascript|x-yaml|yaml)|application\/[\w.-]+\+json)$/.test(
-      type,
-    ) ||
-    (["", "application/octet-stream"].includes(type) &&
-      /\.(txt|log|csv|json|yaml|yml|toml|ini|sh|ts|tsx|js|jsx|py|css|html)$/i.test(
-        attachment.originalFilename ?? "",
-      ))
-  );
+  return isMarkdownAttachmentContent(attachment)
+    || isHtmlPreview(type, attachment.originalFilename)
+    || type.startsWith("text/")
+    || (["", "application/octet-stream"].includes(type) && isPatchFile(attachment.originalFilename))
+    || /^(application\/(json|xml|javascript|x-yaml|yaml)|application\/[\w.-]+\+json)$/.test(type)
+    || (["", "application/octet-stream"].includes(type)
+      && /\.(txt|log|csv|json|yaml|yml|toml|ini|sh|ts|tsx|js|jsx|py|css|html)$/i.test(attachment.originalFilename ?? ""));
 }
