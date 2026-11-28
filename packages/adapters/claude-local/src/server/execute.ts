@@ -1,14 +1,15 @@
+import { isOpenRouterUrl, openRouterClaudeHeaders } from "@taskcore/shared/openrouter-attribution";
+import { applyObservabilityEnvironment } from "@taskcore/adapter-utils/agent-observability";
 import { createProviderStoppedBoundary } from "@taskcore/adapter-utils/provider-stopped-boundary";
 import { createUsageCheckpointLog } from "@taskcore/adapter-utils/usage-checkpoint";
+import { prepareSshConversationState } from "@taskcore/adapter-utils/ssh-conversation-state";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  AdapterExecutionContext,
-  AdapterExecutionResult,
-} from "@taskcore/adapter-utils";
+import type { AdapterExecutionContext, AdapterExecutionResult } from "@taskcore/adapter-utils";
 import type { RunProcessResult } from "@taskcore/adapter-utils/server-utils";
 import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetIsRemote,
   adapterExecutionTargetRemoteCwd,
   overrideAdapterExecutionTargetRemoteCwd,
@@ -18,6 +19,7 @@ import {
   adapterExecutionTargetUsesTaskcoreBridge,
   describeAdapterExecutionTarget,
   ensureAdapterExecutionTargetCommandResolvable,
+  ensureAdapterExecutionTargetLocalWorkspace,
   ensureAdapterExecutionTargetRuntimeCommandInstalled,
   prepareAdapterExecutionTargetRuntime,
   adapterExecutionTargetDuplexObservabilityRecorder,
@@ -26,6 +28,7 @@ import {
   resolveAdapterExecutionTargetTimeoutSec,
   resolveAdapterExecutionTargetCommandForLogs,
   runAdapterExecutionTargetProcess,
+  runAdapterExecutionTargetShellCommand,
   startAdapterExecutionTargetTaskcoreBridge,
 } from "@taskcore/adapter-utils/execution-target";
 import {
@@ -42,7 +45,6 @@ import {
   readTaskcoreIssueWorkModeFromContext,
   joinPromptSections,
   buildInvocationEnvForLogs,
-  ensureAbsoluteDirectory,
   ensurePathInEnv,
   isForbiddenConfigEnvKey,
   isTaskcoreRuntimeEnvKey,
@@ -68,8 +70,7 @@ import {
 import {
   claudeModelUsageTotals,
   claudeModelReceipts,
-  parseClaudeStreamJson,
-  createClaudeStreamParser,
+  parseClaudeStreamJson, createClaudeStreamParser,
   describeClaudeFailure,
   detectClaudeLoginRequired,
   extractClaudeRetryNotBefore,
@@ -86,6 +87,7 @@ import {
   materializeRemoteClaudeConfig,
   prepareClaudeConfigSeed,
   resolveManagedClaudeRuntimeStateDir,
+  resolveRemoteClaudeToolShellPrefixPath,
   resolveSharedClaudeConfigDir,
   writeTaskcoreClaudeMcpConfig,
 } from "./claude-config.js";
@@ -94,15 +96,12 @@ import {
   claudeCommandLooksLike,
   claudeCommandSupportsEffortFlag,
   minimumClaudeCliVersionForModel,
-  readClaudeCommandVersion,
 } from "./cli-capabilities.js";
+import { prepareCompatibleClaudeCommand } from "./sandbox-cli-version.js";
 import { resolveClaudeDesiredSkillNames } from "./skills.js";
 import { isBedrockModelId } from "./models.js";
 import { prepareClaudePromptBundle } from "./prompt-cache.js";
-import {
-  buildClaudeExecutionPermissionArgs,
-  claudeSandboxPermissionEnv,
-} from "./permissions.js";
+import { buildClaudeExecutionPermissionArgs, claudeSandboxPermissionEnv } from "./permissions.js";
 import { resolveClaudeModel, SANDBOX_INSTALL_COMMAND } from "../index.js";
 import {
   createClaudeAcpExecutor,
@@ -143,12 +142,8 @@ export function claudeSessionCwdMatchesExecutionTarget(input: {
   effectiveExecutionCwd: string;
   executionTargetIsRemote: boolean;
 }): boolean {
-  if (input.executionTargetIsRemote || input.runtimeSessionCwd.length === 0)
-    return true;
-  return (
-    path.resolve(input.runtimeSessionCwd) ===
-    path.resolve(input.effectiveExecutionCwd)
-  );
+  if (input.executionTargetIsRemote || input.runtimeSessionCwd.length === 0) return true;
+  return path.resolve(input.runtimeSessionCwd) === path.resolve(input.effectiveExecutionCwd);
 }
 
 function buildLoginResult(input: {
@@ -165,10 +160,7 @@ function buildLoginResult(input: {
   };
 }
 
-function hasNonEmptyEnvValue(
-  env: Record<string, string>,
-  key: string,
-): boolean {
+function hasNonEmptyEnvValue(env: Record<string, string>, key: string): boolean {
   const raw = env[key];
   return typeof raw === "string" && raw.trim().length > 0;
 }
@@ -181,25 +173,13 @@ function isBedrockAuth(env: Record<string, string>): boolean {
   );
 }
 
-function resolveClaudeBillingType(
-  env: Record<string, string>,
-): "api" | "subscription" | "metered_api" {
+function resolveClaudeBillingType(env: Record<string, string>): "api" | "subscription" | "metered_api" {
   if (isBedrockAuth(env)) return "metered_api";
   return hasNonEmptyEnvValue(env, "ANTHROPIC_API_KEY") ? "api" : "subscription";
 }
 
-async function buildClaudeRuntimeConfig(
-  input: ClaudeExecutionInput,
-): Promise<ClaudeRuntimeConfig> {
-  const {
-    runId,
-    agent,
-    config,
-    context,
-    runtimeCommandSpec,
-    executionTarget,
-    authToken,
-  } = input;
+async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<ClaudeRuntimeConfig> {
+  const { runId, agent, config, context, runtimeCommandSpec, executionTarget, authToken } = input;
   const onLog = input.onLog ?? (async () => {});
 
   const command = asString(config.command, "claude");
@@ -211,43 +191,30 @@ async function buildClaudeRuntimeConfig(
   const workspaceRepoUrl = asString(workspaceContext.repoUrl, "") || null;
   const workspaceRepoRef = asString(workspaceContext.repoRef, "") || null;
   const workspaceBranch = asString(workspaceContext.branchName, "") || null;
-  const workspaceWorktreePath =
-    asString(workspaceContext.worktreePath, "") || null;
+  const workspaceWorktreePath = asString(workspaceContext.worktreePath, "") || null;
   const agentHome = asString(workspaceContext.agentHome, "") || null;
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
-  const runtimeServiceIntents = Array.isArray(
-    context.taskcoreRuntimeServiceIntents,
-  )
+  const runtimeServiceIntents = Array.isArray(context.taskcoreRuntimeServiceIntents)
     ? context.taskcoreRuntimeServiceIntents.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const runtimeServices = Array.isArray(context.taskcoreRuntimeServices)
     ? context.taskcoreRuntimeServices.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const runtimePrimaryUrl = asString(context.taskcoreRuntimePrimaryUrl, "");
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome
-    ? ""
-    : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
-  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(
-    executionTarget,
-    cwd,
-  );
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
+  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(executionTarget, cwd);
   const shapedWorkspaceEnv = shapeTaskcoreWorkspaceEnvForExecution({
     workspaceCwd: effectiveWorkspaceCwd,
     workspaceWorktreePath,
@@ -255,50 +222,34 @@ async function buildClaudeRuntimeConfig(
     executionTargetIsRemote,
     executionCwd: effectiveExecutionCwd,
   });
-  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
+  await ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd);
 
   const envConfig = parseObject(config.env);
-  const env: Record<string, string> = {
-    ...buildTaskcoreEnv(agent, input.agentIdentity),
-  };
+  const env: Record<string, string> = { ...buildTaskcoreEnv(agent, input.agentIdentity) };
   env.TASKCORE_RUN_ID = runId;
 
   const wakeTaskId =
-    (typeof context.taskId === "string" &&
-      context.taskId.trim().length > 0 &&
-      context.taskId.trim()) ||
-    (typeof context.issueId === "string" &&
-      context.issueId.trim().length > 0 &&
-      context.issueId.trim()) ||
+    (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
+    (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
     null;
   const wakeReason =
-    typeof context.wakeReason === "string" &&
-    context.wakeReason.trim().length > 0
+    typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
       ? context.wakeReason.trim()
       : null;
   const wakeCommentId =
-    (typeof context.wakeCommentId === "string" &&
-      context.wakeCommentId.trim().length > 0 &&
-      context.wakeCommentId.trim()) ||
-    (typeof context.commentId === "string" &&
-      context.commentId.trim().length > 0 &&
-      context.commentId.trim()) ||
+    (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
+    (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
     null;
   const approvalId =
-    typeof context.approvalId === "string" &&
-    context.approvalId.trim().length > 0
+    typeof context.approvalId === "string" && context.approvalId.trim().length > 0
       ? context.approvalId.trim()
       : null;
   const approvalStatus =
-    typeof context.approvalStatus === "string" &&
-    context.approvalStatus.trim().length > 0
+    typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
       ? context.approvalStatus.trim()
       : null;
   const linkedIssueIds = Array.isArray(context.issueIds)
-    ? context.issueIds.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0,
-      )
+    ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     : [];
   const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
 
@@ -335,14 +286,10 @@ async function buildClaudeRuntimeConfig(
     agentHome,
   });
   if (shapedWorkspaceEnv.workspaceHints.length > 0) {
-    env.TASKCORE_WORKSPACES_JSON = JSON.stringify(
-      shapedWorkspaceEnv.workspaceHints,
-    );
+    env.TASKCORE_WORKSPACES_JSON = JSON.stringify(shapedWorkspaceEnv.workspaceHints);
   }
   if (runtimeServiceIntents.length > 0) {
-    env.TASKCORE_RUNTIME_SERVICE_INTENTS_JSON = JSON.stringify(
-      runtimeServiceIntents,
-    );
+    env.TASKCORE_RUNTIME_SERVICE_INTENTS_JSON = JSON.stringify(runtimeServiceIntents);
   }
   if (runtimeServices.length > 0) {
     env.TASKCORE_RUNTIME_SERVICES_JSON = JSON.stringify(runtimeServices);
@@ -366,6 +313,9 @@ async function buildClaudeRuntimeConfig(
     env[key] = value;
   }
 
+  if (isOpenRouterUrl(env.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL)) {
+    env.ANTHROPIC_CUSTOM_HEADERS = openRouterClaudeHeaders(env.ANTHROPIC_CUSTOM_HEADERS ?? process.env.ANTHROPIC_CUSTOM_HEADERS);
+  }
   if (authToken) {
     env.TASKCORE_API_KEY = authToken;
   }
@@ -391,22 +341,11 @@ async function buildClaudeRuntimeConfig(
     graceSec,
     onLog,
   });
-  await ensureAdapterExecutionTargetCommandResolvable(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-    {
-      installCommand: SANDBOX_INSTALL_COMMAND,
-      timeoutSec,
-    },
-  );
-  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(
-    command,
-    executionTarget,
-    cwd,
-    runtimeEnv,
-  );
+  await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
+    installCommand: SANDBOX_INSTALL_COMMAND,
+    timeoutSec,
+  });
+  const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, executionTarget, cwd, runtimeEnv);
   const loggedEnv = buildInvocationEnvForLogs(env, {
     runtimeEnv,
     includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],
@@ -451,19 +390,13 @@ export async function runClaudeLogin(input: {
     authToken: input.authToken,
   });
 
-  const proc = await runAdapterExecutionTargetProcess(
-    input.runId,
-    null,
-    runtime.command,
-    ["login"],
-    {
-      cwd: runtime.cwd,
-      env: runtime.env,
-      timeoutSec: runtime.timeoutSec,
-      graceSec: runtime.graceSec,
-      onLog,
-    },
-  );
+  const proc = await runAdapterExecutionTargetProcess(input.runId, null, runtime.command, ["login"], {
+    cwd: runtime.cwd,
+    env: runtime.env,
+    timeoutSec: runtime.timeoutSec,
+    graceSec: runtime.graceSec,
+    onLog,
+  });
 
   const loginMeta = detectClaudeLoginRequired({
     parsed: null,
@@ -477,9 +410,7 @@ export async function runClaudeLogin(input: {
   });
 }
 
-export async function execute(
-  ctx: AdapterExecutionContext,
-): Promise<AdapterExecutionResult> {
+export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
   const engineSelection = await resolveClaudeExecutionEngineForRun(ctx);
   if (engineSelection.unavailableReason) {
@@ -498,26 +429,13 @@ export async function execute(
     return executeClaudeAcp(ctx);
   }
 
-  const {
-    runId,
-    agent,
-    runtime,
-    config,
-    context,
-    onLog,
-    onMeta,
-    onSpawn,
-    authToken,
-  } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
   const executionTarget = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
-  const executionTargetIsSandbox =
-    executionTarget?.kind === "remote" &&
-    executionTarget.transport === "sandbox";
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
+  const executionTargetIsSandbox = executionTarget?.kind === "remote" && executionTarget.transport === "sandbox";
 
   const promptTemplate = asString(
     config.promptTemplate,
@@ -528,38 +446,27 @@ export async function execute(
   const effort = asString(config.effort, "");
   const chrome = asBoolean(config.chrome, false);
   const maxTurns = asNumber(config.maxTurnsPerRun, 0);
-  const dangerouslySkipPermissions = asBoolean(
-    config.dangerouslySkipPermissions,
-    true,
-  );
+  const dangerouslySkipPermissions = asBoolean(config.dangerouslySkipPermissions, true);
   const configEnv = parseObject(config.env);
   const workspaceContext = parseObject(context.taskcoreWorkspace);
   const workspaceCwd = asString(workspaceContext.cwd, "");
   const workspaceSource = asString(workspaceContext.source, "");
   const workspaceStrategy = asString(workspaceContext.strategy, "");
   const workspaceBranch = asString(workspaceContext.branchName, "") || null;
-  const workspaceWorktreePath =
-    asString(workspaceContext.worktreePath, "") || null;
+  const workspaceWorktreePath = asString(workspaceContext.worktreePath, "") || null;
   const agentHome = asString(workspaceContext.agentHome, "") || null;
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome
-    ? ""
-    : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const hasExplicitClaudeConfigDir =
-    typeof configEnv.CLAUDE_CONFIG_DIR === "string" &&
-    configEnv.CLAUDE_CONFIG_DIR.trim().length > 0;
+    typeof configEnv.CLAUDE_CONFIG_DIR === "string" && configEnv.CLAUDE_CONFIG_DIR.trim().length > 0;
   const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
-  const instructionsFileDir = instructionsFilePath
-    ? `${path.dirname(instructionsFilePath)}/`
-    : "";
+  const instructionsFileDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
   const runtimeConfig = await buildClaudeRuntimeConfig({
     agentIdentity: ctx.agentIdentity,
     runId,
@@ -571,7 +478,7 @@ export async function execute(
     authToken,
     onLog,
   });
-  const {
+  let {
     command,
     resolvedCommand,
     cwd,
@@ -584,18 +491,14 @@ export async function execute(
     graceSec,
     extraArgs,
   } = runtimeConfig;
-  Object.assign(
-    env,
-    claudeSandboxPermissionEnv({
-      dangerouslySkipPermissions,
-      targetIsSandbox: executionTargetIsSandbox,
-    }),
-  );
-  let loggedEnv = initialLoggedEnv;
-  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(
-    executionTarget,
-    cwd,
-  );
+  Object.assign(env, claudeSandboxPermissionEnv({ dangerouslySkipPermissions, targetIsSandbox: executionTargetIsSandbox }));
+  if (ctx.observability) applyObservabilityEnvironment(env, ctx.observability);
+  let loggedEnv = buildInvocationEnvForLogs(env, {
+    runtimeEnv: initialLoggedEnv,
+    includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],
+    resolvedCommand,
+  });
+  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(executionTarget, cwd);
   const terminalResultCleanupGraceMs = Math.max(
     0,
     asNumber(config.terminalResultCleanupGraceMs, 5_000),
@@ -608,31 +511,22 @@ export async function execute(
   const modelEnv = executionTargetIsRemote ? env : effectiveEnv;
   const model = resolveClaudeModel(config.model, modelEnv);
   const billingType = resolveClaudeBillingType(effectiveEnv);
-  const claudeSkillEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredSkillNames = new Set(
-    resolveClaudeDesiredSkillNames(config, claudeSkillEntries),
-  );
+  const claudeSkillEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredSkillNames = new Set(resolveClaudeDesiredSkillNames(config, claudeSkillEntries));
   // Keep per-run working-copy paths out of the content-addressed system prompt.
   // Resumed sessions retain that prompt, so refresh the location on every turn.
   let combinedInstructionsContents: string | null = null;
   let instructionsPathDirective = "";
   if (instructionsFilePath) {
     try {
-      const instructionsContent = await fs.readFile(
-        instructionsFilePath,
-        "utf-8",
-      );
+      const instructionsContent = await fs.readFile(instructionsFilePath, "utf-8");
       instructionsPathDirective =
         `Agent instructions for this run were loaded from ${instructionsFilePath}. ` +
         `Resolve any relative file references from ${instructionsFileDir}. ` +
         `This base directory is authoritative for sibling instruction files such as ` +
         `./HEARTBEAT.md, ./SOUL.md, and ./TOOLS.md; do not resolve those from the parent agent directory. ` +
         `This location replaces any instruction file location from earlier turns.`;
-      combinedInstructionsContents =
-        instructionsContent +
+      combinedInstructionsContents = instructionsContent +
         "\nUse the agent instruction file location supplied in the current run prompt to resolve relative file references.";
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -660,12 +554,8 @@ export async function execute(
   // Missing-source entries must never reach the bundle: their path does not
   // exist, so the bundle hasher would throw and fail the whole run over one
   // broken skill. Log each one instead so the cause lands in the run output.
-  const desiredSkillEntries = claudeSkillEntries.filter((entry) =>
-    desiredSkillNames.has(entry.key),
-  );
-  const mountableSkillEntries = desiredSkillEntries.filter(
-    (entry) => !isTaskcoreSkillSourceMissing(entry),
-  );
+  const desiredSkillEntries = claudeSkillEntries.filter((entry) => desiredSkillNames.has(entry.key));
+  const mountableSkillEntries = desiredSkillEntries.filter((entry) => !isTaskcoreSkillSourceMissing(entry));
   for (const entry of desiredSkillEntries) {
     if (!isTaskcoreSkillSourceMissing(entry)) continue;
     await onLog(
@@ -681,11 +571,7 @@ export async function execute(
   });
   const runtimeMcpServers = ctx.runtimeMcp?.getServers() ?? [];
   const runtimeMcpIdentity = JSON.stringify(
-    runtimeMcpServers.map(({ name, url, connectionId }) => ({
-      name,
-      url,
-      connectionId,
-    })),
+    runtimeMcpServers.map(({ name, url, connectionId }) => ({ name, url, connectionId })),
   );
   const claudeRuntimeStateDir = resolveManagedClaudeRuntimeStateDir(
     process.env,
@@ -698,13 +584,9 @@ export async function execute(
     servers: runtimeMcpServers,
   });
   const localMcpConfigDir = path.dirname(localMcpConfigPath);
-  const sharedClaudeConfigDir = config.managedAiConnection
-    ? asString(configEnv.CLAUDE_CONFIG_DIR, "")
-    : resolveSharedClaudeConfigDir(process.env);
+  const sharedClaudeConfigDir = config.managedAiConnection ? asString(configEnv.CLAUDE_CONFIG_DIR, "") : resolveSharedClaudeConfigDir(process.env);
   const networkScope = parseLocalProcessNetworkScope(config.networkScope);
-  const filesystemScope = parseLocalProcessFilesystemScope(
-    config.filesystemScope,
-  );
+  const filesystemScope = parseLocalProcessFilesystemScope(config.filesystemScope);
   const localProcessSandbox: LocalProcessSandboxOptions | null =
     (filesystemScope || networkScope) && !executionTargetIsRemote
       ? {
@@ -712,40 +594,24 @@ export async function execute(
           filesystemScope,
           managedPaths: [
             { path: sharedClaudeConfigDir, access: "rw" },
-            {
-              path: path.join(
-                path.dirname(sharedClaudeConfigDir),
-                ".claude.json",
-              ),
-              access: "rw",
-            },
+            { path: path.join(path.dirname(sharedClaudeConfigDir), ".claude.json"), access: "rw" },
             { path: promptBundle.addDir, access: "ro" },
             { path: localMcpConfigDir, access: "ro" },
           ],
-          extraPaths: parseLocalProcessSandboxExtraPaths(
-            config.filesystemExtraPaths,
-          ),
+          extraPaths: parseLocalProcessSandboxExtraPaths(config.filesystemExtraPaths),
           homeDir: filesystemScope ? path.dirname(sharedClaudeConfigDir) : null,
           networkScope,
-          networkAllowlist: parseLocalProcessNetworkAllowlist(
-            config.networkAllowlist,
-          ),
+          networkAllowlist: parseLocalProcessNetworkAllowlist(config.networkAllowlist),
           networkTrustedUrls: [
             env.TASKCORE_API_URL,
             ...runtimeMcpServers.map((server) => server.url),
-          ].filter(
-            (value): value is string =>
-              typeof value === "string" && value.length > 0,
-          ),
+          ].filter((value): value is string => typeof value === "string" && value.length > 0),
           command: asString(config.filesystemSandboxCommand, "bwrap"),
         }
       : null;
   if (localProcessSandbox) {
     if (filesystemScope) env.CLAUDE_CONFIG_DIR = sharedClaudeConfigDir;
-    const scopes = [
-      filesystemScope ? "workspace filesystem" : null,
-      networkScope ? `${networkScope} network` : null,
-    ]
+    const scopes = [filesystemScope ? "workspace filesystem" : null, networkScope ? `${networkScope} network` : null]
       .filter(Boolean)
       .join(" and ");
     await onLog(
@@ -755,12 +621,10 @@ export async function execute(
   }
   const useManagedRemoteClaudeConfig =
     executionTargetIsRemote &&
-    adapterExecutionTargetUsesManagedHome(executionTarget) &&
+    adapterExecutionTargetUsesManagedHome(executionTarget, Boolean(config.managedAiConnection)) &&
     (!hasExplicitClaudeConfigDir || Boolean(config.managedAiConnection));
   const claudeConfigSeedDir = useManagedRemoteClaudeConfig
-    ? config.managedAiConnection
-      ? sharedClaudeConfigDir
-      : await prepareClaudeConfigSeed(process.env, onLog, agent.companyId)
+    ? config.managedAiConnection ? sharedClaudeConfigDir : await prepareClaudeConfigSeed(process.env, onLog, agent.companyId)
     : null;
   const preparedExecutionTargetRuntime = executionTargetIsRemote
     ? await (async () => {
@@ -769,11 +633,13 @@ export async function execute(
           `[taskcore] Syncing workspace and Claude runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
         );
         return await prepareAdapterExecutionTargetRuntime({
+          privateRuntime: Boolean(config.managedAiConnection),
           runId,
           target: executionTarget,
           adapterKey: "claude",
           timeoutSec,
           workspaceLocalDir: cwd,
+          syncWorkspace: executionTarget?.workspaceRealization?.mode !== "in_place",
           installCommand: SANDBOX_INSTALL_COMMAND,
           detectCommand: command,
           onProgress: (line) => onLog("stdout", line),
@@ -790,430 +656,351 @@ export async function execute(
               followSymlinks: true,
             },
             ...(claudeConfigSeedDir
-              ? [
-                  {
-                    key: "config-seed",
-                    localDir: claudeConfigSeedDir,
-                    followSymlinks: true,
-                  },
-                ]
+              ? [{
+                key: "config-seed",
+                localDir: claudeConfigSeedDir,
+                followSymlinks: true,
+              }]
               : []),
           ],
         });
       })()
     : null;
-  if (preparedExecutionTargetRuntime?.workspaceRemoteDir) {
-    effectiveExecutionCwd = preparedExecutionTargetRuntime.workspaceRemoteDir;
-  }
-  const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(
-    executionTarget,
-    effectiveExecutionCwd,
-  );
-  refreshTaskcoreWorkspaceEnvForExecution({
-    env,
-    envConfig: configEnv,
-    workspaceCwd: effectiveWorkspaceCwd,
-    workspaceSource,
-    workspaceStrategy,
-    workspaceId,
-    workspaceRepoUrl,
-    workspaceRepoRef,
-    workspaceBranch,
-    workspaceWorktreePath,
-    workspaceHints,
-    agentHome,
-    executionTargetIsRemote,
-    executionCwd: effectiveExecutionCwd,
-  });
   const restoreRemoteWorkspace = preparedExecutionTargetRuntime
-    ? () =>
-        preparedExecutionTargetRuntime.restoreWorkspace((line) =>
-          onLog("stdout", line),
-        )
+    ? () => preparedExecutionTargetRuntime.restoreWorkspace((line) => onLog("stdout", line))
     : null;
-  const effectivePromptBundleAddDir = executionTargetIsRemote
-    ? (preparedExecutionTargetRuntime?.assetDirs.skills ??
-      path.posix.join(
-        effectiveExecutionCwd,
-        ".taskcore-runtime",
-        "claude",
-        "skills",
-      ))
-    : promptBundle.addDir;
-  const effectiveInstructionsFilePath = promptBundle.instructionsFilePath
-    ? executionTargetIsRemote
+  let taskcoreBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>> = null;
+  let sshSessionState: Awaited<ReturnType<typeof prepareSshConversationState>> | null = null;
+  try {
+    if (preparedExecutionTargetRuntime?.workspaceRemoteDir) {
+      effectiveExecutionCwd = preparedExecutionTargetRuntime.workspaceRemoteDir;
+    }
+    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+    refreshTaskcoreWorkspaceEnvForExecution({
+      env,
+      envConfig: configEnv,
+      workspaceCwd: effectiveWorkspaceCwd,
+      workspaceSource,
+      workspaceStrategy,
+      workspaceId,
+      workspaceRepoUrl,
+      workspaceRepoRef,
+      workspaceBranch,
+      workspaceWorktreePath,
+      workspaceHints,
+      agentHome,
+      executionTargetIsRemote,
+      executionCwd: effectiveExecutionCwd,
+    });
+    const effectivePromptBundleAddDir = executionTargetIsRemote
+      ? preparedExecutionTargetRuntime?.assetDirs.skills ??
+        path.posix.join(effectiveExecutionCwd, ".taskcore-runtime", "claude", "skills")
+      : promptBundle.addDir;
+    const effectiveInstructionsFilePath = promptBundle.instructionsFilePath
+      ? executionTargetIsRemote
+        ? path.posix.join(effectivePromptBundleAddDir, path.basename(promptBundle.instructionsFilePath))
+        : promptBundle.instructionsFilePath
+      : undefined;
+    const effectiveMcpConfigPath = executionTargetIsRemote
       ? path.posix.join(
-          effectivePromptBundleAddDir,
-          path.basename(promptBundle.instructionsFilePath),
+          preparedExecutionTargetRuntime?.assetDirs["mcp-config"] ??
+            path.posix.join(effectiveExecutionCwd, ".taskcore-runtime", "claude", "mcp-config"),
+          path.basename(localMcpConfigPath),
         )
-      : promptBundle.instructionsFilePath
-    : undefined;
-  const effectiveMcpConfigPath = executionTargetIsRemote
-    ? path.posix.join(
-        preparedExecutionTargetRuntime?.assetDirs["mcp-config"] ??
-          path.posix.join(
-            effectiveExecutionCwd,
-            ".taskcore-runtime",
-            "claude",
-            "mcp-config",
-          ),
-        path.basename(localMcpConfigPath),
-      )
-    : localMcpConfigPath;
-  const remoteClaudeRuntimeRoot = executionTargetIsRemote
-    ? (preparedExecutionTargetRuntime?.runtimeRootDir ??
-      path.posix.join(effectiveExecutionCwd, ".taskcore-runtime", "claude"))
-    : null;
-  const remoteClaudeConfigSeedDir =
-    claudeConfigSeedDir && remoteClaudeRuntimeRoot
-      ? (preparedExecutionTargetRuntime?.assetDirs["config-seed"] ??
-        path.posix.join(remoteClaudeRuntimeRoot, "config-seed"))
+      : localMcpConfigPath;
+    const remoteClaudeRuntimeRoot = executionTargetIsRemote
+      ? preparedExecutionTargetRuntime?.runtimeRootDir ??
+        path.posix.join(effectiveExecutionCwd, ".taskcore-runtime", "claude")
       : null;
-  const remoteClaudeConfigDir =
-    useManagedRemoteClaudeConfig && remoteClaudeRuntimeRoot
+    const remoteClaudeConfigSeedDir = claudeConfigSeedDir && remoteClaudeRuntimeRoot
+      ? preparedExecutionTargetRuntime?.assetDirs["config-seed"] ??
+        path.posix.join(remoteClaudeRuntimeRoot, "config-seed")
+      : null;
+    let remoteClaudeConfigDir = useManagedRemoteClaudeConfig && remoteClaudeRuntimeRoot
       ? path.posix.join(remoteClaudeRuntimeRoot, "config")
       : null;
-  if (remoteClaudeConfigDir && remoteClaudeConfigSeedDir) {
-    env.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
-    loggedEnv.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
-    await onLog(
-      "stdout",
-      `[taskcore] Materializing Claude auth/config into ${remoteClaudeConfigDir}.\n`,
-    );
-    await materializeRemoteClaudeConfig({
-      runId,
-      target: executionTarget,
-      remoteClaudeConfigDir,
-      remoteClaudeConfigSeedDir,
-      options: {
-        cwd,
-        env,
-        timeoutSec: Math.max(timeoutSec, 15),
-        graceSec,
-        onLog,
-      },
-    });
-  }
-  let taskcoreBridge: Awaited<
-    ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>
-  > = null;
-  if (
-    executionTargetIsRemote &&
-    adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)
-  ) {
-    taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
-      runId,
-      target: runtimeExecutionTarget,
-      enableSandboxDuplexBridge:
-        adapterExecutionTargetEnablesSandboxDuplexBridge(
-          runtimeExecutionTarget,
-        ),
-      duplexObservabilityRecorder:
-        adapterExecutionTargetDuplexObservabilityRecorder(
-          runtimeExecutionTarget,
-        ),
-      runtimeRootDir: preparedExecutionTargetRuntime?.runtimeRootDir,
-      adapterKey: "claude",
-      timeoutSec,
-      hostApiToken: env.TASKCORE_API_KEY,
-      onLog,
-    });
-    if (taskcoreBridge) {
-      Object.assign(env, taskcoreBridge.env);
-      const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
-      loggedEnv = buildInvocationEnvForLogs(env, {
-        runtimeEnv,
-        includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],
-        resolvedCommand,
+    if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false
+      && config.managedAiConnection && executionTarget.workspaceRealization?.mode === "in_place" && remoteClaudeConfigDir) {
+      const account = parseObject(config.managedAiConnection);
+      const identity = asString(account.sessionIdentity, asString(account.identity, ""));
+      if (!identity) throw new Error("Managed SSH Claude execution requires an account identity");
+      const saved = parseObject(runtime.sessionParams);
+      sshSessionState = await prepareSshConversationState({
+        adapterKey: "claude", preserve: ["projects"],
+        remoteRoot: executionTarget.spec.remoteWorkspacePath, companyId: agent.companyId, agentId: agent.id,
+        accountIdentity: identity, executionIdentity: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
+        runId, savedScope: saved.sshClaudeAccountScope, savedConversationId: saved.sshClaudeConversationId,
+        run: async command => {
+          const result = await runAdapterExecutionTargetShellCommand(runId, runtimeExecutionTarget, command, { cwd: effectiveExecutionCwd, env: {}, timeoutSec: 15 });
+          if (result.exitCode !== 0 || result.timedOut) throw new Error("Cannot prepare or clean up SSH Claude conversation state");
+        },
       });
-      if (remoteClaudeConfigDir) {
-        loggedEnv.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
+      remoteClaudeConfigDir = sshSessionState.home;
+    }
+    if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false && config.managedAiConnection && remoteClaudeRuntimeRoot) Object.assign(env, managedRemoteHomeEnvironment(remoteClaudeRuntimeRoot));
+    if (remoteClaudeConfigDir && remoteClaudeConfigSeedDir && remoteClaudeRuntimeRoot) {
+      env.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
+      loggedEnv.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
+      const remoteToolShellPrefixPath = resolveRemoteClaudeToolShellPrefixPath(env, remoteClaudeRuntimeRoot);
+      await onLog(
+        "stdout",
+        `[taskcore] Materializing Claude auth/config into ${remoteClaudeConfigDir}.\n`,
+      );
+      const { toolShellPrefixInstalled } = await materializeRemoteClaudeConfig({
+        allowHostCredentials: !config.managedAiConnection,
+        runId,
+        target: executionTarget,
+        remoteClaudeConfigDir,
+        remoteClaudeConfigSeedDir,
+        remoteToolShellPrefixPath,
+        options: {
+          cwd,
+          env,
+          timeoutSec: Math.max(timeoutSec, 15),
+          graceSec,
+          onLog,
+        },
+      });
+      if (toolShellPrefixInstalled && remoteToolShellPrefixPath) {
+        env.CLAUDE_CODE_SHELL_PREFIX = remoteToolShellPrefixPath;
+        loggedEnv.CLAUDE_CODE_SHELL_PREFIX = remoteToolShellPrefixPath;
       }
     }
-  }
-  let effectiveEffort = effort;
-  if (executionTargetIsSandbox && effort) {
-    const supportsEffort = await claudeCommandSupportsEffortFlag({
-      runId,
-      command,
-      target: runtimeExecutionTarget,
-      cwd,
-      env,
-      timeoutSec,
-      graceSec,
+    if (executionTargetIsRemote && adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)) {
+      taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
+        runId,
+        target: runtimeExecutionTarget,
+        enableSandboxDuplexBridge: adapterExecutionTargetEnablesSandboxDuplexBridge(runtimeExecutionTarget),
+        duplexObservabilityRecorder: adapterExecutionTargetDuplexObservabilityRecorder(runtimeExecutionTarget),
+        runtimeRootDir: preparedExecutionTargetRuntime?.runtimeRootDir,
+        adapterKey: "claude",
+        timeoutSec,
+        hostApiToken: env.TASKCORE_API_KEY,
+        onLog,
+      });
+      if (taskcoreBridge) {
+        Object.assign(env, taskcoreBridge.env);
+        const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+        loggedEnv = buildInvocationEnvForLogs(env, {
+          runtimeEnv,
+          includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],
+          resolvedCommand,
+        });
+        if (remoteClaudeConfigDir) {
+          loggedEnv.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
+        }
+      }
+    }
+    let effectiveEffort = effort;
+
+    const runtimeSessionParams = parseObject(runtime.sessionParams);
+    const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+    const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
+    const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
+    const runtimePromptBundleKey = asString(runtimeSessionParams.promptBundleKey, "");
+    const runtimeMcpServerIdentity = asString(runtimeSessionParams.mcpServerIdentity, "");
+    const hasMatchingPromptBundle =
+      runtimePromptBundleKey.length === 0 || runtimePromptBundleKey === promptBundle.bundleKey;
+    const hasMatchingMcpServers =
+      runtimeMcpServerIdentity.length === 0
+        ? runtimeMcpServers.length === 0
+        : runtimeMcpServerIdentity === runtimeMcpIdentity;
+    const isValidUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runtimeSessionId);
+    const hasMatchingSessionCwd = claudeSessionCwdMatchesExecutionTarget({
+      runtimeSessionCwd,
+      effectiveExecutionCwd,
+      executionTargetIsRemote,
     });
-    if (supportsEffort === false) {
-      effectiveEffort = "";
+    const hasMatchingExecutionTarget = adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
+    const canResumeSession =
+      (!sshSessionState || sshSessionState.canResume) &&
+      runtimeSessionId.length > 0 &&
+      isValidUuid &&
+      hasMatchingPromptBundle &&
+      // Each CLI invocation loads --mcp-config, including --resume invocations.
+      // Refreshing tools does not invalidate the saved conversation.
+      hasMatchingSessionCwd &&
+      hasMatchingExecutionTarget;
+    const sessionId = canResumeSession ? runtimeSessionId : null;
+    if (runtimeSessionId && !isValidUuid) {
       await onLog(
-        "stderr",
-        `[taskcore] Claude CLI in the environment does not advertise --effort; omitting configured effort "${effort}". Upgrade the environment CLI/image to restore reasoning-effort control.\n`,
+        "stdout",
+        `[taskcore] Claude session "${runtimeSessionId}" is not a valid UUID and will not be passed to --resume.\n`,
       );
     }
-  }
+    if (
+      runtimeSessionId &&
+      isValidUuid &&
+      !hasMatchingExecutionTarget
+    ) {
+      await onLog(
+        "stdout",
+        `[taskcore] Claude session "${runtimeSessionId}" does not match the current execution target and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh session.\n`,
+      );
+    } else if (
+      runtimeSessionId &&
+      isValidUuid &&
+      runtimeSessionCwd.length > 0 &&
+      !hasMatchingSessionCwd
+    ) {
+      await onLog(
+        "stdout",
+        `[taskcore] Claude session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
+      );
+    }
+    if (runtimeSessionId && runtimePromptBundleKey.length > 0 && runtimePromptBundleKey !== promptBundle.bundleKey) {
+      await onLog(
+        "stdout",
+        `[taskcore] Claude session "${runtimeSessionId}" was saved for prompt bundle "${runtimePromptBundleKey}" and will not be resumed with "${promptBundle.bundleKey}".\n`,
+      );
+    }
+    if (runtimeSessionId && !hasMatchingMcpServers) {
+      await onLog(
+        "stdout",
+        `[taskcore] Claude runtime MCP server set changed; loading current tools when resuming session "${runtimeSessionId}".\n`,
+      );
+    }
+    const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
+    const templateData = {
+      agentId: agent.id,
+      companyId: agent.companyId,
+      runId,
+      company: { id: agent.companyId },
+      agent,
+      run: { id: runId, source: "on_demand" },
+      context,
+    };
+    const passesConfiguredModel = Boolean(
+      model && (!isBedrockAuth(modelEnv) || isBedrockModelId(model)),
+    );
 
-  const runtimeSessionParams = parseObject(runtime.sessionParams);
-  const runtimeSessionId = asString(
-    runtimeSessionParams.sessionId,
-    runtime.sessionId ?? "",
-  );
-  const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-  const runtimeRemoteExecution = parseObject(
-    runtimeSessionParams.remoteExecution,
-  );
-  const runtimePromptBundleKey = asString(
-    runtimeSessionParams.promptBundleKey,
-    "",
-  );
-  const runtimeMcpServerIdentity = asString(
-    runtimeSessionParams.mcpServerIdentity,
-    "",
-  );
-  const hasMatchingPromptBundle =
-    runtimePromptBundleKey.length === 0 ||
-    runtimePromptBundleKey === promptBundle.bundleKey;
-  const hasMatchingMcpServers =
-    runtimeMcpServerIdentity.length === 0
-      ? runtimeMcpServers.length === 0
-      : runtimeMcpServerIdentity === runtimeMcpIdentity;
-  const isValidUuid =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      runtimeSessionId,
-    );
-  const hasMatchingSessionCwd = claudeSessionCwdMatchesExecutionTarget({
-    runtimeSessionCwd,
-    effectiveExecutionCwd,
-    executionTargetIsRemote,
-  });
-  const hasMatchingExecutionTarget = adapterExecutionTargetSessionMatches(
-    runtimeRemoteExecution,
-    runtimeExecutionTarget,
-  );
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    isValidUuid &&
-    hasMatchingPromptBundle &&
-    // Each CLI invocation loads --mcp-config, including --resume invocations.
-    // Refreshing tools does not invalidate the saved conversation.
-    hasMatchingSessionCwd &&
-    hasMatchingExecutionTarget;
-  const sessionId = canResumeSession ? runtimeSessionId : null;
-  if (runtimeSessionId && !isValidUuid) {
-    await onLog(
-      "stdout",
-      `[taskcore] Claude session "${runtimeSessionId}" is not a valid UUID and will not be passed to --resume.\n`,
-    );
-  }
-  if (runtimeSessionId && isValidUuid && !hasMatchingExecutionTarget) {
-    await onLog(
-      "stdout",
-      `[taskcore] Claude session "${runtimeSessionId}" does not match the current execution target and will not be resumed in "${effectiveExecutionCwd}". Starting a fresh session.\n`,
-    );
-  } else if (
-    runtimeSessionId &&
-    isValidUuid &&
-    runtimeSessionCwd.length > 0 &&
-    !hasMatchingSessionCwd
-  ) {
-    await onLog(
-      "stdout",
-      `[taskcore] Claude session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".\n`,
-    );
-  }
-  if (
-    runtimeSessionId &&
-    runtimePromptBundleKey.length > 0 &&
-    runtimePromptBundleKey !== promptBundle.bundleKey
-  ) {
-    await onLog(
-      "stdout",
-      `[taskcore] Claude session "${runtimeSessionId}" was saved for prompt bundle "${runtimePromptBundleKey}" and will not be resumed with "${promptBundle.bundleKey}".\n`,
-    );
-  }
-  if (runtimeSessionId && !hasMatchingMcpServers) {
-    await onLog(
-      "stdout",
-      `[taskcore] Claude runtime MCP server set changed; loading current tools when resuming session "${runtimeSessionId}".\n`,
-    );
-  }
-  const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
-  const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
-  };
-  const passesConfiguredModel = Boolean(
-    model && (!isBedrockAuth(modelEnv) || isBedrockModelId(model)),
-  );
-
-  const buildClaudeArgs = (
-    resumeSessionId: string | null,
-    attemptInstructionsFilePath: string | undefined,
-  ) => {
-    const args = ["--print", "--output-format", "stream-json", "--verbose"];
-    if (config.managedAiConnection) args.push("--setting-sources", "user");
-    if (resumeSessionId) args.push("--resume", resumeSessionId);
-    args.push(
-      ...buildClaudeExecutionPermissionArgs({
+    const buildClaudeArgs = (
+      resumeSessionId: string | null,
+      attemptInstructionsFilePath: string | undefined,
+    ) => {
+      const args = ["--print", "--output-format", "stream-json", "--verbose"];
+      if (config.managedAiConnection) args.push("--setting-sources", "user");
+      if (resumeSessionId) args.push("--resume", resumeSessionId);
+      args.push(...buildClaudeExecutionPermissionArgs({
         dangerouslySkipPermissions,
         targetIsRemote: executionTargetIsRemote,
         localProcessUid: process.getuid?.() ?? null,
-      }),
-    );
-    if (chrome) args.push("--chrome");
-    // For Bedrock: only pass --model when the ID is a Bedrock-native identifier
-    // (e.g. "us.anthropic.*" or ARN). Anthropic-style IDs like "claude-opus-4-6" are invalid
-    // on Bedrock, so skip them and let the CLI use its own configured model.
-    if (passesConfiguredModel) {
-      args.push("--model", model);
-    }
-    if (effectiveEffort) args.push("--effort", effectiveEffort);
-    if (maxTurns > 0) args.push("--max-turns", String(maxTurns));
-    // On resumed sessions the instructions are already in the session cache;
-    // re-injecting them via --append-system-prompt-file wastes 5-10K tokens
-    // per heartbeat and the Claude CLI may reject the combination outright.
-    if (attemptInstructionsFilePath && !resumeSessionId) {
-      args.push("--append-system-prompt-file", attemptInstructionsFilePath);
-    }
-    if (runtimeMcpServers.length > 0) {
-      args.push("--mcp-config", effectiveMcpConfigPath, "--strict-mcp-config");
-    }
-    args.push("--add-dir", effectivePromptBundleAddDir);
-    if (extraArgs.length > 0) args.push(...extraArgs);
-    return args;
-  };
+      }));
+      if (chrome) args.push("--chrome");
+      // For Bedrock: only pass --model when the ID is a Bedrock-native identifier
+      // (e.g. "us.anthropic.*" or ARN). Anthropic-style IDs like "claude-opus-4-6" are invalid
+      // on Bedrock, so skip them and let the CLI use its own configured model.
+      if (passesConfiguredModel) {
+        args.push("--model", model);
+      }
+      if (effectiveEffort) args.push("--effort", effectiveEffort);
+      if (maxTurns > 0) args.push("--max-turns", String(maxTurns));
+      // On resumed sessions the instructions are already in the session cache;
+      // re-injecting them via --append-system-prompt-file wastes 5-10K tokens
+      // per heartbeat and the Claude CLI may reject the combination outright.
+      if (attemptInstructionsFilePath && !resumeSessionId) {
+        args.push("--append-system-prompt-file", attemptInstructionsFilePath);
+      }
+      if (runtimeMcpServers.length > 0) {
+        args.push("--mcp-config", effectiveMcpConfigPath, "--strict-mcp-config");
+      }
+      args.push("--add-dir", effectivePromptBundleAddDir);
+      if (extraArgs.length > 0) args.push(...extraArgs);
+      return args;
+    };
 
-  const parseFallbackErrorMessage = (proc: RunProcessResult) => {
-    const stderrLine =
-      proc.stderr
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean) ?? "";
+    const parseFallbackErrorMessage = (proc: RunProcessResult) => {
+      const stderrLine =
+        proc.stderr
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find(Boolean) ?? "";
 
-    if ((proc.exitCode ?? 0) === 0) {
-      return "Failed to parse claude JSON output";
-    }
+      if ((proc.exitCode ?? 0) === 0) {
+        return "Failed to parse claude JSON output";
+      }
 
-    return stderrLine
-      ? `Claude exited with code ${proc.exitCode ?? -1}: ${stderrLine}`
-      : `Claude exited with code ${proc.exitCode ?? -1}`;
-  };
+      return stderrLine
+        ? `Claude exited with code ${proc.exitCode ?? -1}: ${stderrLine}`
+        : `Claude exited with code ${proc.exitCode ?? -1}`;
+    };
 
-  const runAttempt = async (resumeSessionId: string | null) => {
-    await hydrateFreshSessionHandoff(ctx, {
-      resumedSession: Boolean(resumeSessionId),
-    });
-    const renderedBootstrapPrompt =
-      !resumeSessionId && bootstrapPromptTemplate.trim().length > 0
-        ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
-        : "";
-    const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(
-      context,
-      {
+    const runAttempt = async (resumeSessionId: string | null) => {
+      await hydrateFreshSessionHandoff(ctx, { resumedSession: Boolean(resumeSessionId) });
+      const renderedBootstrapPrompt =
+        !resumeSessionId && bootstrapPromptTemplate.trim().length > 0
+          ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
+          : "";
+      const { taskContextNote, wakePrompt } = selectTaskcorePromptSections(context, {
         resumedSession: Boolean(resumeSessionId),
         includeCommunicationGuidance: false,
-      },
-    );
-    const shouldUseResumeDeltaPrompt =
-      Boolean(resumeSessionId) && wakePrompt.length > 0;
-    const renderedPrompt =
-      shouldUseResumeDeltaPrompt ||
-      isTaskcoreRecoveryWakePayload(context.taskcoreWake)
+      });
+      const shouldUseResumeDeltaPrompt = Boolean(resumeSessionId) && wakePrompt.length > 0;
+      const renderedPrompt = shouldUseResumeDeltaPrompt || isTaskcoreRecoveryWakePayload(context.taskcoreWake)
         ? ""
         : renderTemplate(promptTemplate, templateData);
-    const sessionHandoffNote = asString(
-      context.taskcoreSessionHandoffMarkdown,
-      "",
-    ).trim();
-    const prompt = joinPromptSections([
-      instructionsPathDirective,
-      renderedBootstrapPrompt,
-      selectInitialCommunicationGuidance(context, {
-        resumedSession: Boolean(resumeSessionId),
-      }),
-      wakePrompt,
-      sessionHandoffNote,
-      taskContextNote,
-      renderedPrompt,
-    ]);
-    const promptMetrics = {
-      promptChars: prompt.length,
-      bootstrapPromptChars: renderedBootstrapPrompt.length,
-      wakePromptChars: wakePrompt.length,
-      sessionHandoffChars: sessionHandoffNote.length,
-      taskContextChars: taskContextNote.length,
-      heartbeatPromptChars: renderedPrompt.length,
-    };
-    const attemptInstructionsFilePath = resumeSessionId
-      ? undefined
-      : effectiveInstructionsFilePath;
-    const args = buildClaudeArgs(resumeSessionId, attemptInstructionsFilePath);
-    const commandNotes: string[] = [];
-    if (!resumeSessionId) {
-      commandNotes.push(
-        `Using stable Claude prompt bundle ${promptBundle.bundleKey}.`,
-      );
-    }
-    if (dangerouslySkipPermissions && executionTargetIsRemote) {
-      commandNotes.push(
-        "Using full Claude permission bypass for remote execution, including connected tools.",
-      );
-    }
-    if (attemptInstructionsFilePath && !resumeSessionId) {
-      commandNotes.push(
-        `Injected agent instructions via --append-system-prompt-file ${instructionsFilePath} (with current file location in the run prompt)`,
-      );
-    }
-    if (runtimeMcpServers.length > 0) {
-      commandNotes.push(
-        `Using ${runtimeMcpServers.length} Taskcore-managed MCP server(s) from strict config ${effectiveMcpConfigPath}.`,
-      );
-    }
-    if (onMeta) {
-      await onMeta({
-        adapterType: "claude_local",
-        command: resolvedCommand,
-        cwd: effectiveExecutionCwd,
-        commandArgs: args,
-        commandNotes,
-        env: loggedEnv,
-        prompt,
-        promptMetrics,
-        context,
-      });
-    }
+      const sessionHandoffNote = asString(context.taskcoreSessionHandoffMarkdown, "").trim();
+      const prompt = joinPromptSections([
+        instructionsPathDirective,
+        renderedBootstrapPrompt,
+        selectInitialCommunicationGuidance(context, { resumedSession: Boolean(resumeSessionId) }),
+        wakePrompt,
+        sessionHandoffNote,
+        taskContextNote,
+        renderedPrompt,
+      ]);
+      const promptMetrics = {
+        promptChars: prompt.length,
+        bootstrapPromptChars: renderedBootstrapPrompt.length,
+        wakePromptChars: wakePrompt.length,
+        sessionHandoffChars: sessionHandoffNote.length,
+        taskContextChars: taskContextNote.length,
+        heartbeatPromptChars: renderedPrompt.length,
+      };
+      const attemptInstructionsFilePath = resumeSessionId ? undefined : effectiveInstructionsFilePath;
+      const args = buildClaudeArgs(resumeSessionId, attemptInstructionsFilePath);
+      const commandNotes: string[] = [];
+      if (!resumeSessionId) {
+        commandNotes.push(`Using stable Claude prompt bundle ${promptBundle.bundleKey}.`);
+      }
+      if (dangerouslySkipPermissions && executionTargetIsRemote) {
+        commandNotes.push(
+          "Using full Claude permission bypass for remote execution, including connected tools.",
+        );
+      }
+      if (attemptInstructionsFilePath && !resumeSessionId) {
+        commandNotes.push(
+          `Injected agent instructions via --append-system-prompt-file ${instructionsFilePath} (with current file location in the run prompt)`,
+        );
+      }
+      if (runtimeMcpServers.length > 0) {
+        commandNotes.push(
+          `Using ${runtimeMcpServers.length} Taskcore-managed MCP server(s) from strict config ${effectiveMcpConfigPath}.`,
+        );
+      }
+      if (onMeta) {
+        await onMeta({
+          adapterType: "claude_local",
+          command: resolvedCommand,
+          cwd: effectiveExecutionCwd,
+          commandArgs: args,
+          commandNotes,
+          env: loggedEnv,
+          prompt,
+          promptMetrics,
+          context,
+        });
+      }
 
-    const consumeAccounting = createClaudeStreamParser();
-    const accountingLog = createUsageCheckpointLog(
-      onLog,
-      ctx.onUsage,
-      (stdout) => {
+      const consumeAccounting = createClaudeStreamParser();
+      const accountingLog = createUsageCheckpointLog(onLog, ctx.onUsage, stdout => {
         const parsed = consumeAccounting(stdout);
-        return {
-          usage: parsed.usage ?? undefined,
-          usageBasis: "per_run",
-          costUsd: parsed.costUsd,
-          provider: "anthropic",
-          biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
-          billingType,
-          model:
-            Object.keys(parseObject(parsed.resultJson?.modelUsage)).length > 1
-              ? "mixed"
-              : parsed.model || model,
-          usageByModel: claudeModelReceipts(parsed.resultJson?.modelUsage),
-          complete: parsed.resultJson !== null,
-        };
-      },
-    );
-    const proc = await runAdapterExecutionTargetProcess(
-      runId,
-      runtimeExecutionTarget,
-      command,
-      args,
-      {
+        return { usage: parsed.usage ?? undefined, usageBasis: "per_run", costUsd: parsed.costUsd,
+          provider: "anthropic", biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
+          billingType, model: Object.keys(parseObject(parsed.resultJson?.modelUsage)).length > 1 ? "mixed" : parsed.model || model,
+            usageByModel: claudeModelReceipts(parsed.resultJson?.modelUsage), complete: parsed.resultJson !== null };
+      });
+      const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env,
@@ -1227,91 +1014,81 @@ export async function execute(
         settleRunDisposition: taskcoreBridge?.settleRunDisposition,
         terminalResultCleanup: {
           graceMs: terminalResultCleanupGraceMs,
-          hasTerminalResult: ({ stdout }) =>
-            parseClaudeStreamJson(stdout).resultJson !== null,
+          hasTerminalResult: ({ stdout }) => parseClaudeStreamJson(stdout).resultJson !== null,
         },
         localProcessSandbox,
+      });
+      await accountingLog.flush();
+
+      const parsedStream = parseClaudeStreamJson(proc.stdout);
+      const parsed = parsedStream.resultJson ?? parseJson(proc.stdout);
+      return { proc, parsedStream, parsed };
+    };
+
+    const toAdapterResult = (
+      attempt: {
+        proc: RunProcessResult;
+        parsedStream: ReturnType<typeof parseClaudeStreamJson>;
+        parsed: Record<string, unknown> | null;
       },
-    );
-    await accountingLog.flush();
+      opts: { fallbackSessionId: string | null; clearSessionOnMissingSession?: boolean },
+    ): AdapterExecutionResult => {
+      const { proc, parsedStream, parsed } = attempt;
+      const loginMeta = detectClaudeLoginRequired({
+        parsed,
+        stdout: proc.stdout,
+        stderr: proc.stderr,
+      });
+      const errorMeta =
+        loginMeta.loginUrl != null
+          ? {
+              loginUrl: loginMeta.loginUrl,
+            }
+          : undefined;
 
-    const parsedStream = parseClaudeStreamJson(proc.stdout);
-    const parsed = parsedStream.resultJson ?? parseJson(proc.stdout);
-    return { proc, parsedStream, parsed };
-  };
+      if (proc.timedOut) {
+        return {
+          exitCode: proc.exitCode,
+          signal: proc.signal,
+          timedOut: true,
+          usageComplete: parsedStream.resultJson !== null,
+          usage: parsedStream.usage ?? undefined,
+          usageBasis: "per_run",
+          provider: "anthropic",
+          biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
+          model: Object.keys(parseObject(parsedStream.resultJson?.modelUsage)).length > 1 ? "mixed" : parsedStream.model || model,
+          usageByModel: claudeModelReceipts(parsedStream.resultJson?.modelUsage),
+          billingType,
+          costUsd: parsedStream.costUsd,
+          errorMessage: `Timed out after ${timeoutSec}s`,
+          errorCode: "timeout",
+          errorMeta,
+          clearSession: Boolean(opts.clearSessionOnMissingSession),
+        };
+      }
 
-  const toAdapterResult = (
-    attempt: {
-      proc: RunProcessResult;
-      parsedStream: ReturnType<typeof parseClaudeStreamJson>;
-      parsed: Record<string, unknown> | null;
-    },
-    opts: {
-      fallbackSessionId: string | null;
-      clearSessionOnMissingSession?: boolean;
-    },
-  ): AdapterExecutionResult => {
-    const { proc, parsedStream, parsed } = attempt;
-    const loginMeta = detectClaudeLoginRequired({
-      parsed,
-      stdout: proc.stdout,
-      stderr: proc.stderr,
-    });
-    const errorMeta =
-      loginMeta.loginUrl != null
-        ? {
-            loginUrl: loginMeta.loginUrl,
-          }
-        : undefined;
-
-    if (proc.timedOut) {
-      return {
-        exitCode: proc.exitCode,
-        signal: proc.signal,
-        timedOut: true,
-        usageComplete: parsedStream.resultJson !== null,
-        usage: parsedStream.usage ?? undefined,
-        usageBasis: "per_run",
-        provider: "anthropic",
-        biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
-        model:
-          Object.keys(parseObject(parsedStream.resultJson?.modelUsage)).length >
-          1
-            ? "mixed"
-            : parsedStream.model || model,
-        usageByModel: claudeModelReceipts(parsedStream.resultJson?.modelUsage),
-        billingType,
-        costUsd: parsedStream.costUsd,
-        errorMessage: `Timed out after ${timeoutSec}s`,
-        errorCode: "timeout",
-        errorMeta,
-        clearSession: Boolean(opts.clearSessionOnMissingSession),
-      };
-    }
-
-    if (!parsed) {
-      const fallbackErrorMessage = parseFallbackErrorMessage(proc);
-      const providerQuota =
-        !loginMeta.requiresLogin &&
-        (proc.exitCode ?? 0) !== 0 &&
-        isClaudeProviderQuotaError({
-          parsed: null,
-          stdout: proc.stdout,
-          stderr: proc.stderr,
-          errorMessage: fallbackErrorMessage,
-        });
-      const transientUpstream =
-        !loginMeta.requiresLogin &&
-        !providerQuota &&
-        (proc.exitCode ?? 0) !== 0 &&
-        isClaudeTransientUpstreamError({
-          parsed: null,
-          stdout: proc.stdout,
-          stderr: proc.stderr,
-          errorMessage: fallbackErrorMessage,
-        });
-      const transientRetryNotBefore =
-        providerQuota || transientUpstream
+      if (!parsed) {
+        const fallbackErrorMessage = parseFallbackErrorMessage(proc);
+        const providerQuota =
+          !loginMeta.requiresLogin &&
+          (proc.exitCode ?? 0) !== 0 &&
+          isClaudeProviderQuotaError({
+            parsed: null,
+            stdout: proc.stdout,
+            stderr: proc.stderr,
+            errorMessage: fallbackErrorMessage,
+          });
+        const transientUpstream =
+          !loginMeta.requiresLogin &&
+          !providerQuota &&
+          (proc.exitCode ?? 0) !== 0 &&
+          isClaudeTransientUpstreamError({
+            parsed: null,
+            stdout: proc.stdout,
+            stderr: proc.stderr,
+            errorMessage: fallbackErrorMessage,
+          });
+        const transientRetryNotBefore = providerQuota || transientUpstream
           ? extractClaudeRetryNotBefore({
               parsed: null,
               stdout: proc.stdout,
@@ -1319,173 +1096,148 @@ export async function execute(
               errorMessage: fallbackErrorMessage,
             })
           : null;
-      const errorCode = proc.errorCode
-        ? // Forward the transport-level error code from the run-disposition seam
+        const errorCode = proc.errorCode
+          // Forward the transport-level error code from the run-disposition seam
           // first, even on the unparsed path. A lost duplex control channel
           // surfaces the typed `duplex_channel_lost` code before any provider
           // classification, so the CLI lane and the ACP lane report it alike.
-          proc.errorCode
-        : loginMeta.requiresLogin
+          ? proc.errorCode
+          : loginMeta.requiresLogin
           ? "claude_auth_required"
           : isClaudeModelNotFoundError({
-                parsed: null,
-                stdout: proc.stdout,
-                stderr: proc.stderr,
-                errorMessage: fallbackErrorMessage,
-              })
-            ? "model_not_found"
-            : providerQuota
-              ? "provider_quota"
-              : transientUpstream
-                ? "claude_transient_upstream"
-                : null;
-      const errorFamily = providerQuota
-        ? "provider_quota"
-        : transientUpstream
-          ? "transient_upstream"
+            parsed: null,
+            stdout: proc.stdout,
+            stderr: proc.stderr,
+            errorMessage: fallbackErrorMessage,
+          })
+          ? "model_not_found"
+          : providerQuota
+          ? "provider_quota"
+          : transientUpstream
+          ? "claude_transient_upstream"
           : null;
-      return {
-        exitCode: proc.exitCode,
-        signal: proc.signal,
-        timedOut: false,
-        usageComplete: parsedStream.resultJson !== null,
-        usage: parsedStream.usage ?? undefined,
-        usageBasis: "per_run",
-        provider: "anthropic",
-        biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
-        model:
-          Object.keys(parseObject(parsedStream.resultJson?.modelUsage)).length >
-          1
-            ? "mixed"
-            : parsedStream.model || model,
-        usageByModel: claudeModelReceipts(parsedStream.resultJson?.modelUsage),
-        billingType,
-        costUsd: parsedStream.costUsd,
-        errorMessage: fallbackErrorMessage,
-        errorCode,
-        errorFamily,
-        retryNotBefore: transientRetryNotBefore
-          ? transientRetryNotBefore.toISOString()
-          : null,
-        errorMeta,
-        resultJson: {
-          stdout: proc.stdout,
-          stderr: proc.stderr,
-          ...(errorFamily ? { errorFamily } : {}),
-          ...(transientRetryNotBefore
-            ? { retryNotBefore: transientRetryNotBefore.toISOString() }
-            : {}),
-          ...(transientRetryNotBefore
-            ? { transientRetryNotBefore: transientRetryNotBefore.toISOString() }
-            : {}),
-          ...(providerQuota && transientRetryNotBefore
-            ? {
-                providerQuotaRetryNotBefore:
-                  transientRetryNotBefore.toISOString(),
-              }
-            : {}),
-          ...(proc.terminalResultCleanup
-            ? { unmanagedBackgroundTask: proc.terminalResultCleanup }
-            : {}),
-        },
-        clearSession: Boolean(opts.clearSessionOnMissingSession),
-      };
-    }
-
-    const fallbackModelUsageTotals = parsedStream.usage
-      ? null
-      : claudeModelUsageTotals(parsed.modelUsage);
-    const usage =
-      parsedStream.usage ??
-      fallbackModelUsageTotals ??
-      (() => {
-        const usageObj = parseObject(parsed.usage);
+        const errorFamily = providerQuota ? "provider_quota" : transientUpstream ? "transient_upstream" : null;
         return {
-          inputTokens: asNumber(usageObj.input_tokens, 0),
-          cachedInputTokens: asNumber(usageObj.cache_read_input_tokens, 0),
-          outputTokens: asNumber(usageObj.output_tokens, 0),
+          exitCode: proc.exitCode,
+          signal: proc.signal,
+          timedOut: false,
+          usageComplete: parsedStream.resultJson !== null,
+          usage: parsedStream.usage ?? undefined,
+          usageBasis: "per_run",
+          provider: "anthropic",
+          biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
+          model: Object.keys(parseObject(parsedStream.resultJson?.modelUsage)).length > 1 ? "mixed" : parsedStream.model || model,
+          usageByModel: claudeModelReceipts(parsedStream.resultJson?.modelUsage),
+          billingType,
+          costUsd: parsedStream.costUsd,
+          errorMessage: fallbackErrorMessage,
+          errorCode,
+          errorFamily,
+          retryNotBefore: transientRetryNotBefore ? transientRetryNotBefore.toISOString() : null,
+          errorMeta,
+          resultJson: {
+            stdout: proc.stdout,
+            stderr: proc.stderr,
+            ...(errorFamily ? { errorFamily } : {}),
+            ...(transientRetryNotBefore
+              ? { retryNotBefore: transientRetryNotBefore.toISOString() }
+              : {}),
+            ...(transientRetryNotBefore
+              ? { transientRetryNotBefore: transientRetryNotBefore.toISOString() }
+              : {}),
+            ...(providerQuota && transientRetryNotBefore
+              ? { providerQuotaRetryNotBefore: transientRetryNotBefore.toISOString() }
+              : {}),
+            ...(proc.terminalResultCleanup ? { unmanagedBackgroundTask: proc.terminalResultCleanup } : {}),
+          },
+          clearSession: Boolean(opts.clearSessionOnMissingSession),
         };
-      })();
-    const usageBasis = parsedStream.usage
-      ? parsedStream.usageBasis
-      : fallbackModelUsageTotals
+      }
+
+      const fallbackModelUsageTotals = parsedStream.usage ? null : claudeModelUsageTotals(parsed.modelUsage);
+      const usage =
+        parsedStream.usage ??
+        fallbackModelUsageTotals ??
+        (() => {
+          const usageObj = parseObject(parsed.usage);
+          return {
+            inputTokens: asNumber(usageObj.input_tokens, 0),
+            cachedInputTokens: asNumber(usageObj.cache_read_input_tokens, 0),
+            outputTokens: asNumber(usageObj.output_tokens, 0),
+          };
+        })();
+      const usageBasis = parsedStream.usage
+        ? parsedStream.usageBasis
+        : fallbackModelUsageTotals
         ? ("per_run" as const)
         : null;
 
-    const rawResolvedSessionId =
-      parsedStream.sessionId ??
-      (asString(parsed.session_id, opts.fallbackSessionId ?? "") ||
-        opts.fallbackSessionId);
-    const clearSessionForMaxTurns = isClaudeMaxTurnsResult(parsed);
-    const poisonedPreviousMessageId =
-      isClaudePoisonedPreviousMessageIdError(parsed);
-    // Fable 5 policy refusals exit cleanly (exitCode=0, is_error=false), so this
-    // is intentionally independent of `failed` — otherwise a refusal looks like a
-    // successful run to Taskcore and the heartbeat stalls silently. See RY-604.
-    const claudeRefusal = isClaudeRefusalResult(parsed);
-    const parsedIsError = asBoolean(parsed.is_error, false);
-    const parsedSubtype = asString(parsed.subtype, "").trim().toLowerCase();
-    const parsedSucceeded = parsedSubtype === "success" && !parsedIsError;
-    const failed =
-      !parsedSucceeded && ((proc.exitCode ?? 0) !== 0 || parsedIsError);
-    // Validate-before-persist guard: never persist a sessionId whose transcript
-    // is known-poisoned. The Claude CLI keeps an on-disk JSONL keyed by the
-    // session id; if the last entry contains a non-`msg_`-prefixed
-    // `previous_message_id`, every subsequent `--resume` hits a 400 from
-    // /v1/messages and the issue is permanently unrecoverable until the
-    // sessionId is dropped server-side. Drop here so resolveNextSessionState
-    // calls clearTaskSessions on the next heartbeat. See RED-978 / RED-976.
-    const shouldDropSessionForPoison = poisonedPreviousMessageId;
-    const resolvedSessionId = shouldDropSessionForPoison
-      ? null
-      : rawResolvedSessionId;
-    const resolvedSessionParams = resolvedSessionId
-      ? ({
+      const rawResolvedSessionId =
+        parsedStream.sessionId ??
+        (asString(parsed.session_id, opts.fallbackSessionId ?? "") || opts.fallbackSessionId);
+      const clearSessionForMaxTurns = isClaudeMaxTurnsResult(parsed);
+      const poisonedPreviousMessageId = isClaudePoisonedPreviousMessageIdError(parsed);
+      // Fable 5 policy refusals exit cleanly (exitCode=0, is_error=false), so this
+      // is intentionally independent of `failed` — otherwise a refusal looks like a
+      // successful run to Taskcore and the heartbeat stalls silently. See RY-604.
+      const claudeRefusal = isClaudeRefusalResult(parsed);
+      const parsedIsError = asBoolean(parsed.is_error, false);
+      const parsedSubtype = asString(parsed.subtype, "").trim().toLowerCase();
+      const parsedSucceeded = parsedSubtype === "success" && !parsedIsError;
+      const failed = !parsedSucceeded && ((proc.exitCode ?? 0) !== 0 || parsedIsError);
+      // Validate-before-persist guard: never persist a sessionId whose transcript
+      // is known-poisoned. The Claude CLI keeps an on-disk JSONL keyed by the
+      // session id; if the last entry contains a non-`msg_`-prefixed
+      // `previous_message_id`, every subsequent `--resume` hits a 400 from
+      // /v1/messages and the issue is permanently unrecoverable until the
+      // sessionId is dropped server-side. Drop here so resolveNextSessionState
+      // calls clearTaskSessions on the next heartbeat. See RED-978 / RED-976.
+      const shouldDropSessionForPoison = poisonedPreviousMessageId;
+      const resolvedSessionId = shouldDropSessionForPoison ? null : rawResolvedSessionId;
+      const resolvedSessionParams = resolvedSessionId
+        ? ({
           sessionId: resolvedSessionId,
+          ...(sshSessionState ? { sshClaudeConversationId: sshSessionState.conversationId, sshClaudeAccountScope: sshSessionState.scope } : {}),
           cwd,
           promptBundleKey: promptBundle.bundleKey,
           mcpServerIdentity: runtimeMcpIdentity,
           ...(executionTargetIsRemote
             ? {
-                remoteExecution: adapterExecutionTargetSessionIdentity(
-                  runtimeExecutionTarget,
-                ),
+                remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
               }
             : {}),
           ...(workspaceId ? { workspaceId } : {}),
           ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
           ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
         } as Record<string, unknown>)
-      : null;
-    const errorMessage = failed
-      ? (describeClaudeFailure(parsed) ??
-        `Claude exited with code ${proc.exitCode ?? -1}`)
-      : null;
-    const providerQuota =
-      failed &&
-      !loginMeta.requiresLogin &&
-      !clearSessionForMaxTurns &&
-      !poisonedPreviousMessageId &&
-      isClaudeProviderQuotaError({
-        parsed,
-        stdout: proc.stdout,
-        stderr: proc.stderr,
-        errorMessage,
-      });
-    const transientUpstream =
-      failed &&
-      !loginMeta.requiresLogin &&
-      !clearSessionForMaxTurns &&
-      !poisonedPreviousMessageId &&
-      !providerQuota &&
-      isClaudeTransientUpstreamError({
-        parsed,
-        stdout: proc.stdout,
-        stderr: proc.stderr,
-        errorMessage,
-      });
-    const transientRetryNotBefore =
-      providerQuota || transientUpstream
+        : null;
+      const errorMessage = failed
+        ? describeClaudeFailure(parsed) ?? `Claude exited with code ${proc.exitCode ?? -1}`
+        : null;
+      const providerQuota =
+        failed &&
+        !loginMeta.requiresLogin &&
+        !clearSessionForMaxTurns &&
+        !poisonedPreviousMessageId &&
+        isClaudeProviderQuotaError({
+          parsed,
+          stdout: proc.stdout,
+          stderr: proc.stderr,
+          errorMessage,
+        });
+      const transientUpstream =
+        failed &&
+        !loginMeta.requiresLogin &&
+        !clearSessionForMaxTurns &&
+        !poisonedPreviousMessageId &&
+        !providerQuota &&
+        isClaudeTransientUpstreamError({
+          parsed,
+          stdout: proc.stdout,
+          stderr: proc.stderr,
+          errorMessage,
+        });
+      const transientRetryNotBefore = providerQuota || transientUpstream
         ? extractClaudeRetryNotBefore({
             parsed,
             stdout: proc.stdout,
@@ -1493,111 +1245,97 @@ export async function execute(
             errorMessage,
           })
         : null;
-    const resolvedErrorCode = proc.errorCode
-      ? // Forward the transport-level error code from the run-disposition seam
+      const resolvedErrorCode = proc.errorCode
+        // Forward the transport-level error code from the run-disposition seam
         // first. A lost duplex control channel surfaces the typed
         // `duplex_channel_lost` code before any provider classification.
-        proc.errorCode
-      : loginMeta.requiresLogin
+        ? proc.errorCode
+        : loginMeta.requiresLogin
         ? "claude_auth_required"
-        : failed &&
-            isClaudeModelNotFoundError({
-              parsed,
-              stdout: proc.stdout,
-              stderr: proc.stderr,
-              errorMessage,
-            })
-          ? "model_not_found"
-          : failed && clearSessionForMaxTurns
-            ? "max_turns_exhausted"
-            : failed && poisonedPreviousMessageId
-              ? "claude_poisoned_previous_message_id"
-              : providerQuota
-                ? "provider_quota"
-                : transientUpstream
-                  ? "claude_transient_upstream"
-                  : claudeRefusal
-                    ? "claude_refusal"
-                    : null;
-    const errorFamily = providerQuota
-      ? "provider_quota"
-      : transientUpstream
+        // Structured CLI signals outrank the model-not-found detector, which
+        // scans the run's full stdout for a literal "model not found" phrase.
+        // An agent's own tool output (grepping runtime source, tailing logs,
+        // echoing an issue body) lands in that stdout, so a genuine
+        // error_max_turns run that merely *mentions* the phrase would otherwise
+        // be sealed as model_not_found. Same guard the providerQuota and
+        // transientUpstream branches above already apply.
+        : failed && !clearSessionForMaxTurns && !poisonedPreviousMessageId && isClaudeModelNotFoundError({
+          parsed,
+          stdout: proc.stdout,
+          stderr: proc.stderr,
+          errorMessage,
+        })
+        ? "model_not_found"
+        : failed && clearSessionForMaxTurns
+        ? "max_turns_exhausted"
+        : failed && poisonedPreviousMessageId
+        ? "claude_poisoned_previous_message_id"
+        : providerQuota
+        ? "provider_quota"
+        : transientUpstream
+        ? "claude_transient_upstream"
+        : claudeRefusal
+        ? "claude_refusal"
+        : null;
+      const errorFamily = providerQuota
+        ? "provider_quota"
+        : transientUpstream
         ? "transient_upstream"
         : claudeRefusal
-          ? "model_refusal"
-          : null;
-    const mergedResultJson: Record<string, unknown> = {
-      ...parsed,
-      ...(failed && clearSessionForMaxTurns
-        ? { stopReason: "max_turns_exhausted" }
-        : {}),
-      ...(failed && poisonedPreviousMessageId
-        ? { stopReason: "claude_poisoned_previous_message_id" }
-        : {}),
-      ...(claudeRefusal
-        ? { stopReason: "refusal", errorFamily: "model_refusal" }
-        : {}),
-      ...(errorFamily ? { errorFamily } : {}),
-      ...(transientRetryNotBefore
-        ? { retryNotBefore: transientRetryNotBefore.toISOString() }
-        : {}),
-      ...(transientRetryNotBefore
-        ? { transientRetryNotBefore: transientRetryNotBefore.toISOString() }
-        : {}),
-      ...(providerQuota && transientRetryNotBefore
-        ? { providerQuotaRetryNotBefore: transientRetryNotBefore.toISOString() }
-        : {}),
-      ...(proc.terminalResultCleanup
-        ? { unmanagedBackgroundTask: proc.terminalResultCleanup }
-        : {}),
-    };
-
-    return {
-      exitCode: proc.exitCode,
-      signal: proc.signal,
-      timedOut: false,
-      usageComplete:
-        parsedStream.resultJson !== null || parsed.type === "result",
-      errorMessage,
-      errorCode: resolvedErrorCode,
-      errorFamily,
-      retryNotBefore: transientRetryNotBefore
-        ? transientRetryNotBefore.toISOString()
-        : null,
-      errorMeta,
-      usage,
-      usageByModel: claudeModelReceipts(parsed.modelUsage),
-      ...(usageBasis ? { usageBasis } : {}),
-      sessionId: resolvedSessionId,
-      sessionParams: resolvedSessionParams,
-      sessionDisplayId: resolvedSessionId,
-      provider: "anthropic",
-      biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
-      model:
-        Object.keys(parseObject(parsed.modelUsage)).length > 1
-          ? "mixed"
-          : parsedStream.model || asString(parsed.model, model),
-      billingType,
-      costUsd: parsedStream.costUsd,
-      resultJson: mergedResultJson,
-      summary: parsedStream.summary || asString(parsed.result, ""),
-      clearSession:
-        clearSessionForMaxTurns ||
-        // Clear-on-error: a poisoned previous_message_id is a deterministic
-        // state error. Force the server to drop persisted session state for
-        // this issue so the next continuation starts from a clean slate.
-        poisonedPreviousMessageId ||
-        Boolean(opts.clearSessionOnMissingSession && !resolvedSessionId),
-    };
-  };
-
-  try {
-    const minimumCliVersion =
-      passesConfiguredModel && claudeCommandLooksLike(command, "claude")
-        ? minimumClaudeCliVersionForModel(model)
+        ? "model_refusal"
         : null;
+      const mergedResultJson: Record<string, unknown> = {
+        ...parsed,
+        ...(sshSessionState && runtimeSessionId && !sshSessionState.canResume
+          ? { sessionReset: { code: "claude_ssh_session_state_unavailable" } } : {}),
+        ...(failed && clearSessionForMaxTurns ? { stopReason: "max_turns_exhausted" } : {}),
+        ...(failed && poisonedPreviousMessageId ? { stopReason: "claude_poisoned_previous_message_id" } : {}),
+        ...(claudeRefusal ? { stopReason: "refusal", errorFamily: "model_refusal" } : {}),
+        ...(errorFamily ? { errorFamily } : {}),
+        ...(transientRetryNotBefore ? { retryNotBefore: transientRetryNotBefore.toISOString() } : {}),
+        ...(transientRetryNotBefore ? { transientRetryNotBefore: transientRetryNotBefore.toISOString() } : {}),
+        ...(providerQuota && transientRetryNotBefore ? { providerQuotaRetryNotBefore: transientRetryNotBefore.toISOString() } : {}),
+        ...(proc.terminalResultCleanup ? { unmanagedBackgroundTask: proc.terminalResultCleanup } : {}),
+      };
+
+      return {
+        exitCode: proc.exitCode,
+        signal: proc.signal,
+        timedOut: false,
+        usageComplete: parsedStream.resultJson !== null || parsed.type === "result",
+        errorMessage,
+        errorCode: resolvedErrorCode,
+        errorFamily,
+        retryNotBefore: transientRetryNotBefore ? transientRetryNotBefore.toISOString() : null,
+        errorMeta,
+        usage,
+        usageByModel: claudeModelReceipts(parsed.modelUsage),
+        ...(usageBasis ? { usageBasis } : {}),
+        sessionId: resolvedSessionId,
+        sessionParams: resolvedSessionParams,
+        sessionDisplayId: resolvedSessionId,
+        provider: "anthropic",
+        biller: isBedrockAuth(effectiveEnv) ? "aws_bedrock" : "anthropic",
+        model: Object.keys(parseObject(parsed.modelUsage)).length > 1 ? "mixed" : parsedStream.model || asString(parsed.model, model),
+        billingType,
+        costUsd: parsedStream.costUsd,
+        resultJson: mergedResultJson,
+        summary: parsedStream.summary || asString(parsed.result, ""),
+        clearSession:
+          clearSessionForMaxTurns ||
+          // Clear-on-error: a poisoned previous_message_id is a deterministic
+          // state error. Force the server to drop persisted session state for
+          // this issue so the next continuation starts from a clean slate.
+          poisonedPreviousMessageId ||
+          Boolean(opts.clearSessionOnMissingSession && !resolvedSessionId),
+      };
+    };
+
+    const minimumCliVersion = passesConfiguredModel && claudeCommandLooksLike(command, "claude")
+      ? minimumClaudeCliVersionForModel(model)
+      : null;
     if (minimumCliVersion) {
-      const detectedCliVersion = await readClaudeCommandVersion({
+      const prepared = await prepareCompatibleClaudeCommand({
         runId,
         command,
         target: runtimeExecutionTarget,
@@ -1605,7 +1343,19 @@ export async function execute(
         env,
         timeoutSec,
         graceSec,
+        minimumVersion: minimumCliVersion,
       });
+      if (prepared.check) {
+        await onLog("stderr", `[taskcore] ${prepared.check.message} ${prepared.check.detail ?? ""}\n`);
+      }
+      command = prepared.command;
+      resolvedCommand = prepared.command === "claude" ? resolvedCommand : prepared.command;
+      loggedEnv = buildInvocationEnvForLogs(env, {
+        runtimeEnv: loggedEnv,
+        includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],
+        resolvedCommand,
+      });
+      const detectedCliVersion = prepared.version;
       if (
         !detectedCliVersion ||
         !claudeCliVersionAtLeast(detectedCliVersion, minimumCliVersion)
@@ -1636,6 +1386,25 @@ export async function execute(
       }
     }
 
+    if (executionTargetIsSandbox && effort) {
+      const supportsEffort = await claudeCommandSupportsEffortFlag({
+        runId,
+        command,
+        target: runtimeExecutionTarget,
+        cwd,
+        env,
+        timeoutSec,
+        graceSec,
+      });
+      if (supportsEffort === false) {
+        effectiveEffort = "";
+        await onLog(
+          "stderr",
+          `[taskcore] Claude CLI in the environment does not advertise --effort; omitting configured effort "${effort}". Upgrade the environment CLI/image to restore reasoning-effort control.\n`,
+        );
+      }
+    }
+
     const initial = await runAttempt(sessionId ?? null);
     const sessionErrorKind =
       sessionId &&
@@ -1645,10 +1414,10 @@ export async function execute(
         ? isClaudeUnknownSessionError(initial.parsed)
           ? "unknown"
           : isClaudePoisonedPreviousMessageIdError(initial.parsed)
-            ? "poisoned"
-            : isClaudeImageProcessingError(initial.parsed)
-              ? "image"
-              : null
+          ? "poisoned"
+          : isClaudeImageProcessingError(initial.parsed)
+          ? "image"
+          : null
         : null;
 
     if (sessionErrorKind !== null) {
@@ -1656,8 +1425,8 @@ export async function execute(
         sessionErrorKind === "poisoned"
           ? "returned a poisoned message-id"
           : sessionErrorKind === "image"
-            ? "contains an unprocessable image"
-            : "is unavailable";
+          ? "contains an unprocessable image"
+          : "is unavailable";
       await onLog(
         "stdout",
         `[taskcore] Claude resume session "${sessionId}" ${reason}; retrying with a fresh session.\n`,
@@ -1666,12 +1435,7 @@ export async function execute(
         const claudeConfigDir = resolveSharedClaudeConfigDir(effectiveEnv);
         // Mirrors Claude Code's project-dir encoding: non-alphanumeric chars become "-"; existing hyphens pass through.
         const encodedCwd = effectiveExecutionCwd.replace(/[^a-zA-Z0-9-]/g, "-");
-        const poisonedJsonlPath = path.join(
-          claudeConfigDir,
-          "projects",
-          encodedCwd,
-          `${sessionId}.jsonl`,
-        );
+        const poisonedJsonlPath = path.join(claudeConfigDir, "projects", encodedCwd, `${sessionId}.jsonl`);
         let unlinked = false;
         try {
           await fs.unlink(poisonedJsonlPath);
@@ -1681,38 +1445,37 @@ export async function execute(
         }
         if (unlinked) {
           try {
-            await onLog(
-              "stdout",
-              `[taskcore] Removed poisoned session file: ${poisonedJsonlPath}\n`,
-            );
+            await onLog("stdout", `[taskcore] Removed poisoned session file: ${poisonedJsonlPath}\n`);
           } catch {
             // log stream may be closed; the unlink already succeeded
           }
         }
       }
       const retry = await runAttempt(null);
-      return toAdapterResult(retry, {
-        fallbackSessionId: null,
-        clearSessionOnMissingSession: true,
-      });
+      return toAdapterResult(retry, { fallbackSessionId: null, clearSessionOnMissingSession: true });
     }
 
-    return toAdapterResult(initial, {
-      fallbackSessionId: runtimeSessionId || runtime.sessionId,
-    });
+    return toAdapterResult(initial, { fallbackSessionId: !sshSessionState || sshSessionState.canResume ? runtimeSessionId || runtime.sessionId : null });
   } finally {
     try {
       await providerStop.collectBeforeRestore();
     } finally {
-      if (taskcoreBridge) {
-        await taskcoreBridge.stop();
-      }
-      if (restoreRemoteWorkspace) {
-        await onLog(
-          "stdout",
-          `[taskcore] Restoring workspace changes from ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-        );
-        await restoreRemoteWorkspace();
+      try {
+        if (taskcoreBridge) {
+          await taskcoreBridge.stop();
+        }
+      } finally {
+        try {
+          await sshSessionState?.cleanup();
+        } finally {
+          if (restoreRemoteWorkspace) {
+            await onLog(
+              "stdout",
+              `[taskcore] Restoring workspace changes from ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+            ).catch(() => undefined);
+            await restoreRemoteWorkspace();
+          }
+        }
       }
     }
   }
