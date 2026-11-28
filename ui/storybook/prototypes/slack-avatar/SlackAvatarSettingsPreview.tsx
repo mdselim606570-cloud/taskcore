@@ -6,22 +6,9 @@ import { SlackAvatarSettings } from "@/pages/apps/chat/SlackAvatarStep";
 import { appearanceForPalette } from "@taskcore/shared";
 import { agentAvatarUrl } from "@/lib/agent-avatar-url";
 
-const avatar = agentAvatarUrl(
-  appearanceForPalette("flamingo-jade"),
-  512,
-  1,
-  "rest",
-  false,
-  "taskcore-dark",
-);
+const avatar = agentAvatarUrl(appearanceForPalette("flamingo-jade"), 512, 1, "rest", false, "taskcore-dark");
 
-export function SlackAvatarSettingsPreview({
-  initialInstructions = "",
-  failFirstSave = false,
-}: {
-  initialInstructions?: string;
-  failFirstSave?: boolean;
-}) {
+export function SlackAvatarSettingsPreview({ initialInstructions = "", failFirstSave = false }: { initialInstructions?: string; failFirstSave?: boolean }) {
   const [instructions, setInstructions] = useState(initialInstructions);
   const [failSave, setFailSave] = useState(failFirstSave);
   return (
@@ -68,16 +55,10 @@ export function SlackAvatarSettingsPreview({
               appName="ceo-taskcore"
               avatarUrl={avatar}
             />
-            <ChatCommunicationInstructions
-              value={instructions}
-              onSave={async (next) => {
-                if (failSave) {
-                  setFailSave(false);
-                  throw new Error("Couldn’t save instructions. Try again.");
-                }
-                setInstructions(next);
-              }}
-            />
+            <ChatCommunicationInstructions value={instructions} onSave={async (next) => {
+              if (failSave) { setFailSave(false); throw new Error("Couldn’t save instructions. Try again."); }
+              setInstructions(next);
+            }} />
             <section className="space-y-4">
               <h2 className="text-lg font-semibold">
                 Where this agent can work
