@@ -105,8 +105,7 @@ export function ReviewIndex() {
           </li>
           <li>
             First onboarding keeps its usual sign-in path. The optional provider
-            link is inside Advanced; the catalog opens each provider directly.
-            Permissions stay under Advanced.
+            link is inside Advanced; the catalog opens each provider directly. Permissions stay under Advanced.
           </li>
           <li>
             Changing a connection preserves the harness and asks for a
