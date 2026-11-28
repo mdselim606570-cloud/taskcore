@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const canaryVersion = process.env.TASKCORE_VERSION?.trim();
+const canaryVersion = process.env.KHULNASOFT_VERSION?.trim();
 if (!canaryVersion || !/^[0-9A-Za-z.+-]+$/.test(canaryVersion)) {
   throw new Error(
-    "TASKCORE_VERSION must name the exact published canary version to test",
+    "KHULNASOFT_VERSION must name the exact published canary version to test",
   );
 }
 
@@ -14,9 +14,7 @@ const baseUrl =
   process.env.TASKCORE_CANARY_SMOKE_BASE_URL ?? "http://127.0.0.1:3233";
 const parsedBaseUrl = new URL(baseUrl);
 if (parsedBaseUrl.hostname !== "127.0.0.1" || !parsedBaseUrl.port) {
-  throw new Error(
-    "TASKCORE_CANARY_SMOKE_BASE_URL must use 127.0.0.1 and an explicit port",
-  );
+  throw new Error("TASKCORE_CANARY_SMOKE_BASE_URL must use 127.0.0.1 and an explicit port");
 }
 
 const workspace = fs.mkdtempSync(
@@ -36,12 +34,10 @@ function shellQuote(value: string): string {
 }
 
 const command = [
-  "npx",
-  "--yes",
-  shellQuote(`taskcore@${canaryVersion}`),
-  "onboard",
-  "--yes",
-  "--data-dir",
+  shellQuote(process.execPath),
+  shellQuote(path.resolve("tests/canary-onboarding/start-published-canary.mjs")),
+  shellQuote(canaryVersion),
+  shellQuote(workspace),
   shellQuote(dataDir),
   ">",
   shellQuote(serverLog),
@@ -78,6 +74,7 @@ export default defineConfig({
     command,
     url: `${baseUrl}/api/health`,
     reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
     timeout: 300_000,
     env: {
       ...process.env,
