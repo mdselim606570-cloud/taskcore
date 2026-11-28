@@ -3,62 +3,32 @@ import path from "node:path";
 
 /** Test supervisor only: launch the actual public CLI, with its own module root. */
 export function installedReleaseLaunch(cliPath: string) {
-  if (!path.isAbsolute(cliPath))
-    throw new Error("Installed release CLI must be an absolute path");
+  if (!path.isAbsolute(cliPath)) throw new Error("Installed release CLI must be an absolute path");
   const cli = realpathSync(cliPath);
   const root = path.resolve(path.dirname(cli), "..");
-  const manifest = JSON.parse(
-    readFileSync(path.join(root, "package.json"), "utf8"),
-  );
-  if (
-    path.basename(cli) !== "index.js" ||
-    path.basename(path.dirname(cli)) !== "dist" ||
-    manifest.name !== "taskcore" ||
-    typeof manifest.version !== "string"
-  ) {
-    throw new Error(
-      "Installed release must use taskcore/dist/index.js from its public package",
-    );
+  const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  if (path.basename(cli) !== "index.js" || path.basename(path.dirname(cli)) !== "dist" ||
+      manifest.name !== "khulnasoft" || typeof manifest.version !== "string") {
+    throw new Error("Installed release must use khulnasoft/dist/index.js from its public package");
   }
-  return {
-    cli,
-    cwd: root,
-    args: [cli, "onboard", "--yes", "--run"],
-    version: manifest.version,
-  };
+  return { cli, cwd: root, args: [cli, "onboard", "--yes", "--run"], version: manifest.version };
 }
 
 /** Verify the selected public plugin belongs to the release being qualified. */
-export function installedReleaseDaytonaPlugin(
-  cliPath: string,
-  installedPluginPath?: string,
-  expectedVersion?: string,
-): string {
+export function installedReleaseDaytonaPlugin(cliPath: string, installedPluginPath?: string, expectedVersion?: string): string {
   const cli = installedReleaseLaunch(cliPath);
-  if (installedPluginPath && !path.isAbsolute(installedPluginPath))
-    throw new Error("Installed Daytona plugin path must be absolute");
-  const plugin = realpathSync(
-    installedPluginPath ??
-      path.join(path.dirname(cli.cwd), "@taskcore/plugin-daytona"),
-  );
-  const manifest = JSON.parse(
-    readFileSync(path.join(plugin, "package.json"), "utf8"),
-  );
-  if (
-    manifest.name !== "@taskcore/plugin-daytona" ||
-    manifest.taskcorePlugin?.manifest !== "./dist/manifest.js" ||
-    manifest.taskcorePlugin?.worker !== "./dist/worker.js" ||
-    manifest.exports?.["."]?.import !== "./dist/index.js"
-  ) {
-    throw new Error(
-      "Installed release requires the public compiled Daytona plugin package",
-    );
+  if (installedPluginPath && !path.isAbsolute(installedPluginPath)) throw new Error("Installed Daytona plugin path must be absolute");
+  const plugin = realpathSync(installedPluginPath ?? path.join(path.dirname(cli.cwd), "@taskcore/plugin-daytona"));
+  const manifest = JSON.parse(readFileSync(path.join(plugin, "package.json"), "utf8"));
+  if (manifest.name !== "@taskcore/plugin-daytona" ||
+      manifest.taskcorePlugin?.manifest !== "./dist/manifest.js" ||
+      manifest.taskcorePlugin?.worker !== "./dist/worker.js" ||
+      manifest.exports?.["."]?.import !== "./dist/index.js") {
+    throw new Error("Installed release requires the public compiled Daytona plugin package");
   }
   const releaseVersion = expectedVersion ?? cli.version;
   if (!releaseVersion || manifest.version !== releaseVersion) {
-    throw new Error(
-      `Installed Daytona plugin must match qualified release version ${releaseVersion}`,
-    );
+    throw new Error(`Installed Daytona plugin must match qualified release version ${releaseVersion}`);
   }
   realpathSync(path.join(plugin, "dist/manifest.js"));
   realpathSync(path.join(plugin, "dist/worker.js"));
@@ -67,36 +37,17 @@ export function installedReleaseDaytonaPlugin(
 }
 
 /** Qualification assets must never make a public installed product smoke pass. */
-export function installedReleaseEnvironment(
-  source: NodeJS.ProcessEnv,
-  repositoryRoot: string,
-  providerBin: string,
-): NodeJS.ProcessEnv {
-  if (source.TASKCORE_RUNNER_ACPX_QUALIFICATION)
-    throw new Error(
-      "Installed release smoke requires production admission without qualification overrides",
-    );
+export function installedReleaseEnvironment(source: NodeJS.ProcessEnv, repositoryRoot: string, providerBin: string): NodeJS.ProcessEnv {
+  if (source.TASKCORE_RUNNER_ACPX_QUALIFICATION) throw new Error("Installed release smoke requires production admission without qualification overrides");
   const result = { ...source };
   for (const key of Object.keys(result)) {
-    if (
-      (key.startsWith("TASKCORE_RUNNER_") &&
-        !key.startsWith("TASKCORE_RUNNER_E2E_")) ||
-      key.startsWith("TASKCORE_ACPX_") ||
-      key.startsWith("TASKCORE_NATIVE_") ||
-      key === "NODE_PATH" ||
-      key === "NODE_OPTIONS"
-    )
-      delete result[key];
+    if ((key.startsWith("TASKCORE_RUNNER_") && !key.startsWith("TASKCORE_RUNNER_E2E_")) ||
+        key.startsWith("TASKCORE_ACPX_") || key.startsWith("TASKCORE_NATIVE_") ||
+        key === "NODE_PATH" || key === "NODE_OPTIONS") delete result[key];
   }
-  result.PATH = source.PATH?.split(path.delimiter)
-    .filter(
-      (entry) =>
-        entry &&
-        entry !== providerBin &&
-        entry !== repositoryRoot &&
-        !entry.startsWith(`${repositoryRoot}${path.sep}`) &&
-        !entry.includes(`${path.sep}node_modules${path.sep}`),
-    )
-    .join(path.delimiter);
+  result.PATH = source.PATH?.split(path.delimiter).filter(entry =>
+    entry && entry !== providerBin && entry !== repositoryRoot &&
+    !entry.startsWith(`${repositoryRoot}${path.sep}`) && !entry.includes(`${path.sep}node_modules${path.sep}`),
+  ).join(path.delimiter);
   return result;
 }
