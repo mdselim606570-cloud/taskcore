@@ -38,12 +38,12 @@ function titleCaseIdentifier(value: string): string {
     .join(" ");
 }
 
-/** `Plugin: taskcore.plugin-briefs` → `Briefs`; null when not a plugin label. */
+/** `Plugin: khulnasoft.plugin-briefs` → `Briefs`; null when not a plugin label. */
 function pluginPackageLabel(raw: string): string | null {
   const match = /^plugin:\s*(.+)$/i.exec(raw);
   if (!match) return null;
   let leaf = match[1].trim();
-  // Keep the package leaf only: `taskcore.plugin-briefs` → `plugin-briefs`.
+  // Keep the package leaf only: `khulnasoft.plugin-briefs` → `plugin-briefs`.
   leaf = leaf.slice(leaf.lastIndexOf(".") + 1);
   // Drop the `plugin-` scaffolding leftover: `plugin-briefs` → `briefs`.
   leaf = leaf.replace(/^plugin[-_]/i, "");
@@ -56,7 +56,7 @@ function pluginPackageLabel(raw: string): string | null {
  * known human title over any derivation.
  *
  *   `127.0.0.1`                       → `Custom app`
- *   `Plugin: taskcore.plugin-briefs` → `Briefs`
+ *   `Plugin: khulnasoft.plugin-briefs` → `Briefs`
  *   `mcp-remote-fixture:update_note`  → `Update Note`
  *   `Zapier` / `Notion`               → unchanged
  */
@@ -96,9 +96,7 @@ export function humanizeConnectionDisplayName(
  * underneath as a small trust/clarity hint. Returns null when there's nothing
  * worth surfacing.
  */
-export function connectionDisplaySecondaryHint(
-  input: ConnectionLike,
-): string | null {
+export function connectionDisplaySecondaryHint(input: ConnectionLike): string | null {
   const raw = rawNameOf(input);
   if (raw && looksLikeNetworkAddress(raw)) return `hosted at ${raw}`;
   return null;
