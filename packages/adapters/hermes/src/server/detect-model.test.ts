@@ -34,16 +34,14 @@ afterEach(async () => {
 });
 
 test("parseModelFromConfig tracks api_key presence without exposing the raw secret", () => {
-  const parsed = parseModelFromConfig(
-    [
-      "model:",
-      "  default: oca/gpt-5.4",
-      "  provider: custom",
-      "  base_url: https://example.invalid/litellm",
-      "  api_key: super-secret-value",
-      "",
-    ].join("\n"),
-  );
+  const parsed = parseModelFromConfig([
+    "model:",
+    "  default: oca/gpt-5.4",
+    "  provider: custom",
+    "  base_url: https://example.invalid/litellm",
+    "  api_key: super-secret-value",
+    "",
+  ].join("\n"));
 
   expect(parsed).toBeTruthy();
   expect(parsed?.hasApiKey).toBe(true);
@@ -51,48 +49,42 @@ test("parseModelFromConfig tracks api_key presence without exposing the raw secr
 });
 
 test("resolveProvider does not fall through to model inference when Hermes config provider is unsupported but matches the requested model", () => {
-  expect(
-    resolveProvider({
-      explicitProvider: undefined,
-      detectedProvider: "custom",
-      detectedModel: "oca/gpt-5.4",
-      detectedBaseUrl: "https://example.invalid/litellm",
-      detectedHasApiKey: true,
-      model: "oca/gpt-5.4",
-    }),
-  ).toEqual({
+  expect(resolveProvider({
+    explicitProvider: undefined,
+    detectedProvider: "custom",
+    detectedModel: "oca/gpt-5.4",
+    detectedBaseUrl: "https://example.invalid/litellm",
+    detectedHasApiKey: true,
+    model: "oca/gpt-5.4",
+  })).toEqual({
     provider: "auto",
     resolvedFrom: "hermesConfigUnsupported:custom",
   });
 });
 
 test("resolveProvider also defers to Hermes runtime when the matching config omits provider but includes runtime signals", () => {
-  expect(
-    resolveProvider({
-      explicitProvider: undefined,
-      detectedProvider: "",
-      detectedModel: "oca/gpt-5.4",
-      detectedBaseUrl: "https://example.invalid/litellm",
-      detectedHasApiKey: true,
-      model: "oca/gpt-5.4",
-    }),
-  ).toEqual({
+  expect(resolveProvider({
+    explicitProvider: undefined,
+    detectedProvider: "",
+    detectedModel: "oca/gpt-5.4",
+    detectedBaseUrl: "https://example.invalid/litellm",
+    detectedHasApiKey: true,
+    model: "oca/gpt-5.4",
+  })).toEqual({
     provider: "auto",
     resolvedFrom: "hermesConfigRuntime",
   });
 });
 
 test("resolveProvider still infers from the requested model when Hermes config is for a different model", () => {
-  expect(
-    resolveProvider({
-      explicitProvider: undefined,
-      detectedProvider: "custom",
-      detectedModel: "oca/gpt-5.4",
-      detectedBaseUrl: "https://example.invalid/litellm",
-      detectedHasApiKey: true,
-      model: "claude-sonnet-4",
-    }),
-  ).toEqual({
+  expect(resolveProvider({
+    explicitProvider: undefined,
+    detectedProvider: "custom",
+    detectedModel: "oca/gpt-5.4",
+    detectedBaseUrl: "https://example.invalid/litellm",
+    detectedHasApiKey: true,
+    model: "claude-sonnet-4",
+  })).toEqual({
     provider: "anthropic",
     resolvedFrom: "modelInference",
   });
@@ -124,82 +116,71 @@ async function withHermesHomeConfig(
 }
 
 test("testEnvironment does not warn about missing API keys when Hermes config provides a supported provider api_key", async () => {
-  await withHermesHomeConfig(
-    [
-      "model:",
-      "  default: openrouter/gpt-4.1-mini",
-      "  provider: openrouter",
-      "  api_key: test-secret",
-    ],
-    async () => {
-      const result = await testEnvironment({
-        companyId: "company-test",
-        adapterType: "hermes_local",
-        config: {
-          hermesCommand: "python3",
-          model: "openrouter/gpt-4.1-mini",
-        },
-      });
+  await withHermesHomeConfig([
+    "model:",
+    "  default: openrouter/gpt-4.1-mini",
+    "  provider: openrouter",
+    "  api_key: test-secret",
+  ], async () => {
+    const result = await testEnvironment({
+      companyId: "company-test",
+      adapterType: "hermes_local",
+      config: {
+        hermesCommand: "python3",
+        model: "openrouter/gpt-4.1-mini",
+      },
+    });
 
-      const codes = result.checks.map((check) => check.code);
+    const codes = result.checks.map((check) => check.code);
 
-      expect(codes.includes("hermes_no_api_keys")).toBe(false);
-      expect(result.status).toBe("pass");
-    },
-  );
+    expect(codes.includes("hermes_no_api_keys")).toBe(false);
+    expect(result.status).toBe("pass");
+  });
 });
 
 test("testEnvironment describes provider-omitted runtime config without inventing provider auto", async () => {
-  await withHermesHomeConfig(
-    [
-      "model:",
-      "  default: oca/gpt-5.4",
-      "  base_url: https://example.invalid/litellm",
-      "  api_key: test-secret",
-    ],
-    async () => {
-      const result = await testEnvironment({
-        companyId: "company-test",
-        adapterType: "hermes_local",
-        config: {
-          hermesCommand: "python3",
-          model: "oca/gpt-5.4",
-        },
-      });
+  await withHermesHomeConfig([
+    "model:",
+    "  default: oca/gpt-5.4",
+    "  base_url: https://example.invalid/litellm",
+    "  api_key: test-secret",
+  ], async () => {
+    const result = await testEnvironment({
+      companyId: "company-test",
+      adapterType: "hermes_local",
+      config: {
+        hermesCommand: "python3",
+        model: "oca/gpt-5.4",
+      },
+    });
 
-      const apiKeyCheck = result.checks.find(
-        (check) => check.code === "hermes_api_key_in_config",
-      );
-      expect(apiKeyCheck).toBeTruthy();
-      expect(apiKeyCheck?.message).toMatch(/without an explicit provider/i);
-      expect(apiKeyCheck?.message).not.toMatch(/provider "auto"/i);
-    },
-  );
+    const apiKeyCheck = result.checks.find((check) => check.code === "hermes_api_key_in_config");
+    expect(apiKeyCheck).toBeTruthy();
+    expect(apiKeyCheck?.message).toMatch(/without an explicit provider/i);
+    expect(apiKeyCheck?.message).not.toMatch(/provider "auto"/i);
+  });
 });
 
 test("testEnvironment does not warn about missing API keys when Hermes config provides a custom provider base_url and api_key", async () => {
-  await withHermesHomeConfig(
-    [
-      "model:",
-      "  default: oca/gpt-5.4",
-      "  provider: custom",
-      "  base_url: https://example.invalid/litellm",
-      "  api_key: test-secret",
-    ],
-    async () => {
-      const result = await testEnvironment({
-        companyId: "company-test",
-        adapterType: "hermes_local",
-        config: {
-          hermesCommand: "python3",
-          model: "oca/gpt-5.4",
-        },
-      });
+  await withHermesHomeConfig([
+    "model:",
+    "  default: oca/gpt-5.4",
+    "  provider: custom",
+    "  base_url: https://example.invalid/litellm",
+    "  api_key: test-secret",
+  ], async () => {
+    const result = await testEnvironment({
+      companyId: "company-test",
+      adapterType: "hermes_local",
+      config: {
+        hermesCommand: "python3",
+        model: "oca/gpt-5.4",
+      },
+    });
 
-      const codes = result.checks.map((check) => check.code);
+    const codes = result.checks.map((check) => check.code);
 
-      expect(codes.includes("hermes_no_api_keys")).toBe(false);
-      expect(result.status).toBe("pass");
-    },
-  );
+    expect(codes.includes("hermes_no_api_keys")).toBe(false);
+    expect(result.status).toBe("pass");
+  });
 });
