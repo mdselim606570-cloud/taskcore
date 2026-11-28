@@ -15,7 +15,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
  *    applies translateTime to a known epoch under different TZ values.
  */
 
-const mockTransport = vi.hoisted(() => vi.fn(() => ({ write: vi.fn() })));
+const mockTransport = vi.hoisted(() => vi.fn((_options: { target: string; options: Record<string, unknown> }) => ({ write: vi.fn() })));
 const mockPino = vi.hoisted(() => {
   const fn = vi.fn(() => ({
     info: vi.fn(),
@@ -60,10 +60,7 @@ describe("logger translateTime respects TZ environment variable", () => {
     await import("../middleware/logger.js");
 
     expect(mockTransport).toHaveBeenCalledOnce();
-    const transport = mockTransport.mock.calls[0][0] as {
-      target: string;
-      options: Record<string, unknown>;
-    };
+    const transport = mockTransport.mock.calls[0]![0];
     expect(transport.target).toBe("pino-pretty");
     expect(transport.options.translateTime).toBe("SYS:HH:MM:ss");
   });
@@ -73,9 +70,7 @@ describe("logger translateTime respects TZ environment variable", () => {
     await import("../middleware/logger.js");
 
     expect(mockTransport).not.toHaveBeenCalled();
-    expect(mockPino).toHaveBeenCalledWith(
-      expect.objectContaining({ level: "info" }),
-    );
+    expect(mockPino).toHaveBeenCalledWith(expect.objectContaining({ level: "info" }));
   });
 
   it("SYS: prefix produces timezone-sensitive output: UTC epoch formats differently under UTC vs UTC+8", () => {
