@@ -1,4 +1,13 @@
 export const COMPANY_STATUSES = ["active", "paused", "archived"] as const;
+/**
+ * IDs per `/issues/summaries` request. Large enough that a typical recent-task
+ * list is one request; callers split longer lists into parallel chunks.
+ */
+export const ISSUE_SUMMARIES_MAX_IDS = 50;
+/** Tasks per chat bootstrap request. The list preloads larger sets in chunks. */
+export const ISSUE_CHAT_BOOTSTRAP_MAX_IDS = 10;
+/** Tasks per keyed bulk document read; keeps a routine's case inventory in one request. */
+export const ISSUE_DOCUMENT_BATCH_MAX_IDS = 200;
 export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
 
 export const DEPLOYMENT_MODES = ["local_trusted", "authenticated"] as const;
@@ -41,8 +50,7 @@ export const AGENT_ADAPTER_TYPES = [
   "cursor",
   "openclaw_gateway",
 ] as const;
-export type AgentAdapterType =
-  (typeof AGENT_ADAPTER_TYPES)[number] | (string & {});
+export type AgentAdapterType = (typeof AGENT_ADAPTER_TYPES)[number] | (string & {});
 
 export const AGENT_ROLES = [
   "ceo",
@@ -198,6 +206,12 @@ export const ISSUE_STATUSES = [
 ] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 
+/** Read-only task presentation. Monitoring never grants execution authority. */
+export const ISSUE_DISPLAY_STATUSES = [
+  "backlog", "todo", "in_progress", "monitoring", "in_review", "done", "blocked", "cancelled",
+] as const;
+export type IssueDisplayStatus = (typeof ISSUE_DISPLAY_STATUSES)[number];
+
 export const INBOX_MINE_ISSUE_STATUSES = [
   "backlog",
   "todo",
@@ -206,27 +220,24 @@ export const INBOX_MINE_ISSUE_STATUSES = [
   "blocked",
   "done",
 ] as const;
-export const INBOX_MINE_ISSUE_STATUS_FILTER =
-  INBOX_MINE_ISSUE_STATUSES.join(",");
+export const INBOX_MINE_ISSUE_STATUS_FILTER = INBOX_MINE_ISSUE_STATUSES.join(",");
 
 export const ISSUE_PRIORITIES = ["critical", "high", "medium", "low"] as const;
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
-export const ISSUE_REVIEW_POLICIES = [
-  "anyone",
-  "not_creator",
-  "human_only",
-] as const;
+export const ISSUE_REVIEW_POLICIES = ["anyone", "not_creator", "human_only"] as const;
 export type IssueReviewPolicy = (typeof ISSUE_REVIEW_POLICIES)[number];
-export const ISSUE_WORK_MODES = [
-  "standard",
-  "ask",
-  "planning",
-  "skill_test",
-] as const;
+export const ISSUE_WORK_MODES = ["standard", "ask", "planning", "skill_test"] as const;
 export type IssueWorkMode = (typeof ISSUE_WORK_MODES)[number];
 export const ISSUE_HARNESS_KINDS = ["skill_test"] as const;
 export type IssueHarnessKind = (typeof ISSUE_HARNESS_KINDS)[number];
 export const MAX_ISSUE_REQUEST_DEPTH = 1024;
+/**
+ * Deepest task tree an agent (or automation acting for one) may create: a root
+ * task plus one level of children. A deeper request is not rejected; the new
+ * task is parented at this depth instead, as a sibling of the requester. Board
+ * users are not limited, and existing deeper trees stay valid.
+ */
+export const MAX_AGENT_TASK_HIERARCHY_DEPTH = 2;
 
 export const SUMMARY_SLOT_SCOPE_KINDS = [
   "project",
@@ -241,29 +252,16 @@ export const SUMMARY_SLOT_STATUSES = ["idle", "generating", "failed"] as const;
 export type SummarySlotStatus = (typeof SUMMARY_SLOT_STATUSES)[number];
 
 export const ISSUE_COMMENT_AUTHOR_TYPES = ["user", "agent", "system"] as const;
-export type IssueCommentAuthorType =
-  (typeof ISSUE_COMMENT_AUTHOR_TYPES)[number];
+export type IssueCommentAuthorType = (typeof ISSUE_COMMENT_AUTHOR_TYPES)[number];
 
-export const ISSUE_COMMENT_PRESENTATION_KINDS = [
-  "message",
-  "system_notice",
-] as const;
-export type IssueCommentPresentationKind =
-  (typeof ISSUE_COMMENT_PRESENTATION_KINDS)[number];
+export const ISSUE_COMMENT_PRESENTATION_KINDS = ["message", "system_notice"] as const;
+export type IssueCommentPresentationKind = (typeof ISSUE_COMMENT_PRESENTATION_KINDS)[number];
 
-export const ISSUE_COMMENT_PRESENTATION_TONES = [
-  "neutral",
-  "info",
-  "success",
-  "warning",
-  "danger",
-] as const;
-export type IssueCommentPresentationTone =
-  (typeof ISSUE_COMMENT_PRESENTATION_TONES)[number];
+export const ISSUE_COMMENT_PRESENTATION_TONES = ["neutral", "info", "success", "warning", "danger"] as const;
+export type IssueCommentPresentationTone = (typeof ISSUE_COMMENT_PRESENTATION_TONES)[number];
 
 export const ISSUE_COMMENT_PRESENTATION_DENSITIES = ["compact"] as const;
-export type IssueCommentPresentationDensity =
-  (typeof ISSUE_COMMENT_PRESENTATION_DENSITIES)[number];
+export type IssueCommentPresentationDensity = (typeof ISSUE_COMMENT_PRESENTATION_DENSITIES)[number];
 
 export const ISSUE_COMMENT_METADATA_ROW_TYPES = [
   "text",
@@ -273,12 +271,9 @@ export const ISSUE_COMMENT_METADATA_ROW_TYPES = [
   "agent_link",
   "run_link",
 ] as const;
-export type IssueCommentMetadataRowType =
-  (typeof ISSUE_COMMENT_METADATA_ROW_TYPES)[number];
+export type IssueCommentMetadataRowType = (typeof ISSUE_COMMENT_METADATA_ROW_TYPES)[number];
 
-export function clampIssueRequestDepth(
-  value: number | null | undefined,
-): number {
+export function clampIssueRequestDepth(value: number | null | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;
   return Math.min(MAX_ISSUE_REQUEST_DEPTH, Math.max(0, Math.floor(value)));
 }
@@ -290,9 +285,27 @@ export const ISSUE_THREAD_INTERACTION_KINDS = [
   "request_checkbox_confirmation",
   "request_item_verdicts",
   "connection_intent",
+  // Server-authored offer to repeat a finished task as a routine
+  // (experimental `enableResponsibilities`). Not creatable through the generic
+  // interactions endpoint; see server/src/services/routine-suggestions.ts.
+  "suggest_routine",
+  // Server-authored bar an agent proposes in a responsibility's bar
+  // conversation (experimental `enableResponsibilities`). Not creatable through
+  // the generic interactions endpoint; see
+  // server/src/services/responsibility-bars.ts.
+  "propose_responsibility_bar",
+  // Server-authored automation an agent proposes in a task's automation
+  // conversation (experimental `enableResponsibilities`). Not creatable through
+  // the generic interactions endpoint; see
+  // server/src/services/responsibility-automation-conversations.ts.
+  "propose_automation",
+  // Server-authored change set an agent proposes for a person's Dashboard in
+  // their dashboard conversation (experimental `enableResponsibilities`). Not
+  // creatable through the generic interactions endpoint; see
+  // server/src/services/responsibility-dashboard.ts.
+  "propose_dashboard_changes",
 ] as const;
-export type IssueThreadInteractionKind =
-  (typeof ISSUE_THREAD_INTERACTION_KINDS)[number];
+export type IssueThreadInteractionKind = (typeof ISSUE_THREAD_INTERACTION_KINDS)[number];
 
 export const ISSUE_THREAD_INTERACTION_CANONICAL_RESOLVER_POLICIES = [
   "anyone",
@@ -354,8 +367,7 @@ export function legacyIssueThreadInteractionResolverPolicyAlias(
 }
 
 export const REQUEST_CHECKBOX_CONFIRMATION_OPTION_LIMIT = 200;
-export const REQUEST_ITEM_VERDICTS_ITEM_LIMIT =
-  REQUEST_CHECKBOX_CONFIRMATION_OPTION_LIMIT;
+export const REQUEST_ITEM_VERDICTS_ITEM_LIMIT = REQUEST_CHECKBOX_CONFIRMATION_OPTION_LIMIT;
 
 export const ISSUE_THREAD_INTERACTION_STATUSES = [
   "pending",
@@ -366,8 +378,7 @@ export const ISSUE_THREAD_INTERACTION_STATUSES = [
   "expired",
   "failed",
 ] as const;
-export type IssueThreadInteractionStatus =
-  (typeof ISSUE_THREAD_INTERACTION_STATUSES)[number];
+export type IssueThreadInteractionStatus = (typeof ISSUE_THREAD_INTERACTION_STATUSES)[number];
 
 export const ISSUE_THREAD_INTERACTION_CONTINUATION_POLICIES = [
   "none",
@@ -377,12 +388,38 @@ export const ISSUE_THREAD_INTERACTION_CONTINUATION_POLICIES = [
 export type IssueThreadInteractionContinuationPolicy =
   (typeof ISSUE_THREAD_INTERACTION_CONTINUATION_POLICIES)[number];
 
-export const TASK_WATCHDOG_PRODUCT_BUG_ORIGIN_KIND =
-  "task_watchdog_product_bug";
+export const TASK_WATCHDOG_PRODUCT_BUG_ORIGIN_KIND = "task_watchdog_product_bug";
 
 // Marks the single onboarding "first task" so surfaces can special-case it
 // (e.g. suppress the seeded-description bubble and rely on a seeded greeting).
 export const ONBOARDING_FIRST_TASK_ORIGIN_KIND = "onboarding_first_task";
+/**
+ * The task that holds a conversation with an agent about one responsibility's
+ * bar (experimental `enableResponsibilities`); its origin id is the
+ * responsibility id. See packages/shared/src/responsibility-bars.ts.
+ */
+export const RESPONSIBILITY_BAR_ORIGIN_KIND = "responsibility_bar";
+/**
+ * The task that holds a conversation with an agent about turning one manual
+ * task into an automation (experimental `enableResponsibilities`); its origin
+ * id is that task's id. See packages/shared/src/responsibility-automation.ts.
+ */
+export const AUTOMATION_CONVERSATION_ORIGIN_KIND = "automation_conversation";
+/**
+ * The small task asking the agent with the best view of one responsibility to
+ * write its status (experimental `enableResponsibilities`); its origin id is
+ * the responsibility id. See packages/shared/src/responsibility-status-reports.ts.
+ */
+export const RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND = "responsibility_status_update";
+/**
+ * The task that holds a conversation with an agent about one person's
+ * Dashboard: its areas and the responsibilities they own (experimental
+ * `enableResponsibilities`); its origin id is the person's user id and its
+ * origin fingerprint the mode (`create` or `edit`). See
+ * packages/shared/src/responsibility-dashboard.ts.
+ */
+export const RESPONSIBILITY_DASHBOARD_ORIGIN_KIND = "responsibility_dashboard";
+export const ONBOARDING_CHAT_ORIGIN_KIND = "onboarding_chat";
 
 export const ISSUE_ORIGIN_KINDS = [
   "manual",
@@ -395,23 +432,20 @@ export const ISSUE_ORIGIN_KINDS = [
   "task_watchdog",
   TASK_WATCHDOG_PRODUCT_BUG_ORIGIN_KIND,
   ONBOARDING_FIRST_TASK_ORIGIN_KIND,
+  ONBOARDING_CHAT_ORIGIN_KIND,
   "chat_channel",
+  RESPONSIBILITY_BAR_ORIGIN_KIND,
+  AUTOMATION_CONVERSATION_ORIGIN_KIND,
+  RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND,
+  RESPONSIBILITY_DASHBOARD_ORIGIN_KIND,
 ] as const;
 export type BuiltInIssueOriginKind = (typeof ISSUE_ORIGIN_KINDS)[number];
 export type PluginIssueOriginKind = `plugin:${string}`;
 export type IssueOriginKind = BuiltInIssueOriginKind | PluginIssueOriginKind;
-export const ISSUE_WATCHDOG_DISCOVERY_KINDS = [
-  "product_bug",
-  "platform_bug",
-] as const;
-export type IssueWatchdogDiscoveryKind =
-  (typeof ISSUE_WATCHDOG_DISCOVERY_KINDS)[number];
-export const ISSUE_SURFACE_VISIBILITIES = [
-  "default",
-  "plugin_operation",
-] as const;
-export type IssueSurfaceVisibility =
-  (typeof ISSUE_SURFACE_VISIBILITIES)[number];
+export const ISSUE_WATCHDOG_DISCOVERY_KINDS = ["product_bug", "platform_bug"] as const;
+export type IssueWatchdogDiscoveryKind = (typeof ISSUE_WATCHDOG_DISCOVERY_KINDS)[number];
+export const ISSUE_SURFACE_VISIBILITIES = ["default", "plugin_operation"] as const;
+export type IssueSurfaceVisibility = (typeof ISSUE_SURFACE_VISIBILITIES)[number];
 
 export const ISSUE_RECOVERY_ACTION_KINDS = [
   "missing_disposition",
@@ -422,8 +456,7 @@ export const ISSUE_RECOVERY_ACTION_KINDS = [
   "active_run_watchdog",
   "issue_graph_liveness",
 ] as const;
-export type IssueRecoveryActionKind =
-  (typeof ISSUE_RECOVERY_ACTION_KINDS)[number];
+export type IssueRecoveryActionKind = (typeof ISSUE_RECOVERY_ACTION_KINDS)[number];
 
 export const ISSUE_DISPOSITION_REPAIR_RETRY_REASON = "issue_disposition_repair";
 
@@ -433,8 +466,7 @@ export const ISSUE_RECOVERY_ACTION_STATUSES = [
   "resolved",
   "cancelled",
 ] as const;
-export type IssueRecoveryActionStatus =
-  (typeof ISSUE_RECOVERY_ACTION_STATUSES)[number];
+export type IssueRecoveryActionStatus = (typeof ISSUE_RECOVERY_ACTION_STATUSES)[number];
 
 export const ISSUE_RECOVERY_ACTION_OWNER_TYPES = [
   "agent",
@@ -442,8 +474,15 @@ export const ISSUE_RECOVERY_ACTION_OWNER_TYPES = [
   "board",
   "system",
 ] as const;
-export type IssueRecoveryActionOwnerType =
-  (typeof ISSUE_RECOVERY_ACTION_OWNER_TYPES)[number];
+export type IssueRecoveryActionOwnerType = (typeof ISSUE_RECOVERY_ACTION_OWNER_TYPES)[number];
+
+/**
+ * Wake reason for an agent whose child or blocker stalled on a recovery action
+ * that needs the board. Woken once per stall (one recovery action).
+ */
+export const ISSUE_BLOCKER_STALLED_WAKE_REASON = "issue_blocker_stalled" as const;
+export const ISSUE_BLOCKER_STALL_RELATIONS = ["child", "blocker"] as const;
+export type IssueBlockerStallRelation = (typeof ISSUE_BLOCKER_STALL_RELATIONS)[number];
 
 export const ISSUE_RECOVERY_ACTION_OUTCOMES = [
   "restored",
@@ -455,89 +494,51 @@ export const ISSUE_RECOVERY_ACTION_OUTCOMES = [
   "escalated",
   "cancelled",
 ] as const;
-export type IssueRecoveryActionOutcome =
-  (typeof ISSUE_RECOVERY_ACTION_OUTCOMES)[number];
+export type IssueRecoveryActionOutcome = (typeof ISSUE_RECOVERY_ACTION_OUTCOMES)[number];
 
-export function pluginOperationIssueOriginKind(
-  pluginKey: string,
-): PluginIssueOriginKind {
+export function pluginOperationIssueOriginKind(pluginKey: string): PluginIssueOriginKind {
   return `plugin:${pluginKey}:operation`;
 }
 
-export function isPluginOperationIssueOriginKind(
-  originKind: string | null | undefined,
-): boolean {
-  return (
-    typeof originKind === "string" &&
-    /^plugin:[^:]+:operation(?::|$)/.test(originKind)
-  );
+export function isPluginOperationIssueOriginKind(originKind: string | null | undefined): boolean {
+  return typeof originKind === "string" && /^plugin:[^:]+:operation(?::|$)/.test(originKind);
 }
 
 export const ISSUE_RELATION_TYPES = ["blocks"] as const;
 export type IssueRelationType = (typeof ISSUE_RELATION_TYPES)[number];
 
-export const ISSUE_TREE_CONTROL_MODES = [
-  "pause",
-  "resume",
-  "cancel",
-  "restore",
-] as const;
+export const ISSUE_TREE_CONTROL_MODES = ["pause", "resume", "cancel", "restore"] as const;
 export type IssueTreeControlMode = (typeof ISSUE_TREE_CONTROL_MODES)[number];
 
 export const ISSUE_TREE_HOLD_STATUSES = ["active", "released"] as const;
 export type IssueTreeHoldStatus = (typeof ISSUE_TREE_HOLD_STATUSES)[number];
 
-export const ISSUE_TREE_HOLD_RELEASE_POLICY_STRATEGIES = [
-  "manual",
-  "after_active_runs_finish",
-] as const;
-export type IssueTreeHoldReleasePolicyStrategy =
-  (typeof ISSUE_TREE_HOLD_RELEASE_POLICY_STRATEGIES)[number];
+export const ISSUE_TREE_HOLD_RELEASE_POLICY_STRATEGIES = ["manual", "after_active_runs_finish"] as const;
+export type IssueTreeHoldReleasePolicyStrategy = (typeof ISSUE_TREE_HOLD_RELEASE_POLICY_STRATEGIES)[number];
 
-export const ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY =
-  "continuation-summary" as const;
-export const PIPELINE_CASE_BODY_DOCUMENT_KEY = "pipeline-case-body" as const;
-export const PIPELINE_AUTOMATION_DEFAULT_TITLE_TEMPLATE =
-  "{{pipeline_name}} / {{stage_name}}: {{case_title}}" as const;
+export const ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY = "continuation-summary" as const;
 export const SYSTEM_ISSUE_DOCUMENT_KEYS = [
   ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
-  PIPELINE_CASE_BODY_DOCUMENT_KEY,
+  "pipeline-case-body",
 ] as const;
-export type SystemIssueDocumentKey =
-  (typeof SYSTEM_ISSUE_DOCUMENT_KEYS)[number];
+export type SystemIssueDocumentKey = (typeof SYSTEM_ISSUE_DOCUMENT_KEYS)[number];
 
-const SYSTEM_ISSUE_DOCUMENT_KEY_SET = new Set<string>(
-  SYSTEM_ISSUE_DOCUMENT_KEYS,
-);
+const SYSTEM_ISSUE_DOCUMENT_KEY_SET = new Set<string>(SYSTEM_ISSUE_DOCUMENT_KEYS);
 
-export function isSystemIssueDocumentKey(
-  key: string,
-): key is SystemIssueDocumentKey {
+export function isSystemIssueDocumentKey(key: string): key is SystemIssueDocumentKey {
   return SYSTEM_ISSUE_DOCUMENT_KEY_SET.has(key);
 }
-export const ISSUE_REFERENCE_SOURCE_KINDS = [
-  "title",
-  "description",
-  "comment",
-  "document",
-] as const;
-export type IssueReferenceSourceKind =
-  (typeof ISSUE_REFERENCE_SOURCE_KINDS)[number];
+export const ISSUE_REFERENCE_SOURCE_KINDS = ["title", "description", "comment", "document"] as const;
+export type IssueReferenceSourceKind = (typeof ISSUE_REFERENCE_SOURCE_KINDS)[number];
 
-export const DOCUMENT_ANNOTATION_THREAD_STATUSES = [
-  "open",
-  "resolved",
-] as const;
-export type DocumentAnnotationThreadStatus =
-  (typeof DOCUMENT_ANNOTATION_THREAD_STATUSES)[number];
+export const DOCUMENT_ANNOTATION_THREAD_STATUSES = ["open", "resolved"] as const;
+export type DocumentAnnotationThreadStatus = (typeof DOCUMENT_ANNOTATION_THREAD_STATUSES)[number];
 
-export const DOCUMENT_ANNOTATION_ANCHOR_STATES = [
-  "active",
-  "stale",
-  "orphaned",
-] as const;
-export type DocumentAnnotationAnchorState =
-  (typeof DOCUMENT_ANNOTATION_ANCHOR_STATES)[number];
+export const DOCUMENT_ANNOTATION_COMMENT_REACTIONS = ["done", "check", "thumbs_up", "question"] as const;
+export type DocumentAnnotationCommentReactionName = (typeof DOCUMENT_ANNOTATION_COMMENT_REACTIONS)[number];
+
+export const DOCUMENT_ANNOTATION_ANCHOR_STATES = ["active", "stale", "orphaned"] as const;
+export type DocumentAnnotationAnchorState = (typeof DOCUMENT_ANNOTATION_ANCHOR_STATES)[number];
 
 export const DOCUMENT_ANNOTATION_ANCHOR_CONFIDENCES = [
   "exact",
@@ -562,8 +563,7 @@ export const EXTERNAL_OBJECT_STATUS_CATEGORIES = [
   "auth_required",
   "unreachable",
 ] as const;
-export type ExternalObjectStatusCategory =
-  (typeof EXTERNAL_OBJECT_STATUS_CATEGORIES)[number];
+export type ExternalObjectStatusCategory = (typeof EXTERNAL_OBJECT_STATUS_CATEGORIES)[number];
 
 export const EXTERNAL_OBJECT_STATUS_TONES = [
   "neutral",
@@ -573,18 +573,17 @@ export const EXTERNAL_OBJECT_STATUS_TONES = [
   "danger",
   "muted",
 ] as const;
-export type ExternalObjectStatusTone =
-  (typeof EXTERNAL_OBJECT_STATUS_TONES)[number];
+export type ExternalObjectStatusTone = (typeof EXTERNAL_OBJECT_STATUS_TONES)[number];
 
 export const EXTERNAL_OBJECT_LIVENESS_STATES = [
   "unknown",
   "fresh",
   "stale",
   "auth_required",
+  "rate_limited",
   "unreachable",
 ] as const;
-export type ExternalObjectLivenessState =
-  (typeof EXTERNAL_OBJECT_LIVENESS_STATES)[number];
+export type ExternalObjectLivenessState = (typeof EXTERNAL_OBJECT_LIVENESS_STATES)[number];
 
 export const EXTERNAL_OBJECT_MENTION_SOURCE_KINDS = [
   "title",
@@ -594,32 +593,22 @@ export const EXTERNAL_OBJECT_MENTION_SOURCE_KINDS = [
   "property",
   "plugin",
 ] as const;
-export type ExternalObjectMentionSourceKind =
-  (typeof EXTERNAL_OBJECT_MENTION_SOURCE_KINDS)[number];
+export type ExternalObjectMentionSourceKind = (typeof EXTERNAL_OBJECT_MENTION_SOURCE_KINDS)[number];
 
-export const EXTERNAL_OBJECT_MENTION_CONFIDENCES = [
-  "exact",
-  "likely",
-  "possible",
-] as const;
-export type ExternalObjectMentionConfidence =
-  (typeof EXTERNAL_OBJECT_MENTION_CONFIDENCES)[number];
+export const EXTERNAL_OBJECT_MENTION_CONFIDENCES = ["exact", "likely", "possible"] as const;
+export type ExternalObjectMentionConfidence = (typeof EXTERNAL_OBJECT_MENTION_CONFIDENCES)[number];
 
 export const ISSUE_EXECUTION_POLICY_MODES = ["normal", "auto"] as const;
-export type IssueExecutionPolicyMode =
-  (typeof ISSUE_EXECUTION_POLICY_MODES)[number];
+export type IssueExecutionPolicyMode = (typeof ISSUE_EXECUTION_POLICY_MODES)[number];
 
 export const ISSUE_EXECUTION_STAGE_TYPES = ["review", "approval"] as const;
-export type IssueExecutionStageType =
-  (typeof ISSUE_EXECUTION_STAGE_TYPES)[number];
+export type IssueExecutionStageType = (typeof ISSUE_EXECUTION_STAGE_TYPES)[number];
 
 export const ISSUE_MONITOR_SCHEDULED_BY = ["assignee", "board"] as const;
-export type IssueMonitorScheduledBy =
-  (typeof ISSUE_MONITOR_SCHEDULED_BY)[number];
+export type IssueMonitorScheduledBy = (typeof ISSUE_MONITOR_SCHEDULED_BY)[number];
 
 export const ISSUE_EXECUTION_MONITOR_KINDS = ["external_service"] as const;
-export type IssueExecutionMonitorKind =
-  (typeof ISSUE_EXECUTION_MONITOR_KINDS)[number];
+export type IssueExecutionMonitorKind = (typeof ISSUE_EXECUTION_MONITOR_KINDS)[number];
 
 export const PROVIDER_QUOTA_MONITOR_SERVICE_NAME = "AI provider quota";
 
@@ -631,22 +620,11 @@ export const ISSUE_EXECUTION_MONITOR_RECOVERY_POLICIES = [
 export type IssueExecutionMonitorRecoveryPolicy =
   (typeof ISSUE_EXECUTION_MONITOR_RECOVERY_POLICIES)[number];
 
-export const ISSUE_EXECUTION_STATE_STATUSES = [
-  "idle",
-  "pending",
-  "changes_requested",
-  "completed",
-] as const;
-export type IssueExecutionStateStatus =
-  (typeof ISSUE_EXECUTION_STATE_STATUSES)[number];
+export const ISSUE_EXECUTION_STATE_STATUSES = ["idle", "pending", "changes_requested", "completed"] as const;
+export type IssueExecutionStateStatus = (typeof ISSUE_EXECUTION_STATE_STATUSES)[number];
 
-export const ISSUE_EXECUTION_MONITOR_STATE_STATUSES = [
-  "scheduled",
-  "triggered",
-  "cleared",
-] as const;
-export type IssueExecutionMonitorStateStatus =
-  (typeof ISSUE_EXECUTION_MONITOR_STATE_STATUSES)[number];
+export const ISSUE_EXECUTION_MONITOR_STATE_STATUSES = ["scheduled", "triggered", "cleared"] as const;
+export type IssueExecutionMonitorStateStatus = (typeof ISSUE_EXECUTION_MONITOR_STATE_STATUSES)[number];
 
 export const ISSUE_EXECUTION_MONITOR_CLEAR_REASONS = [
   "manual",
@@ -659,25 +637,15 @@ export const ISSUE_EXECUTION_MONITOR_CLEAR_REASONS = [
   "timeout_exceeded",
   "max_attempts_exhausted",
 ] as const;
-export type IssueExecutionMonitorClearReason =
-  (typeof ISSUE_EXECUTION_MONITOR_CLEAR_REASONS)[number];
+export type IssueExecutionMonitorClearReason = (typeof ISSUE_EXECUTION_MONITOR_CLEAR_REASONS)[number];
 
-export const ISSUE_EXECUTION_DECISION_OUTCOMES = [
-  "approved",
-  "changes_requested",
-] as const;
-export type IssueExecutionDecisionOutcome =
-  (typeof ISSUE_EXECUTION_DECISION_OUTCOMES)[number];
+export const ISSUE_EXECUTION_DECISION_OUTCOMES = ["approved", "changes_requested"] as const;
+export type IssueExecutionDecisionOutcome = (typeof ISSUE_EXECUTION_DECISION_OUTCOMES)[number];
 
 export const GOAL_LEVELS = ["company", "team", "agent", "task"] as const;
 export type GoalLevel = (typeof GOAL_LEVELS)[number];
 
-export const GOAL_STATUSES = [
-  "planned",
-  "active",
-  "achieved",
-  "cancelled",
-] as const;
+export const GOAL_STATUSES = ["planned", "active", "achieved", "cancelled"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
 
 export const PROJECT_STATUSES = [
@@ -689,27 +657,102 @@ export const PROJECT_STATUSES = [
 ] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
-export const ENVIRONMENT_DRIVERS = [
-  "local",
-  "ssh",
-  "sandbox",
-  "plugin",
+/** Responsibilities (experimental, `enableResponsibilities`). */
+export const RESPONSIBILITY_STATUSES = ["proposed", "active", "let_go", "dismissed"] as const;
+export type ResponsibilityStatus = (typeof RESPONSIBILITY_STATUSES)[number];
+
+export const RESPONSIBILITY_SOURCES = ["manual", "onboarding"] as const;
+export type ResponsibilitySource = (typeof RESPONSIBILITY_SOURCES)[number];
+
+/**
+ * Status of a responsibility, derived from its metric against its target.
+ * `not_measured`: no metric name, no target, or no current reading yet.
+ * Work under the responsibility does not change it (see the work summary).
+ */
+export const RESPONSIBILITY_HEALTH = ["behind", "at_risk", "on_track", "not_measured"] as const;
+export type ResponsibilityHealth = (typeof RESPONSIBILITY_HEALTH)[number];
+
+/** The values a person may set as a manual status override. */
+export const RESPONSIBILITY_HEALTH_OVERRIDES = ["behind", "at_risk", "on_track"] as const;
+export type ResponsibilityHealthOverride = (typeof RESPONSIBILITY_HEALTH_OVERRIDES)[number];
+
+/** `at_least`: higher is better (attainment = current / target). `at_most`: lower is better (target / current). */
+export const RESPONSIBILITY_METRIC_DIRECTIONS = ["at_least", "at_most"] as const;
+export type ResponsibilityMetricDirection = (typeof RESPONSIBILITY_METRIC_DIRECTIONS)[number];
+
+/** Attainment at or above 1 is on track; at or above this (and below 1) is at risk; below it is behind. */
+export const RESPONSIBILITY_AT_RISK_THRESHOLD = 0.75;
+
+/** A current reading older than this many days is reported as stale. */
+export const RESPONSIBILITY_METRIC_STALE_DAYS = 14;
+
+/** An unfinished project whose target date is within this many days is "due soon". */
+export const RESPONSIBILITY_DUE_SOON_DAYS = 7;
+
+/** Tasks completed within this many days count as "recently completed". */
+export const RESPONSIBILITY_RECENTLY_COMPLETED_DAYS = 7;
+
+/** Per-item work-summary signals (one per project, task or routine) beyond this many collapse into one "more" line. */
+export const RESPONSIBILITY_WORK_SIGNAL_ITEM_LIMIT = 5;
+
+/** Most artifacts listed in a responsibility detail, newest first. */
+export const RESPONSIBILITY_DETAIL_ARTIFACT_LIMIT = 50;
+
+/** `artifactsTotal` in a responsibility detail counts up to this many, then stops. */
+export const RESPONSIBILITY_ARTIFACT_COUNT_LIMIT = 1000;
+
+/** Most loose tasks listed in the overview; `loose.openTaskCount` is always complete. */
+export const RESPONSIBILITY_LOOSE_TASK_LIMIT = 50;
+
+/** Most loose projects and routines listed in the overview; their counts are always complete. */
+export const RESPONSIBILITY_LOOSE_LIST_LIMIT = 100;
+
+/** Work-summary signal kinds, in the order the summary lists them within a tone. */
+export const RESPONSIBILITY_WORK_SIGNAL_KINDS = [
+  "metric_stale",
+  "project_late",
+  "routine_failed",
+  "task_blocked",
+  "project_due_soon",
+  "routine_paused",
+  "tasks_open_agent",
+  "tasks_open_person",
+  "tasks_open_unassigned",
+  "tasks_completed_recently",
+  "routine_active",
 ] as const;
+export type ResponsibilityWorkSignalKind = (typeof RESPONSIBILITY_WORK_SIGNAL_KINDS)[number];
+
+/** Signal tones, in summary order: what needs attention first. */
+export const RESPONSIBILITY_WORK_SIGNAL_TONES = ["attention", "neutral", "good"] as const;
+export type ResponsibilityWorkSignalTone = (typeof RESPONSIBILITY_WORK_SIGNAL_TONES)[number];
+
+/** Responsibility areas: broad nouns a company cares about, with no owner. */
+export const RESPONSIBILITY_AREA_STATUSES = ["proposed", "active", "archived"] as const;
+export type ResponsibilityAreaStatus = (typeof RESPONSIBILITY_AREA_STATUSES)[number];
+
+export const RESPONSIBILITY_AREA_SOURCES = ["manual", "onboarding"] as const;
+export type ResponsibilityAreaSource = (typeof RESPONSIBILITY_AREA_SOURCES)[number];
+
+export const RESPONSIBILITY_DELEGATION_MODES = [
+  "plan_with_me",
+  "prepare_i_decide",
+  "handle_and_tell_me",
+  "own_from_now_on",
+] as const;
+export type ResponsibilityDelegationMode = (typeof RESPONSIBILITY_DELEGATION_MODES)[number];
+
+/** Most member tasks listed in a responsibility detail; rollup counts are not limited. */
+export const RESPONSIBILITY_DETAIL_TASK_LIMIT = 200;
+
+export const ENVIRONMENT_DRIVERS = ["local", "ssh", "sandbox", "plugin"] as const;
 export type EnvironmentDriver = (typeof ENVIRONMENT_DRIVERS)[number];
 
 export const ENVIRONMENT_STATUSES = ["active", "archived"] as const;
 export type EnvironmentStatus = (typeof ENVIRONMENT_STATUSES)[number];
 
-export const ENVIRONMENT_LEASE_STATUSES = [
-  "active",
-  "released",
-  "expired",
-  "failed",
-  "retained",
-  "pending_cleanup",
-] as const;
-export type EnvironmentLeaseStatus =
-  (typeof ENVIRONMENT_LEASE_STATUSES)[number];
+export const ENVIRONMENT_LEASE_STATUSES = ["active", "released", "expired", "failed", "retained", "pending_cleanup"] as const;
+export type EnvironmentLeaseStatus = (typeof ENVIRONMENT_LEASE_STATUSES)[number];
 
 export const ENVIRONMENT_LEASE_POLICIES = [
   "ephemeral",
@@ -717,16 +760,10 @@ export const ENVIRONMENT_LEASE_POLICIES = [
   "reuse_by_execution_workspace",
   "retain_on_failure",
 ] as const;
-export type EnvironmentLeasePolicy =
-  (typeof ENVIRONMENT_LEASE_POLICIES)[number];
+export type EnvironmentLeasePolicy = (typeof ENVIRONMENT_LEASE_POLICIES)[number];
 
-export const ENVIRONMENT_LEASE_CLEANUP_STATUSES = [
-  "pending",
-  "success",
-  "failed",
-] as const;
-export type EnvironmentLeaseCleanupStatus =
-  (typeof ENVIRONMENT_LEASE_CLEANUP_STATUSES)[number];
+export const ENVIRONMENT_LEASE_CLEANUP_STATUSES = ["pending", "success", "failed"] as const;
+export type EnvironmentLeaseCleanupStatus = (typeof ENVIRONMENT_LEASE_CLEANUP_STATUSES)[number];
 
 export const ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_KINDS = [
   "snapshot",
@@ -734,8 +771,7 @@ export const ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_KINDS = [
   "provider_template",
   "unknown",
 ] as const;
-export type EnvironmentCustomImageTemplateKind =
-  (typeof ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_KINDS)[number];
+export type EnvironmentCustomImageTemplateKind = (typeof ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_KINDS)[number];
 
 export const ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_STATUSES = [
   "active",
@@ -743,8 +779,7 @@ export const ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_STATUSES = [
   "revoked",
   "failed",
 ] as const;
-export type EnvironmentCustomImageTemplateStatus =
-  (typeof ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_STATUSES)[number];
+export type EnvironmentCustomImageTemplateStatus = (typeof ENVIRONMENT_CUSTOM_IMAGE_TEMPLATE_STATUSES)[number];
 
 export const ENVIRONMENT_CUSTOM_IMAGE_SETUP_SESSION_STATUSES = [
   "starting",
@@ -769,53 +804,31 @@ export type EnvironmentCustomImageSetupConnectionType =
 export const ROUTINE_STATUSES = ["active", "paused", "archived"] as const;
 export type RoutineStatus = (typeof ROUTINE_STATUSES)[number];
 
-export const ROUTINE_CONCURRENCY_POLICIES = [
-  "coalesce_if_active",
-  "always_enqueue",
-  "skip_if_active",
-] as const;
-export type RoutineConcurrencyPolicy =
-  (typeof ROUTINE_CONCURRENCY_POLICIES)[number];
+export const ROUTINE_CONCURRENCY_POLICIES = ["coalesce_if_active", "always_enqueue", "skip_if_active"] as const;
+export type RoutineConcurrencyPolicy = (typeof ROUTINE_CONCURRENCY_POLICIES)[number];
 
-export const ROUTINE_CATCH_UP_POLICIES = [
-  "skip_missed",
-  "enqueue_missed_with_cap",
-] as const;
+export const ROUTINE_CATCH_UP_POLICIES = ["skip_missed", "enqueue_missed_with_cap"] as const;
 export type RoutineCatchUpPolicy = (typeof ROUTINE_CATCH_UP_POLICIES)[number];
 
-export const ROUTINE_ACTIVITY_GATE_POLICIES = [
-  "always",
-  "require_external_activity",
-] as const;
-export type RoutineActivityGatePolicy =
-  (typeof ROUTINE_ACTIVITY_GATE_POLICIES)[number];
+export const ROUTINE_ACTIVITY_GATE_POLICIES = ["always", "require_external_activity"] as const;
+export type RoutineActivityGatePolicy = (typeof ROUTINE_ACTIVITY_GATE_POLICIES)[number];
 
 export const ROUTINE_ACTIVITY_GATE_SCOPES = ["company", "project"] as const;
-export type RoutineActivityGateScope =
-  (typeof ROUTINE_ACTIVITY_GATE_SCOPES)[number];
+export type RoutineActivityGateScope = (typeof ROUTINE_ACTIVITY_GATE_SCOPES)[number];
 
-export const ROUTINE_TRIGGER_KINDS = ["schedule", "webhook", "api"] as const;
+/**
+ * `heartbeat` is a standing check (experimental `enableResponsibilities`): it
+ * never fires a run by itself. Instead the routine's agent carries out the
+ * routine's instructions each time its heartbeat timer wakes it, and reports
+ * the outcome. See server/src/services/routine-standing-checks.ts.
+ */
+export const ROUTINE_TRIGGER_KINDS = ["schedule", "webhook", "api", "heartbeat"] as const;
 export type RoutineTriggerKind = (typeof ROUTINE_TRIGGER_KINDS)[number];
 
-export const ROUTINE_TRIGGER_SIGNING_MODES = [
-  "bearer",
-  "app_webhook",
-  "hmac_sha256",
-  "github_hmac",
-  "fireflies_hmac",
-  "none",
-] as const;
-export type RoutineTriggerSigningMode =
-  (typeof ROUTINE_TRIGGER_SIGNING_MODES)[number];
+export const ROUTINE_TRIGGER_SIGNING_MODES = ["bearer", "app_webhook", "hmac_sha256", "github_hmac", "fireflies_hmac", "none"] as const;
+export type RoutineTriggerSigningMode = (typeof ROUTINE_TRIGGER_SIGNING_MODES)[number];
 
-export const ROUTINE_VARIABLE_TYPES = [
-  "text",
-  "textarea",
-  "number",
-  "boolean",
-  "select",
-  "date",
-] as const;
+export const ROUTINE_VARIABLE_TYPES = ["text", "textarea", "number", "boolean", "select", "date"] as const;
 export type RoutineVariableType = (typeof ROUTINE_VARIABLE_TYPES)[number];
 
 export const ROUTINE_RUN_STATUSES = [
@@ -825,27 +838,17 @@ export const ROUTINE_RUN_STATUSES = [
   "issue_created",
   "completed",
   "failed",
-] as const;
+ ] as const;
 export type RoutineRunStatus = (typeof ROUTINE_RUN_STATUSES)[number];
 
-export const ROUTINE_RUN_SOURCES = [
-  "schedule",
-  "manual",
-  "api",
-  "webhook",
-] as const;
+/** `heartbeat`: a standing check's reported outcome (no task is created per check). */
+export const ROUTINE_RUN_SOURCES = ["schedule", "manual", "api", "webhook", "heartbeat"] as const;
 export type RoutineRunSource = (typeof ROUTINE_RUN_SOURCES)[number];
 
 // "import" marks agents parked by a company import (safety default) so the UI
 // can explain the pause and offer a scoped bulk-resume; "system" remains the
 // reason for platform-managed pauses (plugins, built-ins).
-export const PAUSE_REASONS = [
-  "manual",
-  "budget",
-  "system",
-  "company_archived",
-  "import",
-] as const;
+export const PAUSE_REASONS = ["manual", "budget", "system", "company_archived", "import", "setup"] as const;
 export type PauseReason = (typeof PAUSE_REASONS)[number];
 
 export const PROJECT_COLORS = [
@@ -892,8 +895,7 @@ export const SECRET_PROVIDER_CONFIG_STATUSES = [
   "coming_soon",
   "disabled",
 ] as const;
-export type SecretProviderConfigStatus =
-  (typeof SECRET_PROVIDER_CONFIG_STATUSES)[number];
+export type SecretProviderConfigStatus = (typeof SECRET_PROVIDER_CONFIG_STATUSES)[number];
 
 export const SECRET_PROVIDER_CONFIG_HEALTH_STATUSES = [
   "ready",
@@ -905,21 +907,13 @@ export const SECRET_PROVIDER_CONFIG_HEALTH_STATUSES = [
 export type SecretProviderConfigHealthStatus =
   (typeof SECRET_PROVIDER_CONFIG_HEALTH_STATUSES)[number];
 
-export const SECRET_STATUSES = [
-  "active",
-  "disabled",
-  "archived",
-  "deleted",
-] as const;
+export const SECRET_STATUSES = ["active", "disabled", "archived", "deleted"] as const;
 export type SecretStatus = (typeof SECRET_STATUSES)[number];
 
-export const SECRET_SCOPES = ["company", "user"] as const;
+export const SECRET_SCOPES = ["company", "user", "instance"] as const;
 export type SecretScope = (typeof SECRET_SCOPES)[number];
 
-export const SECRET_MANAGED_MODES = [
-  "taskcore_managed",
-  "external_reference",
-] as const;
+export const SECRET_MANAGED_MODES = ["taskcore_managed", "external_reference"] as const;
 export type SecretManagedMode = (typeof SECRET_MANAGED_MODES)[number];
 
 export const SECRET_VERSION_STATUSES = [
@@ -942,8 +936,7 @@ export const SECRET_BINDING_TARGET_TYPES = [
   "tool_connection",
   "system",
 ] as const;
-export type SecretBindingTargetType =
-  (typeof SECRET_BINDING_TARGET_TYPES)[number];
+export type SecretBindingTargetType = (typeof SECRET_BINDING_TARGET_TYPES)[number];
 
 export const SECRET_ACCESS_OUTCOMES = [
   "success",
@@ -956,10 +949,7 @@ export const SECRET_ACCESS_OUTCOMES = [
 ] as const;
 export type SecretAccessOutcome = (typeof SECRET_ACCESS_OUTCOMES)[number];
 
-export const SECRET_PROJECTION_CLASSES = [
-  "unclassified",
-  "class_3_static_lease",
-] as const;
+export const SECRET_PROJECTION_CLASSES = ["unclassified", "class_3_static_lease"] as const;
 export type SecretProjectionClass = (typeof SECRET_PROJECTION_CLASSES)[number];
 
 export const CLASS3_STATIC_LEASE_ALLOWLIST = [
@@ -1006,15 +996,10 @@ export const CLASS3_STATIC_LEASE_ALLOWLIST = [
     envKey: "DISCORD_BOT_TOKEN",
   },
 ] as const;
-export type Class3StaticLeaseAllowlistKey =
-  (typeof CLASS3_STATIC_LEASE_ALLOWLIST)[number]["key"];
+export type Class3StaticLeaseAllowlistKey = (typeof CLASS3_STATIC_LEASE_ALLOWLIST)[number]["key"];
 
-export const STORAGE_PROVIDERS = ["local_disk", "s3", "vercel_blob"] as const;
+export const STORAGE_PROVIDERS = ["local_disk", "s3"] as const;
 export type StorageProvider = (typeof STORAGE_PROVIDERS)[number];
-
-export const STORAGE_VERCEL_BLOB_ACCESS_MODES = ["public", "private"] as const;
-export type StorageVercelBlobAccess =
-  (typeof STORAGE_VERCEL_BLOB_ACCESS_MODES)[number];
 
 export const BILLING_TYPES = [
   "metered_api",
@@ -1077,19 +1062,14 @@ export type BudgetWindowKind = (typeof BUDGET_WINDOW_KINDS)[number];
 export const BUDGET_THRESHOLD_TYPES = ["soft", "hard"] as const;
 export type BudgetThresholdType = (typeof BUDGET_THRESHOLD_TYPES)[number];
 
-export const BUDGET_INCIDENT_STATUSES = [
-  "open",
-  "resolved",
-  "dismissed",
-] as const;
+export const BUDGET_INCIDENT_STATUSES = ["open", "resolved", "dismissed"] as const;
 export type BudgetIncidentStatus = (typeof BUDGET_INCIDENT_STATUSES)[number];
 
 export const BUDGET_INCIDENT_RESOLUTION_ACTIONS = [
   "keep_paused",
   "raise_budget_and_resume",
 ] as const;
-export type BudgetIncidentResolutionAction =
-  (typeof BUDGET_INCIDENT_RESOLUTION_ACTIONS)[number];
+export type BudgetIncidentResolutionAction = (typeof BUDGET_INCIDENT_RESOLUTION_ACTIONS)[number];
 
 export const HEARTBEAT_INVOCATION_SOURCES = [
   "timer",
@@ -1097,15 +1077,9 @@ export const HEARTBEAT_INVOCATION_SOURCES = [
   "on_demand",
   "automation",
 ] as const;
-export type HeartbeatInvocationSource =
-  (typeof HEARTBEAT_INVOCATION_SOURCES)[number];
+export type HeartbeatInvocationSource = (typeof HEARTBEAT_INVOCATION_SOURCES)[number];
 
-export const WAKEUP_TRIGGER_DETAILS = [
-  "manual",
-  "ping",
-  "callback",
-  "system",
-] as const;
+export const WAKEUP_TRIGGER_DETAILS = ["manual", "ping", "callback", "system"] as const;
 export type WakeupTriggerDetail = (typeof WAKEUP_TRIGGER_DETAILS)[number];
 
 export const WAKEUP_REQUEST_STATUSES = [
@@ -1149,25 +1123,25 @@ export const LIVE_EVENT_TYPES = [
   "heartbeat.run.progress",
   "heartbeat.run.event",
   "heartbeat.run.log",
+  "heartbeat.run.activity",
+  "heartbeat.run.tool_progress",
   "agent.session.goal.changed",
   "agent.status",
+  "agent.runtime_state.updated",
   "activity.logged",
   "external_object.updated",
   "plugin.ui.updated",
   "plugin.worker.crashed",
   "plugin.worker.restarted",
+  "agent_setup_progress.updated",
+  "cloud_trial.status.updated",
 ] as const;
 export type LiveEventType = (typeof LIVE_EVENT_TYPES)[number];
 
 export const PRINCIPAL_TYPES = ["user", "agent"] as const;
 export type PrincipalType = (typeof PRINCIPAL_TYPES)[number];
 
-export const MEMBERSHIP_STATUSES = [
-  "pending",
-  "active",
-  "suspended",
-  "archived",
-] as const;
+export const MEMBERSHIP_STATUSES = ["pending", "active", "suspended", "archived"] as const;
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 
 export const COMPANY_MEMBERSHIP_ROLES = [
@@ -1185,13 +1159,9 @@ export const HUMAN_COMPANY_MEMBERSHIP_ROLES = [
   "operator",
   "viewer",
 ] as const;
-export type HumanCompanyMembershipRole =
-  (typeof HUMAN_COMPANY_MEMBERSHIP_ROLES)[number];
+export type HumanCompanyMembershipRole = (typeof HUMAN_COMPANY_MEMBERSHIP_ROLES)[number];
 
-export const HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS: Record<
-  HumanCompanyMembershipRole,
-  string
-> = {
+export const HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS: Record<HumanCompanyMembershipRole, string> = {
   owner: "Owner",
   admin: "Admin",
   operator: "Operator",
@@ -1210,15 +1180,12 @@ export type InviteJoinType = (typeof INVITE_JOIN_TYPES)[number];
 export const JOIN_REQUEST_TYPES = ["human", "agent"] as const;
 export type JoinRequestType = (typeof JOIN_REQUEST_TYPES)[number];
 
-export const JOIN_REQUEST_STATUSES = [
-  "pending_approval",
-  "approved",
-  "rejected",
-] as const;
+export const JOIN_REQUEST_STATUSES = ["pending_approval", "approved", "rejected"] as const;
 export type JoinRequestStatus = (typeof JOIN_REQUEST_STATUSES)[number];
 
 export const PERMISSION_KEYS = [
   "agents:create",
+  "agents:read",
   "agents:configure",
   "agents:suggest-changes",
   "skills:create",
@@ -1229,6 +1196,7 @@ export const PERMISSION_KEYS = [
   "tools:manage_profiles",
   "tools:view_audit",
   "audit:view_agent_actions",
+  "commentary:view",
   "tools:use",
   "tools:manage_runtime",
   "inbox:manage",
@@ -1237,27 +1205,15 @@ export const PERMISSION_KEYS = [
   "tasks:assign",
   "tasks:assign_scope",
   "tasks:manage_active_checkouts",
-  "pipelines:write",
+  "tasks:retry",
   "joins:approve",
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 
-export const TOOL_APPLICATION_TYPES = [
-  "rest_api",
-  "mcp_http",
-  "mcp_stdio",
-  "taskcore_plugin",
-  "a2a",
-  "chat",
-] as const;
+export const TOOL_APPLICATION_TYPES = ["rest_api", "mcp_http", "mcp_stdio", "taskcore_plugin", "a2a", "chat"] as const;
 export type ToolApplicationType = (typeof TOOL_APPLICATION_TYPES)[number];
 
-export const TOOL_APPLICATION_STATUSES = [
-  "draft",
-  "active",
-  "disabled",
-  "archived",
-] as const;
+export const TOOL_APPLICATION_STATUSES = ["draft", "active", "disabled", "archived"] as const;
 export type ToolApplicationStatus = (typeof TOOL_APPLICATION_STATUSES)[number];
 
 export const TOOL_CONNECTION_KINDS = ["managed"] as const;
@@ -1273,57 +1229,38 @@ export const TOOL_CONNECTION_HEALTH_STATUSES = [
   "error",
   "missing_secret",
 ] as const;
-export type ToolConnectionHealthStatus =
-  (typeof TOOL_CONNECTION_HEALTH_STATUSES)[number];
+export type ToolConnectionHealthStatus = (typeof TOOL_CONNECTION_HEALTH_STATUSES)[number];
 
 /**
  * Health states that mean an app needs the user's attention (a bad/missing key
  * or a degraded connection). Single source of truth shared by the needs-
  * attention aggregation and the prosumer Apps surfaces so their counts agree.
  */
-export const TOOL_CONNECTION_ATTENTION_HEALTH_STATUSES: readonly ToolConnectionHealthStatus[] =
-  ["degraded", "failed", "error", "missing_secret"];
+export const TOOL_CONNECTION_ATTENTION_HEALTH_STATUSES: readonly ToolConnectionHealthStatus[] = [
+  "degraded",
+  "failed",
+  "error",
+  "missing_secret",
+];
 
-export function isToolConnectionAttentionHealth(
-  status: ToolConnectionHealthStatus,
-): boolean {
+export function isToolConnectionAttentionHealth(status: ToolConnectionHealthStatus): boolean {
   return TOOL_CONNECTION_ATTENTION_HEALTH_STATUSES.includes(status);
 }
 
 export const TOOL_CATALOG_ENTRY_KINDS = ["tool", "resource", "prompt"] as const;
 export type ToolCatalogEntryKind = (typeof TOOL_CATALOG_ENTRY_KINDS)[number];
 
-export const TOOL_CATALOG_ENTRY_STATUSES = [
-  "active",
-  "disabled",
-  "quarantined",
-  "removed",
-] as const;
-export type ToolCatalogEntryStatus =
-  (typeof TOOL_CATALOG_ENTRY_STATUSES)[number];
+export const TOOL_CATALOG_ENTRY_STATUSES = ["active", "disabled", "quarantined", "removed"] as const;
+export type ToolCatalogEntryStatus = (typeof TOOL_CATALOG_ENTRY_STATUSES)[number];
 
-export const TOOL_RISK_LEVELS = [
-  "low",
-  "medium",
-  "high",
-  "critical",
-  "read",
-  "write",
-  "destructive",
-] as const;
+export const TOOL_RISK_LEVELS = ["low", "medium", "high", "critical", "read", "write", "destructive"] as const;
 export type ToolRiskLevel = (typeof TOOL_RISK_LEVELS)[number];
 
-export const TOOL_PROFILE_STATUSES = [
-  "draft",
-  "active",
-  "disabled",
-  "archived",
-] as const;
+export const TOOL_PROFILE_STATUSES = ["draft", "active", "disabled", "archived"] as const;
 export type ToolProfileStatus = (typeof TOOL_PROFILE_STATUSES)[number];
 
 export const TOOL_PROFILE_DEFAULT_ACTIONS = ["deny", "allow"] as const;
-export type ToolProfileDefaultAction =
-  (typeof TOOL_PROFILE_DEFAULT_ACTIONS)[number];
+export type ToolProfileDefaultAction = (typeof TOOL_PROFILE_DEFAULT_ACTIONS)[number];
 
 export const TOOL_PROFILE_ENTRY_SELECTOR_TYPES = [
   "application",
@@ -1332,30 +1269,15 @@ export const TOOL_PROFILE_ENTRY_SELECTOR_TYPES = [
   "tool_name",
   "risk_level",
 ] as const;
-export type ToolProfileEntrySelectorType =
-  (typeof TOOL_PROFILE_ENTRY_SELECTOR_TYPES)[number];
+export type ToolProfileEntrySelectorType = (typeof TOOL_PROFILE_ENTRY_SELECTOR_TYPES)[number];
 
 export const TOOL_PROFILE_ENTRY_EFFECTS = ["include", "exclude"] as const;
-export type ToolProfileEntryEffect =
-  (typeof TOOL_PROFILE_ENTRY_EFFECTS)[number];
+export type ToolProfileEntryEffect = (typeof TOOL_PROFILE_ENTRY_EFFECTS)[number];
 
-export const TOOL_PROFILE_BINDING_TARGET_TYPES = [
-  "company",
-  "agent",
-  "project",
-  "routine",
-  "issue",
-  "gateway",
-] as const;
-export type ToolProfileBindingTargetType =
-  (typeof TOOL_PROFILE_BINDING_TARGET_TYPES)[number];
+export const TOOL_PROFILE_BINDING_TARGET_TYPES = ["company", "agent", "project", "routine", "issue", "gateway"] as const;
+export type ToolProfileBindingTargetType = (typeof TOOL_PROFILE_BINDING_TARGET_TYPES)[number];
 
-export const TOOL_MCP_GATEWAY_STATUSES = [
-  "draft",
-  "active",
-  "disabled",
-  "archived",
-] as const;
+export const TOOL_MCP_GATEWAY_STATUSES = ["draft", "active", "disabled", "archived"] as const;
 export type ToolMcpGatewayStatus = (typeof TOOL_MCP_GATEWAY_STATUSES)[number];
 
 export const TOOL_MCP_GATEWAY_DEFAULT_PROFILE_MODES = [
@@ -1363,8 +1285,7 @@ export const TOOL_MCP_GATEWAY_DEFAULT_PROFILE_MODES = [
   "inherit_context_then_gateway",
   "gateway_then_context",
 ] as const;
-export type ToolMcpGatewayDefaultProfileMode =
-  (typeof TOOL_MCP_GATEWAY_DEFAULT_PROFILE_MODES)[number];
+export type ToolMcpGatewayDefaultProfileMode = (typeof TOOL_MCP_GATEWAY_DEFAULT_PROFILE_MODES)[number];
 
 export const TOOL_MCP_GATEWAY_CONTEXT_SCOPE_TYPES = [
   "none",
@@ -1374,17 +1295,10 @@ export const TOOL_MCP_GATEWAY_CONTEXT_SCOPE_TYPES = [
   "issue",
   "agent",
 ] as const;
-export type ToolMcpGatewayContextScopeType =
-  (typeof TOOL_MCP_GATEWAY_CONTEXT_SCOPE_TYPES)[number];
+export type ToolMcpGatewayContextScopeType = (typeof TOOL_MCP_GATEWAY_CONTEXT_SCOPE_TYPES)[number];
 
-export const TOOL_MCP_GATEWAY_TOKEN_SUBJECT_TYPES = [
-  "gateway_client",
-  "heartbeat_run",
-  "board_user",
-  "agent",
-] as const;
-export type ToolMcpGatewayTokenSubjectType =
-  (typeof TOOL_MCP_GATEWAY_TOKEN_SUBJECT_TYPES)[number];
+export const TOOL_MCP_GATEWAY_TOKEN_SUBJECT_TYPES = ["gateway_client", "heartbeat_run", "board_user", "agent"] as const;
+export type ToolMcpGatewayTokenSubjectType = (typeof TOOL_MCP_GATEWAY_TOKEN_SUBJECT_TYPES)[number];
 
 export const TOOL_MCP_GATEWAY_TOKEN_ACTIONS = [
   "tools/list",
@@ -1394,16 +1308,10 @@ export const TOOL_MCP_GATEWAY_TOKEN_ACTIONS = [
   "prompts/list",
   "prompts/get",
 ] as const;
-export type ToolMcpGatewayTokenAction =
-  (typeof TOOL_MCP_GATEWAY_TOKEN_ACTIONS)[number];
+export type ToolMcpGatewayTokenAction = (typeof TOOL_MCP_GATEWAY_TOKEN_ACTIONS)[number];
 
-export const CONNECTION_TOKEN_ISSUANCE_PATHS = [
-  "exchange",
-  "oauth_access",
-  "static",
-] as const;
-export type ConnectionTokenIssuancePath =
-  (typeof CONNECTION_TOKEN_ISSUANCE_PATHS)[number];
+export const CONNECTION_TOKEN_ISSUANCE_PATHS = ["exchange", "oauth_access", "static"] as const;
+export type ConnectionTokenIssuancePath = (typeof CONNECTION_TOKEN_ISSUANCE_PATHS)[number];
 
 export const CONNECTION_TOKEN_ISSUANCE_OUTCOMES = [
   "success",
@@ -1413,8 +1321,7 @@ export const CONNECTION_TOKEN_ISSUANCE_OUTCOMES = [
   "upstream_error",
   "failure",
 ] as const;
-export type ConnectionTokenIssuanceOutcome =
-  (typeof CONNECTION_TOKEN_ISSUANCE_OUTCOMES)[number];
+export type ConnectionTokenIssuanceOutcome = (typeof CONNECTION_TOKEN_ISSUANCE_OUTCOMES)[number];
 
 export const TOOL_POLICY_TYPES = [
   "allow",
@@ -1425,13 +1332,7 @@ export const TOOL_POLICY_TYPES = [
 ] as const;
 export type ToolPolicyType = (typeof TOOL_POLICY_TYPES)[number];
 
-export const TOOL_POLICY_DECISIONS = [
-  "allow",
-  "deny",
-  "require_approval",
-  "rate_limited",
-  "defer_runtime",
-] as const;
+export const TOOL_POLICY_DECISIONS = ["allow", "deny", "require_approval", "rate_limited", "defer_runtime"] as const;
 export type ToolPolicyDecision = (typeof TOOL_POLICY_DECISIONS)[number];
 
 export const TOOL_INVOCATION_STATUSES = [
@@ -1456,8 +1357,7 @@ export const TOOL_INVOCATION_APPROVAL_STATES = [
   "rejected",
   "expired",
 ] as const;
-export type ToolInvocationApprovalState =
-  (typeof TOOL_INVOCATION_APPROVAL_STATES)[number];
+export type ToolInvocationApprovalState = (typeof TOOL_INVOCATION_APPROVAL_STATES)[number];
 
 export const TOOL_ACTION_REQUEST_STATUSES = [
   "pending",
@@ -1469,8 +1369,7 @@ export const TOOL_ACTION_REQUEST_STATUSES = [
   "executed",
   "failed",
 ] as const;
-export type ToolActionRequestStatus =
-  (typeof TOOL_ACTION_REQUEST_STATUSES)[number];
+export type ToolActionRequestStatus = (typeof TOOL_ACTION_REQUEST_STATUSES)[number];
 
 export const TOOL_AUDIT_EVENT_TYPES = [
   "discovery",
@@ -1492,14 +1391,7 @@ export const TOOL_AUDIT_EVENT_TYPES = [
 ] as const;
 export type ToolAuditEventType = (typeof TOOL_AUDIT_EVENT_TYPES)[number];
 
-export const TOOL_AUDIT_OUTCOMES = [
-  "pending",
-  "success",
-  "failure",
-  "denied",
-  "timeout",
-  "cancelled",
-] as const;
+export const TOOL_AUDIT_OUTCOMES = ["pending", "success", "failure", "denied", "timeout", "cancelled"] as const;
 export type ToolAuditOutcome = (typeof TOOL_AUDIT_OUTCOMES)[number];
 
 /**
@@ -1515,32 +1407,19 @@ export const TOOL_CONNECTION_LIFECYCLE_EVENT_TYPES = [
   "reconnected",
   "disconnected",
   "actions_quarantined",
+  "google_access_ended",
+  "google_access_not_ended",
 ] as const;
-export type ToolConnectionLifecycleEventType =
-  (typeof TOOL_CONNECTION_LIFECYCLE_EVENT_TYPES)[number];
+export type ToolConnectionLifecycleEventType = (typeof TOOL_CONNECTION_LIFECYCLE_EVENT_TYPES)[number];
 
 export const TOOL_RUNTIME_KINDS = ["remote_session", "local_stdio"] as const;
 export type ToolRuntimeKind = (typeof TOOL_RUNTIME_KINDS)[number];
 
-export const TOOL_RUNTIME_SLOT_STATUSES = [
-  "starting",
-  "running",
-  "idle",
-  "stopped",
-  "failed",
-  "disabled",
-  "error",
-] as const;
+export const TOOL_RUNTIME_SLOT_STATUSES = ["starting", "running", "idle", "stopped", "failed", "disabled", "error"] as const;
 export type ToolRuntimeSlotStatus = (typeof TOOL_RUNTIME_SLOT_STATUSES)[number];
 
-export const TOOL_RATE_LIMIT_WINDOW_KINDS = [
-  "minute",
-  "hour",
-  "day",
-  "month",
-] as const;
-export type ToolRateLimitWindowKind =
-  (typeof TOOL_RATE_LIMIT_WINDOW_KINDS)[number];
+export const TOOL_RATE_LIMIT_WINDOW_KINDS = ["minute", "hour", "day", "month"] as const;
+export type ToolRateLimitWindowKind = (typeof TOOL_RATE_LIMIT_WINDOW_KINDS)[number];
 
 export const TOOL_ACCESS_ACTIVITY_ACTIONS = [
   "tool_application.created",
@@ -1567,8 +1446,7 @@ export const TOOL_ACCESS_ACTIVITY_ACTIONS = [
   "tool_action_request.created",
   "tool_action_request.resolved",
 ] as const;
-export type ToolAccessActivityAction =
-  (typeof TOOL_ACCESS_ACTIVITY_ACTIONS)[number];
+export type ToolAccessActivityAction = (typeof TOOL_ACCESS_ACTIVITY_ACTIONS)[number];
 
 // ---------------------------------------------------------------------------
 // Plugin System — see doc/plugins/PLUGIN_SPEC.md for the full specification
@@ -1633,8 +1511,11 @@ export const PLUGIN_CAPABILITIES = [
   // Data Read
   "companies.read",
   "projects.read",
+  "projects.instance-secrets",
+  "projects.git-credentials",
   "project.workspaces.read",
   "execution.workspaces.read",
+  "workspaces.manage",
   "issues.read",
   "issue.relations.read",
   "issue.subtree.read",
@@ -1649,6 +1530,7 @@ export const PLUGIN_CAPABILITIES = [
   "approvals.read",
   "issue.documents.read",
   "agents.read",
+  "agents.lifecycle.manage",
   "goals.read",
   "goals.create",
   "goals.update",
@@ -1720,6 +1602,8 @@ export const PLUGIN_CAPABILITIES = [
   "local.folders",
   // Agent Tools
   "agent.tools.register",
+  // Connectors
+  "connectors.provide",
   // UI
   "instance.settings.register",
   "ui.sidebar.register",
@@ -1732,22 +1616,19 @@ export const PLUGIN_CAPABILITIES = [
 export type PluginCapability = (typeof PLUGIN_CAPABILITIES)[number];
 
 export const PLUGIN_DATABASE_NAMESPACE_MODES = ["schema"] as const;
-export type PluginDatabaseNamespaceMode =
-  (typeof PLUGIN_DATABASE_NAMESPACE_MODES)[number];
+export type PluginDatabaseNamespaceMode = (typeof PLUGIN_DATABASE_NAMESPACE_MODES)[number];
 
 export const PLUGIN_DATABASE_NAMESPACE_STATUSES = [
   "active",
   "migration_failed",
 ] as const;
-export type PluginDatabaseNamespaceStatus =
-  (typeof PLUGIN_DATABASE_NAMESPACE_STATUSES)[number];
+export type PluginDatabaseNamespaceStatus = (typeof PLUGIN_DATABASE_NAMESPACE_STATUSES)[number];
 
 export const PLUGIN_DATABASE_MIGRATION_STATUSES = [
   "applied",
   "failed",
 ] as const;
-export type PluginDatabaseMigrationStatus =
-  (typeof PLUGIN_DATABASE_MIGRATION_STATUSES)[number];
+export type PluginDatabaseMigrationStatus = (typeof PLUGIN_DATABASE_MIGRATION_STATUSES)[number];
 
 export const PLUGIN_DATABASE_CORE_READ_TABLES = [
   "companies",
@@ -1764,33 +1645,20 @@ export const PLUGIN_DATABASE_CORE_READ_TABLES = [
   "issue_approvals",
   "budget_incidents",
 ] as const;
-export type PluginDatabaseCoreReadTable =
-  (typeof PLUGIN_DATABASE_CORE_READ_TABLES)[number];
+export type PluginDatabaseCoreReadTable = (typeof PLUGIN_DATABASE_CORE_READ_TABLES)[number];
 
-export const PLUGIN_API_ROUTE_METHODS = [
-  "GET",
-  "POST",
-  "PATCH",
-  "DELETE",
-] as const;
+export const PLUGIN_API_ROUTE_METHODS = ["GET", "POST", "PATCH", "DELETE"] as const;
 export type PluginApiRouteMethod = (typeof PLUGIN_API_ROUTE_METHODS)[number];
 
-export const PLUGIN_API_ROUTE_AUTH_MODES = [
-  "board",
-  "agent",
-  "board-or-agent",
-  "webhook",
-] as const;
-export type PluginApiRouteAuthMode =
-  (typeof PLUGIN_API_ROUTE_AUTH_MODES)[number];
+export const PLUGIN_API_ROUTE_AUTH_MODES = ["board", "agent", "board-or-agent", "webhook"] as const;
+export type PluginApiRouteAuthMode = (typeof PLUGIN_API_ROUTE_AUTH_MODES)[number];
 
 export const PLUGIN_API_ROUTE_CHECKOUT_POLICIES = [
   "none",
   "required-for-agent-in-progress",
   "always-for-agent",
 ] as const;
-export type PluginApiRouteCheckoutPolicy =
-  (typeof PLUGIN_API_ROUTE_CHECKOUT_POLICIES)[number];
+export type PluginApiRouteCheckoutPolicy = (typeof PLUGIN_API_ROUTE_CHECKOUT_POLICIES)[number];
 
 /**
  * UI extension slot types. Each slot type corresponds to a mount point in the
@@ -1820,6 +1688,8 @@ export const PLUGIN_UI_SLOT_TYPES = [
 export type PluginUiSlotType = (typeof PLUGIN_UI_SLOT_TYPES)[number];
 
 export const WORKSPACE_OVERVIEW_DEFAULT_LIMIT = 50;
+export const HEARTBEAT_RUN_LIST_DEFAULT_LIMIT = 200;
+export const HEARTBEAT_RUN_LIST_MAX_LIMIT = 1000;
 export const WORKSPACE_OVERVIEW_MAX_LIMIT = 100;
 export const WORKSPACE_OVERVIEW_LINKED_ISSUE_LIMIT = 4;
 
@@ -1888,8 +1758,7 @@ export const PLUGIN_LAUNCHER_PLACEMENT_ZONES = [
   "commentContextMenuItem",
   "settingsPage",
 ] as const;
-export type PluginLauncherPlacementZone =
-  (typeof PLUGIN_LAUNCHER_PLACEMENT_ZONES)[number];
+export type PluginLauncherPlacementZone = (typeof PLUGIN_LAUNCHER_PLACEMENT_ZONES)[number];
 
 /**
  * Launcher action kinds describe what the launcher does when activated.
@@ -1946,8 +1815,7 @@ export const PLUGIN_UI_SLOT_ENTITY_TYPES = [
   "execution_workspace",
   "project_workspace",
 ] as const;
-export type PluginUiSlotEntityType =
-  (typeof PLUGIN_UI_SLOT_ENTITY_TYPES)[number];
+export type PluginUiSlotEntityType = (typeof PLUGIN_UI_SLOT_ENTITY_TYPES)[number];
 
 /**
  * Scope kinds for plugin state storage. Determines the granularity at which
@@ -1968,7 +1836,11 @@ export const PLUGIN_STATE_SCOPE_KINDS = [
 export type PluginStateScopeKind = (typeof PLUGIN_STATE_SCOPE_KINDS)[number];
 
 /** Statuses for a plugin's scheduled job definition. */
-export const PLUGIN_JOB_STATUSES = ["active", "paused", "failed"] as const;
+export const PLUGIN_JOB_STATUSES = [
+  "active",
+  "paused",
+  "failed",
+] as const;
 export type PluginJobStatus = (typeof PLUGIN_JOB_STATUSES)[number];
 
 /** Statuses for individual job run executions. */
@@ -1983,7 +1855,11 @@ export const PLUGIN_JOB_RUN_STATUSES = [
 export type PluginJobRunStatus = (typeof PLUGIN_JOB_RUN_STATUSES)[number];
 
 /** What triggered a particular job run. */
-export const PLUGIN_JOB_RUN_TRIGGERS = ["schedule", "manual", "retry"] as const;
+export const PLUGIN_JOB_RUN_TRIGGERS = [
+  "schedule",
+  "manual",
+  "retry",
+] as const;
 export type PluginJobRunTrigger = (typeof PLUGIN_JOB_RUN_TRIGGERS)[number];
 
 /** Statuses for inbound webhook deliveries. */
@@ -1992,8 +1868,7 @@ export const PLUGIN_WEBHOOK_DELIVERY_STATUSES = [
   "success",
   "failed",
 ] as const;
-export type PluginWebhookDeliveryStatus =
-  (typeof PLUGIN_WEBHOOK_DELIVERY_STATUSES)[number];
+export type PluginWebhookDeliveryStatus = (typeof PLUGIN_WEBHOOK_DELIVERY_STATUSES)[number];
 
 /**
  * Core domain event types that plugins can subscribe to via the
