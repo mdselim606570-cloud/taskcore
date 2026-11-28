@@ -5,15 +5,15 @@ import test from "node:test";
 import { prepareNpmReadme } from "./prepare-npm-readme.mjs";
 
 const assetBase =
-  "https://raw.githubusercontent.com/taskcore/taskcore/master/doc/assets/";
+  "https://raw.githubusercontent.com/khulnasoft/taskcore/master/doc/assets/";
 const releaseAssetBase =
-  "https://raw.githubusercontent.com/taskcore/taskcore/abc123/doc/assets/";
+  "https://raw.githubusercontent.com/khulnasoft/taskcore/abc123/doc/assets/";
 
 test("rewrites repository-relative image sources for npm", () => {
   const readme = [
     '<img src="doc/assets/banner.jpg">',
     '<source srcset="doc/assets/light.png, doc/assets/dark.png">',
-    "[docs](doc/assets/not-an-image.md)",
+    '[docs](doc/assets/not-an-image.md)',
     '<img src="https://example.com/already-absolute.png">',
     '<img src="https://example.com/doc/assets/already-absolute.png">',
   ].join("\n");
