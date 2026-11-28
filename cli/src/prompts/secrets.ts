@@ -1,10 +1,7 @@
 import * as p from "@clack/prompts";
 import type { SecretProvider } from "@taskcore/shared";
 import type { SecretsConfig } from "../config/schema.js";
-import {
-  resolveDefaultSecretsKeyFilePath,
-  resolveTaskcoreInstanceId,
-} from "../config/home.js";
+import { resolveDefaultSecretsKeyFilePath, resolveTaskcoreInstanceId } from "../config/home.js";
 
 function defaultKeyFilePath(): string {
   return resolveDefaultSecretsKeyFilePath(resolveTaskcoreInstanceId());
@@ -21,9 +18,7 @@ export function defaultSecretsConfig(): SecretsConfig {
   };
 }
 
-export async function promptSecrets(
-  current?: SecretsConfig,
-): Promise<SecretsConfig> {
+export async function promptSecrets(current?: SecretsConfig): Promise<SecretsConfig> {
   const base = current ?? defaultSecretsConfig();
 
   const provider = await p.select({
@@ -78,8 +73,7 @@ export async function promptSecrets(
       validate: (value) => {
         // Clack validates the raw input before applying defaultValue —
         // validate the value that will actually be submitted.
-        if ((value || keyFilePath).trim().length === 0)
-          return "Key file path is required";
+        if ((value || keyFilePath).trim().length === 0) return "Key file path is required";
       },
     });
 
