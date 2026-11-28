@@ -25,8 +25,7 @@ import type { RunForIssue } from "@/api/activity";
 import type { LiveRunForIssue } from "@/api/heartbeats";
 
 const now = new Date("2026-04-20T12:00:00.000Z");
-const recent = (minutesAgo: number) =>
-  new Date(now.getTime() - minutesAgo * 60_000);
+const recent = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000);
 const storybookRepoRoot = "~/taskcore";
 const storybookWorkspaceRoot = `${storybookRepoRoot}/.taskcore/workspaces`;
 const storybookWorktreeRoot = `${storybookRepoRoot}/.taskcore/worktrees`;
@@ -44,6 +43,8 @@ export const storybookCompanies: Company[] = [
     budgetMonthlyCents: 250_000,
     spentMonthlyCents: 67_500,
     defaultResponsibleUserId: "user-board",
+    defaultDecisionOwnerUserId: null,
+    budgetOwnerUserId: null,
     requireBoardApprovalForNewAgents: true,
     interactionResolverGovernance: {},
     feedbackDataSharingEnabled: true,
@@ -58,8 +59,7 @@ export const storybookCompanies: Company[] = [
   {
     id: "company-research",
     name: "Research Bureau",
-    description:
-      "A second active company for rail and switcher state coverage.",
+    description: "A second active company for rail and switcher state coverage.",
     status: "active",
     pauseReason: null,
     pausedAt: null,
@@ -68,6 +68,8 @@ export const storybookCompanies: Company[] = [
     budgetMonthlyCents: 180_000,
     spentMonthlyCents: 39_500,
     defaultResponsibleUserId: "user-board",
+    defaultDecisionOwnerUserId: null,
+    budgetOwnerUserId: null,
     requireBoardApprovalForNewAgents: false,
     interactionResolverGovernance: {},
     feedbackDataSharingEnabled: false,
@@ -91,6 +93,8 @@ export const storybookCompanies: Company[] = [
     budgetMonthlyCents: 90_000,
     spentMonthlyCents: 91_200,
     defaultResponsibleUserId: "user-board",
+    defaultDecisionOwnerUserId: null,
+    budgetOwnerUserId: null,
     requireBoardApprovalForNewAgents: true,
     interactionResolverGovernance: {},
     feedbackDataSharingEnabled: false,
@@ -129,8 +133,7 @@ export const storybookAgents: Agent[] = [
     icon: "code",
     status: "running",
     reportsTo: "agent-cto",
-    capabilities:
-      "Ships full-stack Taskcore product tasks, Storybook coverage, and verification.",
+    capabilities: "Ships full-stack Taskcore product tasks, Storybook coverage, and verification.",
     adapterType: "codex_local",
     adapterConfig: {},
     runtimeConfig: {},
@@ -154,8 +157,7 @@ export const storybookAgents: Agent[] = [
     icon: "shield",
     status: "idle",
     reportsTo: "agent-cto",
-    capabilities:
-      "Validates browser flows, acceptance criteria, and release smoke tests.",
+    capabilities: "Validates browser flows, acceptance criteria, and release smoke tests.",
     adapterType: "claude_local",
     adapterConfig: {},
     runtimeConfig: {},
@@ -179,8 +181,7 @@ export const storybookAgents: Agent[] = [
     icon: "crown",
     status: "active",
     reportsTo: null,
-    capabilities:
-      "Reviews architecture, quality gates, and engineering priority tradeoffs.",
+    capabilities: "Reviews architecture, quality gates, and engineering priority tradeoffs.",
     adapterType: "codex_local",
     adapterConfig: {},
     runtimeConfig: {},
@@ -196,9 +197,7 @@ export const storybookAgents: Agent[] = [
   },
 ];
 
-export const storybookAgentMap = new Map(
-  storybookAgents.map((agent) => [agent.id, agent]),
-);
+export const storybookAgentMap = new Map(storybookAgents.map((agent) => [agent.id, agent]));
 
 /**
  * The agent the onboarding hire returns.
@@ -218,8 +217,7 @@ export const storybookHiredAgent: Agent = {
   icon: "sparkles",
   status: "idle",
   reportsTo: null,
-  capabilities:
-    "Runs the company's first workflows and hires the team behind them.",
+  capabilities: "Runs the company's first workflows and hires the team behind them.",
   adapterType: "claude_local",
   adapterConfig: {},
   runtimeConfig: {},
@@ -269,14 +267,10 @@ export const storybookIssueLabels: IssueLabel[] = [
   },
 ];
 
-const storybookIssueLabelMap = new Map(
-  storybookIssueLabels.map((label) => [label.id, label]),
-);
+const storybookIssueLabelMap = new Map(storybookIssueLabels.map((label) => [label.id, label]));
 
 function labelsFor(ids: string[]) {
-  return ids
-    .map((id) => storybookIssueLabelMap.get(id))
-    .filter((label): label is IssueLabel => Boolean(label));
+  return ids.map((id) => storybookIssueLabelMap.get(id)).filter((label): label is IssueLabel => Boolean(label));
 }
 
 export const storybookGoals: Goal[] = [
@@ -284,8 +278,7 @@ export const storybookGoals: Goal[] = [
     id: "goal-company",
     companyId: "company-storybook",
     title: "Build Taskcore",
-    description:
-      "Make Taskcore the control plane operators trust for autonomous AI companies.",
+    description: "Make Taskcore the control plane operators trust for autonomous AI companies.",
     level: "company",
     status: "active",
     parentId: null,
@@ -297,8 +290,7 @@ export const storybookGoals: Goal[] = [
     id: "goal-board-ux",
     companyId: "company-storybook",
     title: "Tighten board operator visibility",
-    description:
-      "Every project, goal, and workspace surface should reveal ownership, progress, and runtime state at a glance.",
+    description: "Every project, goal, and workspace surface should reveal ownership, progress, and runtime state at a glance.",
     level: "team",
     status: "active",
     parentId: "goal-company",
@@ -310,8 +302,7 @@ export const storybookGoals: Goal[] = [
     id: "goal-agent-runtime",
     companyId: "company-storybook",
     title: "Stabilize agent runtime loops",
-    description:
-      "Keep local and isolated workspaces predictable while preserving operator control.",
+    description: "Keep local and isolated workspaces predictable while preserving operator control.",
     level: "team",
     status: "planned",
     parentId: "goal-company",
@@ -323,8 +314,7 @@ export const storybookGoals: Goal[] = [
     id: "goal-storybook",
     companyId: "company-storybook",
     title: "Complete Storybook review coverage",
-    description:
-      "Capture dense board UI states in fixture-backed stories before release review.",
+    description: "Capture dense board UI states in fixture-backed stories before release review.",
     level: "task",
     status: "active",
     parentId: "goal-board-ux",
@@ -336,8 +326,7 @@ export const storybookGoals: Goal[] = [
     id: "goal-budget-safety",
     companyId: "company-storybook",
     title: "Enforce spend guardrails",
-    description:
-      "Budget hard stops should be visible before they surprise operators.",
+    description: "Budget hard stops should be visible before they surprise operators.",
     level: "agent",
     status: "achieved",
     parentId: "goal-agent-runtime",
@@ -367,8 +356,7 @@ function createRuntimeService(
     companyId: overrides.companyId ?? "company-storybook",
     projectId: overrides.projectId ?? "project-board-ui",
     projectWorkspaceId: overrides.projectWorkspaceId ?? "workspace-board-ui",
-    executionWorkspaceId:
-      overrides.executionWorkspaceId ?? "execution-workspace-storybook",
+    executionWorkspaceId: overrides.executionWorkspaceId ?? "execution-workspace-storybook",
     issueId: overrides.issueId ?? "issue-storybook-1",
     scopeType: overrides.scopeType ?? "execution_workspace",
     scopeId: overrides.scopeId ?? "execution-workspace-storybook",
@@ -595,8 +583,7 @@ export const storybookExecutionWorkspaces: ExecutionWorkspace[] = [
     openedAt: recent(260),
     closedAt: recent(118),
     cleanupEligibleAt: recent(115),
-    cleanupReason:
-      "release smoke finished but the local worktree still has generated artifacts",
+    cleanupReason: "release smoke finished but the local worktree still has generated artifacts",
     config: {
       provisionCommand: null,
       teardownCommand: "pnpm dev:stop && rm -rf ui/storybook-static",
@@ -637,9 +624,7 @@ function createProject(overrides: Partial<Project> = {}): Project {
     goalId: "goal-company",
     goalIds: ["goal-company", "goal-board-ux"],
     goals: storybookGoals
-      .filter(
-        (goal) => goal.id === "goal-company" || goal.id === "goal-board-ux",
-      )
+      .filter((goal) => goal.id === "goal-company" || goal.id === "goal-board-ux")
       .map(({ id, title }) => ({ id, title })),
     name: "Board UI",
     description: "Navigation, command, and operator layout polish.",
@@ -719,8 +704,7 @@ export const storybookProjects: Project[] = [
     id: "project-archived-import",
     urlKey: "archived-import-wizard",
     name: "Archived Import Wizard",
-    description:
-      "Preserved for audit after the import workflow moved into company packages.",
+    description: "Preserved for audit after the import workflow moved into company packages.",
     status: "cancelled",
     leadAgentId: null,
     goalId: "goal-archived-import",
@@ -819,8 +803,7 @@ export const storybookIssues: Issue[] = [
   createIssue({
     id: "issue-storybook-2",
     title: "Add budget hard-stop incident review",
-    description:
-      "Trace why a hard stop paused the agent and add a board-facing incident summary.",
+    description: "Trace why a hard stop paused the agent and add a board-facing incident summary.",
     status: "blocked",
     priority: "critical",
     assigneeAgentId: "agent-qa",
@@ -868,8 +851,7 @@ export const storybookIssues: Issue[] = [
     id: "issue-storybook-4",
     parentId: "issue-storybook-1",
     title: "Extract issue row density fixtures",
-    description:
-      "Create fixture-backed rows for unread, selected, nested, and grouped issue management views.",
+    description: "Create fixture-backed rows for unread, selected, nested, and grouped issue management views.",
     status: "todo",
     priority: "medium",
     assigneeAgentId: "agent-codex",
@@ -888,8 +870,7 @@ export const storybookIssues: Issue[] = [
     id: "issue-storybook-5",
     parentId: "issue-storybook-1",
     title: "Review document editor empty states",
-    description:
-      "Validate plan and notes documents in issue detail before handing the Storybook preview to QA.",
+    description: "Validate plan and notes documents in issue detail before handing the Storybook preview to QA.",
     status: "done",
     priority: "low",
     assigneeAgentId: "agent-qa",
@@ -907,8 +888,7 @@ export const storybookIssues: Issue[] = [
   createIssue({
     id: "issue-storybook-6",
     title: "Publish static Storybook preview",
-    description:
-      "Build the static preview and attach the generated artifact to the parent issue.",
+    description: "Build the static preview and attach the generated artifact to the parent issue.",
     status: "todo",
     priority: "high",
     assigneeAgentId: null,
@@ -927,8 +907,7 @@ export const storybookIssues: Issue[] = [
   createIssue({
     id: "issue-storybook-7",
     title: "Confirm project budget override policy",
-    description:
-      "Board review needed before increasing the project budget for long-running browser verification.",
+    description: "Board review needed before increasing the project budget for long-running browser verification.",
     status: "in_review",
     priority: "high",
     assigneeAgentId: null,
@@ -950,8 +929,7 @@ export const storybookIssues: Issue[] = [
   createIssue({
     id: "issue-storybook-8",
     title: "Clean up release smoke worktree",
-    description:
-      "Close the isolated release smoke workspace after static preview review.",
+    description: "Close the isolated release smoke workspace after static preview review.",
     status: "blocked",
     priority: "medium",
     assigneeAgentId: "agent-codex",
@@ -1038,7 +1016,7 @@ export const storybookContinuationHandoff: IssueDocument = {
     "",
     "Next action: run the Storybook build, inspect the issue management story, then request QA visual review if the build passes.",
     "",
-    "Important files: `ui/storybook/stories/issue-management.stories.tsx` and `ui/storybook/fixtures/taskcoreData.ts`.",
+    "Important files: `ui/storybook/stories/tasks/issue-management.stories.tsx` and `ui/storybook/fixtures/taskcoreData.ts`.",
   ].join("\n"),
   latestRevisionId: "revision-continuation-1",
   latestRevisionNumber: 1,
@@ -1070,8 +1048,7 @@ export const storybookIssueRuns: RunForIssue[] = [
     livenessReason: null,
     continuationAttempt: 1,
     lastUsefulActionAt: recent(3).toISOString(),
-    nextAction:
-      "Finish the issue-management Storybook and verify the static build.",
+    nextAction: "Finish the issue-management Storybook and verify the static build.",
   },
   {
     runId: "run-storybook-qa",
@@ -1086,8 +1063,7 @@ export const storybookIssueRuns: RunForIssue[] = [
     resultJson: { stopReason: "completed" },
     logBytes: 18_400,
     livenessState: "advanced",
-    livenessReason:
-      "Verified the document editor empty state and left concrete screenshot notes.",
+    livenessReason: "Verified the document editor empty state and left concrete screenshot notes.",
     continuationAttempt: 0,
     lastUsefulActionAt: recent(96).toISOString(),
     nextAction: "Re-run after final story fixture additions land.",
@@ -1105,11 +1081,30 @@ export const storybookIssueRuns: RunForIssue[] = [
     resultJson: { stopReason: "completed" },
     logBytes: 9800,
     livenessState: "plan_only",
-    livenessReason:
-      "Identified Storybook coverage gaps but did not edit files in that run.",
+    livenessReason: "Identified Storybook coverage gaps but did not edit files in that run.",
     continuationAttempt: 0,
     lastUsefulActionAt: null,
     nextAction: "Implement issue-management stories in the next heartbeat.",
+  },
+  {
+    runId: "run-storybook-adapter-cause",
+    status: "failed",
+    agentId: "agent-codex",
+    adapterType: "codex_local",
+    startedAt: recent(260).toISOString(),
+    finishedAt: recent(255).toISOString(),
+    createdAt: recent(260).toISOString(),
+    invocationSource: "scheduler",
+    errorCode: "adapter_failed",
+    failureCause: "40001",
+    usageJson: { costCents: 6, inputTokens: 2100, outputTokens: 140 },
+    resultJson: { stopReason: "adapter_failed" },
+    logBytes: 2400,
+    livenessState: "failed",
+    livenessReason: "The run failed before it produced concrete action evidence.",
+    continuationAttempt: 0,
+    lastUsefulActionAt: null,
+    nextAction: "Retry after the database conflict clears.",
   },
 ];
 
@@ -1127,8 +1122,7 @@ export const storybookApprovals: Approval[] = [
       title: "Design System Engineer",
       icon: "sparkles",
       adapterType: "codex_local",
-      capabilities:
-        "Owns component quality, visual regression stories, and design-system consolidation.",
+      capabilities: "Owns component quality, visual regression stories, and design-system consolidation.",
       desiredSkills: ["frontend-design", "web-design-guidelines"],
     },
     decisionNote: null,
@@ -1150,15 +1144,12 @@ export const storybookApprovals: Approval[] = [
       windowKind: "calendar_month_utc",
       metric: "billed_cents",
       budgetAmount: 120_000,
-      unpricedEventCount: 0,
-      pendingRunCount: 0,
+      unpricedEventCount: 0, pendingRunCount: 0,
       unpricedUsagePolicy: "block",
       observedAmount: 131_400,
-      guidance:
-        "Raise the project budget only after current release smoke checks are green.",
+      guidance: "Raise the project budget only after current release smoke checks are green.",
     },
-    decisionNote:
-      "Need a tighter verification list before approving more spend.",
+    decisionNote: "Need a tighter verification list before approving more spend.",
     decidedByUserId: "user-board",
     decidedAt: recent(12),
     createdAt: recent(75),
@@ -1173,12 +1164,9 @@ export const storybookApprovals: Approval[] = [
     status: "approved",
     payload: {
       title: "Publish the Storybook preview for design review",
-      summary:
-        "Build the static Storybook and attach the generated URL to the release issue.",
-      recommendedAction:
-        "Approve publishing the preview for internal board review.",
-      nextActionOnApproval:
-        "Run build-storybook, upload the static artifact, and request QA visual review.",
+      summary: "Build the static Storybook and attach the generated URL to the release issue.",
+      recommendedAction: "Approve publishing the preview for internal board review.",
+      nextActionOnApproval: "Run build-storybook, upload the static artifact, and request QA visual review.",
       risks: [
         "Stories may expose stale fixture copy if not maintained with UI changes.",
         "Preview screenshots can hide responsive regressions unless mobile viewports are checked.",
@@ -1202,8 +1190,7 @@ export const storybookBudgetSummaries: BudgetPolicySummary[] = [
     metric: "billed_cents",
     windowKind: "calendar_month_utc",
     amount: 250_000,
-    unpricedEventCount: 0,
-    pendingRunCount: 0,
+    unpricedEventCount: 0, pendingRunCount: 0,
     unpricedUsagePolicy: "block",
     observedAmount: 67_500,
     remainingAmount: 182_500,
@@ -1227,8 +1214,7 @@ export const storybookBudgetSummaries: BudgetPolicySummary[] = [
     metric: "billed_cents",
     windowKind: "calendar_month_utc",
     amount: 120_000,
-    unpricedEventCount: 0,
-    pendingRunCount: 0,
+    unpricedEventCount: 0, pendingRunCount: 0,
     unpricedUsagePolicy: "block",
     observedAmount: 103_100,
     remainingAmount: 16_900,
@@ -1252,8 +1238,7 @@ export const storybookBudgetSummaries: BudgetPolicySummary[] = [
     metric: "billed_cents",
     windowKind: "calendar_month_utc",
     amount: 40_000,
-    unpricedEventCount: 0,
-    pendingRunCount: 0,
+    unpricedEventCount: 0, pendingRunCount: 0,
     unpricedUsagePolicy: "block",
     observedAmount: 43_200,
     remainingAmount: 0,
@@ -1327,10 +1312,7 @@ export const storybookEntityNameMap = new Map<string, string>([
 ]);
 
 export const storybookEntityTitleMap = new Map<string, string>([
-  [
-    "issue:issue-storybook-1",
-    "Create super-detailed storybooks for the project",
-  ],
+  ["issue:issue-storybook-1", "Create super-detailed storybooks for the project"],
   ["issue:issue-storybook-2", "Add budget hard-stop incident review"],
   ["issue:issue-storybook-3", "QA invite flow on authenticated private mode"],
   ["issue:issue-storybook-4", "Extract issue row density fixtures"],
@@ -1373,133 +1355,21 @@ export const storybookDashboardSummary: DashboardSummary = {
     pausedProjects: 1,
   },
   runActivity: [
-    {
-      date: "2026-04-07",
-      succeeded: 4,
-      failed: 0,
-      recovered: 0,
-      other: 1,
-      total: 5,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-08",
-      succeeded: 5,
-      failed: 1,
-      recovered: 0,
-      other: 0,
-      total: 6,
-      failedByErrorCode: { provider_quota: 1 },
-    },
-    {
-      date: "2026-04-09",
-      succeeded: 3,
-      failed: 0,
-      recovered: 0,
-      other: 1,
-      total: 4,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-10",
-      succeeded: 6,
-      failed: 0,
-      recovered: 0,
-      other: 0,
-      total: 6,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-11",
-      succeeded: 4,
-      failed: 1,
-      recovered: 0,
-      other: 0,
-      total: 5,
-      failedByErrorCode: { workspace_validation_failed: 1 },
-    },
-    {
-      date: "2026-04-12",
-      succeeded: 2,
-      failed: 0,
-      recovered: 0,
-      other: 1,
-      total: 3,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-13",
-      succeeded: 5,
-      failed: 0,
-      recovered: 0,
-      other: 1,
-      total: 6,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-14",
-      succeeded: 6,
-      failed: 1,
-      recovered: 0,
-      other: 0,
-      total: 7,
-      failedByErrorCode: { provider_quota: 1 },
-    },
-    {
-      date: "2026-04-15",
-      succeeded: 4,
-      failed: 0,
-      recovered: 0,
-      other: 1,
-      total: 5,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-16",
-      succeeded: 7,
-      failed: 0,
-      recovered: 0,
-      other: 0,
-      total: 7,
-      failedByErrorCode: {},
-    },
-    {
-      date: "2026-04-17",
-      succeeded: 6,
-      failed: 1,
-      recovered: 0,
-      other: 0,
-      total: 7,
-      failedByErrorCode: { workspace_validation_failed: 1 },
-    },
-    {
-      date: "2026-04-18",
-      succeeded: 3,
-      failed: 0,
-      recovered: 0,
-      other: 1,
-      total: 4,
-      failedByErrorCode: {},
-    },
+    { date: "2026-04-07", succeeded: 4, failed: 0, recovered: 0, other: 1, total: 5, failedByErrorCode: {} },
+    { date: "2026-04-08", succeeded: 5, failed: 1, recovered: 0, other: 0, total: 6, failedByErrorCode: { provider_quota: 1 } },
+    { date: "2026-04-09", succeeded: 3, failed: 0, recovered: 0, other: 1, total: 4, failedByErrorCode: {} },
+    { date: "2026-04-10", succeeded: 6, failed: 0, recovered: 0, other: 0, total: 6, failedByErrorCode: {} },
+    { date: "2026-04-11", succeeded: 4, failed: 1, recovered: 0, other: 0, total: 5, failedByErrorCode: { workspace_validation_failed: 1 } },
+    { date: "2026-04-12", succeeded: 2, failed: 0, recovered: 0, other: 1, total: 3, failedByErrorCode: {} },
+    { date: "2026-04-13", succeeded: 5, failed: 0, recovered: 0, other: 1, total: 6, failedByErrorCode: {} },
+    { date: "2026-04-14", succeeded: 6, failed: 1, recovered: 0, other: 0, total: 7, failedByErrorCode: { provider_quota: 1 } },
+    { date: "2026-04-15", succeeded: 4, failed: 0, recovered: 0, other: 1, total: 5, failedByErrorCode: {} },
+    { date: "2026-04-16", succeeded: 7, failed: 0, recovered: 0, other: 0, total: 7, failedByErrorCode: {} },
+    { date: "2026-04-17", succeeded: 6, failed: 1, recovered: 0, other: 0, total: 7, failedByErrorCode: { workspace_validation_failed: 1 } },
+    { date: "2026-04-18", succeeded: 3, failed: 0, recovered: 0, other: 1, total: 4, failedByErrorCode: {} },
     // Restart-burst spike: many process_lost kills, most recovered on retry.
-    {
-      date: "2026-04-19",
-      succeeded: 5,
-      failed: 2,
-      recovered: 6,
-      other: 1,
-      total: 14,
-      failedByErrorCode: { process_lost: 2 },
-    },
-    {
-      date: "2026-04-20",
-      succeeded: 4,
-      failed: 1,
-      recovered: 3,
-      other: 2,
-      total: 10,
-      failedByErrorCode: { process_lost: 1 },
-    },
+    { date: "2026-04-19", succeeded: 5, failed: 2, recovered: 6, other: 1, total: 14, failedByErrorCode: { process_lost: 2 } },
+    { date: "2026-04-20", succeeded: 4, failed: 1, recovered: 3, other: 2, total: 10, failedByErrorCode: { process_lost: 1 } },
   ],
 };
 
@@ -1525,21 +1395,9 @@ export const storybookLiveRuns: LiveRunForIssue[] = [
 ];
 
 export const storybookSecretProviders: SecretProviderDescriptor[] = [
-  {
-    id: "local_encrypted",
-    label: "Local encrypted",
-    requiresExternalRef: false,
-  },
-  {
-    id: "aws_secrets_manager",
-    label: "AWS Secrets Manager",
-    requiresExternalRef: false,
-  },
-  {
-    id: "gcp_secret_manager",
-    label: "GCP Secret Manager",
-    requiresExternalRef: false,
-  },
+  { id: "local_encrypted", label: "Local encrypted", requiresExternalRef: false },
+  { id: "aws_secrets_manager", label: "AWS Secrets Manager", requiresExternalRef: false },
+  { id: "gcp_secret_manager", label: "GCP Secret Manager", requiresExternalRef: false },
   { id: "vault", label: "HashiCorp Vault", requiresExternalRef: false },
 ];
 
@@ -1583,9 +1441,7 @@ export const storybookSecretProviderConfigs: CompanySecretProviderConfig[] = [
     healthDetails: {
       code: "kms_rotation_policy",
       message: "Connected; KMS key rotation policy not yet enforced.",
-      guidance: [
-        "Enable automatic key rotation before using this vault for production agents.",
-      ],
+      guidance: ["Enable automatic key rotation before using this vault for production agents."],
     },
     disabledAt: null,
     createdByAgentId: null,
@@ -1614,9 +1470,7 @@ export const storybookSecretProviderConfigs: CompanySecretProviderConfig[] = [
     healthDetails: {
       code: "access_denied",
       message: "AWS Secrets Manager denied ListSecrets for this vault.",
-      guidance: [
-        "Grant secretsmanager:ListSecrets before importing from this vault.",
-      ],
+      guidance: ["Grant secretsmanager:ListSecrets before importing from this vault."],
     },
     disabledAt: null,
     createdByAgentId: null,
@@ -1626,54 +1480,47 @@ export const storybookSecretProviderConfigs: CompanySecretProviderConfig[] = [
   },
 ];
 
-export const storybookSecretProviderDiscoveryPreview: SecretProviderConfigDiscoveryPreviewResult =
-  {
-    provider: "aws_secrets_manager",
-    nextToken: null,
-    sampledSecretCount: 6,
-    skippedForeignTaskcoreSampleCount: 1,
-    warnings: [
-      "Skipped 1 Taskcore-managed AWS secret from a different deployment namespace.",
-    ],
-    candidates: [
-      {
-        provider: "aws_secrets_manager",
-        displayName: "AWS production",
-        config: {
-          region: "us-east-1",
-          namespace: "prod-use1",
-          secretNamePrefix: "taskcore",
-          kmsKeyId: "alias/taskcore-secrets",
-          ownerTag: "platform",
-          environmentTag: "production",
-        },
-        sampleCount: 5,
-        samples: [
-          {
-            name: "taskcore/prod-use1/company-storybook/openai_api_key",
-            hasKmsKey: true,
-            tagKeys: [
-              "taskcore:managed-by",
-              "taskcore:environment",
-              "taskcore:provider-owner",
-            ],
-          },
-        ],
-        signals: {
-          namespace: "prod-use1",
-          secretNamePrefix: "taskcore",
-          environmentTag: "production",
-          ownerTag: "platform",
-          kmsKeyId: "alias/taskcore-secrets",
-          hasKmsKey: true,
-          sampleCount: 5,
-          taskcoreManagedSampleCount: 5,
-          skippedForeignTaskcoreSampleCount: 1,
-        },
-        warnings: [],
+export const storybookSecretProviderDiscoveryPreview: SecretProviderConfigDiscoveryPreviewResult = {
+  provider: "aws_secrets_manager",
+  nextToken: null,
+  sampledSecretCount: 6,
+  skippedForeignTaskcoreSampleCount: 1,
+  warnings: ["Skipped 1 Taskcore-managed AWS secret from a different deployment namespace."],
+  candidates: [
+    {
+      provider: "aws_secrets_manager",
+      displayName: "AWS production",
+      config: {
+        region: "us-east-1",
+        namespace: "prod-use1",
+        secretNamePrefix: "taskcore",
+        kmsKeyId: "alias/taskcore-secrets",
+        ownerTag: "platform",
+        environmentTag: "production",
       },
-    ],
-  };
+      sampleCount: 5,
+      samples: [
+        {
+          name: "taskcore/prod-use1/company-storybook/openai_api_key",
+          hasKmsKey: true,
+          tagKeys: ["taskcore:managed-by", "taskcore:environment", "taskcore:provider-owner"],
+        },
+      ],
+      signals: {
+        namespace: "prod-use1",
+        secretNamePrefix: "taskcore",
+        environmentTag: "production",
+        ownerTag: "platform",
+        kmsKeyId: "alias/taskcore-secrets",
+        hasKmsKey: true,
+        sampleCount: 5,
+        taskcoreManagedSampleCount: 5,
+        skippedForeignTaskcoreSampleCount: 1,
+      },
+      warnings: [],
+    },
+  ],
+};
 
 export const storybookSecrets: CompanySecret[] = [
   {
@@ -1711,8 +1558,7 @@ export const storybookSecrets: CompanySecret[] = [
     provider: "aws_secrets_manager",
     status: "active",
     managedMode: "external_reference",
-    externalRef:
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:taskcore/prod/aws-deploy-AbCdEf",
+    externalRef: "arn:aws:secretsmanager:us-east-1:123456789012:secret:taskcore/prod/aws-deploy-AbCdEf",
     providerConfigId: null,
     providerMetadata: null,
     latestVersion: 2,
@@ -1905,9 +1751,7 @@ export const storybookSecretProviderHealth = {
       status: "ok" as const,
       message: "Encryption key loaded; permissions OK.",
       warnings: [] as string[],
-      backupGuidance: [
-        "Backup ~/.taskcore/instances/default/secrets/key separately from the database.",
-      ],
+      backupGuidance: ["Backup ~/.taskcore/instances/default/secrets/key separately from the database."],
     },
     {
       provider: "aws_secrets_manager" as const,
