@@ -1,3 +1,4 @@
+import { companyProjectsQuery } from "@/lib/company-projects-query";
 import { type FormEvent, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
@@ -7,29 +8,18 @@ import type {
   ToolMcpGatewayWithTokens,
   ToolProfileWithDetails,
 } from "@taskcore/shared";
-import {
-  Check,
-  ChevronDown,
-  Copy,
-  KeyRound,
-  Link as LinkIcon,
-  Plus,
-  RotateCcw,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, Copy, KeyRound, Link as LinkIcon, Plus, RotateCcw, X } from "lucide-react";
 import { agentsApi } from "@/api/agents";
-import { projectsApi } from "@/api/projects";
 import { toolsApi } from "@/api/tools";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/context/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import {
-  ErrorState,
-  LoadingState,
-  RelativeTime,
-  ToolsPageHeader,
-} from "./shared";
+import { LoadingState, RelativeTime, ToolsPageHeader } from "./shared";
+import { describeError } from "@/api/errors";
+import { ANALYTICS_NO_CAPTURE_CLASS } from "@/lib/analytics/privacy";
+import { cn } from "@/lib/utils";
 
 type CreateGatewayDraft = {
   name: string;
@@ -76,28 +66,16 @@ function latestTokenActivity(gateway: ToolMcpGatewayWithTokens) {
   return gateway.tokens.reduce<Date | null>((latest, token) => {
     const candidate = dateValue(token.lastUsedAt);
     if (!candidate) return latest;
-    return !latest || candidate.getTime() > latest.getTime()
-      ? candidate
-      : latest;
+    return !latest || candidate.getTime() > latest.getTime() ? candidate : latest;
   }, null);
 }
 
-function formatOwner(
-  gateway: ToolMcpGatewayWithTokens,
-  agentNames: Map<string, string>,
-) {
-  if (gateway.agentId)
-    return (
-      agentNames.get(gateway.agentId) ?? `Agent ${shortId(gateway.agentId)}`
-    );
+function formatOwner(gateway: ToolMcpGatewayWithTokens, agentNames: Map<string, string>) {
+  if (gateway.agentId) return agentNames.get(gateway.agentId) ?? `Agent ${shortId(gateway.agentId)}`;
   if (gateway.createdByAgentId) {
-    return (
-      agentNames.get(gateway.createdByAgentId) ??
-      `Agent ${shortId(gateway.createdByAgentId)}`
-    );
+    return agentNames.get(gateway.createdByAgentId) ?? `Agent ${shortId(gateway.createdByAgentId)}`;
   }
-  if (gateway.createdByUserId)
-    return `Board user ${shortId(gateway.createdByUserId)}`;
+  if (gateway.createdByUserId) return `Board user ${shortId(gateway.createdByUserId)}`;
   return "Board";
 }
 
@@ -115,11 +93,9 @@ function formatScope(
     }
     return `${gateway.contextScopeType} ${shortId(gateway.contextScopeId)}`;
   }
-  if (gateway.projectId)
-    return `Project ${projectNames.get(gateway.projectId) ?? shortId(gateway.projectId)}`;
+  if (gateway.projectId) return `Project ${projectNames.get(gateway.projectId) ?? shortId(gateway.projectId)}`;
   if (gateway.issueId) return `Issue ${shortId(gateway.issueId)}`;
-  if (gateway.agentId)
-    return `Agent ${agentNames.get(gateway.agentId) ?? shortId(gateway.agentId)}`;
+  if (gateway.agentId) return `Agent ${agentNames.get(gateway.agentId) ?? shortId(gateway.agentId)}`;
   return "Company";
 }
 
@@ -129,9 +105,7 @@ function formatAllowedTools(profile: ToolProfileWithDetails | undefined) {
   if (profile.summary.accessMode === "all_except") {
     return `${pluralize(Math.max(profile.summary.totalToolCount - profile.summary.excludedToolCount, 0), "tool")} allowed`;
   }
-  return allowed === 0
-    ? "No tools allowed"
-    : `${pluralize(allowed, "tool")} allowed`;
+  return allowed === 0 ? "No tools allowed" : `${pluralize(allowed, "tool")} allowed`;
 }
 
 function formatSnippetConfig(config: Record<string, unknown>) {
@@ -151,16 +125,10 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
     description: "",
     profileId: "",
   });
-  const [tokenDrafts, setTokenDrafts] = useState<Record<string, TokenDraft>>(
-    {},
-  );
+  const [tokenDrafts, setTokenDrafts] = useState<Record<string, TokenDraft>>({});
   const [issuingGatewayId, setIssuingGatewayId] = useState<string | null>(null);
-  const [createdTokens, setCreatedTokens] = useState<
-    Record<string, ToolMcpGatewayTokenCreated>
-  >({});
-  const [confirmingRevokeTokenId, setConfirmingRevokeTokenId] = useState<
-    string | null
-  >(null);
+  const [createdTokens, setCreatedTokens] = useState<Record<string, ToolMcpGatewayTokenCreated>>({});
+  const [confirmingRevokeTokenId, setConfirmingRevokeTokenId] = useState<string | null>(null);
 
   const gatewaysQuery = useQuery({
     queryKey: queryKeys.tools.gateways(companyId),
@@ -175,9 +143,9 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
     queryFn: () => agentsApi.list(companyId),
   });
   const projectsQuery = useQuery({
-    queryKey: queryKeys.projects.list(companyId, { includeArchived: true }),
-    queryFn: () => projectsApi.list(companyId, { includeArchived: true }),
+    ...companyProjectsQuery(companyId, { includeArchived: true }),
   });
+  const gatewaysView = useQueryView(gatewaysQuery);
 
   const origin = useMemo(() => {
     if (typeof window === "undefined") return "";
@@ -185,30 +153,15 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
   }, []);
 
   const profiles = profilesQuery.data?.profiles ?? [];
-  const activeProfiles = profiles.filter(
-    (profile) => profile.status !== "archived",
-  );
-  const profileById = useMemo(
-    () => new Map(profiles.map((profile) => [profile.id, profile])),
-    [profiles],
-  );
-  const agentNames = useMemo(
-    () =>
-      new Map((agentsQuery.data ?? []).map((agent) => [agent.id, agent.name])),
-    [agentsQuery.data],
-  );
+  const activeProfiles = profiles.filter((profile) => profile.status !== "archived");
+  const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
+  const agentNames = useMemo(() => new Map((agentsQuery.data ?? []).map((agent) => [agent.id, agent.name])), [agentsQuery.data]);
   const projectNames = useMemo(
-    () =>
-      new Map(
-        (projectsQuery.data ?? []).map((project) => [project.id, project.name]),
-      ),
+    () => new Map((projectsQuery.data ?? []).map((project) => [project.id, project.name])),
     [projectsQuery.data],
   );
 
-  const invalidateGateways = () =>
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.tools.gateways(companyId),
-    });
+  const invalidateGateways = () => queryClient.invalidateQueries({ queryKey: queryKeys.tools.gateways(companyId) });
 
   const createGatewayMutation = useMutation({
     mutationFn: () =>
@@ -220,25 +173,13 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
         contextScopeType: "company" satisfies ToolMcpGatewayContextScopeType,
       }),
     onSuccess: async (gateway) => {
-      setCreateDraft({
-        name: "",
-        description: "",
-        profileId: activeProfiles[0]?.id ?? "",
-      });
+      setCreateDraft({ name: "", description: "", profileId: activeProfiles[0]?.id ?? "" });
       setCreating(false);
-      pushToast({
-        title: "Gateway created",
-        body: gateway.name,
-        tone: "success",
-      });
+      pushToast({ title: "Gateway created", body: gateway.name, tone: "success" });
       await invalidateGateways();
     },
     onError: (error) => {
-      pushToast({
-        title: "Gateway was not created",
-        body: error instanceof Error ? error.message : String(error),
-        tone: "error",
-      });
+      pushToast({ title: "Gateway was not created", body: describeError(error).body, tone: "error" });
     },
   });
 
@@ -256,40 +197,24 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
     onSuccess: async (token) => {
       setCreatedTokens((current) => ({ ...current, [token.gatewayId]: token }));
       setIssuingGatewayId(null);
-      setTokenDrafts((current) => ({
-        ...current,
-        [token.gatewayId]: defaultTokenDraft(),
-      }));
-      pushToast({
-        title: "Token issued",
-        body: `${token.name} was created. Copy it now; it will not be shown again.`,
-        tone: "success",
-      });
+      setTokenDrafts((current) => ({ ...current, [token.gatewayId]: defaultTokenDraft() }));
+      pushToast({ title: "Token issued", body: `${token.name} was created. Copy it now; it will not be shown again.`, tone: "success" });
       await invalidateGateways();
     },
     onError: (error) => {
-      pushToast({
-        title: "Token was not issued",
-        body: error instanceof Error ? error.message : String(error),
-        tone: "error",
-      });
+      pushToast({ title: "Token was not issued", body: describeError(error).body, tone: "error" });
     },
   });
 
   const revokeTokenMutation = useMutation({
-    mutationFn: (tokenId: string) =>
-      toolsApi.revokeGatewayToken(companyId, tokenId),
+    mutationFn: (tokenId: string) => toolsApi.revokeGatewayToken(companyId, tokenId),
     onSuccess: async (token) => {
       setConfirmingRevokeTokenId(null);
       pushToast({ title: "Token revoked", body: token.name, tone: "success" });
       await invalidateGateways();
     },
     onError: (error) => {
-      pushToast({
-        title: "Token was not revoked",
-        body: error instanceof Error ? error.message : String(error),
-        tone: "error",
-      });
+      pushToast({ title: "Token was not revoked", body: describeError(error).body, tone: "error" });
     },
   });
 
@@ -298,14 +223,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
       await copyTextToClipboard(value);
       pushToast({ title: "Copied to clipboard", body: label, tone: "success" });
     } catch (error) {
-      pushToast({
-        title: "Copy failed",
-        body:
-          error instanceof Error
-            ? error.message
-            : "Clipboard access is unavailable.",
-        tone: "error",
-      });
+      pushToast({ title: "Copy failed", body: describeError(error).body, tone: "error" });
     }
   }
 
@@ -315,53 +233,44 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
       delete next[gatewayId];
       return next;
     });
-    setTokenDrafts((current) => ({
-      ...current,
-      [gatewayId]: current[gatewayId] ?? defaultTokenDraft(),
-    }));
+    setTokenDrafts((current) => ({ ...current, [gatewayId]: current[gatewayId] ?? defaultTokenDraft() }));
     setIssuingGatewayId(gatewayId);
   }
 
   function submitCreateGateway(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!createDraft.profileId) {
-      pushToast({
-        title: "Pick a profile",
-        body: "A gateway needs an access profile before it can be created.",
-        tone: "warn",
-      });
+      pushToast({ title: "Pick a profile", body: "A gateway needs an access profile before it can be created.", tone: "warn" });
       return;
     }
     createGatewayMutation.mutate();
   }
 
-  function submitCreateToken(
-    event: FormEvent<HTMLFormElement>,
-    gatewayId: string,
-  ) {
+  function submitCreateToken(event: FormEvent<HTMLFormElement>, gatewayId: string) {
     event.preventDefault();
     const draft = tokenDrafts[gatewayId] ?? defaultTokenDraft();
     if (draft.allowedActions.length === 0) {
-      pushToast({
-        title: "Pick token actions",
-        body: "Gateway tokens need at least one allowed MCP action.",
-        tone: "warn",
-      });
+      pushToast({ title: "Pick token actions", body: "Gateway tokens need at least one allowed MCP action.", tone: "warn" });
       return;
     }
     createTokenMutation.mutate(gatewayId);
   }
 
-  if (gatewaysQuery.isLoading)
-    return <LoadingState label="Loading gateways..." />;
-  if (gatewaysQuery.isError) return <ErrorState error={gatewaysQuery.error} />;
+  if (gatewaysQuery.isLoading || gatewaysView.kind === "reconnecting") return <LoadingState label="Loading gateways..." />;
+  if (gatewaysView.kind === "error") {
+    return (
+      <QueryErrorState
+        error={gatewaysQuery.error}
+        action="load gateways"
+        onRetry={gatewaysView.retry}
+        retrying={gatewaysView.isFetching}
+      />
+    );
+  }
 
   const gateways = gatewaysQuery.data?.gateways ?? [];
   const profileLoading = profilesQuery.isLoading;
-  const createDisabled =
-    profileLoading ||
-    activeProfiles.length === 0 ||
-    createGatewayMutation.isPending;
+  const createDisabled = profileLoading || activeProfiles.length === 0 || createGatewayMutation.isPending;
 
   return (
     <div className="space-y-5">
@@ -374,10 +283,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
           type="button"
           size="sm"
           onClick={() => {
-            setCreateDraft((current) => ({
-              ...current,
-              profileId: current.profileId || activeProfiles[0]?.id || "",
-            }));
+            setCreateDraft((current) => ({ ...current, profileId: current.profileId || activeProfiles[0]?.id || "" }));
             setCreating((value) => !value);
           }}
           disabled={profileLoading}
@@ -388,41 +294,24 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
       </div>
 
       {creating ? (
-        <form
-          className="space-y-3 rounded-md border border-border p-4"
-          onSubmit={submitCreateGateway}
-        >
+        <form className="space-y-3 rounded-md border border-border p-4" onSubmit={submitCreateGateway}>
           <div className="grid gap-3 md:grid-cols-(--gtc-60)">
             <label className="space-y-1.5 text-sm">
-              <span className="text-xs font-medium text-muted-foreground">
-                Gateway name
-              </span>
+              <span className="text-xs font-medium text-muted-foreground">Gateway name</span>
               <input
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 value={createDraft.name}
-                onChange={(event) =>
-                  setCreateDraft((current) => ({
-                    ...current,
-                    name: event.target.value,
-                  }))
-                }
+                onChange={(event) => setCreateDraft((current) => ({ ...current, name: event.target.value }))}
                 placeholder="Engineering laptops"
                 required
               />
             </label>
             <label className="space-y-1.5 text-sm">
-              <span className="text-xs font-medium text-muted-foreground">
-                Access profile
-              </span>
+              <span className="text-xs font-medium text-muted-foreground">Access profile</span>
               <select
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 value={createDraft.profileId}
-                onChange={(event) =>
-                  setCreateDraft((current) => ({
-                    ...current,
-                    profileId: event.target.value,
-                  }))
-                }
+                onChange={(event) => setCreateDraft((current) => ({ ...current, profileId: event.target.value }))}
                 required
                 disabled={activeProfiles.length === 0}
               >
@@ -438,47 +327,23 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
             </label>
           </div>
           <label className="space-y-1.5 text-sm">
-            <span className="text-xs font-medium text-muted-foreground">
-              Description
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Description</span>
             <textarea
               className="min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={createDraft.description}
-              onChange={(event) =>
-                setCreateDraft((current) => ({
-                  ...current,
-                  description: event.target.value,
-                }))
-              }
+              onChange={(event) => setCreateDraft((current) => ({ ...current, description: event.target.value }))}
               placeholder="Who this endpoint is for and when it should be rotated."
             />
           </label>
           {activeProfiles.length === 0 && !profileLoading ? (
-            <p className="text-xs text-muted-foreground">
-              Create an access profile before adding a gateway.
-            </p>
+            <p className="text-xs text-muted-foreground">Create an access profile before adding a gateway.</p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setCreating(false)}
-            >
+            <Button type="button" variant="ghost" size="sm" onClick={() => setCreating(false)}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={
-                createDisabled ||
-                !createDraft.name.trim() ||
-                !createDraft.profileId
-              }
-            >
-              {createGatewayMutation.isPending
-                ? "Creating..."
-                : "Create gateway"}
+            <Button type="submit" size="sm" disabled={createDisabled || !createDraft.name.trim() || !createDraft.profileId}>
+              {createGatewayMutation.isPending ? "Creating..." : "Create gateway"}
             </Button>
           </div>
         </form>
@@ -486,8 +351,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
 
       {gateways.length === 0 ? (
         <div className="rounded-md border border-dashed border-border p-5 text-sm text-muted-foreground">
-          No named gateways yet. Create one here, then issue a token for the
-          client that will connect to it.
+          No named gateways yet. Create one here, then issue a token for the client that will connect to it.
         </div>
       ) : (
         <div className="divide-y divide-border rounded-md border border-border">
@@ -504,37 +368,19 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <LinkIcon className="h-4 w-4 text-muted-foreground" />
-                      <h3 className="truncate text-sm font-semibold text-foreground">
-                        {gateway.name}
-                      </h3>
-                      <span className="text-xs text-muted-foreground">
-                        {gateway.status}
-                      </span>
+                      <h3 className="truncate text-sm font-semibold text-foreground">{gateway.name}</h3>
+                      <span className="text-xs text-muted-foreground">{gateway.status}</span>
                     </div>
                     {gateway.description ? (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {gateway.description}
-                      </p>
+                      <p className="mt-1 text-sm text-muted-foreground">{gateway.description}</p>
                     ) : null}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        void copyText(endpoint, "Gateway endpoint")
-                      }
-                    >
+                    <Button type="button" variant="outline" size="sm" onClick={() => void copyText(endpoint, "Gateway endpoint")}>
                       <Copy className="mr-1.5 h-3.5 w-3.5" />
                       Copy endpoint
                     </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => startIssuing(gateway.id)}
-                    >
+                    <Button type="button" variant="outline" size="sm" onClick={() => startIssuing(gateway.id)}>
                       <KeyRound className="mr-1.5 h-3.5 w-3.5" />
                       Issue token
                     </Button>
@@ -547,65 +393,39 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
 
                 <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
                   <div>
-                    <dt className="text-xs font-medium text-muted-foreground">
-                      Owner
-                    </dt>
+                    <dt className="text-xs font-medium text-muted-foreground">Owner</dt>
+                    <dd className="mt-0.5 text-foreground">{formatOwner(gateway, agentNames)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium text-muted-foreground">Scope</dt>
+                    <dd className="mt-0.5 text-foreground">{formatScope(gateway, projectNames, agentNames)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium text-muted-foreground">Allowed tools</dt>
                     <dd className="mt-0.5 text-foreground">
-                      {formatOwner(gateway, agentNames)}
+                      {profile ? `${formatAllowedTools(profile)} via ${profile.name}` : `Profile ${shortId(gateway.profileId)}`}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-medium text-muted-foreground">
-                      Scope
-                    </dt>
+                    <dt className="text-xs font-medium text-muted-foreground">Last activity</dt>
                     <dd className="mt-0.5 text-foreground">
-                      {formatScope(gateway, projectNames, agentNames)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs font-medium text-muted-foreground">
-                      Allowed tools
-                    </dt>
-                    <dd className="mt-0.5 text-foreground">
-                      {profile
-                        ? `${formatAllowedTools(profile)} via ${profile.name}`
-                        : `Profile ${shortId(gateway.profileId)}`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs font-medium text-muted-foreground">
-                      Last activity
-                    </dt>
-                    <dd className="mt-0.5 text-foreground">
-                      {lastActivity ? (
-                        <RelativeTime value={lastActivity} />
-                      ) : (
-                        "Never used"
-                      )}
+                      {lastActivity ? <RelativeTime value={lastActivity} /> : "Never used"}
                     </dd>
                   </div>
                 </dl>
 
                 {issuingGatewayId === gateway.id ? (
-                  <form
-                    className="space-y-3 rounded-md border border-border p-3"
-                    onSubmit={(event) => submitCreateToken(event, gateway.id)}
-                  >
+                  <form className="space-y-3 rounded-md border border-border p-3" onSubmit={(event) => submitCreateToken(event, gateway.id)}>
                     <div className="grid gap-3 md:grid-cols-2">
                       <label className="space-y-1.5 text-sm">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          Token name
-                        </span>
+                        <span className="text-xs font-medium text-muted-foreground">Token name</span>
                         <input
                           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                           value={tokenDraft.name}
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
                               ...current,
-                              [gateway.id]: {
-                                ...tokenDraft,
-                                name: event.target.value,
-                              },
+                              [gateway.id]: { ...tokenDraft, name: event.target.value },
                             }))
                           }
                           placeholder="Dotta's MacBook"
@@ -613,19 +433,14 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                         />
                       </label>
                       <label className="space-y-1.5 text-sm">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          Client label
-                        </span>
+                        <span className="text-xs font-medium text-muted-foreground">Client label</span>
                         <input
                           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                           value={tokenDraft.clientLabel}
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
                               ...current,
-                              [gateway.id]: {
-                                ...tokenDraft,
-                                clientLabel: event.target.value,
-                              },
+                              [gateway.id]: { ...tokenDraft, clientLabel: event.target.value },
                             }))
                           }
                           placeholder="Cursor on work laptop"
@@ -635,19 +450,14 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                     </div>
                     <div className="grid gap-3 md:grid-cols-[1fr_auto]">
                       <label className="space-y-1.5 text-sm">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          Owner note
-                        </span>
+                        <span className="text-xs font-medium text-muted-foreground">Owner note</span>
                         <input
                           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                           value={tokenDraft.ownerNote}
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
                               ...current,
-                              [gateway.id]: {
-                                ...tokenDraft,
-                                ownerNote: event.target.value,
-                              },
+                              [gateway.id]: { ...tokenDraft, ownerNote: event.target.value },
                             }))
                           }
                           placeholder="Who owns this token and why it exists"
@@ -655,9 +465,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                         />
                       </label>
                       <label className="space-y-1.5 text-sm">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          Expires
-                        </span>
+                        <span className="text-xs font-medium text-muted-foreground">Expires</span>
                         <input
                           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                           type="date"
@@ -665,10 +473,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
                               ...current,
-                              [gateway.id]: {
-                                ...tokenDraft,
-                                expiresAt: event.target.value,
-                              },
+                              [gateway.id]: { ...tokenDraft, expiresAt: event.target.value },
                             }))
                           }
                           required
@@ -676,37 +481,16 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                       </label>
                     </div>
                     <div className="flex flex-wrap items-center gap-3 text-sm">
-                      {(
-                        [
-                          "tools/list",
-                          "tools/call",
-                        ] as ToolMcpGatewayTokenAction[]
-                      ).map((action) => (
-                        <label
-                          key={action}
-                          className="flex items-center gap-2 text-muted-foreground"
-                        >
+                      {(["tools/list", "tools/call"] as ToolMcpGatewayTokenAction[]).map((action) => (
+                        <label key={action} className="flex items-center gap-2 text-muted-foreground">
                           <input
                             type="checkbox"
                             checked={tokenDraft.allowedActions.includes(action)}
                             onChange={(event) => {
                               const next = event.target.checked
-                                ? Array.from(
-                                    new Set([
-                                      ...tokenDraft.allowedActions,
-                                      action,
-                                    ]),
-                                  )
-                                : tokenDraft.allowedActions.filter(
-                                    (item) => item !== action,
-                                  );
-                              setTokenDrafts((current) => ({
-                                ...current,
-                                [gateway.id]: {
-                                  ...tokenDraft,
-                                  allowedActions: next,
-                                },
-                              }));
+                                ? Array.from(new Set([...tokenDraft.allowedActions, action]))
+                                : tokenDraft.allowedActions.filter((item) => item !== action);
+                              setTokenDrafts((current) => ({ ...current, [gateway.id]: { ...tokenDraft, allowedActions: next } }));
                             }}
                           />
                           {action}
@@ -714,12 +498,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                       ))}
                     </div>
                     <div className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setIssuingGatewayId(null)}
-                      >
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setIssuingGatewayId(null)}>
                         Cancel
                       </Button>
                       <Button
@@ -733,9 +512,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                           !tokenDraft.expiresAt
                         }
                       >
-                        {createTokenMutation.isPending
-                          ? "Issuing..."
-                          : "Issue token"}
+                        {createTokenMutation.isPending ? "Issuing..." : "Issue token"}
                       </Button>
                     </div>
                   </form>
@@ -744,25 +521,13 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                 {createdToken ? (
                   <div className="space-y-2 rounded-md border border-border bg-muted/40 p-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-medium text-foreground">
-                        New token for {createdToken.name}
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          void copyText(
-                            createdToken.token,
-                            "Gateway bearer token",
-                          )
-                        }
-                      >
+                      <div className="font-medium text-foreground">New token for {createdToken.name}</div>
+                      <Button type="button" variant="outline" size="sm" onClick={() => void copyText(createdToken.token, "Gateway bearer token")}>
                         <Copy className="mr-1.5 h-3.5 w-3.5" />
                         Copy token
                       </Button>
                     </div>
-                    <div className="break-all rounded bg-background px-3 py-2 font-mono text-xs text-muted-foreground">
+                    <div className={cn("break-all rounded bg-background px-3 py-2 font-mono text-xs text-muted-foreground", ANALYTICS_NO_CAPTURE_CLASS)}>
                       {createdToken.token}
                     </div>
                   </div>
@@ -776,37 +541,29 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                     </div>
                     <div className="space-y-1 text-sm">
                       {gateway.tokens.length === 0 ? (
-                        <p className="text-muted-foreground">
-                          No tokens issued.
-                        </p>
+                        <p className="text-muted-foreground">No tokens issued.</p>
                       ) : (
                         gateway.tokens.map((token) => {
                           const revoked = Boolean(token.revokedAt);
-                          const confirming =
-                            confirmingRevokeTokenId === token.id;
+                          const confirming = confirmingRevokeTokenId === token.id;
                           return (
                             <div key={token.id} className="space-y-1 py-1">
                               <div className="flex items-center justify-between gap-3">
                                 <div className="min-w-0">
-                                  <div className="truncate text-foreground">
-                                    {token.name}
-                                  </div>
+                                  <div className="truncate text-foreground">{token.name}</div>
                                   <div className="text-xs text-muted-foreground">
-                                    {token.clientLabel || token.tokenPrefix} ·{" "}
-                                    {token.allowedActions.join(", ")}
+                                    {token.clientLabel || token.tokenPrefix} · {token.allowedActions.join(", ")}
                                   </div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2">
                                   <span className="text-xs text-muted-foreground">
                                     {token.revokedAt ? (
                                       <>
-                                        revoked{" "}
-                                        <RelativeTime value={token.revokedAt} />
+                                        revoked <RelativeTime value={token.revokedAt} />
                                       </>
                                     ) : token.expiresAt ? (
                                       <>
-                                        expires{" "}
-                                        <RelativeTime value={token.expiresAt} />
+                                        expires <RelativeTime value={token.expiresAt} />
                                       </>
                                     ) : (
                                       "no expiry"
@@ -818,9 +575,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                                       variant="ghost"
                                       size="sm"
                                       className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-                                      onClick={() =>
-                                        setConfirmingRevokeTokenId(token.id)
-                                      }
+                                      onClick={() => setConfirmingRevokeTokenId(token.id)}
                                       aria-label={`Revoke ${token.name}`}
                                     >
                                       <RotateCcw className="mr-1 h-3.5 w-3.5" />
@@ -837,9 +592,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                                     variant="ghost"
                                     size="sm"
                                     className="h-7 px-2"
-                                    onClick={() =>
-                                      setConfirmingRevokeTokenId(null)
-                                    }
+                                    onClick={() => setConfirmingRevokeTokenId(null)}
                                   >
                                     <X className="mr-1 h-3.5 w-3.5" />
                                     Cancel
@@ -849,9 +602,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                                     variant="destructive"
                                     size="sm"
                                     className="h-7 px-2"
-                                    onClick={() =>
-                                      revokeTokenMutation.mutate(token.id)
-                                    }
+                                    onClick={() => revokeTokenMutation.mutate(token.id)}
                                     disabled={revokeTokenMutation.isPending}
                                   >
                                     <Check className="mr-1 h-3.5 w-3.5" />
@@ -867,26 +618,17 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                   </div>
 
                   <div>
-                    <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-                      Client snippets
-                    </div>
+                    <div className="mb-1.5 text-xs font-medium text-muted-foreground">Client snippets</div>
                     <div className="space-y-1 text-sm">
                       {snippets.length === 0 ? (
-                        <p className="text-muted-foreground">
-                          No snippets available.
-                        </p>
+                        <p className="text-muted-foreground">No snippets available.</p>
                       ) : (
                         snippets.map((snippet) => (
-                          <details
-                            key={snippet.client}
-                            className="rounded px-2 py-1 open:bg-muted/40"
-                          >
+                          <details key={snippet.client} className="rounded px-2 py-1 open:bg-muted/40">
                             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-left">
                               <span className="flex min-w-0 items-center gap-2 text-foreground">
                                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                <span className="truncate">
-                                  {snippet.label}
-                                </span>
+                                <span className="truncate">{snippet.label}</span>
                               </span>
                               <Button
                                 type="button"
@@ -895,17 +637,14 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                                 className="h-7 px-2"
                                 onClick={(event) => {
                                   event.preventDefault();
-                                  void copyText(
-                                    formatSnippetConfig(snippet.config),
-                                    `${snippet.label} snippet`,
-                                  );
+                                  void copyText(formatSnippetConfig(snippet.config), `${snippet.label} snippet`);
                                 }}
                               >
                                 <Copy className="mr-1 h-3.5 w-3.5" />
                                 Copy
                               </Button>
                             </summary>
-                            <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-3 text-xs text-muted-foreground">
+                            <pre className={cn("mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-3 text-xs text-muted-foreground", ANALYTICS_NO_CAPTURE_CLASS)}>
                               {formatSnippetConfig(snippet.config)}
                             </pre>
                             {snippet.notes.length > 0 ? (
