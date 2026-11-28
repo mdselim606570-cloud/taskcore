@@ -8,20 +8,20 @@ Get Taskcore running locally in under 5 minutes.
 ## Quick Start (Recommended)
 
 ```sh
-npx taskcore onboard --yes
+npx khulnasoft onboard --yes
 ```
 
 This walks you through setup, configures your environment, and gets Taskcore running.
 
-If you already have a Taskcore install, rerunning `onboard` keeps your current config and data paths intact. Use `taskcore configure` if you want to edit settings.
+If you already have a Taskcore install, rerunning `onboard` keeps your current config and data paths intact. Use `khulnasoft configure` if you want to edit settings.
 
 To start Taskcore again later:
 
 ```sh
-npx taskcore run
+npx khulnasoft run
 ```
 
-> **Note:** If you used `npx` for setup, always use `npx taskcore` to run commands. The `pnpm taskcore` form only works inside a cloned copy of the Taskcore repository (see Local Development below).
+> **Note:** If you used `npx` for setup, always use `npx khulnasoft` to run commands. The `pnpm khulnasoft` form only works inside a cloned copy of the Taskcore repository (see Local Development below).
 
 ## Local Development
 
@@ -41,7 +41,7 @@ No external database required — Taskcore uses an embedded PostgreSQL instance 
 When working from the cloned repo, you can also use:
 
 ```sh
-pnpm taskcore run
+pnpm khulnasoft run
 ```
 
 This auto-onboards if config is missing, runs health checks with auto-repair, and starts the server.
