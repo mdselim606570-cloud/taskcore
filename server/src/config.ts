@@ -1,4 +1,8 @@
+import { validateManagedCloudBootstrapPrerequisites, validateManagedCloudPrerequisites } from "./managed-cloud-prerequisites.js";
 import { readConfigFile, resolveDeploymentMode } from "./config-file.js";
+import { isCloudManagedInstance } from "./services/cloud-instance.js";
+import { StartupRefusalError } from "./startup-refusals.js";
+import type { TaskcoreConfig } from "@taskcore/shared";
 import { parseChatWebhookPublicBaseUrl } from "./chat-webhook-public-url.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
@@ -13,15 +17,11 @@ import {
   BIND_MODES,
   DEPLOYMENT_EXPOSURES,
   SECRET_PROVIDERS,
-  STORAGE_PROVIDERS,
-  STORAGE_VERCEL_BLOB_ACCESS_MODES,
   type BindMode,
   type AuthBaseUrlMode,
   type DeploymentExposure,
   type DeploymentMode,
   type SecretProvider,
-  type StorageProvider,
-  type StorageVercelBlobAccess,
   inferBindModeFromHost,
   resolveRuntimeBind,
   validateConfiguredBindMode,
@@ -30,40 +30,39 @@ import {
   resolveDefaultBackupDir,
   resolveDefaultEmbeddedPostgresDir,
   resolveDefaultSecretsKeyFilePath,
-  resolveDefaultStorageDir,
   resolveHomeAwarePath,
 } from "./home-paths.js";
+import { loadStorageConfig, type StorageConfig } from "./storage/config.js";
 
-const TASKCORE_ENV_FILE_PATH = resolveTaskcoreEnvPath();
-if (existsSync(TASKCORE_ENV_FILE_PATH)) {
-  loadDotenv({ path: TASKCORE_ENV_FILE_PATH, override: false, quiet: true });
-}
+if (!isCloudManagedInstance()) {
+  const TASKCORE_ENV_FILE_PATH = resolveTaskcoreEnvPath();
+  if (existsSync(TASKCORE_ENV_FILE_PATH)) {
+    loadDotenv({ path: TASKCORE_ENV_FILE_PATH, override: false, quiet: true });
+  }
 
-const CWD_ENV_PATH = resolve(process.cwd(), ".env");
-const cwdEnvExists = existsSync(CWD_ENV_PATH);
-const isSameFile =
-  cwdEnvExists && existsSync(TASKCORE_ENV_FILE_PATH)
+  const CWD_ENV_PATH = resolve(process.cwd(), ".env");
+  const cwdEnvExists = existsSync(CWD_ENV_PATH);
+  const isSameFile = cwdEnvExists && existsSync(TASKCORE_ENV_FILE_PATH)
     ? realpathSync(CWD_ENV_PATH) === realpathSync(TASKCORE_ENV_FILE_PATH)
     : CWD_ENV_PATH === TASKCORE_ENV_FILE_PATH;
-if (
-  shouldLoadWorkingDirectoryEnv({
+  if (shouldLoadWorkingDirectoryEnv({
     cwdEnvExists,
     isTaskcoreEnvFile: isSameFile,
-  })
-) {
-  loadDotenv({ path: CWD_ENV_PATH, override: false, quiet: true });
-}
+  })) {
+    loadDotenv({ path: CWD_ENV_PATH, override: false, quiet: true });
+  }
 
-if (basename(dirname(TASKCORE_ENV_FILE_PATH)) === ".taskcore") {
-  applyEmptyWorktreeSigningSecrets(dirname(dirname(TASKCORE_ENV_FILE_PATH)));
+  if (basename(dirname(TASKCORE_ENV_FILE_PATH)) === ".taskcore") {
+    applyEmptyWorktreeSigningSecrets(dirname(dirname(TASKCORE_ENV_FILE_PATH)));
+  }
+  maybeRepairLegacyWorktreeConfigAndEnvFiles();
 }
-maybeRepairLegacyWorktreeConfigAndEnvFiles();
 
 const TAILSCALE_DETECT_TIMEOUT_MS = 3000;
 
 type DatabaseMode = "embedded-postgres" | "postgres";
 
-export interface Config {
+export interface Config extends StorageConfig {
   deploymentMode: DeploymentMode;
   deploymentExposure: DeploymentExposure;
   bind: BindMode;
@@ -84,23 +83,38 @@ export interface Config {
   databaseBackupIntervalMinutes: number;
   databaseBackupRetentionDays: number;
   databaseBackupDir: string;
+  gitCacheExpirationEnabled: boolean;
+  gitBaseExpirationEnabled: boolean;
+  gitCacheExpirationDryRun: boolean;
+  isolatedSourceRehomeEnabled: boolean;
+  isolatedSourceRehomeDryRun: boolean;
+  nestedCloneMigrationEnabled: boolean;
+  nestedCloneMigrationDryRun: boolean;
   workspaceReaperCooldownDays: number;
+  workspaceCompactionDelayHours: number | null;
+  skillVersionRetentionEnabled: boolean;
+  skillVersionRetentionDryRun: boolean;
+  skillVersionRetentionKeepNewest: number;
+  skillVersionRetentionGraceMinutes: number;
+  nativeHarnessBackupExpirationEnabled: boolean;
+  nativeHarnessBackupExpirationDryRun: boolean;
+  nativeHarnessBackupExpirationDays: number;
+  nativeRunnerEvidenceRetentionDays: number;
+  nativeWorkspaceSyncRetentionEnabled: boolean;
+  nativeWorkspaceSyncRetentionDryRun: boolean;
+  nativeWorkspaceSyncRetentionDays: number;
+  gitRestorePointRetentionDays: number;
+  gitRestorePointsEnabled: boolean;
+  gitRestorePointTerminalDelayDays: number;
+  gitRestorePointIdleDays: number;
+  taskDirectoryRetentionEnabled: boolean;
+  taskDirectoryRetentionDryRun: boolean;
+  taskDirectoryOrphanGraceDays: number;
   serveUi: boolean;
   uiDevMiddleware: boolean;
   secretsProvider: SecretProvider;
   secretsStrictMode: boolean;
   secretsMasterKeyFilePath: string;
-  storageProvider: StorageProvider;
-  storageLocalDiskBaseDir: string;
-  storageS3Bucket: string;
-  storageS3Region: string;
-  storageS3Endpoint: string | undefined;
-  storageS3Prefix: string;
-  storageS3ForcePathStyle: boolean;
-  storageVercelBlobAccess: StorageVercelBlobAccess;
-  storageVercelBlobPrefix: string;
-  storageVercelBlobToken: string | undefined;
-  storageVercelBlobStoreId: string | undefined;
   feedbackExportBackendUrl: string | undefined;
   feedbackExportBackendToken: string | undefined;
   heartbeatSchedulerEnabled: boolean;
@@ -111,10 +125,17 @@ export interface Config {
   announcementsFeedUrl: string;
 }
 
+let tailscaleAddressForProcess: { address: string | undefined } | undefined;
+
 function detectTailnetBindHost(): string | undefined {
   const explicit = process.env.TASKCORE_TAILNET_BIND_HOST?.trim();
   if (explicit) return explicit;
 
+  tailscaleAddressForProcess ??= { address: runTailscaleAddressCommand() };
+  return tailscaleAddressForProcess.address;
+}
+
+function runTailscaleAddressCommand(): string | undefined {
   try {
     const stdout = execFileSync("tailscale", ["ip", "-4"], {
       encoding: "utf8",
@@ -130,82 +151,34 @@ function detectTailnetBindHost(): string | undefined {
   }
 }
 
-export function loadConfig(): Config {
-  const fileConfig = readConfigFile();
-  const fileDatabaseMode = (
-    fileConfig?.database.mode === "postgres" ? "postgres" : "embedded-postgres"
-  ) as DatabaseMode;
+export function loadConfig(override?: TaskcoreConfig | null): Config {
+  const configFile = override === undefined ? readConfigFile({ includeProvenance: true })
+    : override ? { config: override, explicitStorageS3Bucket: true } : null;
+  const fileConfig = configFile?.config ?? null;
+  const fileDatabaseMode =
+    (isCloudManagedInstance() || fileConfig?.database.mode === "postgres" ? "postgres" : "embedded-postgres") as DatabaseMode;
 
   const fileDbUrl =
-    fileDatabaseMode === "postgres"
+    !isCloudManagedInstance() && fileDatabaseMode === "postgres"
       ? fileConfig?.database.connectionString
       : undefined;
   const fileDatabaseBackup = fileConfig?.database.backup;
   const fileSecrets = fileConfig?.secrets;
-  const fileStorage = fileConfig?.storage;
 
   const providerFromEnvRaw = process.env.TASKCORE_SECRETS_PROVIDER;
   const providerFromEnv =
-    providerFromEnvRaw &&
-    SECRET_PROVIDERS.includes(providerFromEnvRaw as SecretProvider)
+    providerFromEnvRaw && SECRET_PROVIDERS.includes(providerFromEnvRaw as SecretProvider)
       ? (providerFromEnvRaw as SecretProvider)
       : null;
   const providerFromFile = fileSecrets?.provider;
-  const secretsProvider: SecretProvider =
-    providerFromEnv ?? providerFromFile ?? "local_encrypted";
+  const secretsProvider: SecretProvider = providerFromEnv ?? providerFromFile ?? "local_encrypted";
 
-  const storageProviderFromEnvRaw = process.env.TASKCORE_STORAGE_PROVIDER;
-  const storageProviderFromEnv =
-    storageProviderFromEnvRaw &&
-    STORAGE_PROVIDERS.includes(storageProviderFromEnvRaw as StorageProvider)
-      ? (storageProviderFromEnvRaw as StorageProvider)
-      : null;
-  const storageProvider: StorageProvider =
-    storageProviderFromEnv ?? fileStorage?.provider ?? "local_disk";
-  const storageLocalDiskBaseDir = resolveHomeAwarePath(
-    process.env.TASKCORE_STORAGE_LOCAL_DIR ??
-      fileStorage?.localDisk?.baseDir ??
-      resolveDefaultStorageDir(),
-  );
-  const storageS3Bucket =
-    process.env.TASKCORE_STORAGE_S3_BUCKET ??
-    fileStorage?.s3?.bucket ??
-    "taskcore";
-  const storageS3Region =
-    process.env.TASKCORE_STORAGE_S3_REGION ??
-    fileStorage?.s3?.region ??
-    "us-east-1";
-  const storageS3Endpoint =
-    process.env.TASKCORE_STORAGE_S3_ENDPOINT ??
-    fileStorage?.s3?.endpoint ??
-    undefined;
-  const storageS3Prefix =
-    process.env.TASKCORE_STORAGE_S3_PREFIX ?? fileStorage?.s3?.prefix ?? "";
-  const storageS3ForcePathStyle =
-    process.env.TASKCORE_STORAGE_S3_FORCE_PATH_STYLE !== undefined
-      ? process.env.TASKCORE_STORAGE_S3_FORCE_PATH_STYLE === "true"
-      : (fileStorage?.s3?.forcePathStyle ?? false);
-  const storageVercelBlobAccessFromEnvRaw =
-    process.env.TASKCORE_STORAGE_VERCEL_BLOB_ACCESS;
-  const storageVercelBlobAccess: StorageVercelBlobAccess =
-    storageVercelBlobAccessFromEnvRaw &&
-    STORAGE_VERCEL_BLOB_ACCESS_MODES.includes(
-      storageVercelBlobAccessFromEnvRaw as StorageVercelBlobAccess,
-    )
-      ? (storageVercelBlobAccessFromEnvRaw as StorageVercelBlobAccess)
-      : (fileStorage?.vercelBlob?.access ?? "private");
-  const storageVercelBlobPrefix =
-    process.env.TASKCORE_STORAGE_VERCEL_BLOB_PREFIX ??
-    fileStorage?.vercelBlob?.prefix ??
-    "";
-  const storageVercelBlobToken =
-    process.env.TASKCORE_STORAGE_VERCEL_BLOB_TOKEN?.trim() ||
-    process.env.BLOB_READ_WRITE_TOKEN?.trim() ||
-    undefined;
-  const storageVercelBlobStoreId =
-    process.env.TASKCORE_STORAGE_VERCEL_BLOB_STORE_ID?.trim() ||
-    process.env.BLOB_STORE_ID?.trim() ||
-    undefined;
+  const storage = loadStorageConfig(fileConfig);
+  validateManagedCloudPrerequisites({ ...storage,
+    storageS3Bucket: process.env.TASKCORE_STORAGE_S3_BUCKET
+      ?? (configFile?.explicitStorageS3Bucket ? fileConfig?.storage.s3.bucket : undefined),
+    databaseUrl: process.env.DATABASE_URL ?? fileDbUrl,
+  }, process.env);
   const feedbackExportBackendUrl =
     process.env.TASKCORE_FEEDBACK_EXPORT_BACKEND_URL?.trim() ||
     process.env.TASKCORE_TELEMETRY_BACKEND_URL?.trim() ||
@@ -224,9 +197,7 @@ export function loadConfig(): Config {
   const deploymentExposureFromEnvRaw = process.env.TASKCORE_DEPLOYMENT_EXPOSURE;
   const deploymentExposureFromEnv =
     deploymentExposureFromEnvRaw &&
-    DEPLOYMENT_EXPOSURES.includes(
-      deploymentExposureFromEnvRaw as DeploymentExposure,
-    )
+    DEPLOYMENT_EXPOSURES.includes(deploymentExposureFromEnvRaw as DeploymentExposure)
       ? (deploymentExposureFromEnvRaw as DeploymentExposure)
       : null;
   const deploymentExposure: DeploymentExposure =
@@ -238,15 +209,14 @@ export function loadConfig(): Config {
     bindFromEnvRaw && BIND_MODES.includes(bindFromEnvRaw as BindMode)
       ? (bindFromEnvRaw as BindMode)
       : null;
-  const configuredHost =
-    process.env.HOST ?? fileConfig?.server.host ?? "127.0.0.1";
-  const tailnetBindHost = detectTailnetBindHost();
-  const bind =
-    bindFromEnv ??
-    fileConfig?.server.bind ??
-    inferBindModeFromHost(configuredHost, { tailnetBindHost });
-  const customBindHost =
-    process.env.TASKCORE_BIND_HOST ?? fileConfig?.server.customBindHost;
+  const configuredHost = process.env.HOST ?? fileConfig?.server.host ?? "127.0.0.1";
+  const configuredBind = bindFromEnv ?? fileConfig?.server.bind;
+  const bindReadsTailnetAddress = configuredBind
+    ? configuredBind === "tailnet"
+    : inferBindModeFromHost(configuredHost) === "custom";
+  const tailnetBindHost = bindReadsTailnetAddress ? detectTailnetBindHost() : undefined;
+  const bind = configuredBind ?? inferBindModeFromHost(configuredHost, { tailnetBindHost });
+  const customBindHost = process.env.TASKCORE_BIND_HOST ?? fileConfig?.server.customBindHost;
   const authBaseUrlModeFromEnvRaw = process.env.TASKCORE_AUTH_BASE_URL_MODE;
   const authBaseUrlModeFromEnv =
     authBaseUrlModeFromEnvRaw &&
@@ -260,21 +230,15 @@ export function loadConfig(): Config {
     process.env.BETTER_AUTH_BASE_URL,
     publicUrlFromEnv,
     fileConfig?.auth?.publicBaseUrl,
-  ].find(
-    (value): value is string =>
-      typeof value === "string" && value.trim().length > 0,
-  );
-  const managedRuntimePublicUrl =
-    process.env.TASKCORE_MANAGED_RUNTIME_PUBLIC_URL?.trim() || undefined;
-  const authPublicBaseUrlRaw =
-    configuredAuthPublicBaseUrlRaw ?? managedRuntimePublicUrl;
+  ].find((value): value is string => typeof value === "string" && value.trim().length > 0);
+  const managedRuntimePublicUrl = process.env.TASKCORE_MANAGED_RUNTIME_PUBLIC_URL?.trim() || undefined;
+  const authPublicBaseUrlRaw = configuredAuthPublicBaseUrlRaw ?? managedRuntimePublicUrl;
   const authPublicBaseUrl = authPublicBaseUrlRaw?.trim() || undefined;
   const authBaseUrlMode: AuthBaseUrlMode =
     authBaseUrlModeFromEnv ??
     (configuredAuthPublicBaseUrlRaw === undefined && managedRuntimePublicUrl
       ? "explicit"
-      : (fileConfig?.auth?.baseUrlMode ??
-        (authPublicBaseUrl ? "explicit" : "auto")));
+      : fileConfig?.auth?.baseUrlMode ?? (authPublicBaseUrl ? "explicit" : "auto"));
   const disableSignUpFromEnv = process.env.TASKCORE_AUTH_DISABLE_SIGN_UP;
   const authDisableSignUp: boolean =
     disableSignUpFromEnv !== undefined
@@ -283,25 +247,23 @@ export function loadConfig(): Config {
   const allowedHostnamesFromEnvRaw = process.env.TASKCORE_ALLOWED_HOSTNAMES;
   const allowedHostnamesFromEnv = allowedHostnamesFromEnvRaw
     ? allowedHostnamesFromEnvRaw
-        .split(",")
-        .map((value) => value.trim().toLowerCase())
-        .filter((value) => value.length > 0)
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter((value) => value.length > 0)
     : null;
   const publicUrlHostname = authPublicBaseUrl
     ? (() => {
-        try {
-          return new URL(authPublicBaseUrl).hostname.trim().toLowerCase();
-        } catch {
-          return null;
-        }
-      })()
+      try {
+        return new URL(authPublicBaseUrl).hostname.trim().toLowerCase();
+      } catch {
+        return null;
+      }
+    })()
     : null;
   const allowedHostnames = Array.from(
     new Set(
       [
-        ...(allowedHostnamesFromEnv ??
-          fileConfig?.server.allowedHostnames ??
-          []),
+        ...(allowedHostnamesFromEnv ?? fileConfig?.server.allowedHostnames ?? []),
         ...(publicUrlHostname ? [publicUrlHostname] : []),
       ]
         .map((value) => value.trim().toLowerCase())
@@ -338,17 +300,57 @@ export function loadConfig(): Config {
   // becomes terminal before it archives the workspace. A person can reopen the
   // work inside this window. A value of 0 disables the cooldown and restores
   // immediate reaping. A negative or non-numeric value falls back to the
-  // default. The day granularity and the default of 7 obey the
-  // TASKCORE_DB_BACKUP_RETENTION_DAYS precedent above.
+  // default. The day granularity obeys the TASKCORE_DB_BACKUP_RETENTION_DAYS
+  // precedent above. The default is 1 day: regenerable files are compacted
+  // after a few hours anyway, so a longer hold only keeps source checkouts of
+  // delivered work, and a recurring task produces one workspace per run.
   const workspaceReaperCooldownDaysEnv =
     process.env.TASKCORE_WORKSPACE_REAPER_COOLDOWN_DAYS?.trim();
   const workspaceReaperCooldownDaysRaw = Number(workspaceReaperCooldownDaysEnv);
   const workspaceReaperCooldownDays =
-    workspaceReaperCooldownDaysEnv &&
-    Number.isFinite(workspaceReaperCooldownDaysRaw) &&
-    workspaceReaperCooldownDaysRaw >= 0
+    workspaceReaperCooldownDaysEnv
+      && Number.isFinite(workspaceReaperCooldownDaysRaw)
+      && workspaceReaperCooldownDaysRaw >= 0
       ? workspaceReaperCooldownDaysRaw
-      : 7;
+      : 1;
+  // The terminal-workspace reaper removes regenerable files (installed
+  // dependencies, build output, tool caches) from a terminal workspace this
+  // many hours after its issue tree becomes terminal. The worktree and every
+  // source file stay; a resumed task regenerates the files when its workspace
+  // is provisioned again. 0 compacts on the next sweep. A negative, empty, or
+  // non-numeric value falls back to the default of 1 hour.
+  // TASKCORE_WORKSPACE_COMPACTION_ENABLED=false turns compaction off.
+  const workspaceCompactionDelayHoursEnv =
+    process.env.TASKCORE_WORKSPACE_COMPACTION_DELAY_HOURS?.trim();
+  const workspaceCompactionDelayHoursRaw = Number(workspaceCompactionDelayHoursEnv);
+  const workspaceCompactionDelayHours =
+    process.env.TASKCORE_WORKSPACE_COMPACTION_ENABLED?.trim().toLowerCase() === "false"
+      ? null
+      : workspaceCompactionDelayHoursEnv
+          && Number.isFinite(workspaceCompactionDelayHoursRaw)
+          && workspaceCompactionDelayHoursRaw >= 0
+        ? workspaceCompactionDelayHoursRaw
+        : 1;
+  // Skill version retention removes materialized version directories under
+  // `skills/<companyId>/__versions__/` that no current version, agent pin, or
+  // live run uses. It keeps this many newest versions per skill as a warm
+  // cache. A version directory used within the grace window also stays. A
+  // removed directory is written again from its version row on next use.
+  // Negative, empty, or non-numeric values fall back to the defaults.
+  const nonNegativeIntegerEnv = (name: string, fallback: number) => {
+    const raw = process.env[name]?.trim();
+    const value = Number(raw);
+    return raw && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+  };
+  const skillVersionRetentionKeepNewest = nonNegativeIntegerEnv("TASKCORE_SKILL_VERSION_RETENTION_KEEP", 0);
+  const skillVersionRetentionGraceMinutes = nonNegativeIntegerEnv("TASKCORE_SKILL_VERSION_RETENTION_GRACE_MINUTES", 60);
+  const nativeHarnessBackupExpirationDays = Math.max(1, nonNegativeIntegerEnv("TASKCORE_NATIVE_HARNESS_BACKUP_EXPIRATION_DAYS", 7));
+  const nativeRunnerEvidenceRetentionDays = Math.max(1, nonNegativeIntegerEnv("TASKCORE_NATIVE_RUNNER_EVIDENCE_RETENTION_DAYS", 7));
+  const nativeWorkspaceSyncRetentionDays = Math.max(1, nonNegativeIntegerEnv("TASKCORE_NATIVE_WORKSPACE_SYNC_RETENTION_DAYS", 7));
+  const gitRestorePointRetentionDays = Math.max(1, nonNegativeIntegerEnv("TASKCORE_GIT_RESTORE_POINT_RETENTION_DAYS", 90));
+  const gitRestorePointTerminalDelayDays = nonNegativeIntegerEnv("TASKCORE_GIT_RESTORE_POINT_TERMINAL_DELAY_DAYS", 3);
+  const gitRestorePointIdleDays = nonNegativeIntegerEnv("TASKCORE_GIT_RESTORE_POINT_IDLE_DAYS", 7);
+  const taskDirectoryOrphanGraceDays = Math.max(1, nonNegativeIntegerEnv("TASKCORE_TASK_DIRECTORY_ORPHAN_GRACE_DAYS", 7));
   const bindValidationErrors = validateConfiguredBindMode({
     deploymentMode,
     deploymentExposure,
@@ -387,52 +389,82 @@ export function loadConfig(): Config {
     databaseUrl: process.env.DATABASE_URL ?? fileDbUrl,
     databaseMigrationUrl: process.env.DATABASE_MIGRATION_URL,
     embeddedPostgresDataDir: resolveHomeAwarePath(
-      fileConfig?.database.embeddedPostgresDataDir ??
-        resolveDefaultEmbeddedPostgresDir(),
+      fileConfig?.database.embeddedPostgresDataDir ?? resolveDefaultEmbeddedPostgresDir(),
     ),
     embeddedPostgresPort: fileConfig?.database.embeddedPostgresPort ?? 54329,
     databaseBackupEnabled,
     databaseBackupIntervalMinutes,
     databaseBackupRetentionDays,
     databaseBackupDir,
+    gitCacheExpirationEnabled: process.env.TASKCORE_GIT_CACHE_EXPIRATION_ENABLED === "true",
+    gitBaseExpirationEnabled: process.env.TASKCORE_GIT_BASE_EXPIRATION_ENABLED === "true",
+    gitCacheExpirationDryRun: process.env.TASKCORE_GIT_CACHE_EXPIRATION_DRY_RUN !== "false",
+    isolatedSourceRehomeEnabled: process.env.TASKCORE_ISOLATED_SOURCE_REHOME_ENABLED === "true",
+    isolatedSourceRehomeDryRun: process.env.TASKCORE_ISOLATED_SOURCE_REHOME_DRY_RUN === "true",
+    nestedCloneMigrationEnabled: process.env.TASKCORE_NESTED_CLONE_MIGRATION_ENABLED === "true",
+    nestedCloneMigrationDryRun: process.env.TASKCORE_NESTED_CLONE_MIGRATION_DRY_RUN === "true",
     workspaceReaperCooldownDays,
+    workspaceCompactionDelayHours,
+    skillVersionRetentionEnabled: process.env.TASKCORE_SKILL_VERSION_RETENTION_ENABLED !== "false",
+    skillVersionRetentionDryRun: process.env.TASKCORE_SKILL_VERSION_RETENTION_DRY_RUN === "true",
+    skillVersionRetentionKeepNewest,
+    skillVersionRetentionGraceMinutes,
+    nativeHarnessBackupExpirationEnabled: process.env.TASKCORE_NATIVE_HARNESS_BACKUP_EXPIRATION_ENABLED !== "false",
+    nativeHarnessBackupExpirationDryRun: process.env.TASKCORE_NATIVE_HARNESS_BACKUP_EXPIRATION_DRY_RUN === "true",
+    nativeHarnessBackupExpirationDays,
+    nativeRunnerEvidenceRetentionDays,
+    nativeWorkspaceSyncRetentionEnabled: process.env.TASKCORE_NATIVE_WORKSPACE_SYNC_RETENTION_ENABLED !== "false",
+    nativeWorkspaceSyncRetentionDryRun: process.env.TASKCORE_NATIVE_WORKSPACE_SYNC_RETENTION_DRY_RUN === "true",
+    nativeWorkspaceSyncRetentionDays,
+    gitRestorePointRetentionDays,
+    gitRestorePointsEnabled: process.env.TASKCORE_GIT_RESTORE_POINTS_ENABLED === "true",
+    gitRestorePointTerminalDelayDays,
+    gitRestorePointIdleDays,
+    taskDirectoryRetentionEnabled: process.env.TASKCORE_TASK_DIRECTORY_RETENTION_ENABLED === "true",
+    taskDirectoryRetentionDryRun: process.env.TASKCORE_TASK_DIRECTORY_RETENTION_DRY_RUN !== "false",
+    taskDirectoryOrphanGraceDays,
     serveUi:
       process.env.SERVE_UI !== undefined
         ? process.env.SERVE_UI === "true"
-        : (fileConfig?.server.serveUi ?? true),
+        : fileConfig?.server.serveUi ?? true,
     uiDevMiddleware: process.env.TASKCORE_UI_DEV_MIDDLEWARE === "true",
     secretsProvider,
     secretsStrictMode,
-    secretsMasterKeyFilePath: resolveHomeAwarePath(
-      process.env.TASKCORE_SECRETS_MASTER_KEY_FILE ??
-        fileSecrets?.localEncrypted.keyFilePath ??
-        resolveDefaultSecretsKeyFilePath(),
-    ),
-    storageProvider,
-    storageLocalDiskBaseDir,
-    storageS3Bucket,
-    storageS3Region,
-    storageS3Endpoint,
-    storageS3Prefix,
-    storageS3ForcePathStyle,
-    storageVercelBlobAccess,
-    storageVercelBlobPrefix,
-    storageVercelBlobToken,
-    storageVercelBlobStoreId,
+    secretsMasterKeyFilePath:
+      resolveHomeAwarePath(
+        process.env.TASKCORE_SECRETS_MASTER_KEY_FILE ??
+          fileSecrets?.localEncrypted.keyFilePath ??
+          resolveDefaultSecretsKeyFilePath(),
+      ),
+    ...storage,
     feedbackExportBackendUrl,
     feedbackExportBackendToken,
-    heartbeatSchedulerEnabled:
-      process.env.HEARTBEAT_SCHEDULER_ENABLED !== "false",
-    heartbeatSchedulerIntervalMs: Math.max(
-      10000,
-      Number(process.env.HEARTBEAT_SCHEDULER_INTERVAL_MS) || 30000,
-    ),
+    heartbeatSchedulerEnabled: process.env.HEARTBEAT_SCHEDULER_ENABLED !== "false",
+    heartbeatSchedulerIntervalMs: Math.max(10000, Number(process.env.HEARTBEAT_SCHEDULER_INTERVAL_MS) || 30000),
     companyDeletionEnabled,
     telemetryEnabled: fileConfig?.telemetry?.enabled ?? true,
-    announcementsEnabled:
-      process.env.TASKCORE_ANNOUNCEMENTS_ENABLED !== "false",
-    announcementsFeedUrl:
-      process.env.TASKCORE_ANNOUNCEMENTS_FEED_URL?.trim() ||
-      "https://pages.taskcore.ing/announcements/v1/current.json",
+    announcementsEnabled: process.env.TASKCORE_ANNOUNCEMENTS_ENABLED !== "false",
+    announcementsFeedUrl: process.env.TASKCORE_ANNOUNCEMENTS_FEED_URL?.trim() || "https://pages.taskcore.khulnasoft.com/announcements/v1/current.json",
   };
+}
+
+export type CloudBootstrapConfig = {
+  databaseMode: "postgres";
+  databaseUrl: string;
+  databaseMigrationUrl: string | undefined;
+};
+
+export function loadCloudBootstrapConfig(): CloudBootstrapConfig {
+  if (!isCloudManagedInstance()) throw new Error("Cloud bootstrap configuration requires a managed instance");
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) throw new StartupRefusalError("database-contract-unmet", "Cloud bootstrap requires DATABASE_URL from the environment");
+  const migrationUrl = process.env.DATABASE_MIGRATION_URL?.trim() || undefined;
+  for (const [name, value] of [["DATABASE_URL", url], ["DATABASE_MIGRATION_URL", migrationUrl]]) {
+    if (!value) continue;
+    let parsed: URL;
+    try { parsed = new URL(value); } catch { throw new Error(`Cloud bootstrap ${name} must use PostgreSQL`); }
+    if (!["postgres:", "postgresql:"].includes(parsed.protocol)) throw new Error(`Cloud bootstrap ${name} must use PostgreSQL`);
+  }
+  validateManagedCloudBootstrapPrerequisites({ databaseUrl: url }, process.env);
+  return { databaseMode: "postgres", databaseUrl: url, databaseMigrationUrl: migrationUrl };
 }
