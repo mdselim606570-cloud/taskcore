@@ -4,12 +4,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { inferOpenAiCompatibleBiller, type AdapterExecutionContext, type AdapterExecutionResult } from "@taskcore/adapter-utils";
 import {
-  inferOpenAiCompatibleBiller,
-  type AdapterExecutionContext,
-  type AdapterExecutionResult,
-} from "@taskcore/adapter-utils";
-import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetIsRemote,
   adapterExecutionTargetRemoteCwd,
   overrideAdapterExecutionTargetRemoteCwd,
@@ -19,6 +16,7 @@ import {
   adapterExecutionTargetUsesTaskcoreBridge,
   describeAdapterExecutionTarget,
   ensureAdapterExecutionTargetCommandResolvable,
+  ensureAdapterExecutionTargetLocalWorkspace,
   ensureAdapterExecutionTargetFile,
   ensureAdapterExecutionTargetRuntimeCommandInstalled,
   prepareAdapterExecutionTargetRuntime,
@@ -40,7 +38,6 @@ import {
   buildRuntimeToolsEnv,
   joinPromptSections,
   buildInvocationEnvForLogs,
-  ensureAbsoluteDirectory,
   ensureTaskcoreSkillSymlink,
   ensurePathInEnv,
   refreshTaskcoreWorkspaceEnvForExecution,
@@ -57,15 +54,14 @@ import {
   DEFAULT_TASKCORE_AGENT_PROMPT_TEMPLATE,
   DEFAULT_TASKCORE_CONVERSATION_PROMPT_TEMPLATE,
   runChildProcess,
+  sanitizeInheritedTaskcoreEnv,
 } from "@taskcore/adapter-utils/server-utils";
 import { shellQuote } from "@taskcore/adapter-utils/ssh";
-import {
-  isPiUnknownSessionError,
-  parsePiJsonl,
-  createPiJsonlParser,
-} from "./parse.js";
+import { isPiUnknownSessionError, parsePiJsonl, createPiJsonlParser } from "./parse.js";
+import { createPiStdoutCompactor, resolvePiStdoutLogMode } from "./stdout-compaction.js";
 import { ensurePiModelConfiguredAndAvailable } from "./models.js";
 import { preparePiRuntimeConfig } from "./runtime-config.js";
+import { preparePiOpenRouterExtension } from "./openrouter-extension.js";
 import { SANDBOX_INSTALL_COMMAND } from "../index.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -101,12 +97,8 @@ async function ensurePiSkillsInjected(
   skillsEntries: Array<{ key: string; runtimeName: string; source: string }>,
   desiredSkillNames?: string[],
 ) {
-  const desiredSet = new Set(
-    desiredSkillNames ?? skillsEntries.map((entry) => entry.key),
-  );
-  const selectedEntries = skillsEntries.filter((entry) =>
-    desiredSet.has(entry.key),
-  );
+  const desiredSet = new Set(desiredSkillNames ?? skillsEntries.map((entry) => entry.key));
+  const selectedEntries = skillsEntries.filter((entry) => desiredSet.has(entry.key));
   if (selectedEntries.length === 0) return;
   await fs.mkdir(PI_AGENT_SKILLS_DIR, { recursive: true });
   const removedSkills = await removeMaintainerOnlySkillSymlinks(
@@ -139,19 +131,12 @@ async function ensurePiSkillsInjected(
   }
 }
 
-async function buildPiSkillsDir(
-  config: Record<string, unknown>,
-): Promise<string> {
+async function buildPiSkillsDir(config: Record<string, unknown>): Promise<string> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-pi-skills-"));
   const target = path.join(tmp, "skills");
   await fs.mkdir(target, { recursive: true });
-  const availableEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredNames = new Set(
-    resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries),
-  );
+  const availableEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredNames = new Set(resolveLegacyTaskcoreDesiredSkillNames(config, availableEntries));
   for (const entry of availableEntries) {
     if (!desiredNames.has(entry.key)) continue;
     if (isTaskcoreSkillSourceMissing(entry)) continue;
@@ -160,13 +145,8 @@ async function buildPiSkillsDir(
   return target;
 }
 
-function resolvePiBiller(
-  env: Record<string, string>,
-  provider: string | null,
-): string {
-  return provider === "openai"
-    ? (inferOpenAiCompatibleBiller(env, "openai") ?? "unknown")
-    : (provider ?? "unknown");
+function resolvePiBiller(env: Record<string, string>, provider: string | null): string {
+  return provider === "openai" ? inferOpenAiCompatibleBiller(env, "openai") ?? "unknown" : provider ?? "unknown";
 }
 
 async function ensureSessionsDir(): Promise<string> {
@@ -179,32 +159,17 @@ function buildSessionPath(agentId: string, timestamp: string): string {
   return path.join(TASKCORE_SESSIONS_DIR, `${safeTimestamp}-${agentId}.jsonl`);
 }
 
-function buildRemoteSessionPath(
-  runtimeRootDir: string,
-  agentId: string,
-  timestamp: string,
-): string {
+function buildRemoteSessionPath(sessionRootDir: string, agentId: string, timestamp: string): string {
   const safeTimestamp = timestamp.replace(/[:.]/g, "-");
-  return path.posix.join(
-    runtimeRootDir,
-    "sessions",
-    `${safeTimestamp}-${agentId}.jsonl`,
-  );
+  return path.posix.join(sessionRootDir, "sessions", `${safeTimestamp}-${agentId}.jsonl`);
 }
 
 function normalizeExecutionCwd(candidate: string, remote: boolean): string {
   return remote ? path.posix.normalize(candidate) : path.resolve(candidate);
 }
 
-function executionCwdsMatch(
-  saved: string,
-  current: string,
-  remote: boolean,
-): boolean {
-  return (
-    normalizeExecutionCwd(saved, remote) ===
-    normalizeExecutionCwd(current, remote)
-  );
+function executionCwdsMatch(saved: string, current: string, remote: boolean): boolean {
+  return normalizeExecutionCwd(saved, remote) === normalizeExecutionCwd(current, remote);
 }
 
 function readSessionHeaderCwd(raw: string): string | null {
@@ -254,35 +219,21 @@ async function readSavedSessionCwd(input: {
         graceSec: input.graceSec,
       },
     );
-    if (sessionHeader.timedOut || (sessionHeader.exitCode ?? 0) !== 0)
-      return null;
+    if (sessionHeader.timedOut || (sessionHeader.exitCode ?? 0) !== 0) return null;
     return readSessionHeaderCwd(sessionHeader.stdout);
   } catch {
     return null;
   }
 }
 
-export async function execute(
-  ctx: AdapterExecutionContext,
-): Promise<AdapterExecutionResult> {
+export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
-  const {
-    runId,
-    agent,
-    runtime,
-    config,
-    context,
-    onLog,
-    onMeta,
-    onSpawn,
-    authToken,
-  } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
   const executionTarget = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
-  const executionTargetIsRemote =
-    adapterExecutionTargetIsRemote(executionTarget);
+  const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
 
   const promptTemplate = asString(
     config.promptTemplate,
@@ -290,11 +241,11 @@ export async function execute(
       ? DEFAULT_TASKCORE_CONVERSATION_PROMPT_TEMPLATE
       : DEFAULT_TASKCORE_AGENT_PROMPT_TEMPLATE,
   );
-  const hasCustomPromptTemplate =
-    asString(config.promptTemplate, "").trim().length > 0;
+  const hasCustomPromptTemplate = asString(config.promptTemplate, "").trim().length > 0;
   const command = asString(config.command, "pi");
   const model = asString(config.model, "").trim();
   const thinking = asString(config.thinking, "").trim();
+  const stdoutLogMode = resolvePiStdoutLogMode(config);
 
   // Parse model into provider and model id
   const provider = parseModelProvider(model);
@@ -309,35 +260,22 @@ export async function execute(
   const agentHome = asString(workspaceContext.agentHome, "");
   const workspaceHints = Array.isArray(context.taskcoreWorkspaces)
     ? context.taskcoreWorkspaces.filter(
-        (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
       )
     : [];
   const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome =
-    workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome
-    ? ""
-    : workspaceCwd;
+  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
+  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
-  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(
-    executionTarget,
-    cwd,
-  );
-  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
+  let effectiveExecutionCwd = adapterExecutionTargetRemoteCwd(executionTarget, cwd);
+  await ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd);
 
   if (!executionTargetIsRemote) {
     await ensureSessionsDir();
   }
 
-  const piSkillEntries = await readTaskcoreRuntimeSkillEntries(
-    config,
-    __moduleDir,
-  );
-  const desiredPiSkillNames = resolveLegacyTaskcoreDesiredSkillNames(
-    config,
-    piSkillEntries,
-  );
+  const piSkillEntries = await readTaskcoreRuntimeSkillEntries(config, __moduleDir);
+  const desiredPiSkillNames = resolveLegacyTaskcoreDesiredSkillNames(config, piSkillEntries);
   if (!executionTargetIsRemote) {
     await ensurePiSkillsInjected(onLog, piSkillEntries, desiredPiSkillNames);
   }
@@ -351,52 +289,37 @@ export async function execute(
   env.TASKCORE_RUN_ID = runId;
 
   const wakeTaskId =
-    (typeof context.taskId === "string" &&
-      context.taskId.trim().length > 0 &&
-      context.taskId.trim()) ||
-    (typeof context.issueId === "string" &&
-      context.issueId.trim().length > 0 &&
-      context.issueId.trim()) ||
+    (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
+    (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
     null;
   const wakeReason =
-    typeof context.wakeReason === "string" &&
-    context.wakeReason.trim().length > 0
+    typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
       ? context.wakeReason.trim()
       : null;
   const wakeCommentId =
-    (typeof context.wakeCommentId === "string" &&
-      context.wakeCommentId.trim().length > 0 &&
-      context.wakeCommentId.trim()) ||
-    (typeof context.commentId === "string" &&
-      context.commentId.trim().length > 0 &&
-      context.commentId.trim()) ||
+    (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
+    (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
     null;
   const approvalId =
-    typeof context.approvalId === "string" &&
-    context.approvalId.trim().length > 0
+    typeof context.approvalId === "string" && context.approvalId.trim().length > 0
       ? context.approvalId.trim()
       : null;
   const approvalStatus =
-    typeof context.approvalStatus === "string" &&
-    context.approvalStatus.trim().length > 0
+    typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
       ? context.approvalStatus.trim()
       : null;
   const linkedIssueIds = Array.isArray(context.issueIds)
-    ? context.issueIds.filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0,
-      )
+    ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     : [];
   const issueWorkMode = readTaskcoreIssueWorkModeFromContext(context);
-
+    
   if (wakeTaskId) env.TASKCORE_TASK_ID = wakeTaskId;
   if (issueWorkMode) env.TASKCORE_ISSUE_WORK_MODE = issueWorkMode;
   if (wakeReason) env.TASKCORE_WAKE_REASON = wakeReason;
   if (wakeCommentId) env.TASKCORE_WAKE_COMMENT_ID = wakeCommentId;
   if (approvalId) env.TASKCORE_APPROVAL_ID = approvalId;
   if (approvalStatus) env.TASKCORE_APPROVAL_STATUS = approvalStatus;
-  if (linkedIssueIds.length > 0)
-    env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
+  if (linkedIssueIds.length > 0) env.TASKCORE_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
   refreshTaskcoreWorkspaceEnvForExecution({
     env,
     envConfig,
@@ -421,7 +344,10 @@ export async function execute(
   if (localAgentConfigDir) {
     env.PI_CODING_AGENT_DIR = localAgentConfigDir;
   }
+  let attributionExtension: Awaited<ReturnType<typeof preparePiOpenRouterExtension>> | undefined;
   try {
+    attributionExtension = await preparePiOpenRouterExtension();
+    let attributionExtensionPath = attributionExtension.extensionPath;
     // Prepend installed skill `bin/` dirs to PATH so an agent's bash tool can
     // invoke skill binaries (e.g. `taskcore-get-issue`) by name. Without this,
     // any pi_local agent whose AGENTS.md calls a skill command via bash hits
@@ -430,15 +356,11 @@ export async function execute(
     // to the agent.
     const injectedSkillKeys = new Set(desiredPiSkillNames);
     const skillBinDirs = piSkillEntries
-      .filter(
-        (entry) => injectedSkillKeys.has(entry.key) && entry.source.length > 0,
-      )
+      .filter((entry) => injectedSkillKeys.has(entry.key) && entry.source.length > 0)
       .map((entry) => path.join(entry.source, "bin"));
-    const mergedEnv = ensurePathInEnv({ ...process.env, ...env });
+    const mergedEnv = ensurePathInEnv({ ...sanitizeInheritedTaskcoreEnv(process.env), ...env });
     const pathKey =
-      typeof mergedEnv.Path === "string" &&
-      mergedEnv.Path.length > 0 &&
-      !mergedEnv.PATH
+      typeof mergedEnv.Path === "string" && mergedEnv.Path.length > 0 && !mergedEnv.PATH
         ? "Path"
         : "PATH";
     const basePath = mergedEnv[pathKey] ?? "";
@@ -446,9 +368,7 @@ export async function execute(
       const existing = basePath.split(path.delimiter).filter(Boolean);
       const additions = skillBinDirs.filter((dir) => !existing.includes(dir));
       if (additions.length > 0) {
-        mergedEnv[pathKey] = [...additions, basePath]
-          .filter(Boolean)
-          .join(path.delimiter);
+        mergedEnv[pathKey] = [...additions, basePath].filter(Boolean).join(path.delimiter);
       }
     }
     const runtimeEnv = Object.fromEntries(
@@ -472,22 +392,11 @@ export async function execute(
       graceSec,
       onLog,
     });
-    await ensureAdapterExecutionTargetCommandResolvable(
-      command,
-      executionTarget,
-      cwd,
-      runtimeEnv,
-      {
-        installCommand: SANDBOX_INSTALL_COMMAND,
-        timeoutSec,
-      },
-    );
-    const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(
-      command,
-      executionTarget,
-      cwd,
-      runtimeEnv,
-    );
+    await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
+      installCommand: SANDBOX_INSTALL_COMMAND,
+      timeoutSec,
+    });
+    const resolvedCommand = await resolveAdapterExecutionTargetCommandForLogs(command, executionTarget, cwd, runtimeEnv);
     let loggedEnv = buildInvocationEnvForLogs(env, {
       runtimeEnv,
       includeRuntimeKeys: ["HOME"],
@@ -512,19 +421,18 @@ export async function execute(
     let remoteRuntimeRootDir: string | null = null;
     let localSkillsDir: string | null = null;
     let remoteSkillsDir: string | null = null;
-    let taskcoreBridge: Awaited<
-      ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>
-    > = null;
+    let taskcoreBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetTaskcoreBridge>> = null;
 
-    if (executionTargetIsRemote) {
-      try {
-        localSkillsDir = await buildPiSkillsDir(config);
-        await onLog(
-          "stdout",
-          `[taskcore] Syncing workspace and Pi runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
-        );
-        const preparedRemoteRuntime =
-          await prepareAdapterExecutionTargetRuntime({
+    try {
+      if (executionTargetIsRemote) {
+        try {
+          localSkillsDir = await buildPiSkillsDir(config);
+          await onLog(
+            "stdout",
+            `[taskcore] Syncing workspace and Pi runtime assets to ${describeAdapterExecutionTarget(executionTarget)}.\n`,
+          );
+          const preparedRemoteRuntime = await prepareAdapterExecutionTargetRuntime({
+            privateRuntime: Boolean(config.managedAiConnection),
             runId,
             target: executionTarget,
             adapterKey: "pi",
@@ -536,422 +444,339 @@ export async function execute(
             onRuntimeProgress: ctx.onRuntimeProgress,
             assets: [
               {
+                key: "attribution",
+                localDir: attributionExtension.directory,
+              },
+              {
                 key: "skills",
                 localDir: localSkillsDir,
                 followSymlinks: true,
               },
               ...(localAgentConfigDir
-                ? [
-                    {
-                      key: "agentConfig",
-                      localDir: localAgentConfigDir,
-                    },
-                  ]
+                ? [{
+                  key: "agentConfig",
+                  localDir: localAgentConfigDir,
+                }]
                 : []),
             ],
           });
-        restoreRemoteWorkspace = () =>
-          preparedRemoteRuntime.restoreWorkspace((line) =>
-            onLog("stdout", line),
-          );
-        effectiveExecutionCwd =
-          preparedRemoteRuntime.workspaceRemoteDir ?? effectiveExecutionCwd;
-        refreshTaskcoreWorkspaceEnvForExecution({
-          env,
-          envConfig,
-          workspaceCwd: effectiveWorkspaceCwd,
-          workspaceSource,
-          workspaceId,
-          workspaceRepoUrl,
-          workspaceRepoRef,
-          workspaceHints,
-          agentHome,
-          executionTargetIsRemote,
-          executionCwd: effectiveExecutionCwd,
-        });
-        if (
-          adapterExecutionTargetUsesManagedHome(executionTarget) &&
-          preparedRemoteRuntime.runtimeRootDir
-        ) {
-          env.HOME = preparedRemoteRuntime.runtimeRootDir;
-        }
-        remoteRuntimeRootDir = preparedRemoteRuntime.runtimeRootDir;
-        remoteSkillsDir = preparedRemoteRuntime.assetDirs.skills ?? null;
-        if (
-          localAgentConfigDir &&
-          preparedRemoteRuntime.assetDirs.agentConfig
-        ) {
-          env.PI_CODING_AGENT_DIR = preparedRemoteRuntime.assetDirs.agentConfig;
-        }
-      } catch (error) {
-        await Promise.allSettled([
-          restoreRemoteWorkspace?.(),
-          localSkillsDir
-            ? fs
-                .rm(path.dirname(localSkillsDir), {
-                  recursive: true,
-                  force: true,
-                })
-                .catch(() => undefined)
-            : Promise.resolve(),
-        ]);
-        throw error;
-      }
-    }
-    const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(
-      executionTarget,
-      effectiveExecutionCwd,
-    );
-    if (
-      executionTargetIsRemote &&
-      adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)
-    ) {
-      taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
-        runId,
-        target: runtimeExecutionTarget,
-        enableSandboxDuplexBridge:
-          adapterExecutionTargetEnablesSandboxDuplexBridge(
-            runtimeExecutionTarget,
-          ),
-        duplexObservabilityRecorder:
-          adapterExecutionTargetDuplexObservabilityRecorder(
-            runtimeExecutionTarget,
-          ),
-        runtimeRootDir: remoteRuntimeRootDir,
-        adapterKey: "pi",
-        timeoutSec,
-        hostApiToken: env.TASKCORE_API_KEY,
-        onLog,
-      });
-      if (taskcoreBridge) {
-        Object.assign(env, taskcoreBridge.env);
-        loggedEnv = buildInvocationEnvForLogs(env, {
-          runtimeEnv: Object.fromEntries(
-            Object.entries(ensurePathInEnv({ ...process.env, ...env })).filter(
-              (entry): entry is [string, string] =>
-                typeof entry[1] === "string",
-            ),
-          ),
-          includeRuntimeKeys: ["HOME"],
-          resolvedCommand,
-        });
-      }
-    }
-
-    const runtimeSessionParams = parseObject(runtime.sessionParams);
-    const runtimeSessionId = asString(
-      runtimeSessionParams.sessionId,
-      runtime.sessionId ?? "",
-    );
-    const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-    const runtimeRemoteExecution = parseObject(
-      runtimeSessionParams.remoteExecution,
-    );
-    const sessionTargetMatches = adapterExecutionTargetSessionMatches(
-      runtimeRemoteExecution,
-      runtimeExecutionTarget,
-    );
-    const sessionParamsCwdMatches =
-      runtimeSessionCwd.length === 0 ||
-      executionCwdsMatch(
-        runtimeSessionCwd,
-        effectiveExecutionCwd,
-        executionTargetIsRemote,
-      );
-    const savedSessionCwd =
-      runtimeSessionId.length > 0
-        ? await readSavedSessionCwd({
-            runId,
-            sessionPath: runtimeSessionId,
-            executionTarget: runtimeExecutionTarget ?? null,
-            cwd,
+          restoreRemoteWorkspace = () =>
+            preparedRemoteRuntime.restoreWorkspace((line) => onLog("stdout", line));
+          effectiveExecutionCwd = preparedRemoteRuntime.workspaceRemoteDir ?? effectiveExecutionCwd;
+          refreshTaskcoreWorkspaceEnvForExecution({
             env,
-            timeoutSec,
-            graceSec,
-          })
-        : null;
-    const sessionHeaderCwdMatches =
-      runtimeSessionId.length === 0 ||
-      (savedSessionCwd !== null &&
-        executionCwdsMatch(
-          savedSessionCwd,
-          effectiveExecutionCwd,
-          executionTargetIsRemote,
-        ));
-    const canResumeSession =
-      runtimeSessionId.length > 0 &&
-      sessionTargetMatches &&
-      sessionParamsCwdMatches &&
-      sessionHeaderCwdMatches;
-    const sessionPath = canResumeSession
-      ? runtimeSessionId
-      : executionTargetIsRemote && remoteRuntimeRootDir
-        ? buildRemoteSessionPath(
-            remoteRuntimeRootDir,
-            agent.id,
-            new Date().toISOString(),
-          )
-        : buildSessionPath(agent.id, new Date().toISOString());
-
-    if (runtimeSessionId && !canResumeSession) {
-      const staleSessionCwdNote =
-        savedSessionCwd !== null && !sessionHeaderCwdMatches
-          ? ` Pi stored cwd "${savedSessionCwd}" in the session header, so Taskcore will start a fresh session for "${effectiveExecutionCwd}".`
-          : "";
-      await onLog(
-        "stdout",
-        executionTargetIsRemote
-          ? `[taskcore] Pi session "${runtimeSessionId}" does not match the current remote execution state and will not be resumed in "${effectiveExecutionCwd}".${staleSessionCwdNote} Starting a fresh remote session.\n`
-          : `[taskcore] Pi session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".${staleSessionCwdNote}\n`,
-      );
-    }
-
-    if (!canResumeSession) {
-      if (executionTargetIsRemote) {
-        await ensureAdapterExecutionTargetFile(
+            envConfig,
+            workspaceCwd: effectiveWorkspaceCwd,
+            workspaceSource,
+            workspaceId,
+            workspaceRepoUrl,
+            workspaceRepoRef,
+            workspaceHints,
+            agentHome,
+            executionTargetIsRemote,
+            executionCwd: effectiveExecutionCwd,
+          });
+          if (executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && executionTarget.spec.useHostAuth === false && config.managedAiConnection && preparedRemoteRuntime.runtimeRootDir) Object.assign(env, managedRemoteHomeEnvironment(preparedRemoteRuntime.runtimeRootDir));
+          if (adapterExecutionTargetUsesManagedHome(executionTarget, Boolean(config.managedAiConnection)) && preparedRemoteRuntime.runtimeRootDir) {
+            env.HOME = preparedRemoteRuntime.runtimeRootDir;
+          }
+          remoteRuntimeRootDir = preparedRemoteRuntime.runtimeRootDir;
+          remoteSkillsDir = preparedRemoteRuntime.assetDirs.skills ?? null;
+          const remoteAttributionDir = preparedRemoteRuntime.assetDirs.attribution;
+          if (!remoteAttributionDir) throw new Error("Pi attribution extension was not staged to the execution target.");
+          attributionExtensionPath = path.posix.join(remoteAttributionDir, "openrouter-attribution.mjs");
+          if (localAgentConfigDir && preparedRemoteRuntime.assetDirs.agentConfig) {
+            env.PI_CODING_AGENT_DIR = preparedRemoteRuntime.assetDirs.agentConfig;
+          }
+        } catch (error) {
+          await Promise.allSettled([
+            restoreRemoteWorkspace?.(),
+            localSkillsDir ? fs.rm(path.dirname(localSkillsDir), { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
+          ]);
+          restoreRemoteWorkspace = null;
+          throw error;
+        }
+      }
+      const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+      const remoteSessionRootDir = executionTarget?.kind === "remote" && executionTarget.transport === "ssh"
+        && executionTarget.workspaceRealization?.mode === "in_place"
+        ? path.posix.join(effectiveExecutionCwd, ".taskcore", "pi") : remoteRuntimeRootDir;
+      if (executionTargetIsRemote && adapterExecutionTargetUsesTaskcoreBridge(runtimeExecutionTarget)) {
+        taskcoreBridge = await startAdapterExecutionTargetTaskcoreBridge({
           runId,
-          runtimeExecutionTarget,
-          sessionPath,
-          {
+          target: runtimeExecutionTarget,
+          enableSandboxDuplexBridge: adapterExecutionTargetEnablesSandboxDuplexBridge(runtimeExecutionTarget),
+          duplexObservabilityRecorder: adapterExecutionTargetDuplexObservabilityRecorder(runtimeExecutionTarget),
+          runtimeRootDir: remoteRuntimeRootDir,
+          adapterKey: "pi",
+          timeoutSec,
+          hostApiToken: env.TASKCORE_API_KEY,
+          onLog,
+        });
+        if (taskcoreBridge) {
+          Object.assign(env, taskcoreBridge.env);
+          loggedEnv = buildInvocationEnvForLogs(env, {
+            runtimeEnv: Object.fromEntries(
+              Object.entries(ensurePathInEnv({ ...sanitizeInheritedTaskcoreEnv(process.env), ...env })).filter(
+                (entry): entry is [string, string] => typeof entry[1] === "string",
+              ),
+            ),
+            includeRuntimeKeys: ["HOME"],
+            resolvedCommand,
+          });
+        }
+      }
+
+      const runtimeSessionParams = parseObject(runtime.sessionParams);
+      const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+      const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
+      const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
+      const sessionTargetMatches = adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
+      const sessionParamsCwdMatches =
+        runtimeSessionCwd.length === 0 ||
+        executionCwdsMatch(runtimeSessionCwd, effectiveExecutionCwd, executionTargetIsRemote);
+      const savedSessionCwd =
+        runtimeSessionId.length > 0
+          ? await readSavedSessionCwd({
+              runId,
+              sessionPath: runtimeSessionId,
+              executionTarget: runtimeExecutionTarget ?? null,
+              cwd,
+              env,
+              timeoutSec,
+              graceSec,
+            })
+          : null;
+      const sessionHeaderCwdMatches =
+        runtimeSessionId.length === 0 ||
+        (savedSessionCwd !== null &&
+          executionCwdsMatch(savedSessionCwd, effectiveExecutionCwd, executionTargetIsRemote));
+      const canResumeSession =
+        runtimeSessionId.length > 0 &&
+        sessionTargetMatches &&
+        sessionParamsCwdMatches &&
+        sessionHeaderCwdMatches;
+      const sessionPath = canResumeSession
+        ? runtimeSessionId
+        : executionTargetIsRemote && remoteSessionRootDir
+          ? buildRemoteSessionPath(remoteSessionRootDir, agent.id, new Date().toISOString())
+          : buildSessionPath(agent.id, new Date().toISOString());
+
+      if (runtimeSessionId && !canResumeSession) {
+        const staleSessionCwdNote =
+          savedSessionCwd !== null && !sessionHeaderCwdMatches
+            ? ` Pi stored cwd "${savedSessionCwd}" in the session header, so Taskcore will start a fresh session for "${effectiveExecutionCwd}".`
+            : "";
+        await onLog(
+          "stdout",
+          executionTargetIsRemote
+            ? `[taskcore] Pi session "${runtimeSessionId}" does not match the current remote execution state and will not be resumed in "${effectiveExecutionCwd}".${staleSessionCwdNote} Starting a fresh remote session.\n`
+            : `[taskcore] Pi session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${effectiveExecutionCwd}".${staleSessionCwdNote}\n`,
+        );
+      }
+
+      if (!canResumeSession) {
+        if (executionTargetIsRemote) {
+          await ensureAdapterExecutionTargetFile(runId, runtimeExecutionTarget, sessionPath, {
             cwd,
             env,
             timeoutSec: 15,
             graceSec: 5,
             onLog,
-          },
-        );
-      } else {
-        try {
-          await fs.writeFile(sessionPath, "", { flag: "wx" });
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
-            throw err;
+          });
+        } else {
+          try {
+            await fs.writeFile(sessionPath, "", { flag: "wx" });
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+              throw err;
+            }
           }
         }
       }
-    }
 
-    // Handle instructions file and build system prompt extension
-    const instructionsFilePath = asString(
-      config.instructionsFilePath,
-      "",
-    ).trim();
-    const resolvedInstructionsFilePath = instructionsFilePath
-      ? path.resolve(cwd, instructionsFilePath)
-      : "";
-    const instructionsFileDir = instructionsFilePath
-      ? `${path.dirname(instructionsFilePath)}/`
-      : "";
+      // Handle instructions file and build system prompt extension
+      const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+      const resolvedInstructionsFilePath = instructionsFilePath
+        ? path.resolve(cwd, instructionsFilePath)
+        : "";
+      const instructionsFileDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
 
-    let systemPromptExtension = "";
-    let instructionsReadFailed = false;
-    if (resolvedInstructionsFilePath) {
-      try {
-        const instructionsContents = await fs.readFile(
-          resolvedInstructionsFilePath,
-          "utf8",
-        );
-        systemPromptExtension =
-          `${instructionsContents}\n\n` +
-          `The above agent instructions were loaded from ${resolvedInstructionsFilePath}. ` +
-          `Resolve any relative file references from ${instructionsFileDir}.\n\n` +
-          (context.conversationMode === true
-            ? DEFAULT_TASKCORE_CONVERSATION_PROMPT_TEMPLATE
-            : DEFAULT_TASKCORE_AGENT_PROMPT_TEMPLATE);
-      } catch (err) {
-        instructionsReadFailed = true;
-        const reason = err instanceof Error ? err.message : String(err);
-        await onLog(
-          "stdout",
-          `[taskcore] Warning: could not read agent instructions file "${resolvedInstructionsFilePath}": ${reason}\n`,
-        );
-        // Fall back to base prompt template
+      let systemPromptExtension = "";
+      let instructionsReadFailed = false;
+      if (resolvedInstructionsFilePath) {
+        try {
+          const instructionsContents = await fs.readFile(resolvedInstructionsFilePath, "utf8");
+          systemPromptExtension =
+            `${instructionsContents}\n\n` +
+            `The above agent instructions were loaded from ${resolvedInstructionsFilePath}. ` +
+            `Resolve any relative file references from ${instructionsFileDir}.\n\n` +
+            (context.conversationMode === true
+              ? DEFAULT_TASKCORE_CONVERSATION_PROMPT_TEMPLATE
+              : DEFAULT_TASKCORE_AGENT_PROMPT_TEMPLATE);
+        } catch (err) {
+          instructionsReadFailed = true;
+          const reason = err instanceof Error ? err.message : String(err);
+          await onLog(
+            "stdout",
+            `[taskcore] Warning: could not read agent instructions file "${resolvedInstructionsFilePath}": ${reason}\n`,
+          );
+          // Fall back to base prompt template
+          systemPromptExtension = promptTemplate;
+        }
+      } else {
         systemPromptExtension = promptTemplate;
       }
-    } else {
-      systemPromptExtension = promptTemplate;
-    }
 
-    const bootstrapPromptTemplate = asString(
-      config.bootstrapPromptTemplate,
-      "",
-    );
-    const templateData = {
-      agentId: agent.id,
-      companyId: agent.companyId,
-      runId,
-      company: { id: agent.companyId },
-      agent,
-      run: { id: runId, source: "on_demand" },
-      context,
-    };
-    const renderedSystemPromptExtension = renderTemplate(
-      systemPromptExtension,
-      templateData,
-    );
-    const systemOwnsDefaultPolicy =
-      !hasCustomPromptTemplate ||
-      Boolean(resolvedInstructionsFilePath && !instructionsReadFailed);
-    const sessionHandoffNote = asString(
-      context.taskcoreSessionHandoffMarkdown,
-      "",
-    ).trim();
+      const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
+      const templateData = {
+        agentId: agent.id,
+        companyId: agent.companyId,
+        runId,
+        company: { id: agent.companyId },
+        agent,
+        run: { id: runId, source: "on_demand" },
+        context,
+      };
+      const renderedSystemPromptExtension = renderTemplate(systemPromptExtension, templateData);
+      const systemOwnsDefaultPolicy = !hasCustomPromptTemplate || Boolean(resolvedInstructionsFilePath && !instructionsReadFailed);
+      const sessionHandoffNote = asString(context.taskcoreSessionHandoffMarkdown, "").trim();
 
-    const commandNotes = (() => {
-      const notes = [...preparedRuntimeConfig.notes];
-      if (!resolvedInstructionsFilePath) return notes;
-      if (instructionsReadFailed) {
+      const commandNotes = (() => {
+        const notes = [...preparedRuntimeConfig.notes];
+        if (stdoutLogMode !== "raw") {
+          notes.push(`Pi stdout run-log compaction mode: ${stdoutLogMode}`);
+        }
+        if (!resolvedInstructionsFilePath) return notes;
+        if (instructionsReadFailed) {
+          notes.push(
+            `Configured instructionsFilePath ${resolvedInstructionsFilePath}, but file could not be read; continuing without injected instructions.`,
+          );
+          return notes;
+        }
+        notes.push(`Loaded agent instructions from ${resolvedInstructionsFilePath}`);
         notes.push(
-          `Configured instructionsFilePath ${resolvedInstructionsFilePath}, but file could not be read; continuing without injected instructions.`,
+          `Appended instructions + path directive to system prompt (relative references from ${instructionsFileDir}).`,
         );
         return notes;
-      }
-      notes.push(
-        `Loaded agent instructions from ${resolvedInstructionsFilePath}`,
-      );
-      notes.push(
-        `Appended instructions + path directive to system prompt (relative references from ${instructionsFileDir}).`,
-      );
-      return notes;
-    })();
+      })();
 
-    const buildArgs = (sessionFile: string, userPrompt: string): string[] => {
-      const args: string[] = [];
+      const buildArgs = (sessionFile: string, userPrompt: string): string[] => {
+        const args: string[] = [];
 
-      // Use JSON mode for structured output with print mode (non-interactive)
-      args.push("--mode", "json");
-      args.push("-p"); // Non-interactive mode: process prompt and exit
+        // Use JSON mode for structured output with print mode (non-interactive)
+        args.push("--mode", "json");
+        args.push("-p"); // Non-interactive mode: process prompt and exit
 
-      // Use --append-system-prompt to extend Pi's default system prompt
-      args.push("--append-system-prompt", renderedSystemPromptExtension);
+        // Use --append-system-prompt to extend Pi's default system prompt
+        args.push("--append-system-prompt", renderedSystemPromptExtension);
 
-      if (provider) args.push("--provider", provider);
-      if (modelId) args.push("--model", modelId);
-      if (thinking) args.push("--thinking", thinking);
+        if (provider) args.push("--provider", provider);
+        if (modelId) args.push("--model", modelId);
+        if (thinking) args.push("--thinking", thinking);
 
-      args.push("--tools", "read,bash,edit,write,grep,find,ls");
-      args.push("--session", sessionFile);
-      args.push("--skill", remoteSkillsDir ?? PI_AGENT_SKILLS_DIR);
+        args.push("--tools", "read,bash,edit,write,grep,find,ls");
+        args.push("--session", sessionFile);
+        args.push("--skill", remoteSkillsDir ?? PI_AGENT_SKILLS_DIR);
 
-      if (extraArgs.length > 0) args.push(...extraArgs);
+        if (extraArgs.length > 0) args.push(...extraArgs);
+        args.push("--extension", attributionExtensionPath);
 
-      // Add the user prompt as the last argument
-      args.push(userPrompt);
+        // Add the user prompt as the last argument
+        args.push(userPrompt);
 
-      return args;
-    };
+        return args;
+      };
 
-    const runAttempt = async (sessionFile: string) => {
-      const attemptResumedSession =
-        canResumeSession && sessionFile === sessionPath;
-      await hydrateFreshSessionHandoff(ctx, {
-        resumedSession: attemptResumedSession,
-      });
-      const attemptSections = selectTaskcorePromptSections(context, {
-        resumedSession: attemptResumedSession,
-        includeCommunicationGuidance: false,
-        includeExecutionContract: systemOwnsDefaultPolicy ? false : undefined,
-      });
-      const attemptBootstrapPrompt =
-        !attemptResumedSession && bootstrapPromptTemplate.trim().length > 0
+      const runAttempt = async (sessionFile: string) => {
+        const attemptResumedSession = canResumeSession && sessionFile === sessionPath;
+        await hydrateFreshSessionHandoff(ctx, { resumedSession: attemptResumedSession });
+        const attemptSections = selectTaskcorePromptSections(context, {
+          resumedSession: attemptResumedSession,
+          includeCommunicationGuidance: false,
+          includeExecutionContract: systemOwnsDefaultPolicy ? false : undefined,
+        });
+        const attemptBootstrapPrompt = !attemptResumedSession && bootstrapPromptTemplate.trim().length > 0
           ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
           : "";
-      const attemptWakePrompt = attemptSections.wakePrompt;
-      const attemptRenderedHeartbeatPrompt =
-        (attemptResumedSession && attemptWakePrompt.length > 0) ||
-        isTaskcoreRecoveryWakePayload(context.taskcoreWake) ||
-        !hasCustomPromptTemplate
+        const attemptWakePrompt = attemptSections.wakePrompt;
+        const attemptRenderedHeartbeatPrompt = attemptResumedSession && attemptWakePrompt.length > 0
+          || isTaskcoreRecoveryWakePayload(context.taskcoreWake)
+          || !hasCustomPromptTemplate
           ? ""
           : renderTemplate(promptTemplate, templateData);
-      const attemptBaseUserPrompt = joinPromptSections([
-        attemptBootstrapPrompt,
-        attemptWakePrompt,
-        attemptSections.taskContextNote,
-        sessionHandoffNote,
-        attemptRenderedHeartbeatPrompt,
-      ]);
-      const userPrompt = joinPromptSections([
-        selectInitialCommunicationGuidance(context, {
-          resumedSession: attemptResumedSession,
-        }),
-        attemptBaseUserPrompt,
-      ]);
-      const promptMetrics = {
-        systemPromptChars: renderedSystemPromptExtension.length,
-        promptChars: userPrompt.length,
-        bootstrapPromptChars: attemptBootstrapPrompt.length,
-        wakePromptChars: attemptWakePrompt.length,
-        taskContextChars: attemptSections.taskContextNote.length,
-        sessionHandoffChars: sessionHandoffNote.length,
-        heartbeatPromptChars: attemptRenderedHeartbeatPrompt.length,
-      };
-      const args = buildArgs(sessionFile, userPrompt);
-      if (onMeta) {
-        await onMeta({
-          adapterType: "pi_local",
-          command: resolvedCommand,
-          cwd: effectiveExecutionCwd,
-          commandNotes,
-          commandArgs: args,
-          env: loggedEnv,
-          prompt: userPrompt,
-          promptMetrics: { ...promptMetrics, promptChars: userPrompt.length },
-          context,
-        });
-      }
-
-      // Buffer stdout by lines to handle partial JSON chunks
-      let stdoutBuffer = "";
-      const bufferedOnLog = async (
-        stream: "stdout" | "stderr",
-        chunk: string,
-      ) => {
-        if (stream === "stderr") {
-          // Pass stderr through immediately (not JSONL)
-          await onLog(stream, chunk);
-          return;
+        const attemptBaseUserPrompt = joinPromptSections([
+          attemptBootstrapPrompt,
+          attemptWakePrompt,
+          attemptSections.taskContextNote,
+          sessionHandoffNote,
+          attemptRenderedHeartbeatPrompt,
+        ]);
+        const userPrompt = joinPromptSections([
+          selectInitialCommunicationGuidance(context, { resumedSession: attemptResumedSession }),
+          attemptBaseUserPrompt,
+        ]);
+        const promptMetrics = {
+          systemPromptChars: renderedSystemPromptExtension.length,
+          promptChars: userPrompt.length,
+          bootstrapPromptChars: attemptBootstrapPrompt.length,
+          wakePromptChars: attemptWakePrompt.length,
+          taskContextChars: attemptSections.taskContextNote.length,
+          sessionHandoffChars: sessionHandoffNote.length,
+          heartbeatPromptChars: attemptRenderedHeartbeatPrompt.length,
+        };
+        const args = buildArgs(sessionFile, userPrompt);
+        if (onMeta) {
+          await onMeta({
+            adapterType: "pi_local",
+            command: resolvedCommand,
+            cwd: effectiveExecutionCwd,
+            commandNotes,
+            commandArgs: args,
+            env: loggedEnv,
+            prompt: userPrompt,
+            promptMetrics: { ...promptMetrics, promptChars: userPrompt.length },
+            context,
+          });
         }
 
-        // Buffer stdout and emit only complete lines
-        stdoutBuffer += chunk;
-        const lines = stdoutBuffer.split("\n");
-        // Keep the last (potentially incomplete) line in the buffer
-        stdoutBuffer = lines.pop() || "";
-
-        // Emit complete lines
-        for (const line of lines) {
-          if (line) {
-            await onLog(stream, line + "\n");
+        // Buffer stdout by lines to handle partial JSON chunks
+        let stdoutBuffer = "";
+        const compactStdoutLine = createPiStdoutCompactor(stdoutLogMode);
+        // Compaction only affects the persisted run log; parsePiJsonl reads the unfiltered proc.stdout.
+        const emitCompacted = async (line: string, suffix: string) => {
+          const compacted = compactStdoutLine(line);
+          if (compacted !== null) {
+            await onLog("stdout", compacted + suffix);
           }
-        }
-      };
+        };
+        const bufferedOnLog = async (stream: "stdout" | "stderr", chunk: string) => {
+          if (stream === "stderr") {
+            // Pass stderr through immediately (not JSONL)
+            await onLog(stream, chunk);
+            return;
+          }
 
-      const consumeAccounting = createPiJsonlParser();
-      let hasAccounting = false;
-      const accountingLog = createUsageCheckpointLog(
-        bufferedOnLog,
-        ctx.onUsage ?? (async () => {}),
-        (stdout) => {
+          stdoutBuffer += chunk;
+          const lines = stdoutBuffer.split("\n");
+          // Keep the last (potentially incomplete) line in the buffer
+          stdoutBuffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (line) {
+              await emitCompacted(line, "\n");
+            }
+          }
+        };
+
+        const consumeAccounting = createPiJsonlParser();
+        let hasAccounting = false;
+        const accountingLog = createUsageCheckpointLog(bufferedOnLog, ctx.onUsage ?? (async () => {}), stdout => {
           hasAccounting = true;
           const parsed = consumeAccounting(stdout);
-          return {
-            usage: parsed.usage,
-            costUsd: parsed.usage.costUsd,
-            usageBasis: "per_run",
-            provider,
-            biller: resolvePiBiller(runtimeEnv, provider),
-            billingType: "unknown",
-            model,
-            complete: parsed.sawAgentEnd,
-          };
-        },
-      );
-      const proc = await runAdapterExecutionTargetProcess(
-        runId,
-        runtimeExecutionTarget,
-        command,
-        args,
-        {
+          return { usage: parsed.usage, costUsd: parsed.usage.costUsd, usageBasis: "per_run", provider, biller: resolvePiBiller(runtimeEnv, provider), billingType: "unknown", model, complete: parsed.sawAgentEnd };
+        });
+        const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
           onProcessStopped: providerStop.beginInvocation(),
           cwd,
           env: executionTargetIsRemote ? env : runtimeEnv,
@@ -962,130 +787,103 @@ export async function execute(
           onLog: accountingLog,
           runLogTail: taskcoreBridge?.runLogTail,
           settleRunDisposition: taskcoreBridge?.settleRunDisposition,
+        });
+        await accountingLog.flush();
+
+        // Flush any remaining buffer content
+        if (stdoutBuffer) {
+          await emitCompacted(stdoutBuffer, "");
+        }
+
+        // Display output is capped by the process transport. Keep accounting
+        // from the full stream, including when no checkpoint callback is installed.
+        const parsed = parsePiJsonl(proc.stdout);
+        if (hasAccounting) {
+          const retained = consumeAccounting("");
+          parsed.usage = retained.usage;
+          parsed.sawAgentEnd = retained.sawAgentEnd;
+        }
+        return { proc, rawStderr: proc.stderr, parsed };
+      };
+
+      const toResult = (
+        attempt: {
+          proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string; errorCode?: string | null };
+          rawStderr: string;
+          parsed: ReturnType<typeof parsePiJsonl>;
         },
-      );
-      await accountingLog.flush();
+        clearSessionOnMissingSession = false,
+      ): AdapterExecutionResult => {
+        if (attempt.proc.timedOut) {
+          return {
+            exitCode: attempt.proc.exitCode,
+            signal: attempt.proc.signal,
+            timedOut: true,
+            usageComplete: attempt.parsed.sawAgentEnd,
+          usage: attempt.parsed.usage, usageBasis: "per_run", provider, biller: resolvePiBiller(runtimeEnv, provider), model, billingType: "unknown", costUsd: attempt.parsed.usage.costUsd,
+            errorMessage: `Timed out after ${timeoutSec}s`,
+            clearSession: clearSessionOnMissingSession,
+          };
+        }
 
-      // Flush any remaining buffer content
-      if (stdoutBuffer) {
-        await onLog("stdout", stdoutBuffer);
-      }
+        const resolvedSessionId = clearSessionOnMissingSession ? null : sessionPath;
+        const resolvedSessionParams = resolvedSessionId
+          ? {
+              sessionId: resolvedSessionId,
+              cwd: effectiveExecutionCwd,
+              ...(workspaceId ? { workspaceId } : {}),
+              ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
+              ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
+              ...(executionTargetIsRemote
+                ? {
+                    remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
+                  }
+                : {}),
+            }
+          : null;
 
-      // Display output is capped by the process transport. Keep accounting
-      // from the full stream, including when no checkpoint callback is installed.
-      const parsed = parsePiJsonl(proc.stdout);
-      if (hasAccounting) {
-        const retained = consumeAccounting("");
-        parsed.usage = retained.usage;
-        parsed.sawAgentEnd = retained.sawAgentEnd;
-      }
-      return { proc, rawStderr: proc.stderr, parsed };
-    };
+        const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
+        const rawExitCode = attempt.proc.exitCode;
+        const parsedError = attempt.parsed.errors.find((error) => error.trim().length > 0) ?? "";
+        const effectiveExitCode = (rawExitCode ?? 0) === 0 && parsedError ? 1 : rawExitCode;
+        const fallbackErrorMessage = parsedError || stderrLine || `Pi exited with code ${rawExitCode ?? -1}`;
 
-    const toResult = (
-      attempt: {
-        proc: {
-          exitCode: number | null;
-          signal: string | null;
-          timedOut: boolean;
-          stdout: string;
-          stderr: string;
-          errorCode?: string | null;
-        };
-        rawStderr: string;
-        parsed: ReturnType<typeof parsePiJsonl>;
-      },
-      clearSessionOnMissingSession = false,
-    ): AdapterExecutionResult => {
-      if (attempt.proc.timedOut) {
         return {
-          exitCode: attempt.proc.exitCode,
+          exitCode: effectiveExitCode,
           signal: attempt.proc.signal,
-          timedOut: true,
+          timedOut: false,
           usageComplete: attempt.parsed.sawAgentEnd,
-          usage: attempt.parsed.usage,
-          usageBasis: "per_run",
-          provider,
+        usageBasis: "per_run",
+          errorMessage: (effectiveExitCode ?? 0) === 0 ? null : fallbackErrorMessage,
+          // Forward the transport-level error code from the run-disposition seam.
+          // A lost duplex control channel surfaces the typed `duplex_channel_lost`
+          // code; every other result carries no code here.
+          errorCode: attempt.proc.errorCode ?? null,
+          usage: {
+            inputTokens: attempt.parsed.usage.inputTokens,
+            outputTokens: attempt.parsed.usage.outputTokens,
+            cachedInputTokens: attempt.parsed.usage.cachedInputTokens,
+          },
+          sessionId: resolvedSessionId,
+          sessionParams: resolvedSessionParams,
+          sessionDisplayId: resolvedSessionId,
+          provider: provider,
           biller: resolvePiBiller(runtimeEnv, provider),
-          model,
+          model: model,
           billingType: "unknown",
           costUsd: attempt.parsed.usage.costUsd,
-          errorMessage: `Timed out after ${timeoutSec}s`,
-          clearSession: clearSessionOnMissingSession,
+          resultJson: {
+            stdout: attempt.proc.stdout,
+            stderr: attempt.proc.stderr,
+          },
+          summary: attempt.parsed.finalMessage ?? attempt.parsed.messages.join("\n\n").trim(),
+          clearSession: Boolean(clearSessionOnMissingSession),
         };
-      }
-
-      const resolvedSessionId = clearSessionOnMissingSession
-        ? null
-        : sessionPath;
-      const resolvedSessionParams = resolvedSessionId
-        ? {
-            sessionId: resolvedSessionId,
-            cwd: effectiveExecutionCwd,
-            ...(workspaceId ? { workspaceId } : {}),
-            ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
-            ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
-            ...(executionTargetIsRemote
-              ? {
-                  remoteExecution: adapterExecutionTargetSessionIdentity(
-                    runtimeExecutionTarget,
-                  ),
-                }
-              : {}),
-          }
-        : null;
-
-      const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
-      const rawExitCode = attempt.proc.exitCode;
-      const parsedError =
-        attempt.parsed.errors.find((error) => error.trim().length > 0) ?? "";
-      const effectiveExitCode =
-        (rawExitCode ?? 0) === 0 && parsedError ? 1 : rawExitCode;
-      const fallbackErrorMessage =
-        parsedError || stderrLine || `Pi exited with code ${rawExitCode ?? -1}`;
-
-      return {
-        exitCode: effectiveExitCode,
-        signal: attempt.proc.signal,
-        timedOut: false,
-        usageComplete: attempt.parsed.sawAgentEnd,
-        usageBasis: "per_run",
-        errorMessage:
-          (effectiveExitCode ?? 0) === 0 ? null : fallbackErrorMessage,
-        // Forward the transport-level error code from the run-disposition seam.
-        // A lost duplex control channel surfaces the typed `duplex_channel_lost`
-        // code; every other result carries no code here.
-        errorCode: attempt.proc.errorCode ?? null,
-        usage: {
-          inputTokens: attempt.parsed.usage.inputTokens,
-          outputTokens: attempt.parsed.usage.outputTokens,
-          cachedInputTokens: attempt.parsed.usage.cachedInputTokens,
-        },
-        sessionId: resolvedSessionId,
-        sessionParams: resolvedSessionParams,
-        sessionDisplayId: resolvedSessionId,
-        provider: provider,
-        biller: resolvePiBiller(runtimeEnv, provider),
-        model: model,
-        billingType: "unknown",
-        costUsd: attempt.parsed.usage.costUsd,
-        resultJson: {
-          stdout: attempt.proc.stdout,
-          stderr: attempt.proc.stderr,
-        },
-        summary:
-          attempt.parsed.finalMessage ??
-          attempt.parsed.messages.join("\n\n").trim(),
-        clearSession: Boolean(clearSessionOnMissingSession),
       };
-    };
 
-    try {
       const initial = await runAttempt(sessionPath);
       const initialFailed =
-        !initial.proc.timedOut &&
-        ((initial.proc.exitCode ?? 0) !== 0 ||
-          initial.parsed.errors.length > 0);
+        !initial.proc.timedOut && ((initial.proc.exitCode ?? 0) !== 0 || initial.parsed.errors.length > 0);
 
       if (
         canResumeSession &&
@@ -1096,27 +894,17 @@ export async function execute(
           "stdout",
           `[taskcore] Pi session "${runtimeSessionId}" is unavailable; retrying with a fresh session.\n`,
         );
-        const newSessionPath =
-          executionTargetIsRemote && remoteRuntimeRootDir
-            ? buildRemoteSessionPath(
-                remoteRuntimeRootDir,
-                agent.id,
-                new Date().toISOString(),
-              )
-            : buildSessionPath(agent.id, new Date().toISOString());
+        const newSessionPath = executionTargetIsRemote && remoteSessionRootDir
+          ? buildRemoteSessionPath(remoteSessionRootDir, agent.id, new Date().toISOString())
+          : buildSessionPath(agent.id, new Date().toISOString());
         if (executionTargetIsRemote) {
-          await ensureAdapterExecutionTargetFile(
-            runId,
-            executionTarget,
-            newSessionPath,
-            {
-              cwd,
-              env,
-              timeoutSec: 15,
-              graceSec: 5,
-              onLog,
-            },
-          );
+          await ensureAdapterExecutionTargetFile(runId, executionTarget, newSessionPath, {
+            cwd,
+            env,
+            timeoutSec: 15,
+            graceSec: 5,
+            onLog,
+          });
         } else {
           try {
             await fs.writeFile(newSessionPath, "", { flag: "wx" });
@@ -1138,18 +926,11 @@ export async function execute(
         await Promise.all([
           taskcoreBridge?.stop(),
           restoreRemoteWorkspace?.(),
-          localSkillsDir
-            ? fs
-                .rm(path.dirname(localSkillsDir), {
-                  recursive: true,
-                  force: true,
-                })
-                .catch(() => undefined)
-            : Promise.resolve(),
+          localSkillsDir ? fs.rm(path.dirname(localSkillsDir), { recursive: true, force: true }).catch(() => undefined) : Promise.resolve(),
         ]);
       }
     }
   } finally {
-    await preparedRuntimeConfig.cleanup();
+    await Promise.all([preparedRuntimeConfig.cleanup(), attributionExtension?.cleanup()]);
   }
 }
