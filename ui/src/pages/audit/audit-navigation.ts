@@ -1,5 +1,4 @@
-export type AuditSection =
-  "activity" | "runs" | "costs" | "budgets" | "timeline";
+export type AuditSection = "activity" | "runs" | "costs" | "budgets" | "timeline" | "commentary";
 
 export const AUDIT_SECTIONS: ReadonlyArray<{
   value: AuditSection;
@@ -8,6 +7,7 @@ export const AUDIT_SECTIONS: ReadonlyArray<{
 }> = [
   { value: "activity", label: "Activity", href: "/activity" },
   { value: "runs", label: "Runs", href: "/activity/runs" },
+  { value: "commentary", label: "Commentary", href: "/activity/commentary" },
   { value: "costs", label: "Costs", href: "/activity/costs" },
   { value: "budgets", label: "Budgets", href: "/activity/budgets" },
   { value: "timeline", label: "Timeline", href: "/activity/timeline" },
@@ -21,13 +21,8 @@ export interface AuditLinkScope {
   entityId?: string | null;
 }
 
-export function auditSectionHref(
-  section: AuditSection,
-  scope: AuditLinkScope = {},
-) {
-  const base =
-    AUDIT_SECTIONS.find((candidate) => candidate.value === section)?.href ??
-    "/activity";
+export function auditSectionHref(section: AuditSection, scope: AuditLinkScope = {}) {
+  const base = AUDIT_SECTIONS.find((candidate) => candidate.value === section)?.href ?? "/activity";
   const search = new URLSearchParams();
   if (scope.mode === "agents") search.set("mode", "agents");
   if (scope.agentId) search.set("agentId", scope.agentId);
@@ -39,10 +34,7 @@ export function auditSectionHref(
 }
 
 /** Link target for an agent's attributed activity or company-wide run history. */
-export function agentAuditHref(
-  agentId: string,
-  section: "activity" | "runs" = "activity",
-) {
+export function agentAuditHref(agentId: string, section: "activity" | "runs" = "activity") {
   return auditSectionHref(section, {
     mode: section === "activity" ? "agents" : undefined,
     agentId,
@@ -57,14 +49,17 @@ export function routineAuditHref(routineId: string) {
   });
 }
 
+/** Link target for a case's handoffs and other persistent changes. */
+export function caseAuditHref(caseId: string) {
+  return auditSectionHref("activity", { entityType: "case", entityId: caseId });
+}
+
 /** Link target for the attributed activity behind a specific run. */
 export function runAuditHref(runId: string, agentId?: string | null) {
   return auditSectionHref("activity", { mode: "agents", runId, agentId });
 }
 
-export function auditScopeFromSearchParams(
-  searchParams: URLSearchParams,
-): AuditLinkScope {
+export function auditScopeFromSearchParams(searchParams: URLSearchParams): AuditLinkScope {
   return {
     mode: searchParams.get("mode") === "agents" ? "agents" : "all",
     agentId: searchParams.get("agentId"),
