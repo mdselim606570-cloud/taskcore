@@ -186,64 +186,27 @@ export function privacyGrant(
   };
 }
 
-function privacySubjectMetadata(
-  subjectType: IssueAccessGrant["subjectType"],
-  subjectId: string,
-): Pick<
-  IssueAccessGrant,
-  "subjectDisplayName" | "subjectInitials" | "agentVisibility"
-> {
-  const subject = (subjectType === "user" ? privacyUsers : privacyAgents).find(
-    (row) => row.id === subjectId,
-  );
+function privacySubjectMetadata(subjectType: IssueAccessGrant["subjectType"], subjectId: string): Pick<IssueAccessGrant, "subjectDisplayName" | "subjectInitials" | "agentVisibility"> {
+  const subject = (subjectType === "user" ? privacyUsers : privacyAgents).find(row => row.id === subjectId);
   const name = subject?.name ?? "Unknown";
   return {
     subjectDisplayName: name,
-    subjectInitials: name
-      .split(" ")
-      .map((part) => part[0])
-      .join("")
-      .slice(0, 2),
-    agentVisibility:
-      subjectType === "agent"
-        ? subjectId === "agent-dedicated"
-          ? "private"
-          : subjectId === "agent-shared"
-            ? "discoverable"
-            : null
-        : null,
+    subjectInitials: name.split(" ").map(part => part[0]).join("").slice(0, 2),
+    agentVisibility: subjectType === "agent" ? subjectId === "agent-dedicated" ? "private"
+      : subjectId === "agent-shared" ? "discoverable" : null : null,
   };
 }
 function savePrivacyAssignments(tasks: Issue[], grants: IssueAccessGrant[]) {
   for (const task of tasks) {
     if (task.visibility !== "private") continue;
-    for (const [subjectType, subjectId] of [
-      ["agent", task.assigneeAgentId],
-      ["user", task.assigneeUserId],
-    ] as const) {
-      if (
-        !subjectId ||
-        grants.some(
-          (grant) =>
-            grant.issueId === task.id &&
-            grant.subjectType === subjectType &&
-            grant.subjectId === subjectId &&
-            grant.revokedAt === null &&
-            grant.source !== "owner" &&
-            grant.source !== "project",
-        )
-      )
-        continue;
-      grants.push(
-        privacyGrant({
-          ...privacySubjectMetadata(subjectType, subjectId),
-          id: `assignment-${task.id}-${subjectType}-${subjectId}-${grants.length}`,
-          issueId: task.id,
-          subjectType,
-          subjectId,
-          source: "assignment",
-        }),
-      );
+    for (const [subjectType, subjectId] of [["agent", task.assigneeAgentId], ["user", task.assigneeUserId]] as const) {
+      if (!subjectId || grants.some(grant => grant.issueId === task.id && grant.subjectType === subjectType
+        && grant.subjectId === subjectId && grant.revokedAt === null && grant.source !== "owner" && grant.source !== "project")) continue;
+      grants.push(privacyGrant({
+        ...privacySubjectMetadata(subjectType, subjectId),
+        id: `assignment-${task.id}-${subjectType}-${subjectId}-${grants.length}`,
+        issueId: task.id, subjectType, subjectId, source: "assignment",
+      }));
     }
   }
 }
@@ -273,10 +236,7 @@ export function createPrivacyState(options: PrivacyScenario = {}) {
     }),
   ];
   const tasks = [
-    privacyTask({
-      visibility: options.visibility ?? "private",
-      ...(options.taskProject ? { projectId: project.id, project } : {}),
-    }),
+    privacyTask({ visibility: options.visibility ?? "private", ...(options.taskProject ? { projectId: project.id, project } : {}) }),
     privacyTask({
       id: "privacy-child",
       identifier: "PAP-411",
@@ -333,10 +293,7 @@ export function createPrivacyState(options: PrivacyScenario = {}) {
       }),
     ];
   if (options.grants === "empty") {
-    for (const task of tasks) {
-      task.assigneeAgentId = null;
-      task.assigneeUserId = null;
-    }
+    for (const task of tasks) { task.assigneeAgentId = null; task.assigneeUserId = null; }
   }
   savePrivacyAssignments(tasks, grants);
   const members: ProjectAccessMember[] = privacyUsers
@@ -388,11 +345,12 @@ export type PrivacyState = ReturnType<typeof createPrivacyState>;
 export function installPrivacyApi(state: PrivacyState) {
   const previous = window.fetch;
   const failed = new Set<string>();
-  const oldDraft = localStorage.getItem("taskcore:issue-draft");
-  localStorage.removeItem("taskcore:issue-draft");
+  const draftKey = `taskcore:issue-draft:${state.user.id}`;
+  const oldDraft = localStorage.getItem(draftKey);
+  localStorage.removeItem(draftKey);
   if (state.options.draft)
     localStorage.setItem(
-      "taskcore:issue-draft",
+      draftKey,
       JSON.stringify({
         title: "Continue my private briefing",
         description: "Saved personal draft.",
@@ -423,24 +381,16 @@ export function installPrivacyApi(state: PrivacyState) {
         { once: true },
       );
     });
-  const privateTaskScope = (task: Issue) =>
-    task.visibility === "private" ||
-    state.projects.some(
-      (project) =>
-        project.id === task.projectId && project.visibility === "private",
-    );
+  const privateTaskScope = (task: Issue) => task.visibility === "private"
+    || state.projects.some(project => project.id === task.projectId && project.visibility === "private");
   const privacyAncestry = (task: Issue) => {
     const ancestry = [task];
     const seen = new Set([task.id]);
-    let parent = state.tasks.find(
-      (row) => row.id === task.privacyParentIssueId,
-    );
+    let parent = state.tasks.find(row => row.id === task.privacyParentIssueId);
     while (parent && !seen.has(parent.id) && privateTaskScope(parent)) {
       ancestry.push(parent);
       seen.add(parent.id);
-      parent = state.tasks.find(
-        (row) => row.id === parent!.privacyParentIssueId,
-      );
+      parent = state.tasks.find(row => row.id === parent!.privacyParentIssueId);
     }
     return ancestry;
   };
@@ -450,16 +400,13 @@ export function installPrivacyApi(state: PrivacyState) {
     while (pending.length) {
       const parentId = pending.shift()!;
       for (const task of state.tasks) {
-        if (
-          !seen.has(task.id) &&
-          (task.parentId === parentId || task.privacyParentIssueId === parentId)
-        ) {
+        if (!seen.has(task.id) && (task.parentId === parentId || task.privacyParentIssueId === parentId)) {
           seen.add(task.id);
           pending.push(task.id);
         }
       }
     }
-    return state.tasks.filter((task) => seen.has(task.id));
+    return state.tasks.filter(task => seen.has(task.id));
   };
   window.fetch = async (input, init) => {
     const request = input instanceof Request ? input : null;
@@ -476,8 +423,7 @@ export function installPrivacyApi(state: PrivacyState) {
     const data = typeof init?.body === "string" ? JSON.parse(init.body) : {};
     const json = (value: unknown) => Response.json(value);
     if (!path.startsWith("/api/")) return previous(input, init);
-    if (path.includes("/email/tasks/"))
-      return json({ messages: [], publications: [] });
+    if (path.includes("/email/tasks/")) return json({ messages: [], publications: [] });
     if (path.endsWith("/budgets/overview")) return json({ policies: [] });
     if (path === "/api/auth/get-session") return json(state.session);
     if (path === "/api/cli-auth/me") return json(state.access);
@@ -521,32 +467,18 @@ export function installPrivacyApi(state: PrivacyState) {
       if (method === "POST") {
         const error = fail("create");
         if (error) return error;
-        const parent = state.tasks.find((task) => task.id === data.parentId);
-        const project = state.projects.find(
-          (project) => project.id === data.projectId,
-        );
-        const privateParent =
-          parent &&
-          (parent.visibility === "private" ||
-            state.projects.some(
-              (project) =>
-                project.id === parent.projectId &&
-                project.visibility === "private",
-            ));
-        const visibility =
-          privateParent || project?.visibility === "private"
-            ? "private"
-            : (data.visibility ?? "open");
+        const parent = state.tasks.find(task => task.id === data.parentId);
+        const project = state.projects.find(project => project.id === data.projectId);
+        const privateParent = parent && (parent.visibility === "private"
+          || state.projects.some(project => project.id === parent.projectId && project.visibility === "private"));
+        const visibility = privateParent || project?.visibility === "private" ? "private" : data.visibility ?? "open";
         const issue = privacyTask({
           ...data,
           visibility,
           privacyParentIssueId: parent?.id ?? null,
-          privacyRootIssueId:
-            visibility === "private"
-              ? privateParent
-                ? (parent.privacyRootIssueId ?? parent.id)
-                : "privacy-created"
-              : null,
+          privacyRootIssueId: visibility === "private"
+            ? privateParent ? parent.privacyRootIssueId ?? parent.id : "privacy-created"
+            : null,
           id: "privacy-created",
           identifier: "PAP-414",
           assigneeAgentId: data.assigneeAgentId ?? null,
@@ -611,25 +543,13 @@ export function installPrivacyApi(state: PrivacyState) {
           const error = fail("visibility");
           if (error) return error;
           const next = { ...item, ...data };
-          const changesPrivacy =
-            data.visibility !== undefined ||
-            data.parentId !== undefined ||
-            data.projectId !== undefined;
+          const changesPrivacy = data.visibility !== undefined || data.parentId !== undefined || data.projectId !== undefined;
           if (data.visibility === "open") next.privacyRootIssueId = null;
           if (changesPrivacy) {
-            const project = state.projects.find(
-              (project) => project.id === next.projectId,
-            );
+            const project = state.projects.find(project => project.id === next.projectId);
             if (project?.visibility === "private") {
               if (data.visibility === "open") {
-                if (!project.personalOwnerUserId)
-                  return Response.json(
-                    {
-                      error:
-                        "Move this task out of its private project before making it public",
-                    },
-                    { status: 422 },
-                  );
+                if (!project.personalOwnerUserId) return Response.json({ error: "Move this task out of its private project before making it public" }, { status: 422 });
                 next.projectId = null;
                 next.project = null;
               } else {
@@ -637,72 +557,32 @@ export function installPrivacyApi(state: PrivacyState) {
                 next.privacyRootIssueId = item.privacyRootIssueId ?? item.id;
               }
             }
-            const parentId =
-              data.parentId !== undefined
-                ? data.parentId
-                : item.privacyParentIssueId;
-            const parent = state.tasks.find((task) => task.id === parentId);
-            const parentProject = state.projects.find(
-              (project) => project.id === parent?.projectId,
-            );
+            const parentId = data.parentId !== undefined ? data.parentId : item.privacyParentIssueId;
+            const parent = state.tasks.find(task => task.id === parentId);
+            const parentProject = state.projects.find(project => project.id === parent?.projectId);
             next.privacyParentIssueId = parent?.id ?? null;
-            if (
-              parent &&
-              (parent.visibility === "private" ||
-                parentProject?.visibility === "private")
-            ) {
-              if (data.visibility === "open")
-                return Response.json(
-                  {
-                    error:
-                      "A task cannot be made public while it inherits private access",
-                  },
-                  { status: 422 },
-                );
+            if (parent && (parent.visibility === "private" || parentProject?.visibility === "private")) {
+              if (data.visibility === "open") return Response.json({ error: "A task cannot be made public while it inherits private access" }, { status: 422 });
               next.visibility = "private";
               next.privacyRootIssueId = parent.privacyRootIssueId ?? parent.id;
-            } else if (data.visibility === "private")
-              next.privacyRootIssueId = item.id;
-            if (data.parentId !== undefined)
-              next.ancestors = parent
-                ? [
-                    {
-                      ...parent,
-                      project: parent.project
-                        ? {
-                            ...parent.project,
-                            workspaces: parent.project.workspaces ?? [],
-                            primaryWorkspace:
-                              parent.project.primaryWorkspace ?? null,
-                          }
-                        : null,
-                      goal: parent.goal ?? null,
-                    },
-                  ]
-                : [];
+            } else if (data.visibility === "private") next.privacyRootIssueId = item.id;
+            if (data.parentId !== undefined) next.ancestors = parent ? [{ ...parent,
+              project: parent.project ? { ...parent.project, workspaces: parent.project.workspaces ?? [], primaryWorkspace: parent.project.primaryWorkspace ?? null } : null,
+              goal: parent.goal ?? null,
+            }] : [];
           }
-          if (data.projectId !== undefined && next.projectId)
-            next.project =
-              state.projects.find((project) => project.id === next.projectId) ??
-              null;
+          if (data.projectId !== undefined && next.projectId) next.project = state.projects.find(project => project.id === next.projectId) ?? null;
           if (!next.projectId) next.project = null;
-          const assignmentChanged =
-            item.visibility !== "private" ||
-            item.assigneeAgentId !== next.assigneeAgentId ||
-            item.assigneeUserId !== next.assigneeUserId;
+          const assignmentChanged = item.visibility !== "private" || item.assigneeAgentId !== next.assigneeAgentId || item.assigneeUserId !== next.assigneeUserId;
           Object.assign(item, next);
           if (changesPrivacy && item.visibility === "private") {
             for (const descendant of privacySubtree([item.id])) {
               if (descendant.id === item.id) continue;
               descendant.visibility = "private";
-              descendant.privacyRootIssueId =
-                item.privacyRootIssueId ?? item.id;
+              descendant.privacyRootIssueId = item.privacyRootIssueId ?? item.id;
               descendant.privacyParentIssueId ??= descendant.parentId;
             }
-            savePrivacyAssignments(
-              privacySubtree([item.id]).filter((task) => task.id !== item.id),
-              state.grants,
-            );
+            savePrivacyAssignments(privacySubtree([item.id]).filter(task => task.id !== item.id), state.grants);
           }
           if (assignmentChanged) savePrivacyAssignments([item], state.grants);
           state.operations.push("Task audience: " + item.visibility);
@@ -711,95 +591,42 @@ export function installPrivacyApi(state: PrivacyState) {
       }
       if (resource === "privacy-constraints") {
         if (state.options.loading === "parent") return pause(init?.signal);
-        const error = fail("parent");
-        if (error) return error;
-        const project = state.projects.find(
-          (project) => project.id === item.projectId,
-        );
-        const parent = state.tasks.find(
-          (task) => task.id === item.privacyParentIssueId,
-        );
-        const parentProject = state.projects.find(
-          (project) => project.id === parent?.projectId,
-        );
+        const error = fail("parent"); if (error) return error;
+        const project = state.projects.find(project => project.id === item.projectId);
+        const parent = state.tasks.find(task => task.id === item.privacyParentIssueId);
+        const parentProject = state.projects.find(project => project.id === parent?.projectId);
         return json({
-          publicBlockedBy:
-            project?.visibility === "private" && !project.personalOwnerUserId
-              ? "project"
-              : parent?.visibility === "private" ||
-                  parentProject?.visibility === "private"
-                ? "parent"
-                : null,
-          leavesPersonalProject:
-            project?.visibility === "private" &&
-            Boolean(project.personalOwnerUserId),
+          publicBlockedBy: project?.visibility === "private" && !project.personalOwnerUserId ? "project"
+            : parent?.visibility === "private" || parentProject?.visibility === "private" ? "parent" : null,
+          leavesPersonalProject: project?.visibility === "private" && Boolean(project.personalOwnerUserId),
         });
       }
       if (resource === "access-grants") {
         if (method === "GET") {
           if (state.options.loading === "grants") return pause(init?.signal);
-          const error = fail("grants");
-          if (error) return error;
+          const error = fail("grants"); if (error) return error;
           const ancestry = privacyAncestry(item);
-          const taskIds = new Set(ancestry.map((task) => task.id));
-          const projectIds = new Set(
-            ancestry.flatMap((task) =>
-              state.projects
-                .filter(
-                  (project) =>
-                    project.id === task.projectId &&
-                    project.visibility === "private",
-                )
-                .map((project) => project.id),
-            ),
-          );
+          const taskIds = new Set(ancestry.map(task => task.id));
+          const projectIds = new Set(ancestry.flatMap(task => state.projects
+            .filter(project => project.id === task.projectId && project.visibility === "private").map(project => project.id)));
           return json([
-            ...state.grants
-              .filter(
-                (grant) =>
-                  grant.source !== "project" &&
-                  grant.source !== "owner" &&
-                  taskIds.has(grant.issueId),
-              )
-              .map((grant) => ({
-                ...grant,
-                inherited: grant.issueId !== item.id,
-              })),
-            ...ancestry.flatMap((task) =>
-              Array.from(
-                new Set(
-                  [task.responsibleUserId, task.createdByUserId].filter(
-                    (id): id is string => Boolean(id),
-                  ),
-                ),
-              ).map((subjectId) => {
+            ...state.grants.filter(grant => grant.source !== "project" && grant.source !== "owner" && taskIds.has(grant.issueId))
+              .map(grant => ({ ...grant, inherited: grant.issueId !== item.id })),
+            ...ancestry.flatMap(task => Array.from(new Set([task.responsibleUserId, task.createdByUserId]
+              .filter((id): id is string => Boolean(id)))).map(subjectId => {
                 return privacyGrant({
                   ...privacySubjectMetadata("user", subjectId),
-                  id: `owner:${task.id}:${subjectId}`,
-                  issueId: task.id,
-                  subjectId,
-                  source: "owner",
+                  id: `owner:${task.id}:${subjectId}`, issueId: task.id, subjectId, source: "owner",
                   inherited: task.id !== item.id,
                 });
-              }),
-            ),
-            ...state.members
-              .filter((member) => projectIds.has(member.projectId))
-              .map((member) =>
-                privacyGrant({
-                  ...privacySubjectMetadata(
-                    member.subjectType,
-                    member.subjectId,
-                  ),
-                  id: "project-" + member.id,
-                  issueId: item.id,
-                  subjectType: member.subjectType,
-                  subjectId: member.subjectId,
-                  subjectDisplayName: member.subjectDisplayName,
-                  source: "project",
-                  inherited: true,
-                }),
-              ),
+              })),
+            ...state.members.filter(member => projectIds.has(member.projectId))
+              .map(member => privacyGrant({
+                ...privacySubjectMetadata(member.subjectType, member.subjectId),
+                id: "project-" + member.id, issueId: item.id, subjectType: member.subjectType,
+                subjectId: member.subjectId, subjectDisplayName: member.subjectDisplayName,
+                source: "project", inherited: true,
+              })),
           ]);
         }
         const error = fail("add");
@@ -824,10 +651,7 @@ export function installPrivacyApi(state: PrivacyState) {
         const error = fail("revoke");
         if (error) return error;
         const grant = state.grants.find(
-          (row) =>
-            row.id === resource.split("/")[1] &&
-            row.issueId === item.id &&
-            row.revokedAt === null,
+          (row) => row.id === resource.split("/")[1] && row.issueId === item.id && row.revokedAt === null,
         );
         if (!grant) return jsonError404();
         grant.revokedAt = new Date();
@@ -873,23 +697,12 @@ export function installPrivacyApi(state: PrivacyState) {
         if (method === "PATCH") {
           Object.assign(project, data);
           if (data.visibility === "private") {
-            for (const task of privacySubtree(
-              state.tasks
-                .filter((task) => task.projectId === project.id)
-                .map((task) => task.id),
-            )) {
+            for (const task of privacySubtree(state.tasks.filter(task => task.projectId === project.id).map(task => task.id))) {
               task.visibility = "private";
               task.privacyRootIssueId ??= task.id;
               task.privacyParentIssueId ??= task.parentId;
             }
-            savePrivacyAssignments(
-              privacySubtree(
-                state.tasks
-                  .filter((task) => task.projectId === project.id)
-                  .map((task) => task.id),
-              ),
-              state.grants,
-            );
+            savePrivacyAssignments(privacySubtree(state.tasks.filter(task => task.projectId === project.id).map(task => task.id)), state.grants);
           }
         }
         return json(project);
@@ -898,12 +711,7 @@ export function installPrivacyApi(state: PrivacyState) {
         if (method === "GET")
           return state.options.loading === "members"
             ? pause(init?.signal)
-            : (fail("members") ??
-                json(
-                  state.members.filter(
-                    (member) => member.projectId === project.id,
-                  ),
-                ));
+            : (fail("members") ?? json(state.members.filter(member => member.projectId === project.id)));
         const error = fail("project-add");
         if (error) return error;
         const subject = [...privacyUsers, ...privacyAgents].find(
@@ -925,9 +733,7 @@ export function installPrivacyApi(state: PrivacyState) {
         const error = fail("project-remove");
         if (error) return error;
         const id = projectMatch[2].split("/")[1];
-        state.members = state.members.filter(
-          (row) => row.id !== id || row.projectId !== project.id,
-        );
+        state.members = state.members.filter((row) => row.id !== id || row.projectId !== project.id);
         return json({ id });
       }
       return json([]);
@@ -965,8 +771,8 @@ export function installPrivacyApi(state: PrivacyState) {
   };
   return () => {
     window.fetch = previous;
-    if (oldDraft === null) localStorage.removeItem("taskcore:issue-draft");
-    else localStorage.setItem("taskcore:issue-draft", oldDraft);
+    if (oldDraft === null) localStorage.removeItem(draftKey);
+    else localStorage.setItem(draftKey, oldDraft);
   };
 }
 
