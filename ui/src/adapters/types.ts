@@ -2,32 +2,21 @@ import type { ComponentType } from "react";
 import type { CreateConfigValues } from "@taskcore/adapter-utils";
 
 // Re-export shared types so local consumers don't need to change imports
-export type {
-  TranscriptEntry,
-  StdoutLineParser,
-  CreateConfigValues,
-} from "@taskcore/adapter-utils";
+export type { TranscriptEntry, StdoutLineParser, CreateConfigValues } from "@taskcore/adapter-utils";
 
 export interface StatefulStdoutParser {
-  parseLine: (
-    line: string,
-    ts: string,
-  ) => import("@taskcore/adapter-utils").TranscriptEntry[];
+  parseLine: (line: string, ts: string) => import("@taskcore/adapter-utils").TranscriptEntry[];
   reset: () => void;
 }
 
 export type StdoutParserFactory = () => StatefulStdoutParser;
 
 export interface TranscriptParserSource {
-  parseStdoutLine: (
-    line: string,
-    ts: string,
-  ) => import("@taskcore/adapter-utils").TranscriptEntry[];
+  parseStdoutLine: (line: string, ts: string) => import("@taskcore/adapter-utils").TranscriptEntry[];
   createStdoutParser?: StdoutParserFactory;
 }
 
-export type AdapterConfigSection =
-  "adapter" | "configuration" | "advanced" | "runPolicy" | "environment";
+export type AdapterConfigSection = "adapter" | "configuration" | "advanced" | "runPolicy" | "environment";
 
 export interface AdapterConfigFieldsProps {
   /** Render only fields belonging to this shared form section. Omit for all fields. */
@@ -62,15 +51,23 @@ export interface AdapterConfigFieldsProps {
    * so a stored path never flashes before the policy resolves.
    */
   managedSandboxOnly?: boolean;
+  /** Operator-supplied selection policy; absent leaves existing choices intact. */
+  availableHarnesses?: readonly string[];
   /** Show Dot for new selections only when its experimental prerequisites are enabled. */
   openAiDotEnabled?: boolean;
+  /** Personal Muse is offered only with its own flag and the native Runner enabled. */
+  museEnabled?: boolean;
+  /** The parent Harness control determines the profile; hide runner and ACP agent selectors. */
+  hideRunnerHarness?: boolean;
 }
 
 export interface UIAdapterModule extends TranscriptParserSource {
   type: string;
   label: string;
   ConfigFields: ComponentType<AdapterConfigFieldsProps>;
-  buildAdapterConfig: (values: CreateConfigValues) => Record<string, unknown>;
+  buildAdapterConfig: (values: CreateConfigValues, context?: {
+    candidateHarnesses?: readonly { agent: "antigravity"; model: string }[];
+  }) => Record<string, unknown>;
   /**
    * Optional issue-chat transcript presentation hints. Shared rendering code
    * resolves these through the registry and never branches on adapter
