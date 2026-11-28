@@ -23,11 +23,7 @@ export function DashboardLive() {
     return (
       <EmptyState
         icon={RadioTower}
-        message={
-          companies.length === 0
-            ? "Create an organization to view live runs."
-            : "Select an organization to view live runs."
-        }
+        message={companies.length === 0 ? "Create an organization to view live runs." : "Select an organization to view live runs."}
       />
     );
   }
@@ -43,16 +39,12 @@ export function DashboardLive() {
             <ArrowLeft className="h-3.5 w-3.5" />
             Dashboard
           </Link>
-          <h1 className="mt-2 text-2xl font-semibold tracking-normal text-foreground">
-            Live agent runs
-          </h1>
+          <h1 className="mt-2 text-2xl font-semibold tracking-normal text-foreground">Live agent runs</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Active runs first, followed by the most recent completed runs.
           </p>
         </div>
-        <div className="text-sm text-muted-foreground">
-          Showing up to {DASHBOARD_LIVE_RUN_LIMIT}
-        </div>
+        <div className="text-sm text-muted-foreground">Showing up to {DASHBOARD_LIVE_RUN_LIMIT}</div>
       </div>
 
       <ActiveAgentsPanel
