@@ -38,24 +38,9 @@ describe("shouldSyncCompanySelectionFromRoute", () => {
 });
 
 describe("resolveArchivedCompanyBounce", () => {
-  const archived = {
-    id: "old",
-    name: "Old Co",
-    issuePrefix: "OLD",
-    status: "archived",
-  };
-  const active = {
-    id: "pap",
-    name: "Taskcore",
-    issuePrefix: "PAP",
-    status: "active",
-  };
-  const other = {
-    id: "ret",
-    name: "Retail",
-    issuePrefix: "RET",
-    status: "active",
-  };
+  const archived = { id: "old", name: "Old Co", issuePrefix: "OLD", status: "archived" };
+  const active = { id: "pap", name: "Taskcore", issuePrefix: "PAP", status: "active" };
+  const other = { id: "ret", name: "Retail", issuePrefix: "RET", status: "active" };
 
   it("bounces a cold arrival on an archived company's URL to the active selection", () => {
     expect(
@@ -106,24 +91,9 @@ describe("resolveArchivedCompanyBounce", () => {
 });
 
 describe("resolveCompanyArchiveDeparture", () => {
-  const justArchived = {
-    id: "old",
-    name: "Old Co",
-    issuePrefix: "OLD",
-    status: "archived",
-  };
-  const active = {
-    id: "pap",
-    name: "Taskcore",
-    issuePrefix: "PAP",
-    status: "active",
-  };
-  const alsoArchived = {
-    id: "ret",
-    name: "Retail",
-    issuePrefix: "RET",
-    status: "archived",
-  };
+  const justArchived = { id: "old", name: "Old Co", issuePrefix: "OLD", status: "archived" };
+  const active = { id: "pap", name: "Taskcore", issuePrefix: "PAP", status: "active" };
+  const alsoArchived = { id: "ret", name: "Retail", issuePrefix: "RET", status: "archived" };
   const portfolioUrl = "https://my.taskcore.app/orgs?manage=1";
 
   it("switches to another active company when one exists, even on cloud", () => {
