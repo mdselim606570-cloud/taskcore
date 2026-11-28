@@ -14,7 +14,7 @@ pnpm test
 ## Install Into Taskcore
 
 ```bash
-npx taskcore plugin install ./
+npx khulnasoft plugin install ./
 ```
 
 ## Build Options
