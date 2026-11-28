@@ -3,15 +3,14 @@ import type { Issue, IssueComment } from "@taskcore/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { issuesApi } from "@/api/issues";
 import { activityApi } from "@/api/activity";
-import {
-  prefetchIssueComments,
-  prefetchIssueDetailForNavigation,
-} from "./issueDetailCache";
+import { prefetchIssueComments, prefetchIssueDetailForNavigation } from "./issueDetailCache";
 import { queryKeys } from "./queryKeys";
 
 vi.mock("@/api/issues", () => ({
   issuesApi: {
     get: vi.fn(),
+    getCore: vi.fn(),
+    recentComments: vi.fn(),
     listComments: vi.fn(),
   },
 }));
@@ -67,22 +66,15 @@ describe("prefetchIssueComments", () => {
   });
 
   it("warms the first comments page under the infinite query key IssueDetail mounts", async () => {
-    const firstPage = [
-      createComment({ id: "c1" }),
-      createComment({ id: "c2" }),
-    ];
+    const firstPage = [createComment({ id: "c1" }), createComment({ id: "c2" })];
     vi.mocked(issuesApi.listComments).mockResolvedValue(firstPage);
 
     await prefetchIssueComments(queryClient, "PAP-1");
 
-    expect(issuesApi.listComments).toHaveBeenCalledWith("PAP-1", {
-      order: "desc",
-      limit: 50,
-    });
-    const cached = queryClient.getQueryData<{
-      pages: IssueComment[][];
-      pageParams: unknown[];
-    }>(queryKeys.issues.comments("PAP-1"));
+    expect(issuesApi.listComments).toHaveBeenCalledWith("PAP-1", { order: "desc", limit: 50 });
+    const cached = queryClient.getQueryData<{ pages: IssueComment[][]; pageParams: unknown[] }>(
+      queryKeys.issues.comments("PAP-1"),
+    );
     expect(cached?.pages).toEqual([firstPage]);
     expect(cached?.pageParams).toEqual([null]);
   });
@@ -98,28 +90,35 @@ describe("prefetchIssueComments", () => {
     expect(issuesApi.listComments).toHaveBeenCalledTimes(1);
   });
 
-  it("seeds both the detail snapshot and the first comments page for navigation", async () => {
+  it.each(["index", "rows"] as const)("fetches the compact task when navigating from a %s projection", async (listProjection) => {
+    const issue = createIssue();
+    vi.mocked(issuesApi.getCore).mockResolvedValue(issue);
+    vi.mocked(issuesApi.recentComments).mockResolvedValue({ comments: [], latestCommentId: null, oldestCommentId: null, hasMore: false });
+    await prefetchIssueDetailForNavigation(queryClient, issue.identifier!, {
+      issue: { ...issue, listProjection, description: null },
+    });
+    expect(issuesApi.getCore).toHaveBeenCalledWith(issue.identifier!, { signal: expect.any(AbortSignal) });
+    expect(queryClient.getQueryData([...queryKeys.issues.detail(issue.id), "core"])).toEqual(issue);
+    expect(queryClient.getQueryData(queryKeys.issues.detail(issue.id))).toBeUndefined();
+  });
+
+  it("seeds a complete snapshot and warms recent messages for navigation", async () => {
     const issue = createIssue();
     const firstPage = [createComment({ id: "c1" })];
-    vi.mocked(issuesApi.listComments).mockResolvedValue(firstPage);
+    vi.mocked(issuesApi.getCore).mockResolvedValue(issue);
+    vi.mocked(issuesApi.recentComments).mockResolvedValue({ comments: firstPage, latestCommentId: "c1", oldestCommentId: "c1", hasMore: false });
 
-    await prefetchIssueDetailForNavigation(queryClient, issue.identifier!, {
-      issue,
-    });
+    await prefetchIssueDetailForNavigation(queryClient, issue.identifier!, { issue });
 
     // Complete snapshot seeds the detail cache without a network fetch.
     expect(issuesApi.get).not.toHaveBeenCalled();
-    expect(
-      queryClient.getQueryData(queryKeys.issues.detail(issue.identifier!)),
-    ).toEqual(issue);
-    expect(queryClient.getQueryData(queryKeys.issues.detail(issue.id))).toEqual(
-      issue,
-    );
+    expect(queryClient.getQueryData(queryKeys.issues.detail(issue.identifier!))).toEqual(issue);
+    expect(queryClient.getQueryData(queryKeys.issues.detail(issue.id))).toEqual(issue);
 
-    const cachedComments = queryClient.getQueryData<{
-      pages: IssueComment[][];
-    }>(queryKeys.issues.comments(issue.identifier!));
-    expect(cachedComments?.pages).toEqual([firstPage]);
+    const cachedComments = queryClient.getQueryData<{ comments: IssueComment[] }>(
+      [...queryKeys.issues.comments(issue.identifier!), "recent"],
+    );
+    expect(cachedComments?.comments).toEqual(firstPage);
     // Hover/focus uses this helper too. Full history starts only once the task
     // page mounts, so moving across links does not fan out expensive reads.
     expect(activityApi.forIssue).not.toHaveBeenCalled();
