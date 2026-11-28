@@ -4,24 +4,19 @@ import * as RouterDom from "react-router-dom";
 import type { Issue } from "@taskcore/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { timeAgo } from "@/lib/timeAgo";
-import {
-  createIssueDetailPath,
-  withIssueDetailHeaderSeed,
-} from "@/lib/issueDetailBreadcrumb";
+import { createIssueDetailPath, withIssueDetailHeaderSeed } from "@/lib/issueDetailBreadcrumb";
 import {
   getIssueDetailQueryOptions,
   ISSUE_DETAIL_STALE_TIME_MS,
-  prefetchIssueDetailForNavigation,
 } from "@/lib/issueDetailCache";
+import { ISSUE_HISTORY_HOVER_PREFETCH_DELAY_MS, useIssueNavigationPrefetch } from "@/hooks/useIssueNavigationPrefetch";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { StatusGlyph } from "@/components/StatusGlyph";
 import { ProjectTile } from "@/components/ProjectTile";
+import { useFlyoutAppearance } from "@/components/ui/flyout-appearance";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 
 /* ------------------------------------------------------------------ */
 /*  Single-flight quicklook store                                      */
@@ -94,9 +89,7 @@ export const QUICKLOOK_CONTENT_CLASS = "w-72 p-3";
  * vertical line as the trigger's. `end` needs the mirror of it; `center` has no
  * edge to line up with, so it gets nothing.
  */
-export function quicklookAlignOffset(
-  align: "start" | "center" | "end" = "start",
-): number {
+export function quicklookAlignOffset(align: "start" | "center" | "end" = "start"): number {
   if (align === "start") return -QUICKLOOK_CONTENT_INSET_PX;
   if (align === "end") return QUICKLOOK_CONTENT_INSET_PX;
   return 0;
@@ -124,9 +117,7 @@ function summarizeIssueDescription(description: string | null | undefined) {
     .trim();
 
   if (!summary) return null;
-  return summary.length > 180
-    ? `${summary.slice(0, 177).trimEnd()}...`
-    : summary;
+  return summary.length > 180 ? `${summary.slice(0, 177).trimEnd()}...` : summary;
 }
 
 /** "·" between facts in the quicklook's meta and status lines. */
@@ -180,25 +171,19 @@ export function IssueQuicklookCard({
   linkState?: unknown;
   compact?: boolean;
 }) {
-  const description = useMemo(
-    () => summarizeIssueDescription(issue.description),
-    [issue.description],
-  );
+  const appearance = useFlyoutAppearance();
+  const description = useMemo(() => summarizeIssueDescription(issue.description), [issue.description]);
   const projectName = issue.project?.name;
 
   return (
-    <div className={cn("space-y-2", compact && "space-y-1.5")}>
-      <div className="flex items-center gap-1">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <StatusGlyph
-            status={issue.status}
-            size="md"
-            title={statusLabel(issue.status)}
-          />
-          <span className="shrink-0 font-mono text-(length:--text-micro) text-muted-foreground">
+    <div className={appearance === "refreshed" ? "task-hover-card" : cn("space-y-2", compact && "space-y-1.5")}>
+      <div data-slot="task-preview-meta" className="flex items-center gap-1">
+        <div data-slot="task-preview-identity" className="flex min-w-0 flex-1 items-center gap-1">
+          <StatusGlyph status={issue.status} size="md" title={statusLabel(issue.status)} />
+          <span data-slot="task-preview-id" className="shrink-0 font-mono text-(length:--text-micro) text-muted-foreground">
             {issue.identifier ?? issue.id.slice(0, 8)}
           </span>
-          {projectName ? (
+          {projectName && appearance !== "refreshed" ? (
             <>
               <QuicklookSeparator className="shrink-0 text-muted-foreground" />
               <span
@@ -212,12 +197,13 @@ export function IssueQuicklookCard({
             </>
           ) : null}
         </div>
-        <span className="shrink-0 text-(length:--text-micro) text-muted-foreground">
+        <span data-slot="task-preview-time" className="shrink-0 text-(length:--text-micro) text-muted-foreground">
           {timeAgo(new Date(issue.updatedAt))}
         </span>
       </div>
 
       <RouterDom.Link
+        data-slot="task-preview-title"
         to={linkTo}
         state={linkState ?? withIssueDetailHeaderSeed(null, issue)}
         className="block text-sm font-medium leading-snug hover:underline line-clamp-2"
@@ -226,13 +212,15 @@ export function IssueQuicklookCard({
       </RouterDom.Link>
 
       {description ? (
-        <p className="text-xs leading-5 text-muted-foreground [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4] overflow-hidden">
+        <p data-slot="task-preview-description" className={cn("text-xs leading-5 text-muted-foreground [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4] overflow-hidden", ANALYTICS_MASK_CLASS)}>
           {description}
         </p>
       ) : null}
     </div>
   );
 }
+
+export { ISSUE_HISTORY_HOVER_PREFETCH_DELAY_MS };
 
 export const IssueLinkQuicklook = React.forwardRef<
   HTMLAnchorElement,
@@ -257,6 +245,8 @@ export const IssueLinkQuicklook = React.forwardRef<
     onClick,
     onClickCapture,
     onMouseEnter,
+    onMouseLeave,
+    onPointerDown,
     onFocus,
     onBlur,
     onTouchStart,
@@ -340,10 +330,10 @@ export const IssueLinkQuicklook = React.forwardRef<
       if (!element) return false;
       const rect = element.getBoundingClientRect();
       return (
-        x >= rect.left - EDGE_SLACK_PX &&
-        x <= rect.right + EDGE_SLACK_PX &&
-        y >= rect.top - EDGE_SLACK_PX &&
-        y <= rect.bottom + EDGE_SLACK_PX
+        x >= rect.left - EDGE_SLACK_PX
+        && x <= rect.right + EDGE_SLACK_PX
+        && y >= rect.top - EDGE_SLACK_PX
+        && y <= rect.bottom + EDGE_SLACK_PX
       );
     };
 
@@ -358,10 +348,7 @@ export const IssueLinkQuicklook = React.forwardRef<
       if (nearBox(trigger, x, y) || nearBox(content, x, y)) return true;
       // Opened by keyboard: hold while focus is still inside.
       const active = document.activeElement;
-      return (
-        trigger === active ||
-        (!!content && !!active && content.contains(active))
-      );
+      return trigger === active || (!!content && !!active && content.contains(active));
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -371,23 +358,15 @@ export const IssueLinkQuicklook = React.forwardRef<
     return () => document.removeEventListener("pointermove", onPointerMove);
   }, [open, close]);
 
-  const prefetchedState = issuePrefetch
-    ? withIssueDetailHeaderSeed(state, issuePrefetch)
-    : state;
+  const prefetchedState = issuePrefetch ? withIssueDetailHeaderSeed(state, issuePrefetch) : state;
   const { data, isLoading } = useQuery({
-    ...getIssueDetailQueryOptions(queryClient, issuePathId, {
-      placeholderIssue: issuePrefetch ?? undefined,
-    }),
+    ...getIssueDetailQueryOptions(queryClient, issuePathId, { placeholderIssue: issuePrefetch ?? undefined }),
     enabled: open,
     staleTime: ISSUE_DETAIL_STALE_TIME_MS,
   });
 
   const detailPath = createIssueDetailPath(issuePathId);
-  const handlePrefetch = React.useCallback(() => {
-    void prefetchIssueDetailForNavigation(queryClient, issuePathId, {
-      issue: issuePrefetch,
-    });
-  }, [issuePathId, issuePrefetch, queryClient]);
+  const prefetchHandlers = useIssueNavigationPrefetch(issuePathId, issuePrefetch);
   const link = (
     <RouterDom.Link
       ref={setTriggerRef}
@@ -395,25 +374,34 @@ export const IssueLinkQuicklook = React.forwardRef<
       state={prefetchedState}
       className={className}
       onMouseEnter={(event) => {
-        handlePrefetch();
+        prefetchHandlers.onMouseEnter(event);
         onMouseEnter?.(event);
       }}
+      onMouseLeave={(event) => {
+        prefetchHandlers.onMouseLeave(event);
+        onMouseLeave?.(event);
+      }}
+      onPointerDown={(event) => {
+        prefetchHandlers.onPointerDown(event);
+        onPointerDown?.(event);
+      }}
       onFocus={(event) => {
-        handlePrefetch();
+        prefetchHandlers.onFocus(event);
         openNow();
         onFocus?.(event);
       }}
       onBlur={(event) => {
+        prefetchHandlers.onBlur(event);
         // Let clicks inside the portaled quicklook content finish before closing.
         setTimeout(() => close(), 0);
         onBlur?.(event);
       }}
       onTouchStart={(event) => {
-        handlePrefetch();
+        prefetchHandlers.onTouchStart(event);
         onTouchStart?.(event);
       }}
       onClickCapture={(event) => {
-        handlePrefetch();
+        prefetchHandlers.onClickCapture(event);
         onClickCapture?.(event);
       }}
       onClick={(event) => {
@@ -434,10 +422,8 @@ export const IssueLinkQuicklook = React.forwardRef<
     <Popover open={open} onOpenChange={(next) => (next ? openNow() : close())}>
       <PopoverTrigger
         asChild
-        onMouseEnter={() => {
-          handlePrefetch();
-          scheduleOpen();
-        }}
+        // The link's own hover handler warms the task; history waits for a dwell.
+        onMouseEnter={scheduleOpen}
         onMouseLeave={close}
       >
         {link}
@@ -462,21 +448,14 @@ export const IssueLinkQuicklook = React.forwardRef<
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
         {data ? (
-          <IssueQuicklookCard
-            issue={data}
-            linkTo={detailPath}
-            linkState={prefetchedState}
-            compact
-          />
+          <IssueQuicklookCard issue={data} linkTo={detailPath} linkState={prefetchedState} compact />
         ) : (
           <div className="space-y-2">
             <div className="h-4 w-24 rounded bg-accent/50" />
             <div className="h-4 w-full rounded bg-accent/40" />
             <div className="h-4 w-3/4 rounded bg-accent/30" />
             {!isLoading ? (
-              <p className="text-xs text-muted-foreground">
-                Unable to load task preview.
-              </p>
+              <p className="text-xs text-muted-foreground">Unable to load task preview.</p>
             ) : null}
           </div>
         )}
