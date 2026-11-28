@@ -11,14 +11,7 @@ import { useCompanyLiveEvent } from "@/context/LiveUpdatesProvider";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import type { RunnerGoalComposerCommand } from "./TaskChatComposer";
 
@@ -33,8 +26,7 @@ const PENDING_LABELS: Record<string, string> = {
 };
 
 function requestId() {
-  return typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `goal_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
@@ -48,15 +40,10 @@ function formatDuration(seconds: number) {
 }
 
 function formatTokens(tokens: number) {
-  return tokens >= 1_000
-    ? `${(tokens / 1_000).toFixed(tokens >= 10_000 ? 0 : 1)}k`
-    : String(tokens);
+  return tokens >= 1_000 ? `${(tokens / 1_000).toFixed(tokens >= 10_000 ? 0 : 1)}k` : String(tokens);
 }
 
-export function useRunnerGoalControl(
-  issueId: string | null,
-  agentId: string | null,
-) {
+export function useRunnerGoalControl(issueId: string | null, agentId: string | null) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const [dialog, setDialog] = useState<{
@@ -77,12 +64,10 @@ export function useRunnerGoalControl(
     enabled: Boolean(issueId),
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
-    refetchInterval: (state) =>
-      state.state.data?.goal?.status === "active" ? 30_000 : false,
+    refetchInterval: (state) => state.state.data?.goal?.status === "active" ? 30_000 : false,
   });
   const mutation = useMutation({
-    mutationFn: (request: RunnerGoalActionRequest) =>
-      issuesApi.actOnRunnerGoal(issueId!, request),
+    mutationFn: (request: RunnerGoalActionRequest) => issuesApi.actOnRunnerGoal(issueId!, request),
     onSuccess: (accepted) => {
       queryClient.setQueryData(key, accepted.projection);
       setExpanded(accepted.projection.goal != null);
@@ -92,118 +77,86 @@ export function useRunnerGoalControl(
   useCompanyLiveEvent((event) => {
     if (event.type !== "agent.session.goal.changed") return;
     const next = event.payload as unknown as RunnerGoalProjection;
-    if (next.issueId !== issueId || (agentId && next.agentId !== agentId))
-      return;
+    if (next.issueId !== issueId || (agentId && next.agentId !== agentId)) return;
     const current = queryClient.getQueryData<RunnerGoalProjection>(key);
     if (current && next.revision > current.revision + 1) {
       void query.refetch();
       return;
     }
-    if (!current || next.revision >= current.revision)
-      queryClient.setQueryData(key, next);
+    if (!current || next.revision >= current.revision) queryClient.setQueryData(key, next);
   });
 
-  const executeAction = useCallback(
-    async (
-      action: RunnerGoalAction,
-      objective?: string,
-      confirmReplace = false,
-      expectedRevision?: number,
-    ) => {
-      setActionError(null);
-      try {
-        const current = query.data ?? (await query.refetch()).data;
-        if (!current?.agentId)
-          throw new Error(
-            current?.capability.reason ?? "Select an agent to use /goal.",
-          );
-        if (current.capability.availability !== "available") {
-          throw new Error(
-            current.capability.reason ??
-              "Session goals are unsupported by this agent.",
-          );
-        }
-        await mutation.mutateAsync({
-          requestId: requestId(),
-          agentId: current.agentId,
-          expectedRevision: expectedRevision ?? current.revision,
-          action,
-          ...(objective ? { objective } : {}),
-          ...(action === "replace" ? { confirmReplace } : {}),
-        });
-      } catch (error) {
-        setActionError(
-          error instanceof Error
-            ? error.message
-            : "The goal action could not be applied.",
-        );
-        throw error;
+  const executeAction = useCallback(async (
+    action: RunnerGoalAction,
+    objective?: string,
+    confirmReplace = false,
+    expectedRevision?: number,
+  ) => {
+    setActionError(null);
+    try {
+      const current = query.data ?? (await query.refetch()).data;
+      if (!current?.agentId) throw new Error(current?.capability.reason ?? "Select an agent to use /goal.");
+      if (current.capability.availability !== "available") {
+        throw new Error(current.capability.reason ?? "Session goals are unsupported by this agent.");
       }
-    },
-    [mutation, query],
-  );
+      await mutation.mutateAsync({
+        requestId: requestId(),
+        agentId: current.agentId,
+        expectedRevision: expectedRevision ?? current.revision,
+        action,
+        ...(objective ? { objective } : {}),
+        ...(action === "replace" ? { confirmReplace } : {}),
+      });
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "The goal action could not be applied.");
+      throw error;
+    }
+  }, [mutation, query]);
 
   const edit = useCallback(async () => {
     const current = query.data ?? (await query.refetch()).data;
-    if (!current?.goal)
-      throw new Error("There is no current session goal to edit.");
+    if (!current?.goal) throw new Error("There is no current session goal to edit.");
     mutation.reset();
     setActionError(null);
     setExpanded(true);
-    setDialog({
-      action: "edit",
-      objective: current.goal.objective,
-      revision: current.revision,
-    });
+    setDialog({ action: "edit", objective: current.goal.objective, revision: current.revision });
   }, [query, mutation]);
 
-  const executeComposerCommand = useCallback(
-    async (command: RunnerGoalComposerCommand) => {
-      if (command.action === "focus") {
-        const current = query.data ?? (await query.refetch()).data;
-        if (!current?.goal && !current?.pendingAction) {
-          throw new Error("Add an objective after /goal to start a goal.");
-        }
+  const executeComposerCommand = useCallback(async (command: RunnerGoalComposerCommand) => {
+    if (command.action === "focus") {
+      const current = query.data ?? (await query.refetch()).data;
+      if (!current?.goal && !current?.pendingAction) {
+        throw new Error("Add an objective after /goal to start a goal.");
+      }
+      setExpanded(true);
+      return;
+    }
+    if (command.action === "edit") {
+      await edit();
+      return;
+    }
+    if (command.action === "create") {
+      const current = query.data ?? (await query.refetch()).data;
+      const unfinished = current?.goal && current.goal.status !== "complete";
+      if (unfinished) {
+        mutation.reset();
+        setActionError(null);
         setExpanded(true);
-        return;
+        setDialog({ action: "replace", objective: command.objective, revision: current.revision });
+      } else {
+        await executeAction("create", command.objective);
       }
-      if (command.action === "edit") {
-        await edit();
-        return;
-      }
-      if (command.action === "create") {
-        const current = query.data ?? (await query.refetch()).data;
-        const unfinished = current?.goal && current.goal.status !== "complete";
-        if (unfinished) {
-          mutation.reset();
-          setActionError(null);
-          setExpanded(true);
-          setDialog({
-            action: "replace",
-            objective: command.objective,
-            revision: current.revision,
-          });
-        } else {
-          await executeAction("create", command.objective);
-        }
-        return;
-      }
-      await executeAction(command.action);
-    },
-    [edit, executeAction, query, mutation],
-  );
+      return;
+    }
+    await executeAction(command.action);
+  }, [edit, executeAction, query, mutation]);
 
   const submitDialog = async () => {
     if (!dialog || mutation.isPending) return;
     const objective = dialog.objective.trim();
     if (!objective || objective.length > 4_000) return;
     try {
-      await executeAction(
-        dialog.action,
-        objective,
-        dialog.action === "replace",
-        dialog.revision,
-      );
+      await executeAction(dialog.action, objective, dialog.action === "replace", dialog.revision);
       setDialog(null);
     } catch {
       // Keep the objective and the inline error available for correction.
@@ -232,25 +185,17 @@ export function RunnerGoalWidget({ control }: { control: RunnerGoalControl }) {
   const goal = projection?.goal ?? null;
   const capability = projection?.capability;
   const can = (action: "set" | "pause" | "resume" | "clear") =>
-    capability?.availability === "available" &&
-    capability.actions.includes(action);
-  const resumable =
-    goal &&
-    ["paused", "blocked", "limited", "usage_limited"].includes(goal.status);
-  const pendingLabel = projection?.pendingAction
-    ? PENDING_LABELS[projection.pendingAction]
-    : null;
-  const mutationError =
-    control.actionError ??
-    (control.mutation?.error instanceof Error
-      ? control.mutation.error.message
-      : control.mutation?.error
-        ? "The goal action could not be applied."
-        : null);
+    capability?.availability === "available" && capability.actions.includes(action);
+  const resumable = goal && ["paused", "blocked", "limited", "usage_limited"].includes(goal.status);
+  const pendingLabel = projection?.pendingAction ? PENDING_LABELS[projection.pendingAction] : null;
+  const mutationError = control.actionError ?? (control.mutation?.error instanceof Error
+    ? control.mutation.error.message
+    : control.mutation?.error
+      ? "The goal action could not be applied."
+      : null);
   // Expansion controls the objective's detail, not whether an empty card exists.
   // In particular, a cleared goal must disappear even after it was expanded.
-  if (!goal && !projection?.pendingAction && !control.dialog && !mutationError)
-    return null;
+  if (!goal && !projection?.pendingAction && !control.dialog && !mutationError) return null;
 
   return (
     <section
@@ -264,45 +209,26 @@ export function RunnerGoalWidget({ control }: { control: RunnerGoalControl }) {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold">Session goal</span>
             {goal ? (
-              <span
-                className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium capitalize"
-                role="status"
-              >
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium capitalize" role="status">
                 {goal.status.replaceAll("_", " ")}
               </span>
             ) : null}
             {goal?.workingNow ? (
-              <span
-                className="inline-flex items-center gap-1 text-xs text-primary"
-                role="status"
-              >
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />{" "}
-                Working now
+              <span className="inline-flex items-center gap-1 text-xs text-primary" role="status">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" /> Working now
               </span>
             ) : null}
             {pendingLabel ? (
-              <span
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground"
-                role="status"
-              >
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />{" "}
-                {pendingLabel}
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" role="status">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> {pendingLabel}
               </span>
             ) : null}
           </div>
           {goal ? (
-            <p
-              className={cn(
-                "mt-1 text-sm leading-snug",
-                control.expanded ? "max-h-40 overflow-auto" : "line-clamp-2",
-              )}
-            >
-              {goal.objective}
-            </p>
+            <p className={cn("mt-1 text-sm leading-snug", control.expanded ? "max-h-40 overflow-auto" : "line-clamp-2")}>{goal.objective}</p>
           ) : (
             <p className="mt-1 text-xs text-muted-foreground">
-              {capability?.reason ??
-                "Type /goal followed by an objective to pursue work across turns."}
+              {capability?.reason ?? "Type /goal followed by an objective to pursue work across turns."}
             </p>
           )}
           {goal ? (
@@ -311,101 +237,50 @@ export function RunnerGoalWidget({ control }: { control: RunnerGoalControl }) {
               {capability?.usageReporting ? (
                 <span>
                   {formatTokens(goal.tokensUsed)} tokens
-                  {goal.tokenBudget
-                    ? ` / ${formatTokens(goal.tokenBudget)}`
-                    : ""}
+                  {goal.tokenBudget ? ` / ${formatTokens(goal.tokenBudget)}` : ""}
                 </span>
               ) : null}
-              {goal.iterations > 0 ? (
-                <span>{goal.iterations} iterations</span>
-              ) : null}
-              {goal.lastReason ? (
-                <span className="truncate">{goal.lastReason}</span>
-              ) : null}
+              {goal.iterations > 0 ? <span>{goal.iterations} iterations</span> : null}
+              {goal.lastReason ? <span className="truncate">{goal.lastReason}</span> : null}
             </div>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {goal && can("set") ? (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() => void control.edit().catch(() => {})}
-              aria-label="Edit goal"
-            >
+            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => void control.edit().catch(() => {})} aria-label="Edit goal">
               <Pencil className="h-3.5 w-3.5" aria-hidden />
             </Button>
           ) : null}
           {goal?.status === "active" && can("pause") ? (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() =>
-                void control.executeAction("pause").catch(() => {})
-              }
-              aria-label="Pause goal"
-            >
+            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => void control.executeAction("pause").catch(() => {})} aria-label="Pause goal">
               <Pause className="h-3.5 w-3.5" aria-hidden />
             </Button>
           ) : null}
           {resumable && can("resume") ? (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() =>
-                void control.executeAction("resume").catch(() => {})
-              }
-              aria-label="Resume goal"
-            >
+            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => void control.executeAction("resume").catch(() => {})} aria-label="Resume goal">
               <Play className="h-3.5 w-3.5" aria-hidden />
             </Button>
           ) : null}
           {goal && can("clear") ? (
-            <Button
-              size="icon"
-              variant="ghost"
-              className={cn(
-                "h-7 w-7",
-                "text-muted-foreground hover:text-destructive",
-              )}
-              onClick={() =>
-                void control.executeAction("clear").catch(() => {})
-              }
-              aria-label="Clear goal"
-            >
+            <Button size="icon" variant="ghost" className={cn("h-7 w-7", "text-muted-foreground hover:text-destructive")} onClick={() => void control.executeAction("clear").catch(() => {})} aria-label="Clear goal">
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
             </Button>
           ) : null}
         </div>
       </div>
       {mutationError ? (
-        <p className="mt-1 text-xs text-destructive" role="alert">
-          {mutationError}
-        </p>
+        <p className="mt-1 text-xs text-destructive" role="alert">{mutationError}</p>
       ) : null}
-      <Dialog
-        open={Boolean(control.dialog)}
-        onOpenChange={(open) => {
-          if (!open && !control.mutation?.isPending) control.setDialog(null);
-        }}
-      >
+      <Dialog open={Boolean(control.dialog)} onOpenChange={(open) => {
+        if (!open && !control.mutation?.isPending) control.setDialog(null);
+      }}>
         <DialogContent showCloseButton={!control.mutation?.isPending}>
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void control.submitDialog();
-            }}
-          >
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            void control.submitDialog();
+          }}>
             <DialogHeader>
-              <DialogTitle>
-                {control.dialog?.action === "replace"
-                  ? "Replace session goal?"
-                  : "Edit session goal"}
-              </DialogTitle>
+              <DialogTitle>{control.dialog?.action === "replace" ? "Replace session goal?" : "Edit session goal"}</DialogTitle>
               <DialogDescription>
                 {control.dialog?.action === "replace"
                   ? "This clears the unfinished goal and starts a new goal with the objective below."
@@ -421,47 +296,21 @@ export function RunnerGoalWidget({ control }: { control: RunnerGoalControl }) {
                 disabled={control.mutation?.isPending}
                 onChange={(event) => {
                   const objective = event.target.value;
-                  control.setDialog((current) =>
-                    current ? { ...current, objective } : null,
-                  );
+                  control.setDialog((current) => current ? { ...current, objective } : null);
                 }}
                 onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey)
-                  ) {
+                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                     event.preventDefault();
                     event.currentTarget.form?.requestSubmit();
                   }
                 }}
               />
             </label>
-            {mutationError ? (
-              <p className="text-sm text-destructive" role="alert">
-                {mutationError}
-              </p>
-            ) : null}
+            {mutationError ? <p className="text-sm text-destructive" role="alert">{mutationError}</p> : null}
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={control.mutation?.isPending}
-                onClick={() => control.setDialog(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !control.dialog?.objective.trim() ||
-                  control.mutation?.isPending
-                }
-              >
-                {control.mutation?.isPending
-                  ? "Saving…"
-                  : control.dialog?.action === "replace"
-                    ? "Replace goal"
-                    : "Save goal"}
+              <Button type="button" variant="outline" disabled={control.mutation?.isPending} onClick={() => control.setDialog(null)}>Cancel</Button>
+              <Button type="submit" disabled={!control.dialog?.objective.trim() || control.mutation?.isPending}>
+                {control.mutation?.isPending ? "Saving…" : control.dialog?.action === "replace" ? "Replace goal" : "Save goal"}
               </Button>
             </DialogFooter>
           </form>
