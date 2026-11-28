@@ -17,11 +17,7 @@ body {
 .taskcore-story {
   min-height: 100vh;
   background:
-    linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--muted) 28%, transparent),
-      transparent 340px
-    ),
+    linear-gradient(180deg, color-mix(in oklab, var(--muted) 28%, transparent), transparent 340px),
     var(--background);
   color: var(--foreground);
   padding: 24px;
