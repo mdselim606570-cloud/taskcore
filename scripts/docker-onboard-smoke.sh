@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE_NAME="${IMAGE_NAME:-taskcore-onboard-smoke}"
 HOST_PORT="${HOST_PORT:-3131}"
-TASKCORE_VERSION="${TASKCORE_VERSION:-latest}"
+KHULNASOFT_VERSION="${KHULNASOFT_VERSION:-latest}"
 DATA_DIR="${DATA_DIR:-$REPO_ROOT/data/docker-onboard-smoke}"
 HOST_UID="${HOST_UID:-$(id -u)}"
 SMOKE_DETACH="${SMOKE_DETACH:-false}"
@@ -24,7 +24,7 @@ SMOKE_PROVIDER_MOCK="${SMOKE_PROVIDER_MOCK:-true}"
 TASKCORE_PUBLIC_URL="${TASKCORE_PUBLIC_URL:-http://localhost:${HOST_PORT}}"
 SMOKE_AUTO_BOOTSTRAP="${SMOKE_AUTO_BOOTSTRAP:-true}"
 # Seconds to wait for /api/health after the container starts. The container
-# cold-installs taskcore from npm and initializes embedded postgres before
+# cold-installs khulnasoft from npm and initializes embedded postgres before
 # it can serve health, so CI callers with no warm caches need far more than
 # the local default.
 SMOKE_READY_TIMEOUT_SECONDS="${SMOKE_READY_TIMEOUT_SECONDS:-90}"
@@ -144,7 +144,7 @@ write_metadata_file() {
     printf 'SMOKE_LOG_FILE=%q\n' "$SMOKE_LOG_FILE"
     printf 'SMOKE_DATA_DIR=%q\n' "$DATA_DIR"
     printf 'SMOKE_IMAGE_NAME=%q\n' "$IMAGE_NAME"
-    printf 'SMOKE_TASKCORE_VERSION=%q\n' "$TASKCORE_VERSION"
+    printf 'SMOKE_KHULNASOFT_VERSION=%q\n' "$KHULNASOFT_VERSION"
   } >"$SMOKE_METADATA_FILE"
 }
 
@@ -158,7 +158,7 @@ generate_bootstrap_invite_url() {
       -e TASKCORE_PUBLIC_URL="$TASKCORE_PUBLIC_URL" \
       -e TASKCORE_HOME="/taskcore" \
       "$CONTAINER_NAME" bash -lc \
-      'timeout 20s npx --yes "taskcore@${TASKCORE_VERSION}" auth bootstrap-ceo --data-dir "$TASKCORE_HOME" --base-url "$TASKCORE_PUBLIC_URL"' \
+      'timeout 20s npx --yes "khulnasoft@${KHULNASOFT_VERSION}" auth bootstrap-ceo --data-dir "$TASKCORE_HOME" --base-url "$TASKCORE_PUBLIC_URL"' \
       2>&1
   )"; then
     bootstrap_status=0
@@ -305,7 +305,7 @@ auto_bootstrap_authenticated_smoke() {
 
 echo "==> Building onboard smoke image"
 docker build \
-  --build-arg TASKCORE_VERSION="$TASKCORE_VERSION" \
+  --build-arg KHULNASOFT_VERSION="$KHULNASOFT_VERSION" \
   --build-arg HOST_UID="$HOST_UID" \
   -f "$REPO_ROOT/docker/Dockerfile.onboard-smoke" \
   -t "$IMAGE_NAME" \
