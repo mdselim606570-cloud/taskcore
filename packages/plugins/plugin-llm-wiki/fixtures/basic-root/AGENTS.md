@@ -15,7 +15,7 @@ The underlying pattern is described in `IDEA.md` (Karpathy's "LLM Wiki" gist). R
     ├── index.md      # catalog of all pages
     ├── log.md        # append-only timeline of operations
     ├── sources/      # one summary page per source
-    ├── projects/     # TaskCore project overviews, standups, decisions, and history
+    ├── projects/     # Taskcore project overviews, standups, decisions, and history
     │   └── <slug>/
     │       ├── index.md
     │       ├── standup.md
@@ -45,7 +45,7 @@ Taskcore project material lives only under `wiki/projects/<project-slug>/`. Do n
   title: Human-readable title
   type: source | project | entity | concept | synthesis
   tags: [tag-a, tag-b]
-  sources: [raw/doc.pdf] # for source pages and synthesis pages
+  sources: [raw/doc.pdf]    # for source pages and synthesis pages
   created: YYYY-MM-DD
   updated: YYYY-MM-DD
   ---
