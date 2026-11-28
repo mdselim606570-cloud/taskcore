@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { evalProviderTransportOptions } from "./eval-provider-runtime.js";
 
 describe("direct eval provider runtime", () => {
-  it("uses the installed pinned Codex dependency without requiring a global CLI", () => {
+  it("uses the installed Codex dependency without requiring a global CLI", () => {
     const options = evalProviderTransportOptions("codex");
     expect(isAbsolute(options.codexCommand!)).toBe(true);
     expect(existsSync(options.codexCommand!)).toBe(true);
@@ -23,11 +23,7 @@ describe("direct eval provider runtime", () => {
   });
 
   it("bounds AgentCore admission by both the turn budget and delivery timeout", () => {
-    expect(evalProviderTransportOptions("aws_agentcore", 180_000)).toEqual({
-      turnStartTimeoutMs: 125_000,
-    });
-    expect(evalProviderTransportOptions("aws_agentcore", 10_000)).toEqual({
-      turnStartTimeoutMs: 10_000,
-    });
+    expect(evalProviderTransportOptions("aws_agentcore", 180_000)).toEqual({ turnStartTimeoutMs: 125_000 });
+    expect(evalProviderTransportOptions("aws_agentcore", 10_000)).toEqual({ turnStartTimeoutMs: 10_000 });
   });
 });
