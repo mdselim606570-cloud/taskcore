@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   createBuildRunOutputSilence,
+  createBuildRunOutputSilences,
   createFoldSourceResolvedRun,
   createRecordWatchdogDecision,
   createScanSilentActiveRuns,
 } from "./use-cases.js";
-import type {
-  RunProcessController,
-  WatchdogRunReader,
-  WatchdogWriter,
-} from "./ports.js";
+import type { RunProcessController, WatchdogRunReader, WatchdogWriter } from "./ports.js";
 import type { RunSnapshot } from "./types.js";
 
 describe("application", () => {
@@ -38,23 +35,30 @@ describe("application", () => {
     };
   }
 
-  function makeReader(
-    overrides: Partial<WatchdogRunReader> = {},
-  ): WatchdogRunReader {
-    return {
+  function makeReader(overrides: Partial<WatchdogRunReader> = {}): WatchdogRunReader {
+    const reader: WatchdogRunReader = {
       findCandidateSilentRuns: async () => [],
       findRunForCompany: async () => null,
-      findLatestDecision: async () => ({
-        quietUntilDecision: null,
-        dismissedFalsePositive: false,
-      }),
+      isRuntimeSettlementPending: async () => false,
+      findLatestDecision: async () => ({ quietUntilDecision: null, dismissedFalsePositive: false }),
+      findLatestDecisions: async (companyId, runIds, now) => new Map(await Promise.all(runIds.map(async (runId) =>
+        [runId, await reader.findLatestDecision(companyId, runId, now)] as const))),
       findOpenStaleRunEvaluation: async () => null,
+      findOpenStaleRunEvaluations: async (companyId, runIds) => {
+        const found = new Map();
+        for (const runId of runIds) {
+          const evaluation = await reader.findOpenStaleRunEvaluation(companyId, runId);
+          if (evaluation) found.set(runId, evaluation);
+        }
+        return found;
+      },
       findLatestSameRunTerminalEvidence: async () => null,
       findSourceIssue: async () => null,
       findRunningAgent: async () => null,
       findEvaluationIssueById: async () => null,
       ...overrides,
     };
+    return reader;
   }
 
   describe("createBuildRunOutputSilence", () => {
@@ -113,6 +117,33 @@ describe("application", () => {
       expect(summary).toMatchObject({ level: "snoozed", snoozedUntil });
     });
 
+    it("reads decisions and evaluations once per company for a batch, defaulting runs the reader omits", async () => {
+      const now = new Date("2026-01-01T05:00:00.000Z");
+      const calls: string[] = [];
+      const reader = makeReader({
+        findLatestDecisions: async (companyId, runIds) => {
+          calls.push(`decisions ${companyId} ${runIds.join(",")}`);
+          return new Map();
+        },
+        findOpenStaleRunEvaluations: async (companyId, runIds) => {
+          calls.push(`evaluations ${companyId} ${runIds.join(",")}`);
+          return new Map();
+        },
+      });
+      const deps = { reader, suspicionThresholdMs: SUSPICION_THRESHOLD_MS, criticalThresholdMs: CRITICAL_THRESHOLD_MS };
+      const runs = [makeRun({ id: "run-1" }), makeRun({ id: "run-2", companyId: "company-2" }), makeRun({ id: "run-3" })];
+
+      const summaries = await createBuildRunOutputSilences(deps)(runs, now);
+
+      expect(calls.sort()).toEqual([
+        "decisions company-1 run-1,run-3", "decisions company-2 run-2",
+        "evaluations company-1 run-1,run-3", "evaluations company-2 run-2",
+      ]);
+      const single = await createBuildRunOutputSilence({ ...deps, reader: makeReader() })(makeRun(), now);
+      expect(summaries).toEqual([single, single, single]);
+      expect(single).toMatchObject({ level: "critical", snoozedUntil: null, evaluationIssueId: null, lastOutputAt: null, lastOutputSeq: 0 });
+    });
+
     it("reports not_applicable for a run that is not running", async () => {
       const now = new Date("2026-01-01T05:00:00.000Z");
       const run = makeRun({ status: "succeeded" });
@@ -124,10 +155,7 @@ describe("application", () => {
 
       const summary = await buildRunOutputSilence(run, now);
 
-      expect(summary).toMatchObject({
-        level: "not_applicable",
-        silenceAgeMs: null,
-      });
+      expect(summary).toMatchObject({ level: "not_applicable", silenceAgeMs: null });
     });
   });
 
@@ -146,23 +174,34 @@ describe("application", () => {
   };
 
   describe("createFoldSourceResolvedRun", () => {
+    it("does not terminate a process or settle the run while its runtime owns finalization", async () => {
+      const calls: string[] = [];
+      const fold = createFoldSourceResolvedRun({
+        reader: makeReader({ isRuntimeSettlementPending: async (companyId, runId) => {
+          expect([companyId, runId]).toEqual(["company-1", "run-1"]);
+          return true;
+        } }),
+        processController: { cleanupRunProcess: async () => {
+          calls.push("cleanup");
+          return { attempted: false, outcome: "no_process_metadata", adapterType: "grok_local" };
+        } },
+        writer: { recordDecision: async () => { throw new Error("unexpected decision"); },
+          foldSourceResolvedRun: async () => { calls.push("fold"); return { kind: "folded", evaluationIssueId: null }; } },
+      });
+      expect(await fold({ run: makeRun({ processPid: 4242 }), runningAgentAdapterType: "grok_local",
+        sourceIssue: foldSourceIssue, evidence: foldEvidence, existingEvaluation: null,
+        silenceStartedAt: null, silenceAgeMs: null, now: new Date("2026-01-01T05:00:00Z") }))
+        .toEqual({ kind: "stale" });
+      expect(calls).toEqual([]);
+    });
+
     it("cleans up the process before the folding persistence call", async () => {
       const calls: string[] = [];
       const processController: RunProcessController = {
         cleanupRunProcess: async (input) => {
           calls.push("cleanup");
-          expect(input).toMatchObject({
-            runId: "run-1",
-            adapterType: "codex_local",
-            fallbackPid: 4242,
-          });
-          return {
-            attempted: true,
-            outcome: "terminated",
-            adapterType: "codex_local",
-            pid: 4242,
-            processGroupId: null,
-          };
+          expect(input).toMatchObject({ runId: "run-1", adapterType: "codex_local", fallbackPid: 4242 });
+          return { attempted: true, outcome: "terminated", adapterType: "codex_local", pid: 4242, processGroupId: null };
         },
       };
       const writer: WatchdogWriter = {
@@ -176,10 +215,7 @@ describe("application", () => {
           return { kind: "folded", evaluationIssueId: null };
         },
       };
-      const foldSourceResolvedRun = createFoldSourceResolvedRun({
-        writer,
-        processController,
-      });
+      const foldSourceResolvedRun = createFoldSourceResolvedRun({ reader: makeReader(), writer, processController });
 
       const outcome = await foldSourceResolvedRun({
         run: makeRun({ processPid: 4242 }),
@@ -212,10 +248,7 @@ describe("application", () => {
         },
         foldSourceResolvedRun: async () => ({ kind: "stale" }),
       };
-      const foldSourceResolvedRun = createFoldSourceResolvedRun({
-        writer,
-        processController,
-      });
+      const foldSourceResolvedRun = createFoldSourceResolvedRun({ reader: makeReader(), writer, processController });
 
       const outcome = await foldSourceResolvedRun({
         run: makeRun({ processPid: 4242 }),
@@ -232,9 +265,7 @@ describe("application", () => {
     });
   });
 
-  function makeDecisionWriter(
-    overrides: Partial<WatchdogWriter> = {},
-  ): WatchdogWriter {
+  function makeDecisionWriter(overrides: Partial<WatchdogWriter> = {}): WatchdogWriter {
     return {
       recordDecision: async (companyId, input) => ({
         id: "decision-1",
@@ -274,12 +305,7 @@ describe("application", () => {
         snoozedUntil,
         now,
       });
-      expect(snooze).toMatchObject({
-        companyId: "company-1",
-        runId: "run-1",
-        decision: "snooze",
-        snoozedUntil,
-      });
+      expect(snooze).toMatchObject({ companyId: "company-1", runId: "run-1", decision: "snooze", snoozedUntil });
 
       const continueDecision = await recordWatchdogDecision({
         companyId: "company-1",
@@ -288,9 +314,7 @@ describe("application", () => {
         decision: "continue",
         now,
       });
-      expect(continueDecision.snoozedUntil?.toISOString()).toBe(
-        new Date(now.getTime() + CONTINUE_REARM_MS).toISOString(),
-      );
+      expect(continueDecision.snoozedUntil?.toISOString()).toBe(new Date(now.getTime() + CONTINUE_REARM_MS).toISOString());
 
       const dismissed = await recordWatchdogDecision({
         companyId: "company-1",
@@ -299,10 +323,7 @@ describe("application", () => {
         decision: "dismissed_false_positive",
         now,
       });
-      expect(dismissed).toMatchObject({
-        decision: "dismissed_false_positive",
-        snoozedUntil: null,
-      });
+      expect(dismissed).toMatchObject({ decision: "dismissed_false_positive", snoozedUntil: null });
     });
 
     it("rejects an agent decision with no target evaluation issue", async () => {
@@ -312,15 +333,13 @@ describe("application", () => {
         continueRearmMs: CONTINUE_REARM_MS,
       });
 
-      await expect(
-        recordWatchdogDecision({
-          companyId: "company-1",
-          runId: "run-1",
-          actor: { type: "agent", agentId: "agent-9" },
-          decision: "continue",
-          now: new Date("2026-01-01T05:00:00.000Z"),
-        }),
-      ).rejects.toMatchObject({ code: "evaluation_issue_required" });
+      await expect(recordWatchdogDecision({
+        companyId: "company-1",
+        runId: "run-1",
+        actor: { type: "agent", agentId: "agent-9" },
+        decision: "continue",
+        now: new Date("2026-01-01T05:00:00.000Z"),
+      })).rejects.toMatchObject({ code: "evaluation_issue_required" });
     });
 
     it("rejects an agent decision when the agent is not the evaluation issue's assignee", async () => {
@@ -343,16 +362,14 @@ describe("application", () => {
         continueRearmMs: CONTINUE_REARM_MS,
       });
 
-      await expect(
-        recordWatchdogDecision({
-          companyId: "company-1",
-          runId: "run-1",
-          actor: { type: "agent", agentId: "agent-9" },
-          decision: "continue",
-          evaluationIssueId: "eval-1",
-          now: new Date("2026-01-01T05:00:00.000Z"),
-        }),
-      ).rejects.toMatchObject({ code: "not_authorized" });
+      await expect(recordWatchdogDecision({
+        companyId: "company-1",
+        runId: "run-1",
+        actor: { type: "agent", agentId: "agent-9" },
+        decision: "continue",
+        evaluationIssueId: "eval-1",
+        now: new Date("2026-01-01T05:00:00.000Z"),
+      })).rejects.toMatchObject({ code: "not_authorized" });
     });
 
     it("accepts an agent decision when the agent is the assigned recovery owner", async () => {
@@ -384,10 +401,7 @@ describe("application", () => {
         now: new Date("2026-01-01T05:00:00.000Z"),
       });
 
-      expect(decision).toMatchObject({
-        evaluationIssueId: "eval-1",
-        createdByAgentId: "agent-1",
-      });
+      expect(decision).toMatchObject({ evaluationIssueId: "eval-1", createdByAgentId: "agent-1" });
     });
 
     it("reports run_not_found when the run does not exist in the company", async () => {
@@ -397,16 +411,14 @@ describe("application", () => {
         continueRearmMs: CONTINUE_REARM_MS,
       });
 
-      await expect(
-        recordWatchdogDecision({
-          companyId: "company-1",
-          runId: "missing-run",
-          actor: { type: "board" },
-          decision: "snooze",
-          snoozedUntil: new Date("2026-01-01T06:00:00.000Z"),
-          now: new Date("2026-01-01T05:00:00.000Z"),
-        }),
-      ).rejects.toMatchObject({ code: "run_not_found" });
+      await expect(recordWatchdogDecision({
+        companyId: "company-1",
+        runId: "missing-run",
+        actor: { type: "board" },
+        decision: "snooze",
+        snoozedUntil: new Date("2026-01-01T06:00:00.000Z"),
+        now: new Date("2026-01-01T05:00:00.000Z"),
+      })).rejects.toMatchObject({ code: "run_not_found" });
     });
 
     it("reports evaluation_issue_not_found without encoding an HTTP status", async () => {
@@ -442,13 +454,10 @@ describe("application", () => {
       recordDecision: async () => {
         throw new Error("not used in this test");
       },
-      foldSourceResolvedRun: async () => ({
-        kind: "folded",
-        evaluationIssueId: null,
-      }),
+      foldSourceResolvedRun: async () => ({ kind: "folded", evaluationIssueId: null }),
       ...writerOverrides,
     };
-    return createFoldSourceResolvedRun({ writer, processController });
+    return createFoldSourceResolvedRun({ reader: makeReader(), writer, processController });
   }
 
   describe("createScanSilentActiveRuns", () => {
@@ -457,10 +466,7 @@ describe("application", () => {
       const reader = makeReader({
         findCandidateSilentRuns: async () => [run],
         findLatestDecision: async () => ({
-          quietUntilDecision: {
-            decision: "snooze",
-            snoozedUntil: new Date("2026-01-01T06:00:00.000Z"),
-          },
+          quietUntilDecision: { decision: "snooze", snoozedUntil: new Date("2026-01-01T06:00:00.000Z") },
           dismissedFalsePositive: false,
         }),
       });
@@ -470,17 +476,9 @@ describe("application", () => {
         suspicionThresholdMs: SUSPICION_THRESHOLD_MS,
       });
 
-      const result = await scanSilentActiveRuns({
-        now: new Date("2026-01-01T05:00:00.000Z"),
-      });
+      const result = await scanSilentActiveRuns({ now: new Date("2026-01-01T05:00:00.000Z") });
 
-      expect(result).toMatchObject({
-        scanned: 1,
-        snoozed: 1,
-        created: 0,
-        escalated: 0,
-        skipped: 0,
-      });
+      expect(result).toMatchObject({ scanned: 1, snoozed: 1, created: 0, escalated: 0, skipped: 0 });
     });
 
     it("applies the optional company scope and the issue-date cutoff to the candidate query", async () => {
@@ -499,11 +497,7 @@ describe("application", () => {
         suspicionThresholdMs: SUSPICION_THRESHOLD_MS,
       });
 
-      await scanSilentActiveRuns({
-        now,
-        companyId: "company-9",
-        issueCreatedAtGte: cutoff,
-      });
+      await scanSilentActiveRuns({ now, companyId: "company-9", issueCreatedAtGte: cutoff });
 
       expect(seenInput).toMatchObject({
         companyId: "company-9",
@@ -516,11 +510,7 @@ describe("application", () => {
       const run = makeRun({ sourceIssueId: "issue-1" });
       const reader = makeReader({
         findCandidateSilentRuns: async () => [run],
-        findRunningAgent: async () => ({
-          id: "agent-1",
-          companyId: "other-company",
-          adapterType: "codex_local",
-        }),
+        findRunningAgent: async () => ({ id: "agent-1", companyId: "other-company", adapterType: "codex_local" }),
       });
       const scanSilentActiveRuns = createScanSilentActiveRuns({
         reader,
@@ -528,9 +518,7 @@ describe("application", () => {
         suspicionThresholdMs: SUSPICION_THRESHOLD_MS,
       });
 
-      const result = await scanSilentActiveRuns({
-        now: new Date("2026-01-01T05:00:00.000Z"),
-      });
+      const result = await scanSilentActiveRuns({ now: new Date("2026-01-01T05:00:00.000Z") });
 
       expect(result).toMatchObject({ scanned: 1, skipped: 1 });
     });
@@ -539,11 +527,7 @@ describe("application", () => {
       const run = makeRun({ sourceIssueId: "issue-1" });
       const reader = makeReader({
         findCandidateSilentRuns: async () => [run],
-        findRunningAgent: async () => ({
-          id: "agent-1",
-          companyId: "company-1",
-          adapterType: "codex_local",
-        }),
+        findRunningAgent: async () => ({ id: "agent-1", companyId: "company-1", adapterType: "codex_local" }),
         findSourceIssue: async () => ({
           id: "issue-1",
           identifier: "PAP-1",
@@ -561,17 +545,12 @@ describe("application", () => {
       const scanSilentActiveRuns = createScanSilentActiveRuns({
         reader,
         foldSourceResolvedRun: makeScanFoldUseCase({
-          foldSourceResolvedRun: async () => ({
-            kind: "folded",
-            evaluationIssueId: null,
-          }),
+          foldSourceResolvedRun: async () => ({ kind: "folded", evaluationIssueId: null }),
         }),
         suspicionThresholdMs: SUSPICION_THRESHOLD_MS,
       });
 
-      const result = await scanSilentActiveRuns({
-        now: new Date("2026-01-01T05:00:00.000Z"),
-      });
+      const result = await scanSilentActiveRuns({ now: new Date("2026-01-01T05:00:00.000Z") });
 
       expect(result).toMatchObject({ scanned: 1, folded: 1, skipped: 0 });
     });
