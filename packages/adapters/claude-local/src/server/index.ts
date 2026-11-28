@@ -1,19 +1,14 @@
-export {
-  claudeSessionCwdMatchesExecutionTarget,
-  execute,
-  runClaudeLogin,
-} from "./execute.js";
+export { claudeSessionCwdMatchesExecutionTarget, execute, runClaudeLogin } from "./execute.js";
 export * from "./acp.js";
 export { getConfigSchema } from "./config-schema.js";
 export { listClaudeSkills, syncClaudeSkills } from "./skills.js";
-export {
-  listClaudeModels,
-  refreshClaudeModels,
-  resetClaudeModelsCacheForTests,
-} from "./models.js";
+export { listClaudeModels, refreshClaudeModels, resetClaudeModelsCacheForTests } from "./models.js";
 export { testEnvironment } from "./test.js";
 export {
+  claudeCliVersionAtLeast,
+  claudeCodeVersionForAgentSdk,
   claudeCommandSupportsEffortFlag,
+  minimumClaudeCliVersionForModel,
   resetClaudeCliCapabilitiesCacheForTests,
 } from "./cli-capabilities.js";
 export {
@@ -73,21 +68,28 @@ export type {
 } from "./setup-token-runner.js";
 import type { AdapterSessionCodec } from "@taskcore/adapter-utils";
 import { sessionCodec as acpxSessionCodec } from "@taskcore/adapter-utils/acpx-engine/session-codec";
+import { normalizeAdapterExecutionTargetSessionIdentity } from "@taskcore/adapter-utils/execution-target";
 
 function readNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : null;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function remoteSessionMetadata(record: Record<string, unknown>): Record<string, unknown> {
+  const remoteExecution = normalizeAdapterExecutionTargetSessionIdentity(record.remoteExecution);
+  const conversationId = readNonEmptyString(record.sshClaudeConversationId);
+  const scope = readNonEmptyString(record.sshClaudeAccountScope);
+  return {
+    ...(remoteExecution ? { remoteExecution } : {}),
+    ...(conversationId && scope && /^[a-f0-9]{64}$/.test(conversationId) && /^[a-f0-9]{64}$/.test(scope)
+      ? { sshClaudeConversationId: conversationId, sshClaudeAccountScope: scope } : {}),
+  };
 }
 
 export const sessionCodec: AdapterSessionCodec = {
   deserialize(raw: unknown) {
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-      return null;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
     const record = raw as Record<string, unknown>;
-    const sessionId =
-      readNonEmptyString(record.sessionId) ??
-      readNonEmptyString(record.session_id);
+    const sessionId = readNonEmptyString(record.sessionId) ?? readNonEmptyString(record.session_id);
     if (!sessionId) return acpxSessionCodec.deserialize(raw);
     const cwd =
       readNonEmptyString(record.cwd) ??
@@ -97,15 +99,12 @@ export const sessionCodec: AdapterSessionCodec = {
       readNonEmptyString(record.promptBundleKey) ??
       readNonEmptyString(record.prompt_bundle_key);
     const mcpServerIdentity = readNonEmptyString(record.mcpServerIdentity);
-    const workspaceId =
-      readNonEmptyString(record.workspaceId) ??
-      readNonEmptyString(record.workspace_id);
-    const repoUrl =
-      readNonEmptyString(record.repoUrl) ?? readNonEmptyString(record.repo_url);
-    const repoRef =
-      readNonEmptyString(record.repoRef) ?? readNonEmptyString(record.repo_ref);
+    const workspaceId = readNonEmptyString(record.workspaceId) ?? readNonEmptyString(record.workspace_id);
+    const repoUrl = readNonEmptyString(record.repoUrl) ?? readNonEmptyString(record.repo_url);
+    const repoRef = readNonEmptyString(record.repoRef) ?? readNonEmptyString(record.repo_ref);
     return {
       sessionId,
+      ...remoteSessionMetadata(record),
       ...(cwd ? { cwd } : {}),
       ...(promptBundleKey ? { promptBundleKey } : {}),
       ...(mcpServerIdentity ? { mcpServerIdentity } : {}),
@@ -116,9 +115,7 @@ export const sessionCodec: AdapterSessionCodec = {
   },
   serialize(params: Record<string, unknown> | null) {
     if (!params) return null;
-    const sessionId =
-      readNonEmptyString(params.sessionId) ??
-      readNonEmptyString(params.session_id);
+    const sessionId = readNonEmptyString(params.sessionId) ?? readNonEmptyString(params.session_id);
     if (!sessionId) return acpxSessionCodec.serialize(params);
     const cwd =
       readNonEmptyString(params.cwd) ??
@@ -128,15 +125,12 @@ export const sessionCodec: AdapterSessionCodec = {
       readNonEmptyString(params.promptBundleKey) ??
       readNonEmptyString(params.prompt_bundle_key);
     const mcpServerIdentity = readNonEmptyString(params.mcpServerIdentity);
-    const workspaceId =
-      readNonEmptyString(params.workspaceId) ??
-      readNonEmptyString(params.workspace_id);
-    const repoUrl =
-      readNonEmptyString(params.repoUrl) ?? readNonEmptyString(params.repo_url);
-    const repoRef =
-      readNonEmptyString(params.repoRef) ?? readNonEmptyString(params.repo_ref);
+    const workspaceId = readNonEmptyString(params.workspaceId) ?? readNonEmptyString(params.workspace_id);
+    const repoUrl = readNonEmptyString(params.repoUrl) ?? readNonEmptyString(params.repo_url);
+    const repoRef = readNonEmptyString(params.repoRef) ?? readNonEmptyString(params.repo_ref);
     return {
       sessionId,
+      ...remoteSessionMetadata(params),
       ...(cwd ? { cwd } : {}),
       ...(promptBundleKey ? { promptBundleKey } : {}),
       ...(mcpServerIdentity ? { mcpServerIdentity } : {}),
