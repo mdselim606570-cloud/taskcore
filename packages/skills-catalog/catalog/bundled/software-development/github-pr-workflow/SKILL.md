@@ -1,7 +1,7 @@
 ---
 name: github-pr-workflow
 description: Prepare a GitHub pull request from a feature branch — branch hygiene, commit shape, title/body, verification notes, screenshots for UI work, and replies to review comments.
-key: taskcore/bundled/software-development/github-pr-workflow
+key: khulnasoft/bundled/software-development/github-pr-workflow
 recommendedForRoles:
   - engineer
 tags:
@@ -46,22 +46,18 @@ Use this structure:
 
 ```md
 ## Summary
-
 - 1–3 bullets describing what changed and why.
 
 ## Implementation notes
-
 - Anything non-obvious in the diff: trade-offs, dropped alternatives, gotchas.
 - Migration or config implications.
 
 ## Verification
-
 - The exact commands or steps you ran.
 - Screenshots or short clips for UI changes (required if pixels moved).
 - Edge cases you exercised by hand.
 
 ## Risk and rollback
-
 - What breaks if this is reverted, and how to revert cleanly.
 ```
 
