@@ -92,7 +92,9 @@ describe("createCoalescedAsyncTrigger", () => {
 
   it("contains an error and remains available to the recovery poll", async () => {
     const failure = new Error("publication scan failed");
-    const run = vi.fn(async () => undefined).mockRejectedValueOnce(failure);
+    const run = vi
+      .fn(async () => undefined)
+      .mockRejectedValueOnce(failure);
     const onError = vi.fn();
     const trigger = createCoalescedAsyncTrigger({
       run,
@@ -218,18 +220,18 @@ describe("createCoalescedAsyncTrigger", () => {
 
 describe("chat publication commit signals", () => {
   it("emits the accepted signals only after their durable source writes", () => {
-    const heartbeatSource = readFileSync(
-      new URL("./heartbeat.ts", import.meta.url),
+    const lifecycleSource = readFileSync(
+      new URL("./heartbeat/run-lifecycle.ts", import.meta.url),
       "utf8",
     );
-    const appendRunEventStart = heartbeatSource.indexOf(
+    const appendRunEventStart = lifecycleSource.indexOf(
       "async function appendRunEvent(",
     );
-    const persistedEvent = heartbeatSource.indexOf(
+    const persistedEvent = lifecycleSource.indexOf(
       "await appendHeartbeatRunEvent",
       appendRunEventStart,
     );
-    const emittedEvent = heartbeatSource.indexOf(
+    const emittedEvent = lifecycleSource.indexOf(
       "publishLiveEvent({",
       persistedEvent,
     );
@@ -237,11 +239,15 @@ describe("chat publication commit signals", () => {
     expect(persistedEvent).toBeGreaterThan(appendRunEventStart);
     expect(emittedEvent).toBeGreaterThan(persistedEvent);
 
-    const presentationMarker = heartbeatSource.indexOf(
+    const completionSource = readFileSync(
+      new URL("./heartbeat/run-completion.ts", import.meta.url),
+      "utf8",
+    );
+    const presentationMarker = completionSource.indexOf(
       'eventType: "run.presentation.resolved"',
     );
-    const committedComment = heartbeatSource.lastIndexOf(
-      "await issuesSvc.addComment",
+    const committedComment = completionSource.lastIndexOf(
+      "issuesSvc.addComment",
       presentationMarker,
     );
     expect(presentationMarker).toBeGreaterThanOrEqual(0);
@@ -294,26 +300,22 @@ describe("chat publication commit signals", () => {
       globallyObserved.push(`${event.companyId}:${event.type}`);
     });
     try {
-      expect(
-        publishChatPublicationCommitSignal({
-          companyId: "publication-signal-company",
-          issueId: "publication-signal-issue",
-          runId: "publication-signal-run",
-          agentId: "publication-signal-agent",
-          seq: 7,
-          eventType: "tool.execution.started",
-        }),
-      ).toBe(true);
-      expect(
-        publishChatPublicationCommitSignal({
-          companyId: "publication-signal-company",
-          issueId: "publication-signal-issue",
-          runId: "publication-signal-run",
-          agentId: "publication-signal-agent",
-          seq: 8,
-          eventType: "provider.notice",
-        }),
-      ).toBe(false);
+      expect(publishChatPublicationCommitSignal({
+        companyId: "publication-signal-company",
+        issueId: "publication-signal-issue",
+        runId: "publication-signal-run",
+        agentId: "publication-signal-agent",
+        seq: 7,
+        eventType: "tool.execution.started",
+      })).toBe(true);
+      expect(publishChatPublicationCommitSignal({
+        companyId: "publication-signal-company",
+        issueId: "publication-signal-issue",
+        runId: "publication-signal-run",
+        agentId: "publication-signal-agent",
+        seq: 8,
+        eventType: "provider.notice",
+      })).toBe(false);
       publishLiveEvent({
         companyId: "publication-signal-company",
         type: "heartbeat.run.status",
@@ -343,15 +345,13 @@ describe("chat publication commit signals", () => {
       },
     );
     try {
-      expect(
-        publishChatPublicationCommitSignal({
-          companyId: "publication-signal-listener-failure",
-          issueId: "publication-signal-issue",
-          runId: "publication-signal-run",
-          agentId: "publication-signal-agent",
-          eventType: "run.presentation.resolved",
-        }),
-      ).toBe(false);
+      expect(publishChatPublicationCommitSignal({
+        companyId: "publication-signal-listener-failure",
+        issueId: "publication-signal-issue",
+        runId: "publication-signal-run",
+        agentId: "publication-signal-agent",
+        eventType: "run.presentation.resolved",
+      })).toBe(false);
     } finally {
       unsubscribe();
     }
