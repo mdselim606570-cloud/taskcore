@@ -1,5 +1,6 @@
 import express from "express";
 import request from "supertest";
+import { getTableName } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockIssueService = vi.hoisted(() => ({
@@ -16,53 +17,12 @@ const mockAgentService = vi.hoisted(() => ({
 
 const mockTrackAgentTaskCompleted = vi.hoisted(() => vi.fn());
 const mockGetTelemetryClient = vi.hoisted(() => vi.fn());
-const mockDbSelectWhere = vi.hoisted(() =>
-  vi.fn(() => ({
-    for: () => ({
-      then: (
-        onFulfilled: (rows: unknown[]) => unknown,
-        onRejected?: (reason: unknown) => unknown,
-      ) =>
-        Promise.resolve([
-          {
-            id: "22222222-2222-4222-8222-222222222222",
-            companyId: "company-1",
-            agentId: "agent-1",
-            contextSnapshot: {
-              issueId: "11111111-1111-4111-8111-111111111111",
-            },
-            permissions: null,
-          },
-        ]).then(onFulfilled, onRejected),
-    }),
-    then: (
-      onFulfilled: (rows: unknown[]) => unknown,
-      onRejected?: (reason: unknown) => unknown,
-    ) =>
-      Promise.resolve([
-        {
-          id: "22222222-2222-4222-8222-222222222222",
-          companyId: "company-1",
-          agentId: "agent-1",
-          contextSnapshot: { issueId: "11111111-1111-4111-8111-111111111111" },
-          permissions: null,
-        },
-      ]).then(onFulfilled, onRejected),
-  })),
-);
-const mockDbSelectFrom = vi.hoisted(() =>
-  vi.fn(() => ({ where: mockDbSelectWhere })),
-);
-const mockDbSelect = vi.hoisted(() =>
-  vi.fn(() => ({ from: mockDbSelectFrom })),
-);
+const mockDbSelectFrom = vi.hoisted(() => vi.fn());
+const mockDbSelect = vi.hoisted(() => vi.fn(() => ({ from: mockDbSelectFrom })));
 const mockDb = vi.hoisted(() => ({
   select: mockDbSelect,
-  transaction: vi.fn(
-    async (
-      callback: (tx: { select: typeof mockDbSelect }) => Promise<unknown>,
-    ) => callback({ select: mockDbSelect }),
-  ),
+  transaction: vi.fn(async (callback: (tx: { select: typeof mockDbSelect }) => Promise<unknown>) =>
+    callback({ select: mockDbSelect })),
 }));
 const mockRunnerGoalService = vi.hoisted(() => ({
   projection: vi.fn(async () => null),
@@ -103,9 +63,7 @@ function registerModuleMocks() {
     companySkillService: () => ({
       completeTestRunForIssue: vi.fn(async () => null),
     }),
-    documentAnnotationService: () => ({
-      remapOpenThreadsForDocument: async () => [],
-    }),
+    documentAnnotationService: () => ({ remapOpenThreadsForDocument: async () => [] }),
     documentService: () => ({}),
     executionWorkspaceService: () => ({}),
     feedbackService: () => ({}),
@@ -164,12 +122,8 @@ function makeIssue(status: "todo" | "done") {
 
 function loadAppModules() {
   return Promise.all([
-    vi.importActual<typeof import("../middleware/index.js")>(
-      "../middleware/index.js",
-    ),
-    vi.importActual<typeof import("../routes/issues.js")>(
-      "../routes/issues.js",
-    ),
+    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
+    vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
   ]);
 }
 
@@ -199,60 +153,41 @@ describe("issue telemetry routes", () => {
     vi.clearAllMocks();
     mockGetTelemetryClient.mockReturnValue({ track: vi.fn() });
     mockIssueService.getById.mockResolvedValue(makeIssue("todo"));
-    mockIssueService.getByIdForUpdate.mockImplementation(async () =>
-      mockIssueService.getById(),
-    );
-    mockIssueService.getWakeableParentAfterChildCompletion.mockResolvedValue(
-      null,
-    );
+    mockIssueService.getByIdForUpdate.mockImplementation(async () => mockIssueService.getById());
+    mockIssueService.getWakeableParentAfterChildCompletion.mockResolvedValue(null);
     mockIssueService.listWakeableBlockedDependents.mockResolvedValue([]);
-    mockIssueService.update.mockImplementation(
-      async (_id: string, patch: Record<string, unknown>) => ({
-        ...makeIssue("todo"),
-        ...patch,
-      }),
-    );
-    mockDbSelect.mockImplementation(() => ({ from: mockDbSelectFrom }));
-    mockDbSelectFrom.mockImplementation(() => ({ where: mockDbSelectWhere }));
-    mockDbSelectWhere.mockImplementation(() => ({
-      for: () => ({
-        then: (
-          onFulfilled: (rows: unknown[]) => unknown,
-          onRejected?: (reason: unknown) => unknown,
-        ) =>
-          Promise.resolve([
-            {
-              id: "22222222-2222-4222-8222-222222222222",
-              companyId: "company-1",
-              agentId: "agent-1",
-              contextSnapshot: {
-                issueId: "11111111-1111-4111-8111-111111111111",
-              },
-              permissions: null,
-            },
-          ]).then(onFulfilled, onRejected),
-      }),
-      then: (
-        onFulfilled: (rows: unknown[]) => unknown,
-        onRejected?: (reason: unknown) => unknown,
-      ) =>
-        Promise.resolve([
-          {
-            id: "22222222-2222-4222-8222-222222222222",
-            companyId: "company-1",
-            agentId: "agent-1",
-            contextSnapshot: {
-              issueId: "11111111-1111-4111-8111-111111111111",
-            },
-            permissions: null,
-          },
-        ]).then(onFulfilled, onRejected),
+    mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({
+      ...makeIssue("todo"),
+      ...patch,
     }));
+    mockDbSelect.mockImplementation(() => ({ from: mockDbSelectFrom }));
+    mockDbSelectFrom.mockImplementation((table: Parameters<typeof getTableName>[0]) => {
+      const rows = getTableName(table) === "issues" ? [makeIssue("todo")]
+        : getTableName(table) === "agents" ? [{ id: "agent-1", companyId: "company-1", permissions: null }]
+        : [{
+          id: "22222222-2222-4222-8222-222222222222",
+          companyId: "company-1",
+          agentId: "agent-1",
+          contextSnapshot: { issueId: "11111111-1111-4111-8111-111111111111" },
+          permissions: null,
+        }];
+      const query = {
+        where: () => query,
+        orderBy: () => query,
+        for: () => query,
+        then: (resolve: (rows: unknown[]) => unknown, reject?: (reason: unknown) => unknown) =>
+          Promise.resolve(rows).then(resolve, reject),
+      };
+      return query;
+    });
     // Keep cold route imports in setup rather than the HTTP assertion timeout.
     await loadAppModules();
   }, 60_000);
 
   it("emits task-completed telemetry with the agent role, adapter type, and model", async () => {
+    const { scopedTelemetryCompanyId } = await import("../telemetry-company-scope.js");
+    const scopedCompanies: Array<string | undefined> = [];
+    mockTrackAgentTaskCompleted.mockImplementationOnce(() => scopedCompanies.push(scopedTelemetryCompanyId()));
     mockAgentService.getById.mockResolvedValue({
       id: "agent-1",
       companyId: "company-1",
@@ -273,15 +208,75 @@ describe("issue telemetry routes", () => {
 
     expect(res.status).toBe(200);
     await vi.waitFor(() => {
+      expect(mockTrackAgentTaskCompleted).toHaveBeenCalledWith(expect.anything(), {
+        agentRole: "engineer",
+        agentId: "agent-1",
+        adapterType: "codex_local",
+        model: "claude-sonnet-4-6",
+        taskId: "11111111-1111-4111-8111-111111111111",
+      });
+    });
+    expect(scopedCompanies).toEqual(["company-1"]);
+  }, 10_000);
+
+  it.each([
+    { name: "task creator", issue: { createdByUserId: "taskcore-id:creator", responsibleUserId: "taskcore-id:assigner" }, expected: { userId: "taskcore-id:creator", attributedVia: "task_creator" } },
+    { name: "task assigner", issue: { createdByUserId: null, responsibleUserId: "taskcore-id:assigner" }, expected: { userId: "taskcore-id:assigner", attributedVia: "task_assigner" } },
+  ])("attributes agent task-completed telemetry to the $name", async ({ issue, expected }) => {
+    const { scopedTelemetryPerson } = await import("../telemetry-company-scope.js");
+    const people: unknown[] = [];
+    mockTrackAgentTaskCompleted.mockImplementationOnce(() => people.push(scopedTelemetryPerson()));
+    mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({
+      ...makeIssue("todo"),
+      ...issue,
+      ...patch,
+    }));
+    mockAgentService.getById.mockResolvedValue({
+      id: "agent-1",
+      companyId: "company-1",
+      role: "engineer",
+      adapterType: "codex_local",
+      adapterConfig: {},
+    });
+
+    const app = await createApp({
+      type: "agent",
+      agentId: "agent-1",
+      companyId: "company-1",
+      runId: "22222222-2222-4222-8222-222222222222",
+    });
+    const res = await request(app)
+      .patch("/api/issues/11111111-1111-4111-8111-111111111111")
+      .send({ status: "done" });
+
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(people).toEqual([expected]));
+  }, 10_000);
+
+  it("emits a Taskcore runner agent's underlying harness as the adapter type", async () => {
+    mockAgentService.getById.mockResolvedValue({
+      id: "agent-1",
+      companyId: "company-1",
+      role: "engineer",
+      adapterType: "taskcore_runner",
+      adapterConfig: { provider: "acpx", acpxAgent: "claude", model: "claude-sonnet-4-6" },
+    });
+
+    const app = await createApp({
+      type: "agent",
+      agentId: "agent-1",
+      companyId: "company-1",
+      runId: "22222222-2222-4222-8222-222222222222",
+    });
+    const res = await request(app)
+      .patch("/api/issues/11111111-1111-4111-8111-111111111111")
+      .send({ status: "done" });
+
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => {
       expect(mockTrackAgentTaskCompleted).toHaveBeenCalledWith(
         expect.anything(),
-        {
-          agentRole: "engineer",
-          agentId: "agent-1",
-          adapterType: "codex_local",
-          model: "claude-sonnet-4-6",
-          taskId: "11111111-1111-4111-8111-111111111111",
-        },
+        expect.objectContaining({ adapterType: "claude_local", model: "claude-sonnet-4-6" }),
       );
     });
   }, 10_000);
