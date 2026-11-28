@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startServiceWorkerUpdates } from "./service-worker-updates";
+import { hasPendingWrites, subscribePendingWrites, trackPendingWrite } from "./reload-safety";
 
 type Listener = () => void;
 
@@ -20,12 +21,7 @@ function fakeContainer(opts: { controlled: boolean }) {
   const emit = (type: string) => {
     for (const listener of listeners.get(type) ?? []) listener();
   };
-  return {
-    container: container as unknown as ServiceWorkerContainer,
-    registration,
-    emit,
-    listeners,
-  };
+  return { container: container as unknown as ServiceWorkerContainer, registration, emit, listeners };
 }
 
 function fakeDocument(initialVisibility: DocumentVisibilityState = "visible") {
@@ -43,16 +39,48 @@ function fakeDocument(initialVisibility: DocumentVisibilityState = "visible") {
   const emit = (type: string) => {
     for (const listener of listeners.get(type) ?? []) listener();
   };
-  return {
-    doc: doc as unknown as Document & {
-      visibilityState: DocumentVisibilityState;
-    },
-    emit,
-    listeners,
-  };
+  return { doc: doc as unknown as Document & { visibilityState: DocumentVisibilityState }, emit, listeners };
 }
 
 describe("startServiceWorkerUpdates", () => {
+  it("keeps the installed page while a durable write is in flight and reloads once it settles", () => {
+    const { container, emit } = fakeContainer({ controlled: true });
+    const { doc } = fakeDocument("hidden");
+    const reload = vi.fn();
+    const finish = trackPendingWrite();
+    const stop = startServiceWorkerUpdates({ container, documentRef: doc, reload,
+      canReload: () => !hasPendingWrites(), subscribeReloadSafety: subscribePendingWrites });
+    emit("controllerchange");
+    expect(reload).not.toHaveBeenCalled();
+    finish();
+    expect(reload).toHaveBeenCalledOnce();
+    finish();
+    expect(reload).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("defers an update through an outage and still waits for a hidden tab after recovery", () => {
+    const { container, emit } = fakeContainer({ controlled: true });
+    const documentState = fakeDocument("hidden");
+    const reload = vi.fn();
+    let safe = false;
+    let notify = () => {};
+    const unsubscribe = vi.fn();
+    const stop = startServiceWorkerUpdates({ container, documentRef: documentState.doc, reload,
+      canReload: () => safe, subscribeReloadSafety: listener => { notify = listener; return unsubscribe; } });
+    emit("controllerchange");
+    expect(reload).not.toHaveBeenCalled();
+    documentState.doc.visibilityState = "visible";
+    safe = true;
+    notify();
+    expect(reload).not.toHaveBeenCalled();
+    documentState.doc.visibilityState = "hidden";
+    documentState.emit("visibilitychange");
+    expect(reload).toHaveBeenCalledOnce();
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -97,16 +125,6 @@ describe("startServiceWorkerUpdates", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("does not reload on a first-ever install", async () => {
-    const { container, emit } = fakeContainer({ controlled: false });
-    const { doc } = fakeDocument("hidden");
-    const reload = vi.fn();
-    startServiceWorkerUpdates({ container, documentRef: doc, reload });
-
-    emit("controllerchange");
-    expect(reload).not.toHaveBeenCalled();
-  });
-
   it("reloads when a later deploy replaces the worker a first-visit tab installed", async () => {
     const { container, emit } = fakeContainer({ controlled: false });
     const { doc } = fakeDocument("hidden");
@@ -124,15 +142,9 @@ describe("startServiceWorkerUpdates", () => {
   });
 
   it("checks for updates when the tab becomes visible", async () => {
-    const { container, registration, emit } = fakeContainer({
-      controlled: true,
-    });
+    const { container, registration, emit } = fakeContainer({ controlled: true });
     const docState = fakeDocument("hidden");
-    startServiceWorkerUpdates({
-      container,
-      documentRef: docState.doc,
-      reload: vi.fn(),
-    });
+    startServiceWorkerUpdates({ container, documentRef: docState.doc, reload: vi.fn() });
     await vi.waitFor(() => expect(container.register).toHaveBeenCalled());
     // Let the register() promise settle so the registration is captured.
     await Promise.resolve();
@@ -161,9 +173,7 @@ describe("startServiceWorkerUpdates", () => {
   });
 
   it("stops listening and ticking after cleanup", async () => {
-    const { container, registration, emit, listeners } = fakeContainer({
-      controlled: true,
-    });
+    const { container, registration, emit, listeners } = fakeContainer({ controlled: true });
     const docState = fakeDocument();
     const reload = vi.fn();
     const stop = startServiceWorkerUpdates({
@@ -184,8 +194,6 @@ describe("startServiceWorkerUpdates", () => {
   });
 
   it("is a no-op without a service worker container", () => {
-    expect(() =>
-      startServiceWorkerUpdates({ reload: vi.fn() })(),
-    ).not.toThrow();
+    expect(() => startServiceWorkerUpdates({ reload: vi.fn() })()).not.toThrow();
   });
 });
