@@ -1,42 +1,20 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildAdapterEnvConfig,
-  parseEnvBindings,
-  parseEnvVars,
-} from "./env-bindings.js";
+import { buildAdapterEnvConfig, parseEnvBindings, parseEnvVars } from "./env-bindings.js";
 
 describe("parseEnvBindings", () => {
   it("keeps plain, company secret, and user-scoped bindings", () => {
     const env = parseEnvBindings({
       PLAIN: { type: "plain", value: "on" },
       LEGACY_STRING: "raw",
-      COMPANY: {
-        type: "secret_ref",
-        secretId: "11111111-1111-1111-1111-111111111111",
-        version: "latest",
-      },
-      USER: {
-        type: "user_secret_ref",
-        key: "github_token",
-        version: "latest",
-        required: true,
-      },
+      COMPANY: { type: "secret_ref", secretId: "11111111-1111-1111-1111-111111111111", version: "latest" },
+      USER: { type: "user_secret_ref", key: "github_token", version: "latest", required: true },
     });
 
     expect(env).toEqual({
       PLAIN: { type: "plain", value: "on" },
       LEGACY_STRING: { type: "plain", value: "raw" },
-      COMPANY: {
-        type: "secret_ref",
-        secretId: "11111111-1111-1111-1111-111111111111",
-        version: "latest",
-      },
-      USER: {
-        type: "user_secret_ref",
-        key: "github_token",
-        version: "latest",
-        required: true,
-      },
+      COMPANY: { type: "secret_ref", secretId: "11111111-1111-1111-1111-111111111111", version: "latest" },
+      USER: { type: "user_secret_ref", key: "github_token", version: "latest", required: true },
     });
   });
 
@@ -45,9 +23,7 @@ describe("parseEnvBindings", () => {
       USER: { type: "user_secret_ref", key: "github_token" },
     });
 
-    expect(env).toEqual({
-      USER: { type: "user_secret_ref", key: "github_token" },
-    });
+    expect(env).toEqual({ USER: { type: "user_secret_ref", key: "github_token" } });
   });
 
   it("preserves allowMissingOverride when present", () => {
@@ -55,11 +31,7 @@ describe("parseEnvBindings", () => {
       USER: { type: "user_secret_ref", key: "k", allowMissingOverride: true },
     });
 
-    expect(env.USER).toEqual({
-      type: "user_secret_ref",
-      key: "k",
-      allowMissingOverride: true,
-    });
+    expect(env.USER).toEqual({ type: "user_secret_ref", key: "k", allowMissingOverride: true });
   });
 
   it("drops invalid keys, unknown shapes, and incomplete refs", () => {
@@ -103,9 +75,7 @@ describe("buildAdapterEnvConfig", () => {
   });
 
   it("tolerates missing legacy text", () => {
-    expect(
-      buildAdapterEnvConfig({ A: { type: "plain", value: "1" } }, undefined),
-    ).toEqual({
+    expect(buildAdapterEnvConfig({ A: { type: "plain", value: "1" } }, undefined)).toEqual({
       A: { type: "plain", value: "1" },
     });
   });
