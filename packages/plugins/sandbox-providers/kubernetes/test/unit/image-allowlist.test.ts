@@ -3,12 +3,7 @@ import { globMatch, resolveImage } from "../../src/image-allowlist.js";
 
 describe("globMatch", () => {
   it("matches exact image", () => {
-    expect(
-      globMatch(
-        "ghcr.io/taskcore/agent-runtime-claude:v1",
-        "ghcr.io/taskcore/agent-runtime-claude:v1",
-      ),
-    ).toBe(true);
+    expect(globMatch("ghcr.io/khulnasoft/agent-runtime-claude:v1", "ghcr.io/khulnasoft/agent-runtime-claude:v1")).toBe(true);
   });
 
   it("matches single-character wildcard", () => {
@@ -17,42 +12,31 @@ describe("globMatch", () => {
   });
 
   it("matches multi-character wildcard", () => {
-    expect(
-      globMatch(
-        "ghcr.io/taskcore/*:v1",
-        "ghcr.io/taskcore/agent-runtime-claude:v1",
-      ),
-    ).toBe(true);
-    expect(globMatch("ghcr.io/taskcore/*:v1", "docker.io/other/img:v1")).toBe(
-      false,
-    );
+    expect(globMatch("ghcr.io/khulnasoft/*:v1", "ghcr.io/khulnasoft/agent-runtime-claude:v1")).toBe(true);
+    expect(globMatch("ghcr.io/khulnasoft/*:v1", "docker.io/other/img:v1")).toBe(false);
   });
 
   it("does not allow wildcard to span slashes by default", () => {
-    expect(
-      globMatch("ghcr.io/*:v1", "ghcr.io/taskcore/agent-runtime-claude:v1"),
-    ).toBe(false);
+    expect(globMatch("ghcr.io/*:v1", "ghcr.io/khulnasoft/agent-runtime-claude:v1")).toBe(false);
   });
 });
 
 describe("resolveImage", () => {
-  const defaults = { runtimeImage: "ghcr.io/taskcore/agent-runtime-claude:v1" };
+  const defaults = { runtimeImage: "ghcr.io/khulnasoft/agent-runtime-claude:v1" };
 
   it("uses adapter default when no override", () => {
-    expect(
-      resolveImage({ imageOverride: null }, defaults, {
-        imageAllowList: [],
-        imageRegistry: undefined,
-      }),
-    ).toBe("ghcr.io/taskcore/agent-runtime-claude:v1");
+    expect(resolveImage({ imageOverride: null }, defaults, { imageAllowList: [], imageRegistry: undefined })).toBe(
+      "ghcr.io/khulnasoft/agent-runtime-claude:v1",
+    );
   });
 
   it("rewrites registry when imageRegistry is set", () => {
     expect(
-      resolveImage({ imageOverride: null }, defaults, {
-        imageAllowList: [],
-        imageRegistry: "registry.example.com/taskcore",
-      }),
+      resolveImage(
+        { imageOverride: null },
+        defaults,
+        { imageAllowList: [], imageRegistry: "registry.example.com/taskcore" },
+      ),
     ).toBe("registry.example.com/taskcore/agent-runtime-claude:v1");
   });
 
@@ -61,20 +45,18 @@ describe("resolveImage", () => {
       resolveImage(
         { imageOverride: "registry.example.com/mine:v2" },
         defaults,
-        {
-          imageAllowList: ["registry.example.com/*:v2"],
-          imageRegistry: undefined,
-        },
+        { imageAllowList: ["registry.example.com/*:v2"], imageRegistry: undefined },
       ),
     ).toBe("registry.example.com/mine:v2");
   });
 
   it("rejects imageOverride not in allowlist", () => {
     expect(() =>
-      resolveImage({ imageOverride: "evil.io/img:latest" }, defaults, {
-        imageAllowList: ["registry.example.com/*"],
-        imageRegistry: undefined,
-      }),
+      resolveImage(
+        { imageOverride: "evil.io/img:latest" },
+        defaults,
+        { imageAllowList: ["registry.example.com/*"], imageRegistry: undefined },
+      ),
     ).toThrow(/not in allowlist/);
   });
 });
