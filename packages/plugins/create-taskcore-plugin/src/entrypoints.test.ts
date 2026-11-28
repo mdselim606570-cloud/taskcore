@@ -5,9 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = fs.mkdtempSync(
-    path.join(process.cwd(), ".tmp-create-taskcore-plugin-"),
-  );
+  const dir = fs.mkdtempSync(path.join(process.cwd(), ".tmp-create-taskcore-plugin-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -25,13 +23,7 @@ describe("create-taskcore-plugin entrypoints", () => {
     const outputRoot = makeTempDir();
 
     try {
-      process.argv = [
-        process.execPath,
-        path.resolve("cli/dist/index.js"),
-        "demo-plugin",
-        "--output",
-        outputRoot,
-      ];
+      process.argv = [process.execPath, path.resolve("cli/dist/index.js"), "demo-plugin", "--output", outputRoot];
       const library = await import("./index.js");
 
       expect(library.scaffoldPluginProject).toBeTypeOf("function");
@@ -70,9 +62,7 @@ describe("create-taskcore-plugin entrypoints", () => {
 
     expect(result).toBe(outputDir);
     expect(stdout).toEqual([`Created plugin scaffold at ${outputDir}`]);
-    expect(
-      JSON.parse(fs.readFileSync(path.join(outputDir, "package.json"), "utf8")),
-    ).toMatchObject({
+    expect(JSON.parse(fs.readFileSync(path.join(outputDir, "package.json"), "utf8"))).toMatchObject({
       name: "demo-plugin",
       taskcorePlugin: {
         manifest: "./dist/manifest.js",
@@ -80,5 +70,19 @@ describe("create-taskcore-plugin entrypoints", () => {
         ui: "./dist/ui/",
       },
     });
+  });
+
+  it("scaffolds a plugin connector for the connector template", async () => {
+    const { scaffoldPluginProject } = await import("./index.js");
+    const outputDir = scaffoldPluginProject({ pluginName: "records-plugin", outputDir: path.join(makeTempDir(), "records-plugin"), template: "connector" });
+    const manifest = fs.readFileSync(path.join(outputDir, "src", "manifest.ts"), "utf8");
+    const worker = fs.readFileSync(path.join(outputDir, "src", "worker.ts"), "utf8");
+    expect(manifest).toContain('"connectors.provide"');
+    expect(manifest).toContain('transport: "plugin"');
+    expect(manifest).toContain('name: "lookup_record"');
+    expect(worker).toContain('ctx.connectors.register("records", "lookup_record"');
+    expect(worker).toContain("`Record ${id} (${region})`");
+    const defaults = scaffoldPluginProject({ pluginName: "plain-plugin", outputDir: path.join(makeTempDir(), "plain-plugin") });
+    expect(fs.readFileSync(path.join(defaults, "src", "manifest.ts"), "utf8")).not.toContain("connectors.provide");
   });
 });
