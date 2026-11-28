@@ -5,10 +5,8 @@ import { isSafeNativeChatProgressEventType } from "./safe-native-chat-progress.j
 const CHAT_PUBLICATION_PRESENTATION_COMMIT_EVENT = "run.presentation.resolved";
 
 function isChatPublicationCommitEventType(eventType: string): boolean {
-  return (
-    eventType === CHAT_PUBLICATION_PRESENTATION_COMMIT_EVENT ||
-    isSafeNativeChatProgressEventType(eventType)
-  );
+  return eventType === CHAT_PUBLICATION_PRESENTATION_COMMIT_EVENT ||
+    isSafeNativeChatProgressEventType(eventType);
 }
 
 /**
@@ -20,6 +18,7 @@ function isChatPublicationCommitEventType(eventType: string): boolean {
 export function isChatPublicationCommitSignal(
   event: Pick<LiveEvent, "type" | "payload">,
 ): boolean {
+  if (event.type === "activity.logged" && event.payload.action === "issue.comment_added" && (event.payload.details as Record<string, unknown> | undefined)?.origin === "fast_response") return true;
   if (event.type !== "heartbeat.run.event") return false;
   const eventType = event.payload.eventType;
   if (typeof eventType !== "string") return false;
