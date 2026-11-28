@@ -25,21 +25,8 @@
  * @see PLUGIN_SPEC.md §19.7 — Error Propagation Through The Bridge
  */
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
-import {
-  useLocation as useRouterLocation,
-  useNavigate as useRouterNavigate,
-  type NavigateOptions,
-} from "react-router-dom";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useLocation as useRouterLocation, useNavigate as useRouterNavigate, type NavigateOptions } from "react-router-dom";
 import type {
   PluginBridgeErrorCode,
   PluginLauncherBounds,
@@ -48,10 +35,13 @@ import type {
 } from "@taskcore/shared";
 import { pluginsApi } from "@/api/plugins";
 import { ApiError } from "@/api/client";
+import { isTransientError } from "@/api/errors";
+import { retryDelayFor, shouldRetryRequest } from "@/lib/query-client";
 import { useToastActions, type ToastInput } from "@/context/ToastContext";
 import { useSidebar } from "@/context/SidebarContext";
 import { isGlobalPath, normalizeCompanyPrefix } from "@/lib/company-routes";
 import { normalizeRememberedInstanceSettingsPath } from "@/lib/instance-settings";
+import { safeExternalHttpUrl } from "@/lib/safe-url";
 
 // ---------------------------------------------------------------------------
 // Bridge error type (mirrors the SDK's PluginBridgeError)
@@ -100,10 +90,7 @@ export interface HostNavigationLinkProps {
 export interface HostNavigation {
   resolveHref(to: string): string;
   navigate(to: string, options?: HostNavigationOptions): void;
-  linkProps(
-    to: string,
-    options?: HostNavigationLinkOptions,
-  ): HostNavigationLinkProps;
+  linkProps(to: string, options?: HostNavigationLinkOptions): HostNavigationLinkProps;
 }
 
 export interface HostLocation {
@@ -270,11 +257,7 @@ function serializeRenderEnvironmentSnapshot(
   return snapshot ? JSON.stringify(snapshot) : "";
 }
 
-function splitPath(path: string): {
-  pathname: string;
-  search: string;
-  hash: string;
-} {
+function splitPath(path: string): { pathname: string; search: string; hash: string } {
   const match = path.match(/^([^?#]*)(\?[^#]*)?(#.*)?$/);
   return {
     pathname: match?.[1] ?? path,
@@ -327,9 +310,7 @@ export function resolveHostNavigationHref(
 
   const { pathname, search, hash } = splitPath(sameOriginPath);
   if (isLegacyInstanceSettingsPath(pathname)) {
-    const canonicalPath = normalizeRememberedInstanceSettingsPath(
-      `${pathname}${search}${hash}`,
-    );
+    const canonicalPath = normalizeRememberedInstanceSettingsPath(`${pathname}${search}${hash}`);
     if (!companyPrefix) return canonicalPath;
     return `/${normalizeCompanyPrefix(companyPrefix)}${canonicalPath}`;
   }
@@ -382,17 +363,20 @@ export function usePluginData<T = unknown>(
 ): PluginDataResult<T> {
   const { pluginId, hostContext } = usePluginBridgeContext();
   const companyId = hostContext.companyId;
-  const renderEnvironmentSnapshot = serializeRenderEnvironment(
-    hostContext.renderEnvironment,
-  );
-  const renderEnvironmentKey = serializeRenderEnvironmentSnapshot(
-    renderEnvironmentSnapshot,
-  );
+  const renderEnvironmentSnapshot = serializeRenderEnvironment(hostContext.renderEnvironment);
+  const renderEnvironmentKey = serializeRenderEnvironmentSnapshot(renderEnvironmentSnapshot);
 
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<PluginBridgeError | null>(null);
   const [refreshCounter, setRefreshCounter] = useState(0);
+  /**
+   * The identity of the request whose successful response `data` holds, or
+   * null. Data is kept through an outage only for that same request: once
+   * `key`, `params`, the company, or the render environment change, the old
+   * value belongs to a different request and must not stand in for the new one.
+   */
+  const dataRequestKey = useRef<string | null>(null);
 
   // Stable serialization for params change detection
   const paramsKey = serializeParams(params);
@@ -400,12 +384,8 @@ export function usePluginData<T = unknown>(
   useEffect(() => {
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryCount = 0;
-    const maxRetryCount = 2;
-    const retryableCodes: PluginBridgeErrorCode[] = [
-      "WORKER_UNAVAILABLE",
-      "TIMEOUT",
-    ];
+    let failureCount = 0;
+    const requestKey = [pluginId, companyId ?? "", key, paramsKey, renderEnvironmentKey].join("\u0000");
     setLoading(true);
     const request = () => {
       pluginsApi
@@ -418,6 +398,7 @@ export function usePluginData<T = unknown>(
         )
         .then((response) => {
           if (!cancelled) {
+            dataRequestKey.current = requestKey;
             setData(response.data as T);
             setError(null);
             setLoading(false);
@@ -426,22 +407,28 @@ export function usePluginData<T = unknown>(
         .catch((err: unknown) => {
           if (cancelled) return;
 
-          const bridgeError = extractBridgeError(err);
-          if (
-            retryableCodes.includes(bridgeError.code) &&
-            retryCount < maxRetryCount
-          ) {
-            retryCount += 1;
+          // The same policy as every other read: transient failures (a worker
+          // restarting, a gateway blip) retry with backoff, client errors do not.
+          if (shouldRetryRequest(failureCount, err)) {
+            const delay = retryDelayFor(failureCount, err);
+            failureCount += 1;
             retryTimer = setTimeout(() => {
               retryTimer = null;
               if (!cancelled) request();
-            }, 150 * retryCount);
+            }, delay);
             return;
           }
 
-          setError(bridgeError);
-          setData(null);
           setLoading(false);
+          if (isTransientError(err) && dataRequestKey.current === requestKey) {
+            // Keep the last good data for this same request through an
+            // outage. The app-level connection banner explains why it is not
+            // updating.
+            return;
+          }
+          dataRequestKey.current = null;
+          setError(extractBridgeError(err));
+          setData(null);
         });
     };
 
@@ -452,14 +439,7 @@ export function usePluginData<T = unknown>(
       if (retryTimer) clearTimeout(retryTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    pluginId,
-    key,
-    paramsKey,
-    refreshCounter,
-    companyId,
-    renderEnvironmentKey,
-  ]);
+  }, [pluginId, key, paramsKey, refreshCounter, companyId, renderEnvironmentKey]);
 
   const refresh = useCallback(() => {
     setRefreshCounter((c) => c + 1);
@@ -475,9 +455,7 @@ export function usePluginData<T = unknown>(
 /**
  * Action function type matching the SDK's `PluginActionFn`.
  */
-export type PluginActionFn = (
-  params?: Record<string, unknown>,
-) => Promise<unknown>;
+export type PluginActionFn = (params?: Record<string, unknown>) => Promise<unknown>;
 
 /**
  * Concrete implementation of `usePluginAction(key)`.
@@ -496,9 +474,7 @@ export function usePluginAction(key: string): PluginActionFn {
     async (params?: Record<string, unknown>): Promise<unknown> => {
       const { pluginId, hostContext } = contextRef.current;
       const companyId = hostContext.companyId;
-      const renderEnvironment = serializeRenderEnvironment(
-        hostContext.renderEnvironment,
-      );
+      const renderEnvironment = serializeRenderEnvironment(hostContext.renderEnvironment);
 
       try {
         const response = await pluginsApi.bridgePerformAction(
@@ -552,7 +528,8 @@ export function useHostNavigation(): HostNavigation {
       const href = resolveHref(to);
       const sameOriginPath = sameOriginPathFromHref(href);
       if (sameOriginPath === null) {
-        window.location.assign(href);
+        const safeHref = safeExternalHttpUrl(href);
+        if (safeHref) window.location.assign(safeHref);
         return;
       }
       routerNavigate(sameOriginPath, options as NavigateOptions | undefined);
@@ -564,18 +541,14 @@ export function useHostNavigation(): HostNavigation {
   );
 
   const linkProps = useCallback(
-    (
-      to: string,
-      options?: HostNavigationLinkOptions,
-    ): HostNavigationLinkProps => {
+    (to: string, options?: HostNavigationLinkOptions): HostNavigationLinkProps => {
       const href = resolveHref(to);
       return {
         href,
         target: options?.target,
         rel: options?.rel,
         onClick: (event) => {
-          if (!shouldHandleHostNavigationClick(event, href, options?.target))
-            return;
+          if (!shouldHandleHostNavigationClick(event, href, options?.target)) return;
           event.preventDefault();
           navigate(href, options);
         },
@@ -641,13 +614,10 @@ export function usePluginStream<T = unknown>(
   options?: { companyId?: string },
 ): PluginStreamResult<T> {
   const { pluginId, hostContext } = usePluginBridgeContext();
-  const effectiveCompanyId =
-    options?.companyId ?? hostContext.companyId ?? undefined;
+  const effectiveCompanyId = options?.companyId ?? hostContext.companyId ?? undefined;
   const [events, setEvents] = useState<T[]>([]);
   const [lastEvent, setLastEvent] = useState<T | null>(null);
-  const [connecting, setConnecting] = useState<boolean>(
-    Boolean(effectiveCompanyId),
-  );
+  const [connecting, setConnecting] = useState<boolean>(Boolean(effectiveCompanyId));
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const sourceRef = useRef<EventSource | null>(null);
@@ -690,9 +660,7 @@ export function usePluginStream<T = unknown>(
         setEvents((current) => [...current, parsed]);
         setLastEvent(parsed);
       } catch (nextError) {
-        setError(
-          nextError instanceof Error ? nextError : new Error(String(nextError)),
-        );
+        setError(nextError instanceof Error ? nextError : new Error(String(nextError)));
       }
     };
 
