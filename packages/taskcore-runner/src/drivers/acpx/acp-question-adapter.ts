@@ -65,10 +65,11 @@ export function normalizeAcpFormElicitation(
   const propertyNames = new Set(propertyEntries.map(([name]) => name));
   const required = new Set(
     Array.isArray(schema.required)
-      ? schema.required.filter(
-          (value): value is string =>
-            typeof value === "string" && propertyNames.has(value),
-        )
+      ? schema.required
+          .filter(
+            (value): value is string =>
+              typeof value === "string" && propertyNames.has(value),
+          )
       : [],
   );
   const bindings = propertyEntries.map(([propertyName, value], index) =>
@@ -147,6 +148,7 @@ function normalizeField(
       question: {
         ...base,
         answerMode: "text",
+        ...(property.default !== undefined ? { initialText: initialText(property.default, type) } : {}),
         textValidation: {
           inputType: "text",
           ...(minLength !== undefined ? { minLength } : {}),
@@ -167,6 +169,7 @@ function normalizeField(
       question: {
         ...base,
         answerMode: "text",
+        ...(property.default !== undefined ? { initialText: initialText(property.default, type) } : {}),
         textValidation: {
           inputType: type,
           ...(minimum !== undefined ? { minimum } : {}),
@@ -318,17 +321,19 @@ function normalizeOptions(
   }>,
 ): { options: TaskcoreQuestionOption[]; values: Map<string, string> } {
   const values = new Map<string, string>();
-  const options = nativeOptions.map((option, index): TaskcoreQuestionOption => {
-    const id = `option-${index + 1}`;
-    values.set(id, option.value);
-    return {
-      id,
-      label: option.label,
-      ...(option.description !== undefined
-        ? { description: option.description }
-        : {}),
-    };
-  });
+  const options = nativeOptions.map(
+    (option, index): TaskcoreQuestionOption => {
+      const id = `option-${index + 1}`;
+      values.set(id, option.value);
+      return {
+        id,
+        label: option.label,
+        ...(option.description !== undefined
+          ? { description: option.description }
+          : {}),
+      };
+    },
+  );
   return { options, values };
 }
 
@@ -372,4 +377,11 @@ function finiteNonNegativeInteger(value: unknown): number | undefined {
   return Number.isSafeInteger(value) && Number(value) >= 0
     ? Number(value)
     : undefined;
+}
+
+/** Defaults are editable presentation, not acceptance or native response content. */
+function initialText(value: unknown, type: string): string {
+  if (type === "string" && typeof value === "string") return value;
+  if ((type === "number" || type === "integer") && typeof value === "number" && Number.isFinite(value)) return String(value);
+  throw new Error(`ACP ${type} text field default has an incompatible type`);
 }
