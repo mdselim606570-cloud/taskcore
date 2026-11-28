@@ -11,4 +11,4 @@ git clone https://github.com/khulnasoft/taskcore.git repo
 cd repo
 pnpm install
 env HOME="$PC_HOME" npm_config_cache="$PC_CACHE" npm_config_userconfig="$PC_HOME/.npmrc" \
-  pnpm taskcore onboard --yes --data-dir "$PC_DATA"
+  pnpm khulnasoft onboard --yes --data-dir "$PC_DATA"
