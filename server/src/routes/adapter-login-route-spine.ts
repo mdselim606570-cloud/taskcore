@@ -9,6 +9,7 @@ import type { z } from "zod";
 export interface AdapterLoginStartResolution<TData> {
   ownerUserId: string;
   data: TData;
+  targetAgentId: string | undefined;
 }
 
 /**
@@ -17,9 +18,7 @@ export interface AdapterLoginStartResolution<TData> {
  * provide them. Each step holds the per-flow rule; the spine holds the shared
  * order.
  */
-export interface AdapterLoginStartSpineInput<
-  TData extends { environmentId: string },
-> {
+export interface AdapterLoginStartSpineInput<TData extends { environmentId: string }> {
   req: Request;
   res: Response;
   /**
@@ -56,10 +55,9 @@ export interface AdapterLoginStartSpineInput<
    */
   guardAfterValidate?: (data: TData) => boolean | Promise<boolean>;
   /**
-   * Checks the sandbox environment. It throws a mapped HTTP error for a missing,
-   * archived, non-sandbox, or foreign environment.
+   * Checks the sign-in environment and resolves its computer target, when required.
    */
-  assertSandbox: (data: TData) => Promise<void>;
+  resolveTargetAgentId: (data: TData) => Promise<string | undefined>;
 }
 
 /**
@@ -73,14 +71,12 @@ export interface AdapterLoginStartSpineInput<
  *    400 and returns null on a failure.
  * 4. It runs the optional post-validation guard. It returns null when the guard
  *    sends a response.
- * 5. It checks the sandbox environment.
+ * 5. It checks the login environment and resolves the transport target.
  *
- * It returns the owner and the validated body when every step passes. It returns
+ * It returns the owner, validated body and transport target when every step passes. It returns
  * null when a step sends a response; the caller must then stop.
  */
-export async function runAdapterLoginStartSpine<
-  TData extends { environmentId: string },
->(
+export async function runAdapterLoginStartSpine<TData extends { environmentId: string }>(
   input: AdapterLoginStartSpineInput<TData>,
 ): Promise<AdapterLoginStartResolution<TData> | null> {
   const ownerUserId = await input.deriveOwner();
@@ -93,9 +89,7 @@ export async function runAdapterLoginStartSpine<
     input.req.body && typeof input.req.body === "object"
       ? (input.req.body as Record<string, unknown>)
       : {};
-  const candidate = input.requestOverrides
-    ? { ...body, ...input.requestOverrides }
-    : body;
+  const candidate = input.requestOverrides ? { ...body, ...input.requestOverrides } : body;
   const parsed = input.requestSchema.safeParse(candidate);
   if (!parsed.success) {
     input.res.status(400).json({ error: input.invalidRequestError });
@@ -108,6 +102,6 @@ export async function runAdapterLoginStartSpine<
     if (stop) return null;
   }
 
-  await input.assertSandbox(data);
-  return { ownerUserId, data };
+  const targetAgentId = await input.resolveTargetAgentId(data);
+  return { ownerUserId, data, targetAgentId };
 }
