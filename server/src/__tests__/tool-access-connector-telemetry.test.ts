@@ -3,15 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   companies,
@@ -34,8 +26,9 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { scopedTelemetryCompanyId } from "../telemetry-company-scope.js";
 
-const track = vi.fn();
+const track = vi.fn((..._args: unknown[]) => scopedTelemetryCompanyId());
 const isRegisteredEventName = vi.fn(() => true);
 vi.mock("../telemetry.js", () => ({
   getTelemetryClient: () => ({ track, isRegisteredEventName }),
@@ -43,8 +36,7 @@ vi.mock("../telemetry.js", () => ({
 
 const { toolAccessService } = await import("../services/tool-access.js");
 const { secretService } = await import("../services/secrets.js");
-const { instanceSettingsService } =
-  await import("../services/instance-settings.js");
+const { instanceSettingsService } = await import("../services/instance-settings.js");
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported
@@ -52,6 +44,11 @@ const describeEmbeddedPostgres = embeddedPostgresSupport.supported
   : describe.skip;
 
 type Db = ReturnType<typeof createDb>;
+
+function scopesOf(name: string) {
+  return track.mock.calls.flatMap(([eventName], index) =>
+    eventName === name ? [track.mock.results[index]?.value] : []);
+}
 
 function createdEvents() {
   return track.mock.calls.filter(([name]) => name === "connection.created");
@@ -101,10 +98,7 @@ const mcpTool = (name: string) => ({
 function remoteMcpFixture() {
   const requests: { url: string; headers: Headers }[] = [];
   const remoteHttpRequest = async (url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body)) as {
-      id: number;
-      method: string;
-    };
+    const body = JSON.parse(String(init.body)) as { id: number; method: string };
     requests.push({ url, headers: new Headers(init.headers) });
     if (body.method === "initialize") {
       return Response.json(
@@ -177,9 +171,8 @@ async function insertRetiredComposioRecords(db: Db, companyId: string) {
 
 describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
   let db!: Db;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null =
+    null;
   let keyDir: string | null = null;
 
   beforeAll(async () => {
@@ -229,10 +222,13 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
     await svc.createConnection(company.id, {
       name: "GitHub fixture",
       transport: "mcp_remote",
-      config: {
-        url: "https://fixture.example/mcp",
-        sourceTemplateKey: "github",
-      },
+      config: { url: "https://fixture.example/mcp", sourceTemplateKey: "github" },
+      transportConfig: { url: "https://fixture.example/mcp", sourceTemplateKey: "github" },
+      connectionPurpose: "tool",
+      authKind: "none",
+      ownership: "customer",
+      connectionKind: "managed",
+      credentialSecretRefs: [],
       enabled: true,
       status: "active",
     });
@@ -245,6 +241,7 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
       status: "active",
       enabled: true,
     });
+    expect(scopesOf("connection.created")).toEqual([company.id]);
   }, 30_000);
 
   it("updateConnection emits committed transitions only; metadata saves stay silent", async () => {
@@ -254,6 +251,12 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
       name: "Custom fixture",
       transport: "mcp_remote",
       config: { url: "https://fixture.example/mcp" },
+      transportConfig: { url: "https://fixture.example/mcp" },
+      connectionPurpose: "tool",
+      authKind: "none",
+      ownership: "customer",
+      connectionKind: "managed",
+      credentialSecretRefs: [],
       enabled: true,
       status: "active",
     });
@@ -270,6 +273,7 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
       previous_status: "active",
       status: "active",
     });
+    expect(scopesOf("connection.updated")).toEqual([company.id]);
 
     track.mockClear();
     await svc.updateConnection(connection.id, { name: "Renamed fixture" });
@@ -324,14 +328,8 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
     );
     // Connect commits a draft; the finish step is the committed draft -> active
     // transition, so it is the one `gallery` update this setup reports.
-    expect(connected.connection).toMatchObject({
-      status: "draft",
-      enabled: false,
-    });
-    expect(finished.connection).toMatchObject({
-      status: "active",
-      enabled: true,
-    });
+    expect(connected.connection).toMatchObject({ status: "draft", enabled: false });
+    expect(finished.connection).toMatchObject({ status: "active", enabled: true });
     const updated = updatedEvents();
     expect(updated).toHaveLength(1);
     expect(updated[0]?.[1]).toMatchObject({
@@ -409,12 +407,7 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
     const svc = service();
     const [application] = await db
       .insert(toolApplications)
-      .values({
-        companyId: company.id,
-        name: "Composio",
-        type: "mcp_remote",
-        status: "active",
-      })
+      .values({ companyId: company.id, name: "Composio", type: "mcp_http", status: "active" })
       .returning();
     const [connection] = await db
       .insert(toolConnections)
@@ -466,10 +459,7 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
       { grantKind: "user" },
       actor,
     );
-    expect(finished.connection).toMatchObject({
-      status: "active",
-      enabled: true,
-    });
+    expect(finished.connection).toMatchObject({ status: "active", enabled: true });
     const updated = updatedEvents();
     // Exactly one transition: finalize's own write. The finish step it calls
     // afterwards re-reads an already-active row and stays silent.
@@ -485,17 +475,12 @@ describeEmbeddedPostgres("connector lifecycle telemetry (tool-access)", () => {
       enabled: true,
     });
     expect(createdEvents()).toHaveLength(0);
-    expect(JSON.stringify(track.mock.calls)).not.toContain(
-      "fixture-access-token",
-    );
+    expect(JSON.stringify(track.mock.calls)).not.toContain("fixture-access-token");
   }, 30_000);
 
   it("retained legacy broker records emit only their explicit removal, distinguishable by transport", async () => {
     const company = await createCompany(db);
-    const { parent, child } = await insertRetiredComposioRecords(
-      db,
-      company.id,
-    );
+    const { parent, child } = await insertRetiredComposioRecords(db, company.id);
     const svc = service();
     track.mockClear();
 
