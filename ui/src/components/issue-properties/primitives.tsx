@@ -21,6 +21,8 @@ export function PropertySection({
     <div className={className} data-property-section="true">
       {title ? (
         <div
+          data-slot="property-section-label"
+          data-streamlined={streamlined || undefined}
           className={cn(
             streamlined
               ? "pb-1 font-mono text-(length:--text-nano) font-normal uppercase tracking-wide text-muted-foreground/70"
@@ -93,10 +95,7 @@ export function PropertyChip({
     <Badge
       variant="outline"
       // Badge chassis; keep this chip's truncation + normal weight + start alignment.
-      className={cn(
-        "max-w-full min-w-0 justify-start truncate font-normal",
-        className,
-      )}
+      className={cn("max-w-full min-w-0 justify-start truncate font-normal", className)}
       style={style}
       title={title ?? (typeof children === "string" ? children : undefined)}
     >
