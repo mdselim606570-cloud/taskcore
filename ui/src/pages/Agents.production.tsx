@@ -1,4 +1,6 @@
 import { PrimaryAgentIndicator } from "@/components/primary-agent/PrimaryAgentPresentation";
+import { AgentBulkRoster } from "@/components/agents/AgentBulkRoster";
+import { AgentRosterFilters, useAgentRosterFilters } from "@/components/agents/AgentRosterFilters";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { Link, useNavigate, useLocation } from "@/lib/router";
@@ -14,33 +16,17 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useSidebar } from "../context/SidebarContext";
 import { queryKeys } from "../lib/queryKeys";
 import { isPlatformManagedEnvironment } from "../lib/managed-sandbox-environment";
-import {
-  AgentStatusBadge,
-  AgentStatusCapsule,
-} from "../components/StatusBadge";
+import { AgentStatusBadge, AgentStatusCapsule } from "../components/StatusBadge";
 import { EntityRow } from "../components/EntityRow";
 import { BuiltInLifecycleChip } from "../components/BuiltInAgentBadges";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
+import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { relativeTime, cn, agentRouteRef, agentUrl } from "../lib/utils";
-import { PageTabBar } from "../components/PageTabBar";
-import { Tabs } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { AlertTriangle, Bot, Plus, List, GitBranch } from "lucide-react";
-import {
-  AGENT_ROLE_LABELS,
-  type Agent,
-  type Environment,
-  type EnvironmentCapabilities,
-} from "@taskcore/shared";
-import {
-  resourceMembershipState,
-  useResourceMemberships,
-} from "../hooks/useResourceMemberships";
-import {
-  usePublishSharedQueryData,
-  useSharedPollingQuery,
-} from "../hooks/useSharedPolling";
+import { AGENT_ROLE_LABELS, type Agent, type Environment, type EnvironmentCapabilities } from "@taskcore/shared";
+import { usePublishSharedQueryData, useSharedPollingQuery } from "../hooks/useSharedPolling";
 
 import { getAdapterLabel } from "../adapters/adapter-display-registry";
 
@@ -54,22 +40,8 @@ const ConfigureBuiltInAgentModal = lazy(() =>
   })),
 );
 
-export const AGENT_FILTER_TABS = [
-  "all",
-  "active",
-  "paused",
-  "error",
-  "builtin",
-] as const;
+export const AGENT_FILTER_TABS = ["all", "active", "paused", "error", "builtin"] as const;
 type FilterTab = (typeof AGENT_FILTER_TABS)[number];
-
-const AGENT_FILTER_TAB_ITEMS: { value: FilterTab; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-  { value: "error", label: "Error" },
-  { value: "builtin", label: "Built-in" },
-];
 
 function isFilterTab(value: string): value is FilterTab {
   return (AGENT_FILTER_TABS as readonly string[]).includes(value);
@@ -100,18 +72,13 @@ const HIDDEN_AGENT_STATUSES = new Set(["terminated", "pending_approval"]);
 
 function matchesFilter(status: string, tab: FilterTab): boolean {
   if (tab === "all") return true;
-  if (tab === "active")
-    return status === "active" || status === "running" || status === "idle";
+  if (tab === "active") return status === "active" || status === "running" || status === "idle";
   if (tab === "paused") return status === "paused";
   if (tab === "error") return status === "error";
   return true;
 }
 
-function filterAgents(
-  agents: Agent[],
-  tab: FilterTab,
-  builtInAgentIds: Set<string>,
-): Agent[] {
+function filterAgents(agents: Agent[], tab: FilterTab, builtInAgentIds: Set<string>): Agent[] {
   return agents
     .filter((a) => {
       if (HIDDEN_AGENT_STATUSES.has(a.status)) return false;
@@ -138,10 +105,9 @@ function getSandboxProviderLabel(
   environment: Environment,
   capabilities?: EnvironmentCapabilities | null,
 ): string {
-  const provider =
-    typeof environment.config.provider === "string"
-      ? environment.config.provider.trim()
-      : "";
+  const provider = typeof environment.config.provider === "string"
+    ? environment.config.provider.trim()
+    : "";
   if (!provider) return "Sandbox";
   return capabilities?.sandboxProviders?.[provider]?.displayName ?? provider;
 }
@@ -165,9 +131,7 @@ function describeEnvironment(
   };
 }
 
-function describeMissingEnvironment(
-  environmentId: string,
-): EnvironmentDescriptor {
+function describeMissingEnvironment(environmentId: string): EnvironmentDescriptor {
   return {
     label: "Unknown environment",
     detail: environmentId.slice(0, 8),
@@ -181,8 +145,7 @@ function resolveAgentEnvironment(
   instanceDefaultEnvironmentId: string | null,
   capabilities?: EnvironmentCapabilities | null,
 ): EnvironmentDescriptor {
-  const environmentId =
-    agent.defaultEnvironmentId ?? instanceDefaultEnvironmentId;
+  const environmentId = agent.defaultEnvironmentId ?? instanceDefaultEnvironmentId;
   if (!environmentId) return localEnvironmentDescriptor;
   const environment = environmentsById.get(environmentId);
   return environment
@@ -190,25 +153,20 @@ function resolveAgentEnvironment(
     : describeMissingEnvironment(environmentId);
 }
 
-function filterOrgTree(
-  nodes: OrgNode[],
-  tab: FilterTab,
-  builtInAgentIds: Set<string>,
-): OrgNode[] {
+function filterOrgTree(nodes: OrgNode[], tab: FilterTab, builtInAgentIds: Set<string>, matchingIds?: Set<string>): OrgNode[] {
   return nodes
     .reduce<OrgNode[]>((acc, node) => {
-      const filteredReports = filterOrgTree(node.reports, tab, builtInAgentIds);
+      const filteredReports = filterOrgTree(node.reports, tab, builtInAgentIds, matchingIds);
       // Hidden agents (terminated / pending_approval) never render as a row, but
       // any visible reports are promoted so the tree doesn't lose live agents.
       if (HIDDEN_AGENT_STATUSES.has(node.status)) {
         acc.push(...filteredReports);
         return acc;
       }
-      const nodeMatches =
-        tab === "builtin"
-          ? builtInAgentIds.has(node.id)
-          : matchesFilter(node.status, tab);
-      if (nodeMatches || filteredReports.length > 0) {
+      const nodeMatches = tab === "builtin"
+        ? builtInAgentIds.has(node.id)
+        : matchesFilter(node.status, tab);
+      if ((nodeMatches && (!matchingIds || matchingIds.has(node.id))) || filteredReports.length > 0) {
         acc.push({ ...node, reports: filteredReports });
       }
       return acc;
@@ -224,9 +182,7 @@ export function Agents() {
   const location = useLocation();
   const { isMobile } = useSidebar();
   const pathSegment = location.pathname.split("/").pop() ?? "all";
-  const requestedTab: FilterTab = isFilterTab(pathSegment)
-    ? pathSegment
-    : "all";
+  const requestedTab: FilterTab = isFilterTab(pathSegment) ? pathSegment : "all";
   const [view, setView] = useState<"list" | "org">("org");
   const forceListView = isMobile;
   const effectiveView: "list" | "org" = forceListView ? "list" : view;
@@ -236,18 +192,8 @@ export function Agents() {
     queryFn: () => instanceSettingsApi.get(),
     enabled: !!selectedCompanyId,
   });
-  const builtInAgentsEnabled =
-    instanceSettings?.experimental.enableBuiltInAgents === true;
-  const tab: FilterTab =
-    requestedTab === "builtin" && !builtInAgentsEnabled ? "all" : requestedTab;
-  const visibleTabItems = useMemo(
-    () =>
-      AGENT_FILTER_TAB_ITEMS.filter(
-        (item) => item.value !== "builtin" || builtInAgentsEnabled,
-      ),
-    [builtInAgentsEnabled],
-  );
-
+  const builtInAgentsEnabled = instanceSettings?.experimental.enableBuiltInAgents === true;
+  const tab: FilterTab = "all";
   const { data: builtInAgents } = useQuery({
     queryKey: queryKeys.builtInAgents.list(selectedCompanyId!),
     queryFn: () => builtInAgentsApi.list(selectedCompanyId!),
@@ -261,22 +207,17 @@ export function Agents() {
     }
     return map;
   }, [builtInAgents, builtInAgentsEnabled]);
-  const builtInAgentIds = useMemo(
-    () => new Set(builtInByAgentId.keys()),
-    [builtInByAgentId],
-  );
-  const [configureState, setConfigureState] =
-    useState<BuiltInAgentState | null>(null);
+  const builtInAgentIds = useMemo(() => new Set(builtInByAgentId.keys()), [builtInByAgentId]);
+  const [configureState, setConfigureState] = useState<BuiltInAgentState | null>(null);
 
-  const {
-    data: agents,
-    isLoading,
-    error,
-  } = useQuery({
+  const agentsQuery = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId!),
     queryFn: () => agentsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
+  const { data: agents, isLoading } = agentsQuery;
+  const rosterFilters = useAgentRosterFilters(selectedCompanyId, agents);
+  const agentsView = useQueryView(agentsQuery);
 
   const { data: orgTree } = useQuery({
     queryKey: queryKeys.org(selectedCompanyId!),
@@ -284,8 +225,7 @@ export function Agents() {
     enabled: !!selectedCompanyId && effectiveView === "org",
   });
 
-  const environmentsEnabled =
-    instanceSettings?.experimental.enableEnvironments === true;
+  const environmentsEnabled = instanceSettings?.experimental.enableEnvironments === true;
 
   const { data: environments } = useQuery({
     queryKey: queryKeys.environments.list(selectedCompanyId!),
@@ -299,10 +239,7 @@ export function Agents() {
     enabled: !!selectedCompanyId && environmentsEnabled,
   });
 
-  const runsQueryKey = [
-    ...queryKeys.liveRuns(selectedCompanyId!),
-    "agents-page",
-  ] as const;
+  const runsQueryKey = [...queryKeys.liveRuns(selectedCompanyId!), "agents-page"] as const;
   const sharedRuns = useSharedPollingQuery({
     companyId: selectedCompanyId,
     resourceKey: "live-runs:agents-page",
@@ -318,7 +255,6 @@ export function Agents() {
     refetchInterval: sharedRuns.refetchInterval,
   });
   usePublishSharedQueryData(sharedRuns, runs, runsUpdatedAt);
-  const membershipsQuery = useResourceMemberships(selectedCompanyId);
 
   // Map agentId -> first live run + live run count
   const liveRunByAgent = useMemo(() => {
@@ -343,8 +279,7 @@ export function Agents() {
 
   const environmentsById = useMemo(() => {
     const map = new Map<string, Environment>();
-    for (const environment of environments ?? [])
-      map.set(environment.id, environment);
+    for (const environment of environments ?? []) map.set(environment.id, environment);
     return map;
   }, [environments]);
 
@@ -362,193 +297,137 @@ export function Agents() {
       );
     }
     return map;
-  }, [
-    agents,
-    environmentsById,
-    environmentCapabilities,
-    instanceSettings?.defaultEnvironmentId,
-  ]);
+  }, [agents, environmentsById, environmentCapabilities, instanceSettings?.defaultEnvironmentId]);
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Agents" }]);
   }, [setBreadcrumbs]);
 
   useEffect(() => {
-    if (
-      selectedCompanyId &&
-      requestedTab === "builtin" &&
-      instanceSettings &&
-      !builtInAgentsEnabled
-    ) {
+    if (requestedTab !== "all") {
       navigate("/agents/all", { replace: true });
     }
-  }, [
-    builtInAgentsEnabled,
-    instanceSettings,
-    navigate,
-    requestedTab,
-    selectedCompanyId,
-  ]);
+  }, [navigate, requestedTab]);
 
   if (!selectedCompanyId) {
     return <EmptyState icon={Bot} message="Select a company to view agents." />;
   }
 
-  if (isLoading) {
+  // Keep a loaded list on screen through a failed refetch; only a real
+  // failure, or an outage before the first load, replaces the page.
+  if (isLoading || agentsView.kind === "reconnecting") {
     return <PageSkeleton variant="list" />;
   }
+  if (agentsView.kind === "error") {
+    return (
+      <QueryErrorState
+        size="page"
+        error={agentsView.error}
+        action="load agents"
+        onRetry={agentsView.retry}
+        retrying={agentsView.isFetching}
+      />
+    );
+  }
 
-  const filtered = filterAgents(agents ?? [], tab, builtInAgentIds);
-  const filteredOrg = filterOrgTree(orgTree ?? [], tab, builtInAgentIds);
-  const environmentDataLoading =
-    environmentsEnabled && environments === undefined;
-  const showEnvironmentColumn =
-    environmentsEnabled &&
-    (environments === undefined || environments.length > 1);
-  const resolveRenderedEnvironment = (agentId: string) =>
+  const filtered = filterAgents(agents ?? [], tab, builtInAgentIds).filter(rosterFilters.matches);
+  const filteredOrg = filterOrgTree(orgTree ?? [], tab, builtInAgentIds, rosterFilters.activeCount ? new Set(filtered.map(agent => agent.id)) : undefined);
+  const environmentDataLoading = environmentsEnabled && environments === undefined;
+  const showEnvironmentColumn = environmentsEnabled && (environments === undefined || environments.length > 1);
+  const resolveRenderedEnvironment = (agentId: string) => (
     environmentDataLoading
       ? loadingEnvironmentDescriptor
-      : (environmentByAgentId.get(agentId) ?? localEnvironmentDescriptor);
+      : environmentByAgentId.get(agentId) ?? localEnvironmentDescriptor
+  );
 
   const renderAgentRow = (agent: Agent) => {
-    const hasInvalidOrgChain =
-      agent.orgChainHealth?.status === "invalid_org_chain";
+    const hasInvalidOrgChain = agent.orgChainHealth?.status === "invalid_org_chain";
     const builtInState = builtInByAgentId.get(agent.id);
-    const showBuiltInLifecycle =
-      builtInState?.status === "needs_setup" ||
-      builtInState?.status === "pending_approval";
+    const showBuiltInLifecycle = builtInState?.status === "needs_setup" || builtInState?.status === "pending_approval";
     // Lifecycle chip + inline `Set up`. Rendered inline in
     // `meta` at xl (where there's room and the meta columns align) and on a
     // dedicated full-width line beneath the name below xl, so the chips never
     // starve the name — the row's primary identifier — at narrow widths.
-    const builtInCluster =
-      builtInState && showBuiltInLifecycle ? (
-        <>
-          <BuiltInLifecycleChip status={builtInState.status} />
-          {builtInState.status === "needs_setup" && (
-            <span
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
+    const builtInCluster = builtInState && showBuiltInLifecycle ? (
+      <>
+        <BuiltInLifecycleChip status={builtInState.status} />
+        {builtInState.status === "needs_setup" && (
+          <span
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          >
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setConfigureState(builtInState)}
             >
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => setConfigureState(builtInState)}
-              >
-                Set up
-              </Button>
-            </span>
-          )}
-        </>
-      ) : null;
+              Set up
+            </Button>
+          </span>
+        )}
+      </>
+    ) : null;
     return (
       <EntityRow
         key={agent.id}
         title={agent.name}
-        titleAccessory={
-          <PrimaryAgentIndicator
-            agentId={agent.id}
-            companyId={agent.companyId}
-          />
-        }
+        titleAccessory={<PrimaryAgentIndicator agentId={agent.id} companyId={agent.companyId} />}
         // Fixed (truncating) title width at xl so the `meta` group starts at a
         // constant x on every row — that's what makes the model + timestamp
         // columns line up vertically. Below xl the meta columns are hidden, so
         // the title flexes instead: a fixed width there let the shrink-0
         // trailing actions squeeze the name to zero width on mobile.
-        titleClassName="flex-1 xl:flex-none xl:w-56"
+        titleClassName="flex-1"
         titleTextClassName="whitespace-normal break-words xl:truncate xl:whitespace-nowrap"
         subtitleClassName="whitespace-normal break-words xl:truncate xl:whitespace-nowrap"
         subtitle={`${roleLabels[agent.role] ?? agent.role}${agent.title ? ` - ${agent.title}` : ""}`}
         to={agentUrl(agent)}
-        className={cn(
-          "group",
-          agent.pausedAt && tab !== "paused" ? "opacity-50" : "",
-          resourceMembershipState(membershipsQuery.data, "agent", agent.id) ===
-            "left"
-            ? "sm:text-foreground/55"
-            : "",
+        className="agent-roster-identity group py-3"
+        leading={hasInvalidOrgChain ? (
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-500" aria-label="Invalid reporting chain" />
+        ) : (
+          <AgentAvatar agent={agent} size={32} />
         )}
-        leading={
-          hasInvalidOrgChain ? (
-            <AlertTriangle
-              className="h-3.5 w-3.5 text-amber-500"
-              aria-label="Invalid reporting chain"
-            />
-          ) : (
-            <AgentAvatar agent={agent} size={32} />
-          )
-        }
-        secondaryRow={
-          builtInCluster ? (
-            <div className="xl:hidden flex flex-wrap items-center gap-1.5">
-              {builtInCluster}
-            </div>
-          ) : undefined
-        }
-        meta={
-          <div className="flex items-center gap-3">
-            {builtInCluster && (
-              <div className="hidden xl:flex items-center gap-1.5">
-                {builtInCluster}
-              </div>
-            )}
-            <div className="hidden xl:flex items-center gap-3">
-              <AgentMetaColumns
-                agent={agent}
-                environment={resolveRenderedEnvironment(agent.id)}
-                showEnvironment={showEnvironmentColumn}
-              />
-            </div>
+        secondaryRowClassName={cn("pl-11", !builtInCluster && !showEnvironmentColumn && !agent.lastHeartbeatAt && "sm:hidden")}
+        secondaryRow={(agent.status === "paused" || builtInCluster || showEnvironmentColumn || agent.lastHeartbeatAt) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {builtInCluster}
+            {showEnvironmentColumn && <span className="text-xs text-muted-foreground" title={resolveRenderedEnvironment(agent.id).title}>
+              {resolveRenderedEnvironment(agent.id).label} · {resolveRenderedEnvironment(agent.id).detail}
+            </span>}
+            {agent.lastHeartbeatAt && <span className="text-xs text-muted-foreground" title="Last heartbeat">{relativeTime(agent.lastHeartbeatAt)}</span>}
           </div>
-        }
-        metaSpacerClassName="hidden xl:block"
-        trailing={
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-3">
-              {liveRunByAgent.has(agent.id) && (
-                <LiveRunIndicator
-                  agentRef={agentRouteRef(agent)}
-                  runId={liveRunByAgent.get(agent.id)!.runId}
-                  liveCount={liveRunByAgent.get(agent.id)!.liveCount}
-                />
-              )}
-              <span className="w-20 flex justify-end">
-                <AgentStatusBadge status={agent.status} />
-              </span>
-            </div>
-          </div>
-        }
+        )}
       />
     );
   };
 
+  const renderAgentStatus = (agent: Agent) => (
+    <div className="flex items-center gap-3">
+      {liveRunByAgent.has(agent.id) && (
+        <LiveRunIndicator
+          agentRef={agentRouteRef(agent)}
+          runId={liveRunByAgent.get(agent.id)!.runId}
+          liveCount={liveRunByAgent.get(agent.id)!.liveCount}
+        />
+      )}
+      <AgentStatusBadge status={agent.status} />
+    </div>
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Tabs value={tab} onValueChange={(v) => navigate(`/agents/${v}`)}>
-          <PageTabBar
-            items={visibleTabItems}
-            value={tab}
-            onValueChange={(v) => navigate(`/agents/${v}`)}
-          />
-        </Tabs>
+      <div className="flex justify-end">
         <div className="flex items-center gap-2">
           {/* View toggle */}
           {!forceListView && (
-            <div
-              className="flex items-center border border-border"
-              role="group"
-              aria-label="View mode"
-            >
+            <div className="flex items-center border border-border" role="group" aria-label="View mode">
               <button
                 className={cn(
                   "p-1.5 transition-colors",
-                  effectiveView === "list"
-                    ? "bg-accent text-foreground"
-                    : "text-muted-foreground hover:bg-accent/50",
+                  effectiveView === "list" ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50"
                 )}
                 onClick={() => setView("list")}
                 title="List view"
@@ -560,9 +439,7 @@ export function Agents() {
               <button
                 className={cn(
                   "p-1.5 transition-colors",
-                  effectiveView === "org"
-                    ? "bg-accent text-foreground"
-                    : "text-muted-foreground hover:bg-accent/50",
+                  effectiveView === "org" ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50"
                 )}
                 onClick={() => setView("org")}
                 title="Org chart view"
@@ -580,13 +457,7 @@ export function Agents() {
         </div>
       </div>
 
-      {filtered.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {filtered.length} agent{filtered.length !== 1 ? "s" : ""}
-        </p>
-      )}
-
-      {error && <p className="text-sm text-destructive">{error.message}</p>}
+      <AgentRosterFilters {...rosterFilters} count={filtered.length} />
 
       {agents && agents.length === 0 && (
         <EmptyState
@@ -598,18 +469,13 @@ export function Agents() {
       )}
 
       {/* List view */}
-      {effectiveView === "list" && filtered.length > 0 && (
-        <div>{filtered.map(renderAgentRow)}</div>
+      {effectiveView === "list" && agents && agents.length > 0 && (
+        <AgentBulkRoster key={selectedCompanyId} companyId={selectedCompanyId}
+          agents={agents}
+          visibleAgents={filtered} renderAgent={renderAgentRow} renderStatus={renderAgentStatus} />
       )}
 
-      {effectiveView === "list" &&
-        agents &&
-        agents.length > 0 &&
-        filtered.length === 0 && (
-          <p className="text-sm text-muted-foreground text-center py-8">
-            No agents match the selected status.
-          </p>
-        )}
+
 
       {/* Org chart view */}
       {effectiveView === "org" && filteredOrg.length > 0 && (
@@ -624,8 +490,6 @@ export function Agents() {
               environmentByAgentId={environmentByAgentId}
               environmentDataLoading={environmentDataLoading}
               showEnvironment={showEnvironmentColumn}
-              tab={tab}
-              memberships={membershipsQuery.data}
               builtInByAgentId={builtInByAgentId}
               onConfigureBuiltIn={setConfigureState}
             />
@@ -633,14 +497,11 @@ export function Agents() {
         </div>
       )}
 
-      {effectiveView === "org" &&
-        orgTree &&
-        orgTree.length > 0 &&
-        filteredOrg.length === 0 && (
-          <p className="text-sm text-muted-foreground text-center py-8">
-            No agents match the selected status.
-          </p>
-        )}
+      {effectiveView === "org" && orgTree && orgTree.length > 0 && filteredOrg.length === 0 && (
+        <p className="text-sm text-muted-foreground text-center py-8">
+          No agents match the selected filters.
+        </p>
+      )}
 
       {effectiveView === "org" && orgTree && orgTree.length === 0 && (
         <p className="text-sm text-muted-foreground text-center py-8">
@@ -671,8 +532,6 @@ function OrgTreeNode({
   environmentByAgentId,
   environmentDataLoading,
   showEnvironment,
-  tab,
-  memberships,
   builtInByAgentId,
   onConfigureBuiltIn,
 }: {
@@ -683,40 +542,22 @@ function OrgTreeNode({
   environmentByAgentId: Map<string, EnvironmentDescriptor>;
   environmentDataLoading: boolean;
   showEnvironment: boolean;
-  tab: FilterTab;
-  memberships: ReturnType<typeof useResourceMemberships>["data"];
   builtInByAgentId: Map<string, BuiltInAgentState>;
   onConfigureBuiltIn: (state: BuiltInAgentState) => void;
 }) {
   const agent = agentMap.get(node.id);
   const builtInState = builtInByAgentId.get(node.id);
-  const showBuiltInLifecycle =
-    builtInState?.status === "needs_setup" ||
-    builtInState?.status === "pending_approval";
-  const hasInvalidOrgChain = Boolean(
-    agent && agent.orgChainHealth?.status === "invalid_org_chain",
-  );
-  const membershipState = resourceMembershipState(
-    memberships,
-    "agent",
-    node.id,
-  );
+  const showBuiltInLifecycle = builtInState?.status === "needs_setup" || builtInState?.status === "pending_approval";
+  const hasInvalidOrgChain = Boolean(agent && agent.orgChainHealth?.status === "invalid_org_chain");
 
   return (
     <div style={{ paddingLeft: depth * 24 }}>
       <Link
         to={agent ? agentUrl(agent) : `/agents/${node.id}`}
-        className={cn(
-          "group flex items-center gap-3 rounded-lg px-3 py-2 hover:bg-accent/50 transition-colors w-full text-left no-underline text-inherit",
-          agent?.pausedAt && tab !== "paused" && "opacity-50",
-          membershipState === "left" && "sm:text-foreground/55",
-        )}
+        className="group flex items-center gap-3 rounded-lg px-3 py-2 hover:bg-accent/50 transition-colors w-full text-left no-underline text-inherit"
       >
         {hasInvalidOrgChain ? (
-          <AlertTriangle
-            className="h-3.5 w-3.5 shrink-0 text-amber-500"
-            aria-label="Invalid reporting chain"
-          />
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label="Invalid reporting chain" />
         ) : (
           <AgentAvatar agent={agent ?? node} size={24} />
         )}
@@ -741,11 +582,7 @@ function OrgTreeNode({
                     e.stopPropagation();
                   }}
                 >
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => onConfigureBuiltIn(builtInState)}
-                  >
+                  <Button size="xs" variant="outline" onClick={() => onConfigureBuiltIn(builtInState)}>
                     Set up
                   </Button>
                 </span>
@@ -780,8 +617,7 @@ function OrgTreeNode({
                   environment={
                     environmentDataLoading
                       ? loadingEnvironmentDescriptor
-                      : (environmentByAgentId.get(agent.id) ??
-                        localEnvironmentDescriptor)
+                      : environmentByAgentId.get(agent.id) ?? localEnvironmentDescriptor
                   }
                   showEnvironment={showEnvironment}
                 />
@@ -805,8 +641,6 @@ function OrgTreeNode({
               environmentByAgentId={environmentByAgentId}
               environmentDataLoading={environmentDataLoading}
               showEnvironment={showEnvironment}
-              tab={tab}
-              memberships={memberships}
               builtInByAgentId={builtInByAgentId}
               onConfigureBuiltIn={onConfigureBuiltIn}
             />
@@ -844,19 +678,13 @@ function AgentMetaColumns({
         >
           {model ?? "—"}
         </div>
-        <div
-          className="truncate font-mono text-(length:--text-micro) text-muted-foreground/70"
-          title={adapterLabel}
-        >
+        <div className="truncate font-mono text-(length:--text-micro) text-muted-foreground/70" title={adapterLabel}>
           {adapterLabel}
         </div>
       </div>
       {showEnvironment && (
         <div className="w-44 min-w-0 leading-tight">
-          <div
-            className="truncate text-xs text-muted-foreground"
-            title={environment.title}
-          >
+          <div className="truncate text-xs text-muted-foreground" title={environment.title}>
             {environment.label}
           </div>
           <div className="truncate text-(length:--text-micro) text-muted-foreground/70">
