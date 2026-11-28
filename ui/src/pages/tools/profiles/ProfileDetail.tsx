@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArchiveRestore,
-  Copy,
-  Pencil,
-  PlugZap,
-  ShieldCheck,
-  Trash2,
-  UserMinus,
-} from "lucide-react";
+import { ArchiveRestore, Copy, Pencil, PlugZap, ShieldCheck, Trash2, UserMinus } from "lucide-react";
 import type {
   ToolCatalogEntry,
   ToolProfileBinding,
@@ -22,6 +14,7 @@ import { useNavigate, useSearchParams } from "@/lib/router";
 import { toolsApi } from "@/api/tools";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn, formatShortDate } from "@/lib/utils";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -36,21 +29,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useToast } from "@/context/ToastContext";
-import {
-  ErrorState,
-  LoadingState,
-  RelativeTime,
-  ToolsPageHeader,
-} from "../shared";
-import {
-  ProfileActionDialog,
-  type ProfileActionDialogKind,
-} from "./ProfileActionDialog";
+import { LoadingState, RelativeTime, ToolsPageHeader } from "../shared";
+import { ProfileActionDialog, type ProfileActionDialogKind } from "./ProfileActionDialog";
 import { allowsLabel, STATUS_LABEL } from "./profile-summary";
 import { useProfilesData } from "./useProfilesData";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 
-type DialogKind =
-  "edit" | "duplicate" | "archive" | "delete" | "restore" | null;
+type DialogKind = "edit" | "duplicate" | "archive" | "delete" | "restore" | null;
 
 interface AllowRow {
   id: string;
@@ -79,17 +64,13 @@ export function ProfileDetail({
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const data = useProfilesData(companyId);
+  const profilesView = useQueryView(data.profiles);
   const [dialog, setDialog] = useState<DialogKind>(null);
-  const [assignmentToRemove, setAssignmentToRemove] =
-    useState<ToolProfileBinding | null>(null);
+  const [assignmentToRemove, setAssignmentToRemove] = useState<ToolProfileBinding | null>(null);
   const [reviewOpen, setReviewOpen] = useState(Boolean(initialReviewOpen));
-  const [reviewDecisions, setReviewDecisions] = useState<
-    Record<string, ToolProfileNewToolReviewDecision>
-  >({});
+  const [reviewDecisions, setReviewDecisions] = useState<Record<string, ToolProfileNewToolReviewDecision>>({});
 
-  const profile =
-    (data.profiles.data?.profiles ?? []).find((p) => p.id === profileId) ??
-    null;
+  const profile = (data.profiles.data?.profiles ?? []).find((p) => p.id === profileId) ?? null;
   const created = initialCreated ?? searchParams.get("created") === "1";
   const pendingNewTools = profile?.newToolsPendingCount ?? 0;
   const newTools = useQuery({
@@ -97,42 +78,23 @@ export function ProfileDetail({
     queryFn: () => toolsApi.getProfileNewTools(profileId),
     enabled: pendingNewTools > 0,
   });
+  const newToolsView = useQueryView(newTools);
+  const newToolsLoading = newTools.isLoading || newToolsView.kind === "reconnecting";
 
   const invalidate = () => {
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.tools.profiles(companyId),
-    });
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.tools.testAgentAccesses(),
-    });
+    queryClient.invalidateQueries({ queryKey: queryKeys.tools.profiles(companyId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.tools.testAgentAccesses() });
   };
-  const errorBody = (error: unknown) =>
-    String((error as Error)?.message ?? error);
+  const errorBody = (error: unknown) => String((error as Error)?.message ?? error);
 
   const allowRows = useMemo(
-    () =>
-      profile
-        ? buildAllowRows(
-            profile,
-            data.catalog,
-            data.maps.applicationsById,
-            data.maps.connectionsById,
-            data.connections.data?.connections ?? [],
-          )
-        : [],
-    [
-      profile,
-      data.catalog,
-      data.maps.applicationsById,
-      data.maps.connectionsById,
-      data.connections.data?.connections,
-    ],
+    () => (profile ? buildAllowRows(profile, data.catalog, data.maps.applicationsById, data.maps.connectionsById, data.connections.data?.connections ?? []) : []),
+    [profile, data.catalog, data.maps.applicationsById, data.maps.connectionsById, data.connections.data?.connections],
   );
   const reviewItems = newTools.data?.tools ?? [];
 
   useEffect(() => {
-    if (searchParams.get("review") === "new-tools" && pendingNewTools > 0)
-      setReviewOpen(true);
+    if (searchParams.get("review") === "new-tools" && pendingNewTools > 0) setReviewOpen(true);
   }, [pendingNewTools, searchParams]);
 
   useEffect(() => {
@@ -140,46 +102,29 @@ export function ProfileDetail({
     setReviewDecisions((current) => {
       const next = { ...current };
       for (const tool of reviewItems) {
-        if (!next[tool.catalogEntryId])
-          next[tool.catalogEntryId] = "keep_blocked";
+        if (!next[tool.catalogEntryId]) next[tool.catalogEntryId] = "keep_blocked";
       }
       return next;
     });
   }, [reviewItems]);
 
   const updateProfile = useMutation({
-    mutationFn: (input: Parameters<typeof toolsApi.updateProfile>[1]) =>
-      toolsApi.updateProfile(profileId, input),
+    mutationFn: (input: Parameters<typeof toolsApi.updateProfile>[1]) => toolsApi.updateProfile(profileId, input),
     onSuccess: () => {
       invalidate();
       pushToast({ title: "Profile updated", tone: "success" });
     },
-    onError: (error: unknown) =>
-      pushToast({
-        title: "Could not update profile",
-        body: errorBody(error),
-        tone: "error",
-      }),
+    onError: (error: unknown) => pushToast({ title: "Could not update profile", body: errorBody(error), tone: "error" }),
   });
 
   const duplicateProfile = useMutation({
-    mutationFn: (input: { name: string; includeAssignments: boolean }) =>
-      toolsApi.duplicateProfile(profileId, input),
+    mutationFn: (input: { name: string; includeAssignments: boolean }) => toolsApi.duplicateProfile(profileId, input),
     onSuccess: (copy) => {
       invalidate();
-      pushToast({
-        title: "Profile duplicated",
-        body: "The copy is not assigned to anyone yet.",
-        tone: "success",
-      });
+      pushToast({ title: "Profile duplicated", body: "The copy is not assigned to anyone yet.", tone: "success" });
       navigate(`/apps/advanced/profiles/${copy.id}?created=1`);
     },
-    onError: (error: unknown) =>
-      pushToast({
-        title: "Could not duplicate",
-        body: errorBody(error),
-        tone: "error",
-      }),
+    onError: (error: unknown) => pushToast({ title: "Could not duplicate", body: errorBody(error), tone: "error" }),
   });
 
   const deleteProfile = useMutation({
@@ -189,31 +134,18 @@ export function ProfileDetail({
       pushToast({ title: "Profile deleted", tone: "success" });
       navigate("/apps/advanced/profiles");
     },
-    onError: (error: unknown) =>
-      pushToast({
-        title: "Could not delete",
-        body: errorBody(error),
-        tone: "error",
-      }),
+    onError: (error: unknown) => pushToast({ title: "Could not delete", body: errorBody(error), tone: "error" }),
   });
 
   const removeAssignment = useMutation({
     mutationFn: (binding: ToolProfileBinding) =>
-      toolsApi.unbindProfile(companyId, profileId, {
-        targetType: binding.targetType,
-        targetId: binding.targetId,
-      }),
+      toolsApi.unbindProfile(companyId, profileId, { targetType: binding.targetType, targetId: binding.targetId }),
     onSuccess: () => {
       setAssignmentToRemove(null);
       invalidate();
       pushToast({ title: "Assignment removed", tone: "success" });
     },
-    onError: (error: unknown) =>
-      pushToast({
-        title: "Could not remove assignment",
-        body: errorBody(error),
-        tone: "error",
-      }),
+    onError: (error: unknown) => pushToast({ title: "Could not remove assignment", body: errorBody(error), tone: "error" }),
   });
 
   const reviewNewTools = useMutation({
@@ -227,44 +159,30 @@ export function ProfileDetail({
     onSuccess: () => {
       setReviewOpen(false);
       setSearchParams({});
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.tools.profiles(companyId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.tools.profileNewTools(profileId),
-      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tools.profiles(companyId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tools.profileNewTools(profileId) });
       pushToast({ title: "New tools reviewed", tone: "success" });
     },
-    onError: (error: unknown) =>
-      pushToast({
-        title: "Could not submit review",
-        body: errorBody(error),
-        tone: "error",
-      }),
+    onError: (error: unknown) => pushToast({ title: "Could not submit review", body: errorBody(error), tone: "error" }),
   });
 
-  if (data.profiles.isLoading)
-    return <LoadingState label="Loading profile..." />;
-  if (data.profiles.isError)
+  if (data.profiles.isLoading || profilesView.kind === "reconnecting") return <LoadingState label="Loading profile..." />;
+  if (profilesView.kind === "error") {
     return (
-      <ErrorState
+      <QueryErrorState
+        size="page"
         error={data.profiles.error}
-        onRetry={() => data.profiles.refetch()}
+        action="load the profile"
+        onRetry={profilesView.retry}
+        retrying={profilesView.isFetching}
       />
     );
+  }
   if (!profile) {
     return (
       <div className="space-y-4">
-        <ToolsPageHeader
-          title="Profile not found"
-          description="This access profile may have been deleted."
-        />
-        <Button
-          variant="outline"
-          onClick={() => navigate("/apps/advanced/profiles")}
-        >
-          Back to profiles
-        </Button>
+        <ToolsPageHeader title="Profile not found" description="This access profile may have been deleted." />
+        <Button variant="outline" onClick={() => navigate("/apps/advanced/profiles")}>Back to profiles</Button>
       </div>
     );
   }
@@ -279,19 +197,11 @@ export function ProfileDetail({
         description={profile.description ?? "No description yet."}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              disabled={archived}
-              onClick={() => setDialog("edit")}
-            >
+            <Button variant="outline" disabled={archived} onClick={() => setDialog("edit")}>
               <Pencil className="mr-1.5 h-4 w-4" />
               Edit
             </Button>
-            <Button
-              variant="outline"
-              disabled={archived}
-              onClick={() => setDialog("duplicate")}
-            >
+            <Button variant="outline" disabled={archived} onClick={() => setDialog("duplicate")}>
               <Copy className="mr-1.5 h-4 w-4" />
               Duplicate
             </Button>
@@ -301,15 +211,9 @@ export function ProfileDetail({
                 Restore
               </Button>
             ) : (
-              <Button variant="outline" onClick={() => setDialog("archive")}>
-                Archive
-              </Button>
+              <Button variant="outline" onClick={() => setDialog("archive")}>Archive</Button>
             )}
-            <Button
-              variant="outline"
-              className="text-destructive hover:text-destructive"
-              onClick={() => setDialog("delete")}
-            >
+            <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDialog("delete")}>
               <Trash2 className="mr-1.5 h-4 w-4" />
               Delete
             </Button>
@@ -318,15 +222,9 @@ export function ProfileDetail({
       />
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <Badge variant={archived ? "outline" : "default"}>
-          {STATUS_LABEL[profile.status]}
-        </Badge>
-        <span className="text-muted-foreground">
-          Updated <RelativeTime value={profile.updatedAt} />
-        </span>
-        <span className="text-muted-foreground">
-          {allowsLabel(profile.summary)}
-        </span>
+        <Badge variant={archived ? "outline" : "default"}>{STATUS_LABEL[profile.status]}</Badge>
+        <span className="text-muted-foreground">Updated <RelativeTime value={profile.updatedAt} /></span>
+        <span className="text-muted-foreground">{allowsLabel(profile.summary)}</span>
       </div>
 
       {created ? (
@@ -334,25 +232,14 @@ export function ProfileDetail({
           <div>
             <p className="text-sm font-medium text-foreground">Profile saved</p>
             <p className="text-sm text-muted-foreground">
-              {unassigned
-                ? "Assign it to agents before it changes their access."
-                : "Assignments are active now."}
+              {unassigned ? "Assign it to agents before it changes their access." : "Assignments are active now."}
             </p>
           </div>
           <div className="flex gap-2">
-            <Button
-              size="sm"
-              onClick={() =>
-                navigate(`/apps/advanced/profiles/${profile.id}/edit?step=3`)
-              }
-            >
+            <Button size="sm" onClick={() => navigate(`/apps/advanced/profiles/${profile.id}/edit?step=3`)}>
               Assign
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setSearchParams({})}
-            >
+            <Button size="sm" variant="ghost" onClick={() => setSearchParams({})}>
               Dismiss
             </Button>
           </div>
@@ -361,8 +248,7 @@ export function ProfileDetail({
 
       {archived ? (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          This profile is archived. It does not apply to agents until it is
-          restored.
+          This profile is archived. It does not apply to agents until it is restored.
         </div>
       ) : null}
 
@@ -370,24 +256,15 @@ export function ProfileDetail({
         <NewToolsReviewBanner
           count={pendingNewTools}
           tools={reviewItems}
-          loading={newTools.isLoading}
+          loading={newToolsLoading}
           onReview={() => setReviewOpen(true)}
         />
       ) : null}
 
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-foreground">
-            What it allows
-          </h2>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={archived}
-            onClick={() =>
-              navigate(`/apps/advanced/profiles/${profile.id}/edit?step=2`)
-            }
-          >
+          <h2 className="text-base font-semibold text-foreground">What it allows</h2>
+          <Button variant="outline" size="sm" disabled={archived} onClick={() => navigate(`/apps/advanced/profiles/${profile.id}/edit?step=2`)}>
             Edit tools
           </Button>
         </div>
@@ -396,17 +273,8 @@ export function ProfileDetail({
 
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-foreground">
-            Who has it
-          </h2>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={archived}
-            onClick={() =>
-              navigate(`/apps/advanced/profiles/${profile.id}/edit?step=3`)
-            }
-          >
+          <h2 className="text-base font-semibold text-foreground">Who has it</h2>
+          <Button variant="outline" size="sm" disabled={archived} onClick={() => navigate(`/apps/advanced/profiles/${profile.id}/edit?step=3`)}>
             Assign
           </Button>
         </div>
@@ -420,9 +288,7 @@ export function ProfileDetail({
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-base font-semibold text-foreground">
-          New tools that appear later
-        </h2>
+        <h2 className="text-base font-semibold text-foreground">New tools that appear later</h2>
         <NewToolsSetting
           value={profile.defaultAction}
           disabled={archived || updateProfile.isPending}
@@ -430,11 +296,7 @@ export function ProfileDetail({
         />
       </section>
 
-      <Button
-        variant="link"
-        className="h-auto px-0"
-        onClick={() => navigate("/apps/advanced/profiles?check=1")}
-      >
+      <Button variant="link" className="h-auto px-0" onClick={() => navigate("/apps/advanced/profiles?check=1")}>
         <ShieldCheck className="mr-1.5 h-4 w-4" />
         Check what an agent can actually do
       </Button>
@@ -443,63 +305,35 @@ export function ProfileDetail({
         kind={dialog}
         profile={profile}
         allProfiles={data.profiles.data?.profiles ?? []}
-        pending={
-          updateProfile.isPending ||
-          duplicateProfile.isPending ||
-          deleteProfile.isPending
-        }
+        pending={updateProfile.isPending || duplicateProfile.isPending || deleteProfile.isPending}
         onClose={() => setDialog(null)}
-        onUpdate={(input) =>
-          updateProfile.mutate(input, { onSuccess: () => setDialog(null) })
-        }
-        onDuplicate={(input) =>
-          duplicateProfile.mutate(input, { onSuccess: () => setDialog(null) })
-        }
-        onArchive={() =>
-          updateProfile.mutate(
-            { status: "archived" },
-            { onSuccess: () => setDialog(null) },
-          )
-        }
-        onRestore={() =>
-          updateProfile.mutate(
-            { status: "active" },
-            { onSuccess: () => setDialog(null) },
-          )
-        }
-        onDelete={() =>
-          deleteProfile.mutate(undefined, { onSuccess: () => setDialog(null) })
-        }
+        onUpdate={(input) => updateProfile.mutate(input, { onSuccess: () => setDialog(null) })}
+        onDuplicate={(input) => duplicateProfile.mutate(input, { onSuccess: () => setDialog(null) })}
+        onArchive={() => updateProfile.mutate({ status: "archived" }, { onSuccess: () => setDialog(null) })}
+        onRestore={() => updateProfile.mutate({ status: "active" }, { onSuccess: () => setDialog(null) })}
+        onDelete={() => deleteProfile.mutate(undefined, { onSuccess: () => setDialog(null) })}
       />
 
       <RemoveAssignmentDialog
         binding={assignmentToRemove}
-        label={
-          assignmentToRemove
-            ? assignmentLabel(assignmentToRemove, companyId, data.maps)
-            : ""
-        }
+        label={assignmentToRemove ? assignmentLabel(assignmentToRemove, companyId, data.maps) : ""}
         pending={removeAssignment.isPending}
         onClose={() => setAssignmentToRemove(null)}
-        onConfirm={() =>
-          assignmentToRemove && removeAssignment.mutate(assignmentToRemove)
-        }
+        onConfirm={() => assignmentToRemove && removeAssignment.mutate(assignmentToRemove)}
       />
 
       <NewToolsReviewDialog
         open={reviewOpen}
         tools={reviewItems}
-        loading={newTools.isLoading}
-        error={newTools.error}
+        loading={newToolsLoading}
+        error={newToolsView.kind === "error" ? newTools.error : null}
         decisions={reviewDecisions}
         pending={reviewNewTools.isPending}
         onClose={() => setReviewOpen(false)}
-        onRetry={() => newTools.refetch()}
+        onRetry={newToolsView.retry}
+        retrying={newToolsView.isFetching}
         onDecision={(catalogEntryId, decision) =>
-          setReviewDecisions((current) => ({
-            ...current,
-            [catalogEntryId]: decision,
-          }))
+          setReviewDecisions((current) => ({ ...current, [catalogEntryId]: decision }))
         }
         onSubmit={() => reviewNewTools.mutate()}
       />
@@ -523,17 +357,11 @@ function NewToolsReviewBanner({
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
       <div>
         <p className="font-medium">
-          {loading
-            ? "New tools need review"
-            : `${appLabel} added ${count} new ${count === 1 ? "tool" : "tools"} since your last review`}
+          {loading ? "New tools need review" : `${appLabel} added ${count} new ${count === 1 ? "tool" : "tools"} since your last review`}
         </p>
-        <p className="text-amber-900/80">
-          Choose which ones this profile should allow.
-        </p>
+        <p className="text-amber-900/80">Choose which ones this profile should allow.</p>
       </div>
-      <Button size="sm" onClick={onReview}>
-        Review
-      </Button>
+      <Button size="sm" onClick={onReview}>Review</Button>
     </div>
   );
 }
@@ -547,21 +375,21 @@ function NewToolsReviewDialog({
   pending,
   onClose,
   onRetry,
+  retrying,
   onDecision,
   onSubmit,
 }: {
   open: boolean;
   tools: ToolProfileNewToolReviewItem[];
   loading: boolean;
+  /** Set only for a real (non-transient) failure with nothing to show. */
   error: unknown;
   decisions: Record<string, ToolProfileNewToolReviewDecision>;
   pending: boolean;
   onClose: () => void;
   onRetry: () => void;
-  onDecision: (
-    catalogEntryId: string,
-    decision: ToolProfileNewToolReviewDecision,
-  ) => void;
+  retrying: boolean;
+  onDecision: (catalogEntryId: string, decision: ToolProfileNewToolReviewDecision) => void;
   onSubmit: () => void;
 }) {
   return (
@@ -576,7 +404,7 @@ function NewToolsReviewDialog({
         {loading ? (
           <LoadingState label="Loading new tools..." />
         ) : error ? (
-          <ErrorState error={error} onRetry={onRetry} />
+          <QueryErrorState error={error} action="load new tools" onRetry={onRetry} retrying={retrying} />
         ) : tools.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
             There are no new tools waiting for review.
@@ -584,10 +412,7 @@ function NewToolsReviewDialog({
         ) : (
           <div className="max-h-(--sz-52vh) divide-y divide-border overflow-y-auto rounded-lg border border-border">
             {tools.map((tool) => (
-              <div
-                key={tool.catalogEntryId}
-                className="grid gap-3 px-3 py-3 sm:grid-cols-[1fr_auto]"
-              >
+              <div key={tool.catalogEntryId} className="grid gap-3 px-3 py-3 sm:grid-cols-[1fr_auto]">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-sm font-medium text-foreground">
@@ -596,13 +421,10 @@ function NewToolsReviewDialog({
                     <Badge variant="secondary">{capabilityText(tool)}</Badge>
                   </div>
                   {tool.description ? (
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {tool.description}
-                    </p>
+                    <p className="mt-1 text-sm text-muted-foreground">{tool.description}</p>
                   ) : null}
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {tool.applicationName ?? tool.connectionName ?? "App tool"}{" "}
-                    · added {formatShortDate(tool.addedAt)}
+                  <p className={cn("mt-1 text-xs text-muted-foreground", ANALYTICS_MASK_CLASS)}>
+                    {tool.applicationName ?? tool.connectionName ?? "App tool"} · added {formatShortDate(tool.addedAt)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 sm:justify-end">
@@ -610,10 +432,7 @@ function NewToolsReviewDialog({
                     <input
                       type="radio"
                       name={`review-${tool.catalogEntryId}`}
-                      checked={
-                        (decisions[tool.catalogEntryId] ?? "keep_blocked") ===
-                        "allow"
-                      }
+                      checked={(decisions[tool.catalogEntryId] ?? "keep_blocked") === "allow"}
                       onChange={() => onDecision(tool.catalogEntryId, "allow")}
                     />
                     Allow
@@ -622,13 +441,8 @@ function NewToolsReviewDialog({
                     <input
                       type="radio"
                       name={`review-${tool.catalogEntryId}`}
-                      checked={
-                        (decisions[tool.catalogEntryId] ?? "keep_blocked") ===
-                        "keep_blocked"
-                      }
-                      onChange={() =>
-                        onDecision(tool.catalogEntryId, "keep_blocked")
-                      }
+                      checked={(decisions[tool.catalogEntryId] ?? "keep_blocked") === "keep_blocked"}
+                      onChange={() => onDecision(tool.catalogEntryId, "keep_blocked")}
                     />
                     Keep blocked
                   </label>
@@ -638,13 +452,8 @@ function NewToolsReviewDialog({
           </div>
         )}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            disabled={pending || loading || tools.length === 0}
-            onClick={onSubmit}
-          >
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button disabled={pending || loading || tools.length === 0} onClick={onSubmit}>
             Submit review
           </Button>
         </DialogFooter>
@@ -657,14 +466,14 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
   if (rows.length === 0) {
     return (
       <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-        This profile allows 0 tools. Agents with only this profile will not be
-        able to use app tools.
+        This profile allows 0 tools. Agents with only this profile will not be able to use app tools.
       </div>
     );
   }
   return (
     <div className="overflow-hidden rounded-lg border border-border">
-      <table className="w-full text-sm">
+      <div className="max-w-full overflow-x-auto">
+        <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border bg-muted/40 text-left text-xs font-medium text-muted-foreground">
             <th className="px-3 py-2 font-medium">Tool</th>
@@ -675,23 +484,12 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
         </thead>
         <tbody>
           {rows.slice(0, 80).map((row) => (
-            <tr
-              key={row.id}
-              className={cn(
-                "border-b border-border last:border-0",
-                row.degraded && "bg-muted/30 text-muted-foreground",
-              )}
-            >
+            <tr key={row.id} className={cn("border-b border-border last:border-0", row.degraded && "bg-muted/30 text-muted-foreground")}>
               <td className="px-3 py-2">
                 <div className="flex flex-col">
-                  <span className="font-medium text-foreground">
-                    {row.tool}
-                  </span>
+                  <span className="font-medium text-foreground">{row.tool}</span>
                   {row.degraded ? (
-                    <a
-                      className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                      href={`/apps/${row.connectionId}`}
-                    >
+                    <a className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline" href={`/apps/${row.connectionId}`}>
                       <PlugZap className="h-3 w-3" />
                       Reconnect
                     </a>
@@ -700,20 +498,12 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
               </td>
               <td className="px-3 py-2">
                 <span>{row.app}</span>
-                {row.degraded ? (
-                  <span className="ml-2 text-xs text-muted-foreground">
-                    {row.app} is disconnected
-                  </span>
-                ) : null}
+                {row.degraded ? <span className="ml-2 text-xs text-muted-foreground">{row.app} is disconnected</span> : null}
               </td>
-              <td className="px-3 py-2 text-muted-foreground">
-                {row.capabilities}
-              </td>
+              <td className="px-3 py-2 text-muted-foreground">{row.capabilities}</td>
               <td className="px-3 py-2">
                 {row.source.startsWith("added by rule") ? (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-950">
-                    {row.source}
-                  </span>
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-950">{row.source}</span>
                 ) : (
                   <span className="text-muted-foreground">{row.source}</span>
                 )}
@@ -727,6 +517,7 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
           ))}
         </tbody>
       </table>
+      </div>
       {rows.length > 80 ? (
         <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
           Showing 80 of {rows.length} allowed tools.
@@ -757,40 +548,24 @@ function Assignments({
     return (
       <div className="rounded-lg border border-dashed border-border px-4 py-5">
         <p className="text-sm font-medium text-foreground">Not assigned yet</p>
-        <p className="text-sm text-muted-foreground">
-          Assign this profile before it changes access.
-        </p>
+        <p className="text-sm text-muted-foreground">Assign this profile before it changes access.</p>
       </div>
     );
   }
   return (
     <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
       {profile.bindings.map((binding) => (
-        <div
-          key={binding.id}
-          className="flex items-center justify-between gap-3 px-3 py-2.5"
-        >
+        <div key={binding.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">
-              {binding.targetType === "company"
-                ? "Or"
-                : binding.targetType.slice(0, 2).toUpperCase()}
+              {binding.targetType === "company" ? "Or" : binding.targetType.slice(0, 2).toUpperCase()}
             </span>
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-foreground">
-                {assignmentLabel(binding, companyId, maps)}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {assignmentTypeLabel(binding.targetType)}
-              </p>
+              <p className="truncate text-sm font-medium text-foreground">{assignmentLabel(binding, companyId, maps)}</p>
+              <p className="text-xs text-muted-foreground">{assignmentTypeLabel(binding.targetType)}</p>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={archived}
-            onClick={() => onRemove(binding)}
-          >
+          <Button variant="ghost" size="sm" disabled={archived} onClick={() => onRemove(binding)}>
             <UserMinus className="mr-1.5 h-4 w-4" />
             Remove
           </Button>
@@ -809,21 +584,9 @@ function NewToolsSetting({
   disabled: boolean;
   onChange: (value: ToolProfileDefaultAction) => void;
 }) {
-  const options: Array<{
-    value: ToolProfileDefaultAction;
-    title: string;
-    body: string;
-  }> = [
-    {
-      value: "deny",
-      title: "Stay blocked until reviewed",
-      body: "New tools do not become available automatically.",
-    },
-    {
-      value: "allow",
-      title: "Allowed automatically",
-      body: "New tools from selected apps become available right away.",
-    },
+  const options: Array<{ value: ToolProfileDefaultAction; title: string; body: string }> = [
+    { value: "deny", title: "Stay blocked until reviewed", body: "New tools do not become available automatically." },
+    { value: "allow", title: "Allowed automatically", body: "New tools from selected apps become available right away." },
   ];
   return (
     <div className="grid gap-2 sm:grid-cols-2">
@@ -832,9 +595,7 @@ function NewToolsSetting({
           key={option.value}
           className={cn(
             "flex cursor-pointer items-start gap-3 rounded-lg border px-4 py-3",
-            value === option.value
-              ? "border-primary bg-primary/5"
-              : "border-border",
+            value === option.value ? "border-primary bg-primary/5" : "border-border",
             disabled && "cursor-not-allowed opacity-60",
           )}
         >
@@ -846,12 +607,8 @@ function NewToolsSetting({
             onChange={() => onChange(option.value)}
           />
           <span>
-            <span className="block text-sm font-medium text-foreground">
-              {option.title}
-            </span>
-            <span className="block text-xs text-muted-foreground">
-              {option.body}
-            </span>
+            <span className="block text-sm font-medium text-foreground">{option.title}</span>
+            <span className="block text-xs text-muted-foreground">{option.body}</span>
           </span>
         </label>
       ))}
@@ -876,11 +633,7 @@ function ProfileDialogs({
   allProfiles: ToolProfileWithDetails[];
   pending: boolean;
   onClose: () => void;
-  onUpdate: (input: {
-    name: string;
-    description: string | null;
-    profileKey: string;
-  }) => void;
+  onUpdate: (input: { name: string; description: string | null; profileKey: string }) => void;
   onDuplicate: (input: { name: string; includeAssignments: boolean }) => void;
   onArchive: () => void;
   onRestore: () => void;
@@ -893,14 +646,8 @@ function ProfileDialogs({
   const [copyAssignments, setCopyAssignments] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const duplicateName = allProfiles.some(
-    (p) =>
-      p.id !== profile.id &&
-      p.name.trim().toLowerCase() === name.trim().toLowerCase(),
-  );
-  const duplicateCopyName = allProfiles.some(
-    (p) => p.name.trim().toLowerCase() === copyName.trim().toLowerCase(),
-  );
+  const duplicateName = allProfiles.some((p) => p.id !== profile.id && p.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const duplicateCopyName = allProfiles.some((p) => p.name.trim().toLowerCase() === copyName.trim().toLowerCase());
 
   if (!kind) return null;
   const open = Boolean(kind);
@@ -911,66 +658,31 @@ function ProfileDialogs({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Edit profile</DialogTitle>
-            <DialogDescription>
-              Update the profile name and description.
-            </DialogDescription>
+            <DialogDescription>Update the profile name and description.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="edit-profile-name">Name</Label>
-              <Input
-                id="edit-profile-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-              {duplicateName ? (
-                <p className="text-xs text-destructive">
-                  Another profile already uses this name.
-                </p>
-              ) : null}
+              <Input id="edit-profile-name" value={name} onChange={(e) => setName(e.target.value)} />
+              {duplicateName ? <p className="text-xs text-destructive">Another profile already uses this name.</p> : null}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="edit-profile-description">Description</Label>
-              <Textarea
-                id="edit-profile-description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-              />
+              <Textarea id="edit-profile-description" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
             </div>
-            <button
-              type="button"
-              className="text-sm font-medium text-muted-foreground hover:text-foreground"
-              onClick={() => setAdvancedOpen((v) => !v)}
-            >
+            <button type="button" className="text-sm font-medium text-muted-foreground hover:text-foreground" onClick={() => setAdvancedOpen((v) => !v)}>
               Advanced
             </button>
             {advancedOpen ? (
               <div className="space-y-1.5">
                 <Label htmlFor="edit-profile-key">Identifier</Label>
-                <Input
-                  id="edit-profile-key"
-                  value={profileKey}
-                  onChange={(e) => setProfileKey(e.target.value)}
-                  className="font-mono text-xs"
-                />
+                <Input id="edit-profile-key" value={profileKey} onChange={(e) => setProfileKey(e.target.value)} className="font-mono text-xs" />
               </div>
             ) : null}
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!name.trim() || duplicateName || pending}
-              onClick={() =>
-                onUpdate({
-                  name: name.trim(),
-                  description: description.trim() || null,
-                  profileKey: profileKey.trim(),
-                })
-              }
-            >
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button disabled={!name.trim() || duplicateName || pending} onClick={() => onUpdate({ name: name.trim(), description: description.trim() || null, profileKey: profileKey.trim() })}>
               Save
             </Button>
           </DialogFooter>
@@ -985,47 +697,22 @@ function ProfileDialogs({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Duplicate profile</DialogTitle>
-            <DialogDescription>
-              The copy starts unassigned unless you choose to copy assignments
-              too.
-            </DialogDescription>
+            <DialogDescription>The copy starts unassigned unless you choose to copy assignments too.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="copy-profile-name">Name</Label>
-              <Input
-                id="copy-profile-name"
-                value={copyName}
-                onChange={(e) => setCopyName(e.target.value)}
-              />
-              {duplicateCopyName ? (
-                <p className="text-xs text-destructive">
-                  Another profile already uses this name.
-                </p>
-              ) : null}
+              <Input id="copy-profile-name" value={copyName} onChange={(e) => setCopyName(e.target.value)} />
+              {duplicateCopyName ? <p className="text-xs text-destructive">Another profile already uses this name.</p> : null}
             </div>
             <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={copyAssignments}
-                onChange={(e) => setCopyAssignments(e.target.checked)}
-              />
+              <input type="checkbox" checked={copyAssignments} onChange={(e) => setCopyAssignments(e.target.checked)} />
               Also copy assignments?
             </label>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!copyName.trim() || duplicateCopyName || pending}
-              onClick={() =>
-                onDuplicate({
-                  name: copyName.trim(),
-                  includeAssignments: copyAssignments,
-                })
-              }
-            >
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button disabled={!copyName.trim() || duplicateCopyName || pending} onClick={() => onDuplicate({ name: copyName.trim(), includeAssignments: copyAssignments })}>
               Duplicate
             </Button>
           </DialogFooter>
@@ -1072,12 +759,8 @@ function RemoveAssignmentDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button disabled={pending} onClick={onConfirm}>
-            Remove
-          </Button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button disabled={pending} onClick={onConfirm}>Remove</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1091,64 +774,35 @@ function buildAllowRows(
   connectionNames: Map<string, string>,
   connections: Array<{ id: string; status?: string; healthStatus?: string }>,
 ): AllowRow[] {
-  const excluded = profile.entries.filter(
-    (entry) => entry.effect === "exclude",
-  );
-  const included = profile.entries.filter(
-    (entry) => entry.effect === "include",
-  );
+  const excluded = profile.entries.filter((entry) => entry.effect === "exclude");
+  const included = profile.entries.filter((entry) => entry.effect === "include");
   const includeAllExcept = profile.summary.accessMode === "all_except";
   return catalog
     .filter((tool) => !excluded.some((entry) => entryMatchesTool(entry, tool)))
-    .filter(
-      (tool) =>
-        includeAllExcept ||
-        included.some((entry) => entryMatchesTool(entry, tool)),
-    )
+    .filter((tool) => includeAllExcept || included.some((entry) => entryMatchesTool(entry, tool)))
     .map((tool) => {
-      const match = includeAllExcept
-        ? null
-        : (included.find((entry) => entryMatchesTool(entry, tool)) ?? null);
-      const app =
-        appNames.get(tool.applicationId ?? "") ??
-        connectionNames.get(tool.connectionId) ??
-        "Unknown app";
-      const connection = connections.find(
-        (item) => item.id === tool.connectionId,
-      );
+      const match = includeAllExcept ? null : included.find((entry) => entryMatchesTool(entry, tool)) ?? null;
+      const app = appNames.get(tool.applicationId ?? "") ?? connectionNames.get(tool.connectionId) ?? "Unknown app";
+      const connection = connections.find((item) => item.id === tool.connectionId);
       return {
         id: tool.id,
         app,
         tool: tool.title || tool.toolName,
         capabilities: capabilityLabel(tool),
         source: sourceLabel(match, app),
-        autoAddedAt:
-          profile.defaultAction === "allow" && isRecentTool(tool)
-            ? (tool.addedAt ?? tool.firstSeenAt)
-            : null,
-        degraded: Boolean(
-          connection &&
-          (connection.status !== "active" ||
-            connection.healthStatus === "error"),
-        ),
+        autoAddedAt: profile.defaultAction === "allow" && isRecentTool(tool) ? (tool.addedAt ?? tool.firstSeenAt) : null,
+        degraded: Boolean(connection && (connection.status !== "active" || connection.healthStatus === "error")),
         connectionId: tool.connectionId,
       };
     });
 }
 
-function entryMatchesTool(
-  entry: ToolProfileEntry,
-  tool: ToolCatalogEntry,
-): boolean {
+function entryMatchesTool(entry: ToolProfileEntry, tool: ToolCatalogEntry): boolean {
   switch (entry.selectorType) {
     case "application":
-      return Boolean(
-        entry.applicationId && entry.applicationId === tool.applicationId,
-      );
+      return Boolean(entry.applicationId && entry.applicationId === tool.applicationId);
     case "connection":
-      return Boolean(
-        entry.connectionId && entry.connectionId === tool.connectionId,
-      );
+      return Boolean(entry.connectionId && entry.connectionId === tool.connectionId);
     case "catalog_entry":
       return Boolean(entry.catalogEntryId && entry.catalogEntryId === tool.id);
     case "tool_name":
@@ -1162,13 +816,8 @@ function entryMatchesTool(
 
 function sourceLabel(entry: ToolProfileEntry | null, app: string): string {
   if (!entry) return "added directly";
-  if (
-    entry.selectorType === "application" ||
-    entry.selectorType === "connection"
-  )
-    return `added by rule: all ${app}`;
-  if (entry.selectorType === "risk_level" && entry.riskLevel)
-    return `added by rule: ${entry.riskLevel} tools`;
+  if (entry.selectorType === "application" || entry.selectorType === "connection") return `added by rule: all ${app}`;
+  if (entry.selectorType === "risk_level" && entry.riskLevel) return `added by rule: ${entry.riskLevel} tools`;
   return "added directly";
 }
 
@@ -1186,13 +835,7 @@ function capabilityText(tool: ToolProfileNewToolReviewItem): string {
 }
 
 function newToolsAppLabel(tools: ToolProfileNewToolReviewItem[]): string {
-  const names = [
-    ...new Set(
-      tools
-        .map((tool) => tool.applicationName ?? tool.connectionName)
-        .filter(Boolean),
-    ),
-  ] as string[];
+  const names = [...new Set(tools.map((tool) => tool.applicationName ?? tool.connectionName).filter(Boolean))] as string[];
   if (names.length === 0) return "An app";
   if (names.length === 1) return names[0] ?? "An app";
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
@@ -1213,12 +856,9 @@ function assignmentLabel(
   maps: ReturnType<typeof useProfilesData>["maps"],
 ): string {
   if (binding.targetType === "company") return "Organization default";
-  if (binding.targetType === "agent")
-    return maps.agentsById.get(binding.targetId) ?? "Unknown agent";
-  if (binding.targetType === "project")
-    return maps.projectsById.get(binding.targetId) ?? "Unknown project";
-  if (binding.targetType === "routine")
-    return maps.routinesById.get(binding.targetId) ?? "Unknown routine";
+  if (binding.targetType === "agent") return maps.agentsById.get(binding.targetId) ?? "Unknown agent";
+  if (binding.targetType === "project") return maps.projectsById.get(binding.targetId) ?? "Unknown project";
+  if (binding.targetType === "routine") return maps.routinesById.get(binding.targetId) ?? "Unknown routine";
   if (binding.targetId === companyId) return "Organization";
   return binding.targetId;
 }
