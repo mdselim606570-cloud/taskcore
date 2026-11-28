@@ -1,28 +1,51 @@
+import { useSyncExternalStore } from "react";
+
 export const ISSUE_DETAIL_NAVIGATE_MARK = "issue-detail:navigate";
 export const ISSUE_DETAIL_HEADER_PAINT_MARK = "issue-detail:header-paint";
 export const ISSUE_DETAIL_CONTENT_PAINT_MARK = "issue-detail:content-paint";
 export const ISSUE_DETAIL_HEADER_MEASURE = "issue-detail:navigate→header-paint";
-export const ISSUE_DETAIL_CONTENT_MEASURE =
-  "issue-detail:navigate→content-paint";
+export const ISSUE_DETAIL_CONTENT_MEASURE = "issue-detail:navigate→content-paint";
 
 let issueDetailNavigationGeneration = 0;
+// The paint time of the current navigation's content, for the page-load
+// measurement (`usePageContentReady`); null until it paints.
+let contentPaintedAt: number | null = null;
+const contentPaintListeners = new Set<() => void>();
+
+function notifyContentPaint(): void {
+  for (const listener of contentPaintListeners) listener();
+}
+
+function subscribeContentPaint(listener: () => void): () => void {
+  contentPaintListeners.add(listener);
+  return () => contentPaintListeners.delete(listener);
+}
+
+/** `performance.now()` when the current task's content painted, or null. */
+export function useIssueDetailContentPaintedAt(): number | null {
+  return useSyncExternalStore(subscribeContentPaint, () => contentPaintedAt, () => null);
+}
+const readinessGates = ["issue", "comments", "interactions", "attachments", "work-products", "activity", "linked-runs", "runtime", "plan", "transcripts", "history"] as const;
+type ReadinessGate = typeof readinessGates[number];
+const readinessState = new Map<ReadinessGate, boolean>();
 
 declare global {
   interface Window {
     __TASKCORE_ISSUE_DETAIL_NAVIGATE_START__?: number;
+    __TASKCORE_ISSUE_DETAIL_PROFILE__?: boolean;
   }
 }
 
 function supportsPerformanceMarks(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof performance !== "undefined" &&
-    typeof performance.mark === "function"
-  );
+  return typeof window !== "undefined" && typeof performance !== "undefined" && typeof performance.mark === "function";
 }
 
 export function beginIssueDetailNavigation(): void {
   issueDetailNavigationGeneration += 1;
+  if (contentPaintedAt !== null) {
+    contentPaintedAt = null;
+    notifyContentPaint();
+  }
   if (!supportsPerformanceMarks()) return;
 
   performance.clearMarks(ISSUE_DETAIL_NAVIGATE_MARK);
@@ -30,30 +53,31 @@ export function beginIssueDetailNavigation(): void {
   performance.clearMarks(ISSUE_DETAIL_CONTENT_PAINT_MARK);
   performance.clearMeasures(ISSUE_DETAIL_HEADER_MEASURE);
   performance.clearMeasures(ISSUE_DETAIL_CONTENT_MEASURE);
+  for (const gate of readinessState.keys()) performance.clearMarks(`issue-detail:gate:${gate}`);
+  readinessState.clear();
 
-  const externallyCapturedStart =
-    window.__TASKCORE_ISSUE_DETAIL_NAVIGATE_START__;
+  const externallyCapturedStart = window.__TASKCORE_ISSUE_DETAIL_NAVIGATE_START__;
   delete window.__TASKCORE_ISSUE_DETAIL_NAVIGATE_START__;
   performance.mark(ISSUE_DETAIL_NAVIGATE_MARK, {
-    startTime:
-      typeof externallyCapturedStart === "number"
-        ? externallyCapturedStart
-        : performance.now(),
+    startTime: typeof externallyCapturedStart === "number" ? externallyCapturedStart : performance.now(),
   });
 }
 
+export function recordIssueDetailReadiness(gates: Partial<Record<ReadinessGate, boolean>>): void {
+  if (!supportsPerformanceMarks() || !window.__TASKCORE_ISSUE_DETAIL_PROFILE__) return;
+  for (const gate of readinessGates) {
+    const ready = gates[gate];
+    if (ready === undefined || readinessState.get(gate) === ready) continue;
+    readinessState.set(gate, ready);
+    performance.mark(`issue-detail:gate:${gate}`, { detail: { ready } });
+  }
+}
+
 export function scheduleIssueDetailPaintMeasure(
-  markName:
-    | typeof ISSUE_DETAIL_HEADER_PAINT_MARK
-    | typeof ISSUE_DETAIL_CONTENT_PAINT_MARK,
-  measureName:
-    typeof ISSUE_DETAIL_HEADER_MEASURE | typeof ISSUE_DETAIL_CONTENT_MEASURE,
+  markName: typeof ISSUE_DETAIL_HEADER_PAINT_MARK | typeof ISSUE_DETAIL_CONTENT_PAINT_MARK,
+  measureName: typeof ISSUE_DETAIL_HEADER_MEASURE | typeof ISSUE_DETAIL_CONTENT_MEASURE,
 ): void {
-  if (
-    !supportsPerformanceMarks() ||
-    performance.getEntriesByName(measureName).length > 0
-  )
-    return;
+  if (!supportsPerformanceMarks() || performance.getEntriesByName(measureName).length > 0) return;
 
   const navigationGeneration = issueDetailNavigationGeneration;
   requestAnimationFrame(() => {
@@ -61,13 +85,15 @@ export function scheduleIssueDetailPaintMeasure(
     requestAnimationFrame(() => {
       if (navigationGeneration !== issueDetailNavigationGeneration) return;
       if (performance.getEntriesByName(measureName).length > 0) return;
-      if (
-        performance.getEntriesByName(ISSUE_DETAIL_NAVIGATE_MARK).length === 0
-      ) {
+      if (performance.getEntriesByName(ISSUE_DETAIL_NAVIGATE_MARK).length === 0) {
         performance.mark(ISSUE_DETAIL_NAVIGATE_MARK);
       }
       performance.mark(markName);
       performance.measure(measureName, ISSUE_DETAIL_NAVIGATE_MARK, markName);
+      if (markName === ISSUE_DETAIL_CONTENT_PAINT_MARK) {
+        contentPaintedAt = performance.now();
+        notifyContentPaint();
+      }
     });
   });
 }
@@ -82,20 +108,12 @@ function reportVital(metric: VitalMetric): void {
 }
 
 export function reportIssueDetailWebVitals(): () => void {
-  if (
-    typeof window === "undefined" ||
-    typeof PerformanceObserver === "undefined"
-  )
-    return () => undefined;
+  if (typeof window === "undefined" || typeof PerformanceObserver === "undefined") return () => undefined;
 
   const observers: PerformanceObserver[] = [];
-  const navigation = performance.getEntriesByType("navigation")[0] as
-    PerformanceNavigationTiming | undefined;
+  const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   if (navigation) {
-    reportVital({
-      name: "TTFB",
-      value: navigation.responseStart - navigation.requestStart,
-    });
+    reportVital({ name: "TTFB", value: navigation.responseStart - navigation.requestStart });
   }
 
   try {
@@ -111,23 +129,13 @@ export function reportIssueDetailWebVitals(): () => void {
     let longestInteraction = 0;
     const inpObserver = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        const interactionEntry = entry as PerformanceEventTiming & {
-          interactionId?: number;
-        };
+        const interactionEntry = entry as PerformanceEventTiming & { interactionId?: number };
         if (!interactionEntry.interactionId) continue;
-        longestInteraction = Math.max(
-          longestInteraction,
-          interactionEntry.duration,
-        );
+        longestInteraction = Math.max(longestInteraction, interactionEntry.duration);
       }
-      if (longestInteraction > 0)
-        reportVital({ name: "INP", value: longestInteraction });
+      if (longestInteraction > 0) reportVital({ name: "INP", value: longestInteraction });
     });
-    inpObserver.observe({
-      type: "event",
-      buffered: true,
-      durationThreshold: 40,
-    } as PerformanceObserverInit);
+    inpObserver.observe({ type: "event", buffered: true, durationThreshold: 40 } as PerformanceObserverInit);
     observers.push(inpObserver);
   } catch {}
 
