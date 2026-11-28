@@ -31,13 +31,12 @@ export async function resolveIssueReviewRequester(
       details: activityLog.details,
     })
     .from(activityLog)
-    .where(
-      and(
-        eq(activityLog.companyId, issue.companyId),
-        eq(activityLog.entityType, "issue"),
-        eq(activityLog.entityId, issue.id),
-        eq(activityLog.action, "issue.updated"),
-        sql`(
+    .where(and(
+      eq(activityLog.companyId, issue.companyId),
+      eq(activityLog.entityType, "issue"),
+      eq(activityLog.entityId, issue.id),
+      eq(activityLog.action, "issue.updated"),
+      sql`(
         (
           ${activityLog.details} ->> 'status' = 'in_review'
           AND ${activityLog.details} -> '_previous' ->> 'status' IS NOT NULL
@@ -50,36 +49,22 @@ export async function resolveIssueReviewRequester(
           AND ${activityLog.details} -> 'changes' -> 'status' ->> 'from' <> 'in_review'
         )
       )`,
-      ),
-    )
+    ))
     .orderBy(desc(activityLog.createdAt), desc(activityLog.id))
     .limit(1)
     .then((rows) => rows[0] ?? null);
 
   if (transition?.actorType === "agent" || transition?.actorType === "user") {
-    const reviewInteractionId =
-      typeof transition.details?.reviewInteractionId === "string"
-        ? transition.details.reviewInteractionId
-        : null;
-    return {
-      type: transition.actorType,
-      id: transition.actorId,
-      reviewInteractionId,
-    };
+    const reviewInteractionId = typeof transition.details?.reviewInteractionId === "string"
+      ? transition.details.reviewInteractionId
+      : null;
+    return { type: transition.actorType, id: transition.actorId, reviewInteractionId };
   }
   if (issue.createdByAgentId && !issue.createdByUserId) {
-    return {
-      type: "agent",
-      id: issue.createdByAgentId,
-      reviewInteractionId: null,
-    };
+    return { type: "agent", id: issue.createdByAgentId, reviewInteractionId: null };
   }
   if (issue.createdByUserId && !issue.createdByAgentId) {
-    return {
-      type: "user",
-      id: issue.createdByUserId,
-      reviewInteractionId: null,
-    };
+    return { type: "user", id: issue.createdByUserId, reviewInteractionId: null };
   }
   return null;
 }
@@ -97,20 +82,14 @@ export async function isIssueReviewVerdictInteraction(
 ): Promise<boolean> {
   const requester = await resolveIssueReviewRequester(db, input.issue);
   if (!requester) return false;
-  if (
-    requester.reviewInteractionId &&
-    requester.reviewInteractionId !== input.interaction.id
-  )
-    return false;
+  if (requester.reviewInteractionId && requester.reviewInteractionId !== input.interaction.id) return false;
   // Older review transitions did not persist the interaction binding. In that
   // case, an unattributed confirmation is ambiguous and must fail closed.
   // Confirmations attributed to an unrelated writer remain independently
   // resolvable, while requester-created confirmations inherit the issue policy.
-  if (
-    !requester.reviewInteractionId &&
-    !input.interaction.createdByAgentId &&
-    !input.interaction.createdByUserId
-  ) {
+  if (!requester.reviewInteractionId
+    && !input.interaction.createdByAgentId
+    && !input.interaction.createdByUserId) {
     return true;
   }
   return requester.type === "agent"
@@ -132,13 +111,12 @@ export async function assertIssueReviewVerdictActorAllowed(
   if (policy === "human_only") {
     if (input.actor.type === "user") return;
     throw forbidden(
-      "Review policy `human_only` allows only an authenticated user to approve or reject this review.",
+      "Only a signed-in person can approve or reject this review; an agent cannot submit the verdict.",
       {
         code: "review_policy_denied",
         policy,
         allowedActor: "authenticated_user_with_issue_write_access",
-        remediation:
-          "Have an authenticated user with issue write access submit the verdict.",
+        remediation: "Ask a person with access to this task to approve or reject it in Taskcore.",
       },
     );
   }
@@ -146,27 +124,24 @@ export async function assertIssueReviewVerdictActorAllowed(
   const requester = await resolveIssueReviewRequester(db, input.issue);
   if (!requester) {
     throw forbidden(
-      "Review policy `not_creator` requires a different writer, but the review requester could not be determined.",
+      "Someone other than whoever sent this task for review must decide it, and Taskcore could not tell who sent it.",
       {
         code: "review_policy_denied",
         policy,
         allowedActor: "writer_other_than_review_requester",
-        remediation:
-          "Move the issue out of and back into `in_review` to record a requester before another writer submits the verdict.",
+        remediation: "Move the task out of review and back into review so Taskcore records who sent it, then have someone else submit the verdict.",
       },
     );
   }
-  if (requester.type !== input.actor.type || requester.id !== input.actor.id)
-    return;
+  if (requester.type !== input.actor.type || requester.id !== input.actor.id) return;
 
   throw forbidden(
-    "Review policy `not_creator` requires someone other than the writer who moved the issue into `in_review` to approve or reject it.",
+    "Whoever sent this task for review cannot also approve or reject it; someone else must submit the verdict.",
     {
       code: "review_policy_denied",
       policy,
       allowedActor: "writer_other_than_review_requester",
-      remediation:
-        "Have another writer with issue write access submit the verdict.",
+      remediation: "Have someone else with access to this task submit the verdict.",
     },
   );
 }
