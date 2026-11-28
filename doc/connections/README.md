@@ -8,14 +8,34 @@ agent tutorial from provider research and protocol classification through
 manifest generation, branding, secrets, deterministic tests, real-account
 proof, and PR submission.
 
+Chat and email channels: [conversation-channel contract](./CONNECTOR-PLAYBOOK.md#chat-channel-connectors),
+[question inventory and quality bar](./CONNECTOR-PLAYBOOK.md#question-experience-inventory),
+and [per-provider question coverage index](./CHAT-QUESTION-COVERAGE.md).
+
 Runtime authentication: [AI Connections](./AI-CONNECTIONS.md).
+
+MCP protocol versions (2026-07-28 stateless MCP and older handshake servers):
+[MCP-PROTOCOL-VERSIONS.md](./MCP-PROTOCOL-VERSIONS.md).
+
+MCP extensions: [MCP Apps](./MCP-APPS.md) (interactive views in the task chat),
+[MCP Skills](./MCP-SKILLS.md) (skills that connected apps publish, reviewed
+by the board and delivered to agents), [MCP Tasks](./MCP-TASKS.md) (long
+provider calls that survive timeouts, restarts, and deploys),
+[MCP elicitation](./MCP-ELICITATION.md) (an app's question to the person,
+answered in the task chat), and [Machine sign-in](./MCP-CLIENT-CREDENTIALS.md)
+(OAuth client credentials for organization connections where no person signs
+in).
+
+[Machine sign-in](./MCP-CLIENT-CREDENTIALS.md) (OAuth client credentials for
+organization connections where no person signs in).
 
 Long-term memory: [Experimental memory connectors](./MEMORY.md).
 
-Provider notes: [Google Workspace](./GOOGLE-WORKSPACE.md),
-[Gmail](./GMAIL.md), [Asana](./ASANA.md), [PostHog](./POSTHOG.md), [Neon](./NEON.md), [Superagent](./SUPERAGENT.md), [Gauge](./GAUGE.md),
-[AgentMail](./AGENTMAIL.md), [Telem.AI](./TELEM.md), [iMessage Photon](./IMESSAGE-PHOTON.md), and
-[Enterpret](./ENTERPRET.md). Optional credential custody:
+Provider notes: [AWS](./AWS.md), [Google Workspace](./GOOGLE-WORKSPACE.md),
+[Gmail](./GMAIL.md), [Asana](./ASANA.md), [Sentry](./SENTRY.md), [PostHog](./POSTHOG.md), [Braintrust](./BRAINTRUST.md), [Neon](./NEON.md), [Superagent](./SUPERAGENT.md), [Gauge](./GAUGE.md), [Ditto](./DITTO.md), [Circleback](./CIRCLEBACK.md),
+[1Password](./1PASSWORD.md), [Unikraft](./UNIKRAFT.md), [AgentMail](./AGENTMAIL.md), [Telem.AI](./TELEM.md), [iMessage Photon](./IMESSAGE-PHOTON.md),
+[Enterpret](./ENTERPRET.md), [Supabase](./SUPABASE.md), and
+[Vercel](./vercel.md). Optional credential custody:
 [Vercel Connect](./VERCEL-CONNECT.md).
 
 Post-read action: classify a new integration request, pick the right Taskcore
@@ -59,13 +79,13 @@ Use **connection** as the unifying noun. A connection is four things:
 
 Everything else is an axis on that object:
 
-| Axis             | Values                                               | It answers                      |
-| ---------------- | ---------------------------------------------------- | ------------------------------- |
-| Direction        | outbound, inbound                                    | Who is the client?              |
-| Transport        | MCP, native REST/OpenAPI, OAuth app install, webhook | How do bytes move?              |
-| Auth mode        | OAuth, API key/PAT, app installation, none           | What does the secret represent? |
-| Credential owner | company, user, run                                   | Whose identity acts?            |
-| Packaging        | catalog entry, plugin, skill                         | How does it ship?               |
+| Axis | Values | It answers |
+| --- | --- | --- |
+| Direction | outbound, inbound | Who is the client? |
+| Transport | MCP, native REST/OpenAPI, OAuth app install, webhook | How do bytes move? |
+| Auth mode | OAuth, API key/PAT, app installation, none | What does the secret represent? |
+| Credential owner | company, user, run | Whose identity acts? |
+| Packaging | catalog entry, plugin, skill | How does it ship? |
 
 MCP is a transport, not a product category. "Install the Discord app",
 "connect Google Drive", and "add an MCP endpoint" all produce governed
@@ -76,14 +96,14 @@ connections with different transport/auth values.
 When you are unsure where a change belongs, place it on the narrowest layer that
 solves the problem:
 
-| Layer      | Owns                                                               | Examples                                            |
-| ---------- | ------------------------------------------------------------------ | --------------------------------------------------- |
-| Surface    | user-facing Apps, Connections, Review, Developer/Advanced screens  | gallery cards, setup wizard, review queue           |
-| Governance | profiles, bindings, allow/ask-first/block rules, quarantine, audit | read-only profile, ask-first write policy           |
-| Capability | action catalogs, schemas, risk classes, changed-tool review        | `search_issues`, `create_comment`, schema hash      |
+| Layer | Owns | Examples |
+| --- | --- | --- |
+| Surface | user-facing Apps, Connections, Review, Developer/Advanced screens | gallery cards, setup wizard, review queue |
+| Governance | profiles, bindings, allow/ask-first/block rules, quarantine, audit | read-only profile, ask-first write policy |
+| Capability | action catalogs, schemas, risk classes, changed-tool review | `search_issues`, `create_comment`, schema hash |
 | Credential | `company_secrets`, OAuth broker, credential resolver, token broker | Slack bot token ref, Google OAuth refresh token ref |
-| Identity   | actor attribution and token exchange                               | board user, agent run, first-party service identity |
-| Transport  | how the external system is reached                                 | remote HTTP MCP, local stdio, REST/OpenAPI, webhook |
+| Identity | actor attribution and token exchange | board user, agent run, first-party service identity |
+| Transport | how the external system is reached | remote HTTP MCP, local stdio, REST/OpenAPI, webhook |
 
 The agent should not hold a durable provider credential. It should hold a
 Taskcore run/session token; the server or broker resolves the connection,
@@ -91,17 +111,17 @@ checks governance, invokes the provider, and writes audit.
 
 ## Identity vs. connections
 
-Signing a user _in_ and connecting a _resource_ are different planes with
+Signing a user *in* and connecting a *resource* are different planes with
 different owners, different token profiles, and different homes. Do not merge
 them. This section is the public, connections-side statement of the identity
 model so connector implementers inherit the rule without depending on private
 identity-service documentation or re-deriving it.
 
-| Plane                       | Question                           | Lives where                                                                                               | Token profile                                                                                                             |
-| --------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **P1. Sign-in methods**     | _Who are you?_                     | `taskcore-id` (id.taskcore.ing → Account)                                                                 | Minimal-scope provider tokens (`openid email profile`), used once to authenticate, encrypted at rest, never exported      |
-| **P2. Connections (Apps)**  | _What may your agents touch?_      | Taskcore App instances (`tool_connections`), acquired via the **connect broker** for hosted + self-hosted | Rich-scope, long-lived resource tokens in the **instance's** encrypted vault; per-agent grants; risk-tier policy defaults |
-| **P3. Login with Taskcore** | _Who may authenticate against us?_ | `taskcore-id` OIDC provider + DB-backed client registry                                                   | Our ES256 ID/access tokens issued _by_ us to registered RPs (instances, the broker, future third parties)                 |
+| Plane | Question | Lives where | Token profile |
+| --- | --- | --- | --- |
+| **P1. Sign-in methods** | *Who are you?* | `taskcore-id` (id.taskcore.khulnasoft.com → Account) | Minimal-scope provider tokens (`openid email profile`), used once to authenticate, encrypted at rest, never exported |
+| **P2. Connections (Apps)** | *What may your agents touch?* | Taskcore App instances (`tool_connections`), acquired via the **connect broker** for hosted + self-hosted | Rich-scope, long-lived resource tokens in the **instance's** encrypted vault; per-agent grants; risk-tier policy defaults |
+| **P3. Login with Taskcore** | *Who may authenticate against us?* | `taskcore-id` OIDC provider + DB-backed client registry | Our ES256 ID/access tokens issued *by* us to registered RPs (instances, the broker, future third parties) |
 
 Everything in `doc/connections/` — the [First-30 matrix](./FIRST-30-MATRIX.md),
 the [connection authoring runbook](./CONNECTOR-PLAYBOOK.md), and the connect-broker work —
@@ -113,28 +133,28 @@ Adopted as a standing rule (decision D7) with the identity-model plan. State it
 verbatim in any P2 design so the app-store work cannot drift into merging the
 planes:
 
-> Sign-in tokens are never reused as resource tokens; id.taskcore.ing never
+> Sign-in tokens are never reused as resource tokens; id.taskcore.khulnasoft.com never
 > stores resource tokens; no connections hub on the ID service.
 
-P2 tokens flow broker → instance vault as pass-through only; the id.taskcore.ing
+P2 tokens flow broker → instance vault as pass-through only; the id.taskcore.khulnasoft.com
 Account page therefore must **not** grow a "Connections" hub. The reasons to
 hold the planes apart (from the plan §3):
 
 - **Scope discipline.** Sign-in wants the narrowest grant; connections want
   deliberately broad ones. One button that does both is how you grant repo
   access just to log in.
-- **Blast radius.** id.taskcore.ing holding every customer's Vercel/Slack/GitHub
+- **Blast radius.** id.taskcore.khulnasoft.com holding every customer's Vercel/Slack/GitHub
   resource tokens would make it the single juiciest target in the fleet; the
   broker is intentionally pass-through.
 - **Self-hosted symmetry.** Instances own their vaults, so self-hosters don't
-  depend on our uptime to _use_ their own connections.
+  depend on our uptime to *use* their own connections.
 - **Legibility.** Sign-in and connections answer different user questions, and
   every product we benchmarked (Vercel, Railway, GitHub, Google) keeps them on
   separate pages with separate names.
 
 The explicit Vercel Connect exception does not change D7 or merge P1 and P2.
 The operator chooses Vercel as the P2 credential authority for an individual
-connection. `id.taskcore.ing` is not involved, and neither sign-in tokens nor
+connection. `id.taskcore.khulnasoft.com` is not involved, and neither sign-in tokens nor
 provider tokens pass through it. The deployment's Vercel access token or
 workload OIDC identity is bootstrap authority for that external vault, not a
 provider resource credential.
@@ -143,11 +163,11 @@ provider resource credential.
 
 Use the surface-correct name for each plane; they intentionally differ:
 
-| Surface                 | Plane | Name to use                                             |
-| ----------------------- | ----- | ------------------------------------------------------- |
-| Taskcore App instances  | P2    | **"Connections"**                                       |
-| id.taskcore.ing Account | P1    | **"Ways to sign in"**                                   |
-| id.taskcore.ing admin   | P3    | **"OIDC clients"** (until the app store productizes it) |
+| Surface | Plane | Name to use |
+| --- | --- | --- |
+| Taskcore App instances | P2 | **"Connections"** |
+| id.taskcore.khulnasoft.com Account | P1 | **"Ways to sign in"** |
+| id.taskcore.khulnasoft.com admin | P3 | **"OIDC clients"** (until the app store productizes it) |
 
 ## Packaging Rule
 
@@ -194,14 +214,14 @@ implementation branch is no longer the target. When you see old tickets or code
 using `connections`, `connection_grants`, or a provider-directory mental model,
 translate the intent into Apps v2:
 
-| Connections v1 intent        | Apps v2 home                                     |
-| ---------------------------- | ------------------------------------------------ |
-| Provider directory           | Apps gallery / `tool_applications`               |
-| Configured provider instance | Connection / `tool_connections`                  |
-| Grant allowlist              | Profiles, profile bindings, policies             |
-| Resource filters             | Policy/profile conditions plus provider config   |
-| Tool broker                  | Tool gateway and runtime supervisor              |
-| Connection UX tail           | Apps, Connections, Review, Developer/Advanced IA |
+| Connections v1 intent | Apps v2 home |
+| --- | --- |
+| Provider directory | Apps gallery / `tool_applications` |
+| Configured provider instance | Connection / `tool_connections` |
+| Grant allowlist | Profiles, profile bindings, policies |
+| Resource filters | Policy/profile conditions plus provider config |
+| Tool broker | Tool gateway and runtime supervisor |
+| Connection UX tail | Apps, Connections, Review, Developer/Advanced IA |
 
 Do not add new work to the retired v1 branch. If an old ticket still describes a
 valid product gap, retarget it to an active Apps v2 issue or close it as
