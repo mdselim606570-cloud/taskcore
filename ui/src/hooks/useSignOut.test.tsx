@@ -3,22 +3,20 @@
 import { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-} from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "@/lib/queryKeys";
 import { isAccountScopedQueryKey, useSignOut } from "./useSignOut";
+import { bindAccount } from "@/lib/account-scope";
+import { QUERY_CACHE_PREFIX, startPersistedQueryCache } from "@/lib/persisted-query-cache";
 
 const mockAuthApi = vi.hoisted(() => ({ signOut: vi.fn() }));
 const mockNavigateTopLevel = vi.hoisted(() => vi.fn());
+const mockResetAnalytics = vi.hoisted(() => vi.fn());
 
 vi.mock("@/api/auth", () => ({ authApi: mockAuthApi }));
-vi.mock("@/lib/browserNavigation", () => ({
-  navigateTopLevel: mockNavigateTopLevel,
-}));
+vi.mock("@/lib/browserNavigation", () => ({ navigateTopLevel: mockNavigateTopLevel }));
+vi.mock("@/lib/analytics/product-analytics", () => ({ resetProductAnalyticsIdentity: mockResetAnalytics }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,9 +36,7 @@ describe("useSignOut", () => {
     captured = null;
     container = document.createElement("div");
     document.body.appendChild(container);
-    queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
 
   afterEach(() => {
@@ -61,6 +57,50 @@ describe("useSignOut", () => {
     return root;
   }
 
+  it.each([
+    ["authenticated", "build-one"], ["authenticated", null],
+    ["cloud", "build-one"], ["cloud", null],
+  ] as const)("finishes %s sign-out and revokes saved reads on plain HTTP (build=%s)", async (deploymentMode, buildId) => {
+    localStorage.clear();
+    queryClient.setQueryData(queryKeys.health, { status: "ok", deploymentMode, cloud: deploymentMode === "cloud" ? { managed: true } : undefined });
+    queryClient.setQueryData(queryKeys.auth.session, { user: { id: "alice" } });
+    queryClient.setQueryData(queryKeys.companies.list("alice"), { companies: [{ id: "company-a" }] });
+    const taskKey = [...queryKeys.issues.detail("task-a"), "core"];
+    queryClient.setQueryData(taskKey, { id: "task-a", companyId: "company-a", title: "Old account task" });
+    const stamped = startPersistedQueryCache(queryClient, { buildId: "build-one", eventTarget: null });
+    stamped.flush(); stamped.dispose();
+    expect(localStorage.getItem(`${QUERY_CACHE_PREFIX}alice:company-a`)).toContain("Old account task");
+    localStorage.setItem("taskcore:private-draft", "Keep my draft");
+    const cache = startPersistedQueryCache(queryClient, { buildId, eventTarget: null });
+    const account = bindAccount(queryClient);
+    const onSignedOut = vi.fn();
+    mockAuthApi.signOut.mockResolvedValue(undefined);
+    const root = renderHarness(onSignedOut);
+    vi.stubGlobal("crypto", { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
+    try {
+      await act(async () => { await captured!.mutateAsync(); });
+      expect(onSignedOut).toHaveBeenCalledOnce();
+      expect(mockResetAnalytics).toHaveBeenCalledOnce();
+      if (deploymentMode === "cloud") {
+        expect(mockResetAnalytics.mock.invocationCallOrder[0]).toBeLessThan(mockNavigateTopLevel.mock.invocationCallOrder[0]!);
+      }
+      expect(account.isCurrentScope()).toBe(false);
+      expect(Object.keys(localStorage).filter(key => key.startsWith(QUERY_CACHE_PREFIX))).toEqual([]);
+      expect(localStorage.getItem("taskcore:private-draft")).toBe("Keep my draft");
+      if (deploymentMode === "cloud") {
+        expect(mockNavigateTopLevel).toHaveBeenCalledWith("/cloud/logout");
+        expect(mockAuthApi.signOut).not.toHaveBeenCalled();
+      } else {
+        expect(mockAuthApi.signOut).toHaveBeenCalledOnce();
+        expect(queryClient.getQueryData(taskKey)).toBeUndefined();
+        expect(queryClient.getQueryData(queryKeys.auth.session)).toBeUndefined();
+      }
+    } finally {
+      vi.unstubAllGlobals(); cache.dispose();
+      act(() => root.unmount()); localStorage.clear();
+    }
+  });
+
   it("closes caller chrome and navigates through Cloud without local sign-out", async () => {
     const onSignedOut = vi.fn();
     queryClient.setQueryData(queryKeys.health, {
@@ -72,12 +112,14 @@ describe("useSignOut", () => {
         cloudBaseUrl: "https://cloud.example.test",
       },
     });
+    window.sessionStorage.setItem("taskcore:agent-setup-progress:company-a:aws_connection:conn-1", "{}");
     const root = renderHarness(onSignedOut);
 
     flushSync(() => captured?.mutate());
 
     await vi.waitFor(() => expect(mockNavigateTopLevel).toHaveBeenCalledOnce());
     expect(mockNavigateTopLevel).toHaveBeenCalledWith("/cloud/logout");
+    expect(window.sessionStorage.getItem("taskcore:agent-setup-progress:company-a:aws_connection:conn-1")).toBeNull();
     expect(onSignedOut).toHaveBeenCalledOnce();
     expect(mockAuthApi.signOut).not.toHaveBeenCalled();
 
@@ -86,19 +128,11 @@ describe("useSignOut", () => {
 
   it("keeps self-hosted sign-out pending until the local request finishes, then clears account caches", async () => {
     let resolveSignOut: (() => void) | undefined;
-    mockAuthApi.signOut.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveSignOut = resolve;
-        }),
-    );
-    queryClient.setQueryData(queryKeys.health, {
-      status: "ok",
-      deploymentMode: "authenticated",
-    });
-    queryClient.setQueryData(queryKeys.auth.session, {
-      session: { id: "session-1" },
-    });
+    mockAuthApi.signOut.mockImplementation(() => new Promise<void>((resolve) => {
+      resolveSignOut = resolve;
+    }));
+    queryClient.setQueryData(queryKeys.health, { status: "ok", deploymentMode: "authenticated" });
+    queryClient.setQueryData(queryKeys.auth.session, { session: { id: "session-1" } });
     queryClient.setQueryData(queryKeys.companies.all, {
       companies: [{ id: "company-a", name: "Account A Co" }],
       unauthorized: false,
@@ -107,9 +141,10 @@ describe("useSignOut", () => {
       isInstanceAdmin: false,
       companyIds: ["company-a"],
     });
-    queryClient.setQueryData(queryKeys.issues.list("company-a"), [
-      { id: "issue-a" },
-    ]);
+    queryClient.setQueryData(queryKeys.issues.list("company-a"), [{ id: "issue-a" }]);
+    // An agent setup token from this account, plus something unrelated in the tab.
+    window.sessionStorage.setItem("taskcore:agent-setup-progress:company-a:aws_connection:conn-1", "{\"token\":\"pcsp_account_a\"}");
+    window.sessionStorage.setItem("unrelated:key", "kept");
     const onSignedOut = vi.fn();
     const root = renderHarness(onSignedOut);
 
@@ -131,12 +166,11 @@ describe("useSignOut", () => {
     // which is the leak this guards.
     expect(queryClient.getQueryData(queryKeys.auth.session)).toBeUndefined();
     expect(queryClient.getQueryData(queryKeys.companies.all)).toBeUndefined();
-    expect(
-      queryClient.getQueryData(queryKeys.access.currentBoardAccess),
-    ).toBeUndefined();
-    expect(
-      queryClient.getQueryData(queryKeys.issues.list("company-a")),
-    ).toBeUndefined();
+    expect(queryClient.getQueryData(queryKeys.access.currentBoardAccess)).toBeUndefined();
+    expect(queryClient.getQueryData(queryKeys.issues.list("company-a"))).toBeUndefined();
+    // The next account in this tab never inherits the previous account's agent setup token.
+    expect(window.sessionStorage.getItem("taskcore:agent-setup-progress:company-a:aws_connection:conn-1")).toBeNull();
+    expect(window.sessionStorage.getItem("unrelated:key")).toBe("kept");
 
     // Health describes the instance, not the account, and several observers
     // read it with `enabled: false`. It is refreshed in place.
@@ -144,9 +178,7 @@ describe("useSignOut", () => {
       status: "ok",
       deploymentMode: "authenticated",
     });
-    expect(queryClient.getQueryState(queryKeys.health)?.isInvalidated).toBe(
-      true,
-    );
+    expect(queryClient.getQueryState(queryKeys.health)?.isInvalidated).toBe(true);
 
     flushSync(() => root.unmount());
   });
@@ -159,10 +191,7 @@ describe("useSignOut", () => {
     // holding A's list, which consumers read as "this account owns these
     // companies".
     mockAuthApi.signOut.mockResolvedValue(undefined);
-    queryClient.setQueryData(queryKeys.health, {
-      status: "ok",
-      deploymentMode: "authenticated",
-    });
+    queryClient.setQueryData(queryKeys.health, { status: "ok", deploymentMode: "authenticated" });
 
     const companiesQueryFn = vi
       .fn()
@@ -223,13 +252,8 @@ describe("useSignOut", () => {
 
   it("exposes a stable error without closing chrome or clearing caches", async () => {
     mockAuthApi.signOut.mockRejectedValue(new Error("Sign-out request failed"));
-    queryClient.setQueryData(queryKeys.health, {
-      status: "ok",
-      deploymentMode: "authenticated",
-    });
-    queryClient.setQueryData(queryKeys.auth.session, {
-      session: { id: "session-1" },
-    });
+    queryClient.setQueryData(queryKeys.health, { status: "ok", deploymentMode: "authenticated" });
+    queryClient.setQueryData(queryKeys.auth.session, { session: { id: "session-1" } });
     queryClient.setQueryData(queryKeys.companies.all, {
       companies: [{ id: "company-a", name: "Account A Co" }],
       unauthorized: false,
@@ -239,26 +263,18 @@ describe("useSignOut", () => {
 
     flushSync(() => captured?.mutate());
 
-    await vi.waitFor(() =>
-      expect(captured?.error?.message).toBe("Sign-out request failed"),
-    );
+    await vi.waitFor(() => expect(captured?.error?.message).toBe("Sign-out request failed"));
     expect(captured?.isPending).toBe(false);
     expect(onSignedOut).not.toHaveBeenCalled();
     // The account is still signed in, so its caches must survive intact —
     // a failed sign-out must not blank the app the user is still using.
-    expect(queryClient.getQueryData(queryKeys.auth.session)).toEqual({
-      session: { id: "session-1" },
-    });
+    expect(queryClient.getQueryData(queryKeys.auth.session)).toEqual({ session: { id: "session-1" } });
     expect(queryClient.getQueryData(queryKeys.companies.all)).toEqual({
       companies: [{ id: "company-a", name: "Account A Co" }],
       unauthorized: false,
     });
-    expect(
-      queryClient.getQueryState(queryKeys.auth.session)?.isInvalidated,
-    ).toBe(false);
-    expect(queryClient.getQueryState(queryKeys.health)?.isInvalidated).toBe(
-      false,
-    );
+    expect(queryClient.getQueryState(queryKeys.auth.session)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(queryKeys.health)?.isInvalidated).toBe(false);
 
     flushSync(() => root.unmount());
   });
@@ -303,17 +319,9 @@ describe("isAccountScopedQueryKey", () => {
   it("treats every other key root as account-scoped, including ones added later", () => {
     expect(isAccountScopedQueryKey(queryKeys.companies.all)).toBe(true);
     expect(isAccountScopedQueryKey(queryKeys.auth.session)).toBe(true);
-    expect(isAccountScopedQueryKey(queryKeys.access.currentBoardAccess)).toBe(
-      true,
-    );
-    expect(isAccountScopedQueryKey(queryKeys.issues.list("company-a"))).toBe(
-      true,
-    );
-    expect(isAccountScopedQueryKey(queryKeys.secrets.list("company-a"))).toBe(
-      true,
-    );
-    expect(isAccountScopedQueryKey(["some-key-nobody-has-written-yet"])).toBe(
-      true,
-    );
+    expect(isAccountScopedQueryKey(queryKeys.access.currentBoardAccess)).toBe(true);
+    expect(isAccountScopedQueryKey(queryKeys.issues.list("company-a"))).toBe(true);
+    expect(isAccountScopedQueryKey(queryKeys.secrets.list("company-a"))).toBe(true);
+    expect(isAccountScopedQueryKey(["some-key-nobody-has-written-yet"])).toBe(true);
   });
 });
