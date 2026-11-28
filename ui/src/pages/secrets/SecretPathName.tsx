@@ -22,12 +22,7 @@ interface SecretPathNameProps {
  * results, and (rendering only) the My secrets tab so paths read the same way
  * everywhere. See PAP-14698 plan §Search.
  */
-export function SecretPathName({
-  name,
-  basePath = "",
-  className,
-  leafClassName,
-}: SecretPathNameProps) {
+export function SecretPathName({ name, basePath = "", className, leafClassName }: SecretPathNameProps) {
   const segments = splitSecretPath(name);
   const baseSegments = splitSecretPath(basePath);
   const withinBase =
@@ -41,12 +36,8 @@ export function SecretPathName({
 
   return (
     <span className={cn("min-w-0 truncate", className)}>
-      {directory ? (
-        <span className="text-muted-foreground">{directory}/</span>
-      ) : null}
-      <span className={cn("font-medium text-foreground", leafClassName)}>
-        {leaf}
-      </span>
+      {directory ? <span className="text-muted-foreground">{directory}/</span> : null}
+      <span className={cn("font-medium text-foreground", leafClassName)}>{leaf}</span>
     </span>
   );
 }
