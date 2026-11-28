@@ -1,6 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createInviteRateLimiter, type InviteRateLimiter } from "../services/invite-rate-limit.js";
 
 const mockAccessService = vi.hoisted(() => ({
   isInstanceAdmin: vi.fn(),
@@ -38,9 +39,7 @@ vi.mock("../services/index.js", () => ({
 }));
 
 function registerModuleMocks() {
-  vi.doMock("../routes/authz.js", async () =>
-    vi.importActual("../routes/authz.js"),
-  );
+  vi.doMock("../routes/authz.js", async () => vi.importActual("../routes/authz.js"));
 
   vi.doMock("../services/index.js", () => ({
     accessService: () => mockAccessService,
@@ -54,15 +53,13 @@ function registerModuleMocks() {
 
 let appImportCounter = 0;
 
-async function createApp(actor: any, db: any = {} as any) {
+async function createApp(actor: any, db: any = {} as any, options: { authPublicBaseUrl?: string; cliAuthCreateRateLimiter?: InviteRateLimiter; cliAuthPollRateLimiter?: InviteRateLimiter } = {}) {
   appImportCounter += 1;
   const routeModulePath = `../routes/access.js?cli-auth-routes-${appImportCounter}`;
   const middlewareModulePath = `../middleware/index.js?cli-auth-routes-${appImportCounter}`;
   const [{ accessRoutes }, { errorHandler }] = await Promise.all([
     import(routeModulePath) as Promise<typeof import("../routes/access.js")>,
-    import(middlewareModulePath) as Promise<
-      typeof import("../middleware/index.js")
-    >,
+    import(middlewareModulePath) as Promise<typeof import("../middleware/index.js")>,
   ]);
 
   const app = express();
@@ -70,9 +67,7 @@ async function createApp(actor: any, db: any = {} as any) {
   app.use((req, _res, next) => {
     req.actor = {
       ...actor,
-      companyIds: Array.isArray(actor.companyIds)
-        ? [...actor.companyIds]
-        : actor.companyIds,
+      companyIds: Array.isArray(actor.companyIds) ? [...actor.companyIds] : actor.companyIds,
       memberships: Array.isArray(actor.memberships)
         ? actor.memberships.map((membership: unknown) =>
             typeof membership === "object" && membership !== null
@@ -90,6 +85,7 @@ async function createApp(actor: any, db: any = {} as any) {
       deploymentExposure: "private",
       bindHost: "127.0.0.1",
       allowedHostnames: [],
+      ...options,
     }),
   );
   app.use(errorHandler);
@@ -107,11 +103,40 @@ describe("cli auth routes", () => {
     vi.resetAllMocks();
     // Cold route transforms are fixture setup, not HTTP request latency.
     // Use the hook budget while preserving the request tests' normal timeout.
-    await Promise.all([
-      import("../routes/access.js"),
-      import("../middleware/index.js"),
-    ]);
+    await Promise.all([import("../routes/access.js"), import("../middleware/index.js")]);
   });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])("reports effective Cloud owner access when actor admin=%s and stored admin=%s", async (effectiveAdmin, storedAdmin) => {
+    mockBoardAuthService.resolveBoardAccess.mockResolvedValue({
+      user: { id: "user-1", name: "User One", email: "user@example.com" },
+      companyIds: ["company-1"],
+      memberships: [{ companyId: "company-1", membershipRole: "owner", status: "active" }],
+      isInstanceAdmin: storedAdmin,
+    });
+    const app = await createApp({ type: "board", source: "cloud_tenant", userId: "user-1", isInstanceAdmin: effectiveAdmin });
+    const res = await request(app).get("/api/cli-auth/me");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ source: "cloud_tenant", isInstanceAdmin: effectiveAdmin, companyIds: ["company-1"] });
+  });
+
+  it.each(["session", "board_key"])("keeps the fresh stored access snapshot for %s authentication", async source => {
+    mockBoardAuthService.resolveBoardAccess.mockResolvedValue({ user: null, companyIds: [], isInstanceAdmin: false });
+    const app = await createApp({ type: "board", source, userId: "user-1", isInstanceAdmin: true });
+    const res = await request(app).get("/api/cli-auth/me");
+    expect(res.status).toBe(200);
+    expect(res.body.isInstanceAdmin).toBe(false);
+  });
+
+  it.each([{ type: "none", source: "none" }, { type: "agent", source: "agent_key", agentId: "agent-1" }])(
+    "denies the board access summary to $type callers", async actor => {
+      const app = await createApp(actor);
+      expect((await request(app).get("/api/cli-auth/me")).status).toBe(401);
+      expect(mockBoardAuthService.resolveBoardAccess).not.toHaveBeenCalled();
+    },
+  );
 
   it("creates a CLI auth challenge with approval metadata", async () => {
     mockBoardAuthService.createCliAuthChallenge.mockResolvedValue({
@@ -124,25 +149,134 @@ describe("cli auth routes", () => {
     });
 
     const app = await createApp({ type: "none", source: "none" });
-    const res = await request(app).post("/api/cli-auth/challenges").send({
-      command: "taskcore company import",
-      clientName: "taskcore cli",
-      requestedAccess: "board",
-    });
+    const res = await request(app)
+      .post("/api/cli-auth/challenges")
+      .send({
+        command: "khulnasoft company import",
+        clientName: "khulnasoft cli",
+        requestedAccess: "board",
+      });
 
     expect(res.status, res.text || JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({
       id: "12345678-1234-4123-8123-123456789abc",
       token: "pcp_cli_auth_secret",
-      approvalPath:
-        "/cli-auth/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret",
+      approvalPath: "/cli-auth/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret",
       pollPath: "/cli-auth/challenges/12345678-1234-4123-8123-123456789abc",
       expiresAt: "2026-03-23T13:00:00.000Z",
     });
     expect(res.body.boardApiToken).toBe("pcp_board_token");
-    expect(res.body.approvalUrl).toContain(
-      "/cli-auth/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret",
+    expect(res.body.approvalUrl).toContain("/cli-auth/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret");
+  });
+
+  it("uses the configured public origin for CLI approval behind an upstream proxy", async () => {
+    mockBoardAuthService.createCliAuthChallenge.mockResolvedValue({
+      challenge: {
+        id: "12345678-1234-4123-8123-123456789abc",
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+      challengeSecret: "pcp_cli_auth_secret",
+      pendingBoardToken: "pcp_board_token",
+    });
+    const app = await createApp({ type: "none", source: "none" }, {}, {
+      authPublicBaseUrl: "https://workspace.example.com/",
+    });
+    const res = await request(app)
+      .post("/api/cli-auth/challenges")
+      .set("Host", "upstream.example.net")
+      .set("X-Forwarded-Host", "upstream.example.net")
+      .set("X-Forwarded-Proto", "https")
+      .send({ command: "khulnasoft auth login", requestedAccess: "board" });
+
+    expect(res.status).toBe(201);
+    expect(res.body.approvalUrl).toBe(
+      `https://workspace.example.com${res.body.approvalPath}`,
     );
+  });
+
+  it("bounds anonymous create and poll independently without trusting spoofed forwarding headers", async () => {
+    let now = 1_000;
+    mockBoardAuthService.createCliAuthChallenge.mockResolvedValue({
+      challenge: { id: "12345678-1234-4123-8123-123456789abc", expiresAt: new Date(Date.now() + 60_000) },
+      challengeSecret: "pcp_cli_auth_secret", pendingBoardToken: "pcp_board_token",
+    });
+    mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({ id: "12345678-1234-4123-8123-123456789abc", status: "pending", requestedAccess: "board" });
+    const app = await createApp({ type: "none", source: "none" }, {}, {
+      cliAuthCreateRateLimiter: createInviteRateLimiter({ maxRequests: 2, now: () => now }),
+      cliAuthPollRateLimiter: createInviteRateLimiter({ maxRequests: 2, now: () => now }),
+    });
+    const payload = { command: "khulnasoft auth login", requestedAccess: "board" };
+    for (let i = 0; i < 2; i++) expect((await request(app).post("/api/cli-auth/challenges").set("X-Forwarded-For", `198.51.100.${i}`).send(payload)).status).toBe(201);
+    const blocked = await request(app).post("/api/cli-auth/challenges").set("X-Forwarded-For", "203.0.113.7").send(payload);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers["retry-after"]).toBe("60");
+    expect(blocked.headers["cache-control"]).toBe("no-store");
+    expect(blocked.headers["referrer-policy"]).toBe("no-referrer");
+    expect(mockBoardAuthService.createCliAuthChallenge).toHaveBeenCalledTimes(2);
+    const path = "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret";
+    for (let i = 0; i < 2; i++) expect((await request(app).get(path).set("X-Forwarded-For", `198.51.100.${i}`)).status).toBe(200);
+    expect((await request(app).get(path).set("X-Forwarded-For", "203.0.113.8")).status).toBe(429);
+    expect(mockBoardAuthService.describeCliAuthChallenge).toHaveBeenCalledTimes(2);
+    now += 60_000;
+    expect((await request(app).post("/api/cli-auth/challenges").send(payload)).status).toBe(201);
+    expect((await request(app).get(path)).status).toBe(200);
+  });
+
+  it("preserves the normal one-second CLI poll cadence throughout the ten-minute challenge", async () => {
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({ id: "12345678-1234-4123-8123-123456789abc", status: "pending", requestedAccess: "board" });
+    const app = await createApp({ type: "none", source: "none" });
+    try {
+      for (let i = 0; i < 600; i++) {
+        const response = await request(app).get("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret");
+        expect(response.status).toBe(200);
+        expect(response.headers["x-ratelimit-limit"]).toBe("120");
+        now += 1_000;
+      }
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("keeps challenge capabilities out of HTTP caches and referrers", async () => {
+    mockBoardAuthService.createCliAuthChallenge.mockResolvedValue({
+      challenge: { id: "12345678-1234-4123-8123-123456789abc", expiresAt: new Date(Date.now() + 60_000) },
+      challengeSecret: "pcp_cli_auth_secret", pendingBoardToken: "pcp_board_token",
+    });
+    mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({ id: "12345678-1234-4123-8123-123456789abc", status: "pending", requestedAccess: "board" });
+    const app = await createApp({ type: "none", source: "none" });
+    const responses = [
+      await request(app).post("/api/cli-auth/challenges").send({ command: "khulnasoft auth login" }),
+      await request(app).get("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret"),
+      await request(app).get("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc"),
+      await request(app).get("/api/cli-auth/challenges/not-a-uuid?token=pcp_cli_auth_secret"),
+      await request(app).post("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc/approve").send({ token: "pcp_cli_auth_secret" }),
+    ];
+    for (const response of responses) {
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    }
+  });
+
+  it("does not offer approval for an inaccessible requested organization", async () => {
+    mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({
+      id: "12345678-1234-4123-8123-123456789abc", status: "pending", requestedAccess: "board", requestedCompanyId: "company-private",
+    });
+    const app = await createApp({ type: "board", source: "session", userId: "user-1", companyIds: ["company-public"] });
+    const response = await request(app).get("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret");
+    expect(response.body.canApprove).toBe(false);
+  });
+
+  it("does not duplicate key-creation audit on a same-user approval retry", async () => {
+    mockBoardAuthService.approveCliAuthChallenge.mockResolvedValue({
+      status: "approved", created: false,
+      challenge: { id: "12345678-1234-4123-8123-123456789abc", boardApiKeyId: "board-key-1", requestedAccess: "board", expiresAt: new Date(Date.now() + 60_000) },
+    });
+    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue(["company-1"]);
+    const app = await createApp({ type: "board", source: "session", userId: "user-1" });
+    const response = await request(app).post("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc/approve").send({ token: "pcp_cli_auth_secret" });
+    expect(response.status).toBe(200);
+    expect(response.body.approved).toBe(true);
+    expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
   it("rejects anonymous access to generic skill documents", async () => {
@@ -153,10 +287,7 @@ describe("cli auth routes", () => {
     const skillRes = await request(skillApp).get("/api/skills/taskcore");
 
     expect(indexRes.status, JSON.stringify(indexRes.body)).toBe(401);
-    expect(
-      skillRes.status,
-      skillRes.text || JSON.stringify(skillRes.body),
-    ).toBe(401);
+    expect(skillRes.status, skillRes.text || JSON.stringify(skillRes.body)).toBe(401);
   });
 
   it("serves the invite-scoped taskcore skill anonymously for active invites", async () => {
@@ -183,21 +314,19 @@ describe("cli auth routes", () => {
     };
 
     const app = await createApp({ type: "none", source: "none" }, db);
-    const res = await request(app).get(
-      "/api/invites/token-123/skills/taskcore",
-    );
+    const res = await request(app).get("/api/invites/token-123/skills/taskcore");
 
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toContain("text/markdown");
-    expect(res.text).toContain("# TaskCore Skill");
+    expect(res.text).toContain("# Taskcore Skill");
   });
 
   it("marks challenge status as requiring sign-in for anonymous viewers", async () => {
     mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({
       id: "12345678-1234-4123-8123-123456789abc",
       status: "pending",
-      command: "taskcore company import",
-      clientName: "taskcore cli",
+      command: "khulnasoft company import",
+      clientName: "khulnasoft cli",
       requestedAccess: "board",
       requestedCompanyId: null,
       requestedCompanyName: null,
@@ -208,9 +337,7 @@ describe("cli auth routes", () => {
     });
 
     const app = await createApp({ type: "none", source: "none" });
-    const res = await request(app).get(
-      "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret",
-    );
+    const res = await request(app).get("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret");
 
     expect(res.status).toBe(200);
     expect(res.body.requiresSignIn).toBe(true);
@@ -222,69 +349,32 @@ describe("cli auth routes", () => {
     ["cloud_tenant", "instance_admin_required", false, false, false],
     ["session", "board", false, false, true],
     ["board_api_key", "board", false, true, false],
-  ])(
-    "reports CLI approval for %s requesting %s",
-    async (
-      source,
-      requestedAccess,
-      isInstanceAdmin,
-      requiresSignIn,
-      canApprove,
-    ) => {
-      mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({
-        id: "12345678-1234-4123-8123-123456789abc",
-        status: "pending",
-        requestedAccess,
-      });
-      const app = await createApp({
-        type: "board",
-        source,
-        userId: "user-1",
-        isInstanceAdmin,
-      });
-      const res = await request(app).get(
-        "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret",
-      );
-      expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({ requiresSignIn, canApprove });
-    },
-  );
+  ])("reports CLI approval for %s requesting %s", async (source, requestedAccess, isInstanceAdmin, requiresSignIn, canApprove) => {
+    mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue({
+      id: "12345678-1234-4123-8123-123456789abc", status: "pending", requestedAccess,
+    });
+    const app = await createApp({ type: "board", source, userId: "user-1", isInstanceAdmin });
+    const res = await request(app).get("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc?token=pcp_cli_auth_secret");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ requiresSignIn, canApprove });
+  });
 
-  it.each(["PASTE_ID_HERE", "not-a-uuid"])(
-    "rejects malformed challenge ID %s before calling the service",
-    async (id) => {
-      const app = await createApp({
-        type: "board",
-        userId: "user-1",
-        source: "session",
-      });
-      const responses = [
-        await request(app).get(
-          `/api/cli-auth/challenges/${id}?token=pcp_cli_auth_secret`,
-        ),
-        await request(app)
-          .post(`/api/cli-auth/challenges/${id}/approve`)
-          .send({ token: "pcp_cli_auth_secret" }),
-        await request(app)
-          .post(`/api/cli-auth/challenges/${id}/cancel`)
-          .send({ token: "pcp_cli_auth_secret" }),
-      ];
-      for (const response of responses) {
-        expect(response.status).toBe(400);
-        expect(response.body.error).toBe("Invalid CLI auth challenge ID");
-      }
-      expect(
-        mockBoardAuthService.describeCliAuthChallenge,
-      ).not.toHaveBeenCalled();
-      expect(
-        mockBoardAuthService.approveCliAuthChallenge,
-      ).not.toHaveBeenCalled();
-      expect(
-        mockBoardAuthService.cancelCliAuthChallenge,
-      ).not.toHaveBeenCalled();
-      expect(mockLogActivity).not.toHaveBeenCalled();
-    },
-  );
+  it.each(["PASTE_ID_HERE", "not-a-uuid"])("rejects malformed challenge ID %s before calling the service", async (id) => {
+    const app = await createApp({ type: "board", userId: "user-1", source: "session" });
+    const responses = [
+      await request(app).get(`/api/cli-auth/challenges/${id}?token=pcp_cli_auth_secret`),
+      await request(app).post(`/api/cli-auth/challenges/${id}/approve`).send({ token: "pcp_cli_auth_secret" }),
+      await request(app).post(`/api/cli-auth/challenges/${id}/cancel`).send({ token: "pcp_cli_auth_secret" }),
+    ];
+    for (const response of responses) {
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe("Invalid CLI auth challenge ID");
+    }
+    expect(mockBoardAuthService.describeCliAuthChallenge).not.toHaveBeenCalled();
+    expect(mockBoardAuthService.approveCliAuthChallenge).not.toHaveBeenCalled();
+    expect(mockBoardAuthService.cancelCliAuthChallenge).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
 
   it("requires authentication before approving even a malformed challenge ID", async () => {
     const app = await createApp({ type: "none", source: "none" });
@@ -297,22 +387,17 @@ describe("cli auth routes", () => {
 
   it("preserves missing-secret and unknown-challenge responses", async () => {
     const app = await createApp({ type: "none", source: "none" });
-    const path =
-      "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc";
+    const path = "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc";
     const missing = await request(app).get(path);
     expect(missing.status).toBe(404);
-    expect(
-      mockBoardAuthService.describeCliAuthChallenge,
-    ).not.toHaveBeenCalled();
+    expect(mockBoardAuthService.describeCliAuthChallenge).not.toHaveBeenCalled();
     mockBoardAuthService.describeCliAuthChallenge.mockResolvedValue(null);
     const unknown = await request(app).get(`${path}?token=wrong-secret`);
     expect(unknown.status).toBe(404);
   });
 
   it("cancels a valid challenge and preserves path whitespace normalization", async () => {
-    mockBoardAuthService.cancelCliAuthChallenge.mockResolvedValue({
-      status: "cancelled",
-    });
+    mockBoardAuthService.cancelCliAuthChallenge.mockResolvedValue({ status: "cancelled" });
     const app = await createApp({ type: "none", source: "none" });
     const id = "12345678-1234-4123-8123-123456789ABC";
     const res = await request(app)
@@ -320,10 +405,7 @@ describe("cli auth routes", () => {
       .send({ token: "pcp_cli_auth_secret" });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "cancelled", cancelled: true });
-    expect(mockBoardAuthService.cancelCliAuthChallenge).toHaveBeenCalledWith(
-      id,
-      "pcp_cli_auth_secret",
-    );
+    expect(mockBoardAuthService.cancelCliAuthChallenge).toHaveBeenCalledWith(id, "pcp_cli_auth_secret");
   });
 
   it("approves a CLI auth challenge for a signed-in board user", async () => {
@@ -342,9 +424,7 @@ describe("cli auth routes", () => {
       companyIds: ["company-1"],
       isInstanceAdmin: false,
     });
-    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue([
-      "company-1",
-    ]);
+    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue(["company-1"]);
 
     const app = await createApp({
       type: "board",
@@ -354,9 +434,7 @@ describe("cli auth routes", () => {
       companyIds: ["company-1"],
     });
     const res = await request(app)
-      .post(
-        "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc/approve",
-      )
+      .post("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789abc/approve")
       .send({ token: "pcp_cli_auth_secret" });
 
     expect(res.status).toBe(200);
@@ -365,17 +443,11 @@ describe("cli auth routes", () => {
       "pcp_cli_auth_secret",
       "user-1",
     );
-    expect(mockLogActivity).toHaveBeenCalledTimes(1);
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        companyId: "company-1",
-        action: "board_api_key.created",
-      }),
-    );
+    expect(mockBoardAuthService.resolveBoardActivityCompanyIds).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
-  it("logs approve activity for instance admins without company memberships", async () => {
+  it("delegates instance-admin approval and atomic auditing to the service", async () => {
     mockBoardAuthService.approveCliAuthChallenge.mockResolvedValue({
       status: "approved",
       challenge: {
@@ -386,10 +458,7 @@ describe("cli auth routes", () => {
         expiresAt: new Date("2026-03-23T13:00:00.000Z"),
       },
     });
-    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue([
-      "company-a",
-      "company-b",
-    ]);
+    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue(["company-a", "company-b"]);
 
     const app = await createApp({
       type: "board",
@@ -399,30 +468,23 @@ describe("cli auth routes", () => {
       companyIds: [],
     });
     const res = await request(app)
-      .post(
-        "/api/cli-auth/challenges/12345678-1234-4123-8123-123456789def/approve",
-      )
+      .post("/api/cli-auth/challenges/12345678-1234-4123-8123-123456789def/approve")
       .send({ token: "pcp_cli_auth_secret" });
 
     expect(res.status).toBe(200);
-    expect(
-      mockBoardAuthService.resolveBoardActivityCompanyIds,
-    ).toHaveBeenCalledWith({
-      userId: "admin-1",
-      requestedCompanyId: null,
-      boardApiKeyId: "board-key-2",
-    });
-    expect(mockLogActivity).toHaveBeenCalledTimes(2);
+    expect(mockBoardAuthService.approveCliAuthChallenge).toHaveBeenCalledWith(
+      "12345678-1234-4123-8123-123456789def", "pcp_cli_auth_secret", "admin-1",
+    );
+    expect(mockBoardAuthService.resolveBoardActivityCompanyIds).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
-  it("logs revoke activity with resolved audit company ids", async () => {
+  it("delegates owner-bound revocation and atomic audit to the service", async () => {
     mockBoardAuthService.assertCurrentBoardKey.mockResolvedValue({
       id: "board-key-3",
       userId: "admin-2",
     });
-    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue([
-      "company-z",
-    ]);
+    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue(["company-z"]);
 
     const app = await createApp({
       type: "board",
@@ -432,24 +494,14 @@ describe("cli auth routes", () => {
       isInstanceAdmin: true,
       companyIds: [],
     });
-    const res = await request(app)
-      .post("/api/cli-auth/revoke-current")
-      .send({});
+    const res = await request(app).post("/api/cli-auth/revoke-current").send({});
 
     expect(res.status).toBe(200);
-    expect(
-      mockBoardAuthService.resolveBoardActivityCompanyIds,
-    ).toHaveBeenCalledWith({
-      userId: "admin-2",
-      boardApiKeyId: "board-key-3",
+    expect(mockBoardAuthService.revokeBoardApiKey).toHaveBeenCalledWith("board-key-3", {
+      userId: "admin-2", revokedVia: "cli_auth_logout",
     });
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        companyId: "company-z",
-        action: "board_api_key.revoked",
-      }),
-    );
+    expect(mockBoardAuthService.resolveBoardActivityCompanyIds).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
   it("creates a named board API key and logs audit activity", async () => {
@@ -462,9 +514,7 @@ describe("cli auth routes", () => {
       revokedAt: null,
       expiresAt: new Date("2026-06-23T12:00:00.000Z"),
     });
-    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue([
-      "11111111-1111-4111-8111-111111111111",
-    ]);
+    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue(["11111111-1111-4111-8111-111111111111"]);
 
     const app = await createApp({
       type: "board",
@@ -473,11 +523,13 @@ describe("cli auth routes", () => {
       isInstanceAdmin: false,
       companyIds: ["11111111-1111-4111-8111-111111111111"],
     });
-    const res = await request(app).post("/api/board-api-keys").send({
-      name: "external-admin",
-      requestedCompanyId: "11111111-1111-4111-8111-111111111111",
-      expiresAt: "2026-06-23T12:00:00.000Z",
-    });
+    const res = await request(app)
+      .post("/api/board-api-keys")
+      .send({
+        name: "external-admin",
+        requestedCompanyId: "11111111-1111-4111-8111-111111111111",
+        expiresAt: "2026-06-23T12:00:00.000Z",
+      });
 
     expect(res.status, res.text || JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({
@@ -523,9 +575,7 @@ describe("cli auth routes", () => {
       userId: "user-1",
       name: "external-admin",
     });
-    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue([
-      "company-1",
-    ]);
+    mockBoardAuthService.resolveBoardActivityCompanyIds.mockResolvedValue(["company-1"]);
 
     const app = await createApp({
       type: "board",
@@ -537,10 +587,7 @@ describe("cli auth routes", () => {
 
     const listRes = await request(app).get("/api/board-api-keys");
     expect(listRes.status).toBe(200);
-    expect(listRes.body[0]).toMatchObject({
-      id: keyId,
-      name: "external-admin",
-    });
+    expect(listRes.body[0]).toMatchObject({ id: keyId, name: "external-admin" });
     expect(mockBoardAuthService.listBoardApiKeys).toHaveBeenCalledWith(
       "user-1",
       { includeInactive: false },
@@ -549,13 +596,11 @@ describe("cli auth routes", () => {
     const revokeRes = await request(app).delete(`/api/board-api-keys/${keyId}`);
     expect(revokeRes.status).toBe(200);
     expect(revokeRes.body).toEqual({ ok: true, keyId });
-    expect(mockLogActivity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        companyId: "company-1",
-        action: "board_api_key.revoked",
-      }),
-    );
+    expect(mockBoardAuthService.revokeBoardApiKey).toHaveBeenCalledWith(keyId, {
+      userId: "user-1", revokedVia: "board_api_key_lifecycle",
+    });
+    expect(mockBoardAuthService.resolveBoardActivityCompanyIds).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
   it("rejects malformed board API key IDs before database lookup", async () => {
