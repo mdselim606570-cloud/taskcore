@@ -1,3 +1,11 @@
+import { externalConversationSettlementWork } from "../../services/external-conversation-settlement-work.js";
+import { nativeStatusReassessmentWork } from "../../services/native-runtime/native-status-reassessment-work.js";
+import { nativeReviewResponseWork } from "../../services/native-runtime/native-review-response-work.js";
+import { nativeResponsePresentationWork } from "../../services/native-runtime/native-response-presentation-work.js";
+import { DELIVERY_QUEUES } from "../../services/delivery-work-notifications.js";
+import { idleWorkSnapshot } from "../../services/task-admission.js";
+import { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
+import { resolveExternalTestDatabaseUrl } from "../helpers/external-test-database.js";
 import { Readable } from "node:stream";
 import type { StorageService } from "../../storage/types.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -21,6 +29,8 @@ import {
 } from "@photon-ai/advanced-imessage";
 import { and, eq, sql } from "drizzle-orm";
 import {
+  applyPendingMigrations,
+  subscribeDatabaseWork,
   createDb,
   companies,
   agents,
@@ -45,6 +55,7 @@ import {
   chatEndpointResources,
   issueAttachments,
   assets,
+  toolConnections,
 } from "@taskcore/db";
 import { startEmbeddedPostgresTestDatabase } from "../helpers/embedded-postgres.js";
 import {
@@ -59,7 +70,11 @@ import { resolveExternalChatQuestionResponse } from "../../services/native-runti
 import { resolveChatRunPresentationAuthorizationReason } from "../../services/chat-run-publications.js";
 import { PhotonChatAdapter } from "../../services/photon/adapter.js";
 import { PhotonCloudClient, PhotonError } from "../../services/photon/cloud.js";
-import { photonFixture, photonEvent, photonChat, stream } from "./fixture.js";
+import { photonFixture, photonEvent as livePhotonEvent, photonChat, stream } from "./fixture.js";
+
+// The fixture always builds a message event. Its declared return type is the wider LiveEvent.
+const photonEvent = (...args: Parameters<typeof livePhotonEvent>) =>
+  livePhotonEvent(...args) as Extract<LiveEvent, { message: unknown }>;
 
 function idleStream<T>(): TypedEventStream<T> {
   let close!: () => void;
@@ -74,15 +89,18 @@ function idleStream<T>(): TypedEventStream<T> {
   );
 }
 describe("iMessage Photon channel control plane", () => {
-  let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
+  let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | undefined;
   let db: ReturnType<typeof createDb>;
   let secrets: string;
   const oldKey = process.env.TASKCORE_SECRETS_MASTER_KEY_FILE;
   const services: ChatChannelService[] = [];
+  const coordinators: ReturnType<typeof createDeliveryWorkCoordinator>[] = [];
   const companyIds: string[] = [];
   beforeAll(async () => {
-    database = await startEmbeddedPostgresTestDatabase("taskcore-photon-");
-    db = createDb(database.connectionString);
+    const external = resolveExternalTestDatabaseUrl("TASKCORE_PHOTON_TEST_DATABASE_URL");
+    if (!external) database = await startEmbeddedPostgresTestDatabase("taskcore-photon-");
+    if (external) await applyPendingMigrations(external);
+    db = createDb(external ?? database!.connectionString);
     secrets = await mkdtemp(path.join(tmpdir(), "photon-secrets-"));
     process.env.TASKCORE_SECRETS_MASTER_KEY_FILE = path.join(
       secrets,
@@ -90,6 +108,7 @@ describe("iMessage Photon channel control plane", () => {
     );
   }, 30_000);
   afterEach(async () => {
+    await Promise.all(coordinators.splice(0).map(coordinator => coordinator.stop()));
     await Promise.all(services.splice(0).map((service) => service.shutdown()));
     for (const id of companyIds.splice(0))
       await db
@@ -99,6 +118,7 @@ describe("iMessage Photon channel control plane", () => {
     vi.restoreAllMocks();
   });
   afterAll(async () => {
+    await db?.$client.end({ timeout: 1 });
     await database?.cleanup();
     if (secrets) await rm(secrets, { recursive: true, force: true });
     if (oldKey === undefined)
@@ -150,20 +170,10 @@ describe("iMessage Photon channel control plane", () => {
       grantedByUserId: userId,
     });
     const f = photonFixture();
-    const allocation = shared
-      ? {
-          inspection: {
-            projectId: "project",
-            projectName: "Test shared",
-            allocation: "shared" as const,
-            eligible: true,
-            lines: [],
-          },
-          tokens: new Map<string, string>(),
-          sharedToken: "shared-project-token",
-          expiresIn: 300,
-        }
-      : await f.cloud.allocation("project", "secret");
+    const allocation = shared ? {
+      inspection: { projectId: "project", projectName: "Test shared", allocation: "shared" as const, eligible: true, lines: [] },
+      tokens: new Map<string, string>(), sharedToken: "shared-project-token", expiresIn: 300,
+    } : await f.cloud.allocation("project", "secret");
     vi.spyOn(PhotonCloudClient.prototype, "allocation").mockResolvedValue(
       allocation,
     );
@@ -224,6 +234,7 @@ describe("iMessage Photon channel control plane", () => {
       provider: "local_disk",
       putFile: async (input) => {
         const objectKey = `${input.namespace}/${randomUUID()}`;
+        if (!Buffer.isBuffer(input.body)) throw new Error("Expected a buffered attachment body");
         objects.set(objectKey, input.body);
         return {
           provider: "local_disk",
@@ -270,9 +281,7 @@ describe("iMessage Photon channel control plane", () => {
       endpoint.id,
       {
         action: "configure",
-        photon: shared
-          ? { allocation: "shared", projectId: "project" }
-          : { projectId: "project", lineId: "line" },
+        photon: shared ? { allocation: "shared", projectId: "project" } : { projectId: "project", lineId: "line" },
         credentials: { projectSecret: "secret" },
       },
       userId,
@@ -375,18 +384,109 @@ describe("iMessage Photon channel control plane", () => {
       },
     };
   }
+  it.each([DELIVERY_QUEUES.nativeResponsePresentation, DELIVERY_QUEUES.nativeReviewResponse, DELIVERY_QUEUES.nativeStatusReassessment, DELIVERY_QUEUES.externalConversationSettlement])(
+    "keeps repeated active Photon ownership assertions out of %s reconstruction and wakes once on recovery", async queue => {
+    const t = await setup();
+    await t.start();
+    await t.qualify();
+    const errors: unknown[] = [];
+    const coordinator = createDeliveryWorkCoordinator({ owner: db, canRun: () => true, onError: error => errors.push(error) });
+    coordinators.push(coordinator);
+    const work = queue === DELIVERY_QUEUES.externalConversationSettlement ? externalConversationSettlementWork(db)
+      : queue === DELIVERY_QUEUES.nativeResponsePresentation ? nativeResponsePresentationWork(db)
+      : queue === DELIVERY_QUEUES.nativeReviewResponse ? nativeReviewResponseWork(db) : nativeStatusReassessmentWork(db);
+    const worker = work.register(coordinator, () => true);
+    const debug = db.$client.options.debug;
+    const hints: unknown[] = [];
+    const queries: string[] = [];
+    const unsubscribe = subscribeDatabaseWork(db, queue, (event, values) => {
+      if (event === "settled") for (const value of values ?? []) {
+        const scope = JSON.parse(value);
+        if (scope.companyId === t.companyId) hints.push(scope);
+      }
+    });
+    try {
+      await worker.ready;
+      await expect.poll(() => ({ active: idleWorkSnapshot().active, next: coordinator.nextWakeAt() }), { timeout: 5000 })
+        .toEqual({ active: 0, next: null });
+      db.$client.options.debug = (_connection, query) => {
+        if (query.startsWith("select") && (queue === DELIVERY_QUEUES.externalConversationSettlement
+          ? query.includes("exists (select 1 from chat_conversations c") : query.includes("native_run_finalizations"))) queries.push(query);
+      };
+      const assertOwned = t.callbacks().onPhotonAssertOwned!;
+      for (let i = 0; i < 5; i++) await assertOwned();
+      expect(hints).toEqual([]);
+      expect(queries).toEqual([]);
+      await db.update(chatEndpoints).set({ status: "attention", healthMessage: "Recovering transport" })
+        .where(eq(chatEndpoints.id, t.endpoint.id));
+      await Promise.all([assertOwned(), assertOwned(), assertOwned()]);
+      await expect.poll(() => ({ active: idleWorkSnapshot().active, next: coordinator.nextWakeAt() }), { timeout: 5000 })
+        .toEqual({ active: 0, next: null });
+      expect(hints).toEqual([{ companyId: t.companyId }]);
+      expect(queries).toHaveLength(1);
+      expect((await t.service.get(t.endpoint.id)).status).toBe("active");
+      hints.length = 0;
+      queries.length = 0;
+      for (let i = 0; i < 5; i++) await assertOwned();
+      expect(hints).toEqual([]);
+      expect(queries).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { unsubscribe(); db.$client.options.debug = debug; if ("stop" in worker) worker.stop(); }
+  });
+
+  it("recovers a Photon transport loss through the receiver worker and cancels fatal recovery", async () => {
+    const t = await setup();
+    const onError = vi.fn();
+    const coordinator = createDeliveryWorkCoordinator({ owner: db, canRun: () => true, onError });
+    coordinators.push(coordinator);
+    await t.service.registerReceiverWork(coordinator, () => true).ready;
+    const first = t.service.runtime.get(t.endpoint.id);
+    expect(first).not.toBeNull();
+    await t.callbacks().onPhotonFailure!(new Error("transport interrupted"));
+    await vi.waitFor(() => {
+      const current = t.service.runtime.get(t.endpoint.id);
+      expect(current).not.toBeNull(); expect(current).not.toBe(first);
+    }, { timeout: 5000 });
+    await vi.waitFor(() => expect(coordinator.nextWakeAt()).toBeNull(), { timeout: 5000 });
+    await t.callbacks().onPhotonFailure!(new PhotonError("credentials", "Rejected credentials"));
+    await vi.waitFor(() => expect(t.service.runtime.get(t.endpoint.id)).toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(coordinator.nextWakeAt()).toBeNull(), { timeout: 5000 });
+    expect(await db.select().from(toolConnections).where(eq(toolConnections.id, t.endpoint.connectionId)))
+      .toEqual([expect.objectContaining({ enabled: false })]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("keeps publication authentication failures stopped across receiver reconciliation and restart", async () => {
+    const t = await setup();
+    const coordinator = createDeliveryWorkCoordinator({ owner: db, canRun: () => true, onError: () => {} });
+    coordinators.push(coordinator);
+    await t.service.registerReceiverWork(coordinator, () => true).ready;
+    const conversation = await t.start();
+    await t.qualify();
+    const callbacks = t.callbacks();
+    vi.spyOn(PhotonChatAdapter.prototype, "publish").mockRejectedValueOnce(new PhotonError("credentials", "Rejected credentials"));
+    const comment = await issueService(db).addComment(conversation.issueId!, "Response with rejected credentials", { userId: t.userId }, { authorType: "user" });
+    await t.service.publishComment(t.endpoint.id, conversation.id, comment.id);
+    expect(await db.select().from(chatPublications).where(eq(chatPublications.commentId, comment.id))).toEqual([
+      expect.objectContaining({ state: "failed", attempts: 1, nextAttemptAt: null }),
+    ]);
+    expect(await t.service.get(t.endpoint.id)).toMatchObject({ status: "attention" });
+    expect(await db.select().from(toolConnections).where(eq(toolConnections.id, t.endpoint.connectionId))).toEqual([
+      expect.objectContaining({ status: "active", enabled: true, healthStatus: "failed" }),
+    ]);
+    await expect(callbacks.onPhotonAssertOwned!()).rejects.toThrow();
+    await vi.waitFor(() => expect(t.service.runtime.get(t.endpoint.id)).toBeFalsy(), { timeout: 5000 });
+    await coordinator.stop();
+    const restarted = await t.restart();
+    expect(restarted.runtime.get(t.endpoint.id)).toBeFalsy();
+    expect(await restarted.get(t.endpoint.id)).toMatchObject({ status: "attention" });
+  });
+
   it("supports shared project DMs while rejecting groups, duplicate ownership and allocation changes", async () => {
     const t = await setup(true);
     const snapshot = await t.service.get(t.endpoint.id);
-    expect(snapshot).toMatchObject({
-      photonAllocation: "shared",
-      botExternalId: "photon-project:project",
-      botUsername: null,
-      allowGroupChats: false,
-    });
-    await expect(
-      t.service.update(t.endpoint.id, { allowGroupChats: true }, t.userId),
-    ).rejects.toThrow(/direct messages only/);
+    expect(snapshot).toMatchObject({ photonAllocation: "shared", botExternalId: "photon-project:project", botUsername: null, allowGroupChats: false });
+    await expect(t.service.update(t.endpoint.id, { allowGroupChats: true }, t.userId)).rejects.toThrow(/direct messages only/);
     const group = photonChat("iMessage;+;shared-group", true);
     t.chats.set(group.guid, group);
     await t.deliver(photonEvent(10, group));
@@ -396,43 +496,12 @@ describe("iMessage Photon channel control plane", () => {
     expect(conversation.externalThreadId).toContain("shared-");
     await t.qualify();
     expect(t.f.client.groups.subscribeEvents).not.toHaveBeenCalled();
-    const duplicate = await t.service.create(
-      t.companyId,
-      { provider: "imessage-photon", assignedAgentId: t.agentId },
-      t.userId,
-    );
-    expect(
-      await t.service.inspectPhoton(duplicate.id, {
-        projectId: "project",
-        projectSecret: "secret",
-      }),
-    ).toMatchObject({ allocation: "shared", eligible: false });
-    await expect(
-      t.service.configure(
-        duplicate.id,
-        {
-          action: "configure",
-          photon: { allocation: "shared", projectId: "project" },
-          credentials: { projectSecret: "secret" },
-        },
-        t.userId,
-      ),
-    ).rejects.toThrow(/already/);
+    const duplicate = await t.service.create(t.companyId, { provider: "imessage-photon", assignedAgentId: t.agentId }, t.userId);
+    expect(await t.service.inspectPhoton(duplicate.id, {projectId: "project", projectSecret: "secret"})).toMatchObject({ allocation: "shared", eligible: false });
+    await expect(t.service.configure(duplicate.id, { action: "configure", photon: { allocation: "shared", projectId: "project" }, credentials: { projectSecret: "secret" } }, t.userId)).rejects.toThrow(/already/);
     const restarted = await t.restart();
-    expect((await restarted.listConversations(t.endpoint.id))[0].id).toBe(
-      conversation.id,
-    );
-    await expect(
-      restarted.configure(
-        t.endpoint.id,
-        {
-          action: "reconnect",
-          photon: { projectId: "project", lineId: "line" },
-          credentials: { projectSecret: "secret" },
-        },
-        t.userId,
-      ),
-    ).rejects.toThrow(/allocation|identity|different/);
+    expect((await restarted.listConversations(t.endpoint.id))[0].id).toBe(conversation.id);
+    await expect(restarted.configure(t.endpoint.id, { action: "reconnect", photon: { projectId: "project", lineId: "line" }, credentials: { projectSecret: "secret" } }, t.userId)).rejects.toThrow(/allocation|identity|different/);
   });
   it("distinguishes setup validation from provider outages without replacing credentials", async () => {
     const t = await setup();
@@ -444,28 +513,14 @@ describe("iMessage Photon channel control plane", () => {
       ["network", 503],
       ["invalid_response", 502],
     ] as const) {
-      allocation.mockRejectedValueOnce(
-        new PhotonError(code, `Safe Photon ${code} message`),
-      );
-      await expect(
-        t.service.inspectPhoton(t.endpoint.id, {
-          projectId: "project",
-          projectSecret: "replacement",
-        }),
-      ).rejects.toMatchObject({ status, details: { code: `photon_${code}` } });
-      allocation.mockRejectedValueOnce(
-        new PhotonError(code, `Safe Photon ${code} message`),
-      );
-      await expect(
-        t.service.configure(
-          t.endpoint.id,
-          {
-            action: "reconnect",
-            credentials: { projectSecret: "replacement" },
-          },
-          t.userId,
-        ),
-      ).rejects.toMatchObject({ status, details: { code: `photon_${code}` } });
+      allocation.mockRejectedValueOnce(new PhotonError(code, `Safe Photon ${code} message`));
+      await expect(t.service.inspectPhoton(t.endpoint.id, {
+        projectId: "project", projectSecret: "replacement",
+      })).rejects.toMatchObject({ status, details: { code: `photon_${code}` } });
+      allocation.mockRejectedValueOnce(new PhotonError(code, `Safe Photon ${code} message`));
+      await expect(t.service.configure(t.endpoint.id, {
+        action: "reconnect", credentials: { projectSecret: "replacement" },
+      }, t.userId)).rejects.toMatchObject({ status, details: { code: `photon_${code}` } });
     }
     await t.start();
     await t.qualify();
@@ -543,114 +598,97 @@ describe("iMessage Photon channel control plane", () => {
     expect(await t.service.listConversations(t.endpoint.id)).toHaveLength(1);
     await t.deliver(photonEvent(4, group, "Fresh group request"));
     expect(await t.service.listConversations(t.endpoint.id)).toHaveLength(2);
-    const conversation = (
-      await t.service.listConversations(t.endpoint.id)
-    ).find((row) => !row.isDirectMessage)!;
-    await issueService(db).update(conversation.issueId, {
-      status: "done",
-      actorUserId: t.userId,
-    });
-    await t.deliver(
-      photonEvent(5, group, "A group follow-up after completion"),
-    );
+    const conversation = (await t.service.listConversations(t.endpoint.id)).find((row) => !row.isDirectMessage)!;
+    await issueService(db).update(conversation.issueId, { status: "done", actorUserId: t.userId });
+    await t.deliver(photonEvent(5, group, "A group follow-up after completion"));
     const conversations = await t.service.listConversations(t.endpoint.id);
     expect(conversations).toHaveLength(2);
-    expect(conversations.find((row) => !row.isDirectMessage)).toMatchObject({
-      id: conversation.id,
-      issueId: conversation.issueId,
-      state: "active",
-    });
+    expect(conversations.find((row) => !row.isDirectMessage)).toMatchObject({ id: conversation.id, issueId: conversation.issueId, state: "active" });
   }, 30_000);
-  it.each([true, false])(
-    "resolves an authorized exact poll vote once, including setup (qualified=%s)",
-    async (qualified) => {
-      const t = await setup();
-      const conversation = await t.start();
-      if (qualified) await t.qualify();
-      const interaction = await issueThreadInteractionService(db).create(
-        { id: conversation.issueId, companyId: t.companyId },
-        {
-          kind: "ask_user_questions",
-          continuationPolicy: "none",
-          payload: {
-            version: 1,
-            questions: [
-              {
-                id: "q",
-                prompt: "Choose",
-                selectionMode: "single",
-                required: true,
-                allowOther: false,
-                options: [
-                  { id: "one", label: "Same" },
-                  { id: "two", label: "Same" },
-                ],
-              },
-            ],
-          },
+  it.each([true, false])("resolves an authorized exact poll vote once, including setup (qualified=%s)", async (qualified) => {
+    const t = await setup();
+    const conversation = await t.start();
+    if (qualified) await t.qualify();
+    const interaction = await issueThreadInteractionService(db).create(
+      { id: conversation.issueId, companyId: t.companyId },
+      {
+        kind: "ask_user_questions",
+        continuationPolicy: "none",
+        payload: {
+          version: 1,
+          questions: [
+            {
+              id: "q",
+              prompt: "Choose",
+              selectionMode: "single",
+              required: true,
+              allowOther: false,
+              options: [
+                { id: "one", label: "Same" },
+                { id: "two", label: "Same" },
+              ],
+            },
+          ],
         },
-        { agentId: t.agentId },
-      );
-      await t.service.processPendingPublications();
-      expect(t.f.polls.size).toBe(1);
-      const poll = [...t.f.polls.values()][0];
-      const vote = {
-        type: "poll.changed",
-        sequence: 5,
-        chatGuid: t.f.chat.guid,
-        occurredAt: new Date(),
-        isFromMe: false,
-        actor: { address: "+15555550199", service: "iMessage" },
-        pollMessageGuid: poll.pollMessageGuid,
-        delta: {
-          type: "voted",
-          optionIdentifier: poll.options[1].optionIdentifier,
-        },
-      } as LiveEvent;
-      await t.deliver(vote);
-      expect(
-        (
-          await issueThreadInteractionService(db).listForIssue(
-            conversation.issueId,
-          )
-        )[0].status,
-      ).toBe("pending");
-      await t.deliver({
-        ...vote,
-        sequence: 6,
-        actor: { address: "+15555550101", service: "iMessage" },
-      } as LiveEvent);
-      const resolved = (
+      },
+      { agentId: t.agentId },
+    );
+    await t.service.processPendingPublications();
+    expect(t.f.polls.size).toBe(1);
+    const poll = [...t.f.polls.values()][0];
+    const vote = {
+      type: "poll.changed",
+      sequence: 5,
+      chatGuid: t.f.chat.guid,
+      occurredAt: new Date(),
+      isFromMe: false,
+      actor: { address: "+15555550199", service: "iMessage" },
+      pollMessageGuid: poll.pollMessageGuid,
+      delta: {
+        type: "voted",
+        optionIdentifier: poll.options[1].optionIdentifier,
+      },
+    } as LiveEvent;
+    await t.deliver(vote);
+    expect(
+      (
         await issueThreadInteractionService(db).listForIssue(
           conversation.issueId,
         )
-      )[0];
-      expect(resolved.status).toBe("answered");
-      expect(resolved.result).toMatchObject({
-        answers: [{ questionId: "q", optionIds: ["two"] }],
-      });
-      await t.deliver({
-        ...vote,
-        sequence: 7,
-        actor: { address: "+15555550101", service: "iMessage" },
-      } as LiveEvent);
-      expect(
-        await db
-          .select()
-          .from(issueQuestionResponseDeliveries)
-          .where(
-            eq(issueQuestionResponseDeliveries.interactionId, interaction.id),
-          ),
-      ).toHaveLength(1);
-    },
-    30_000,
-  );
+      )[0].status,
+    ).toBe("pending");
+    await t.deliver({
+      ...vote,
+      sequence: 6,
+      actor: { address: "+15555550101", service: "iMessage" },
+    } as LiveEvent);
+    const resolved = (
+      await issueThreadInteractionService(db).listForIssue(conversation.issueId)
+    )[0];
+    expect(resolved.status).toBe("answered");
+    expect(resolved.result).toMatchObject({
+      answers: [{ questionId: "q", optionIds: ["two"] }],
+    });
+    await t.deliver({
+      ...vote,
+      sequence: 7,
+      actor: { address: "+15555550101", service: "iMessage" },
+    } as LiveEvent);
+    expect(
+      await db
+        .select()
+        .from(issueQuestionResponseDeliveries)
+        .where(
+          eq(issueQuestionResponseDeliveries.interactionId, interaction.id),
+        ),
+    ).toHaveLength(1);
+  }, 30_000);
   it("keeps multi-question drafts separate for two linked group participants", async () => {
     const t = await setup();
     await t.start();
     await t.qualify();
     const group = photonChat("iMessage;+;draft-group", true);
-    group.participants.push({ address: "+15555550102", service: "iMessage" });
+    (group.participants as Array<(typeof group.participants)[number]>).push({ address: "+15555550102", service: "iMessage" });
     t.chats.set(group.guid, group);
     await t.deliver(photonEvent(3, group));
     const resource = (await t.service.listResources(t.endpoint.id)).find(
@@ -739,11 +777,8 @@ describe("iMessage Photon channel control plane", () => {
       )[0].status,
     ).toBe("pending");
     await t.service.processPendingPublications();
-    expect(
-      t.f.client.messages.sendText.mock.calls.some((call) =>
-        call[1].includes(`Send /answer ${ref}.2 <answer> to correct it.`),
-      ),
-    ).toBe(true);
+    expect(t.f.client.messages.sendText.mock.calls.some((call) =>
+      call[1].includes(`Send /answer ${ref}.2 <answer> to correct it.`))).toBe(true);
     await t.deliver(photonEvent(9, group, `/answer ${ref}.2 Alice B`));
     await t.deliver(photonEvent(10, group, `/submit ${ref}`));
     const resolved = (
@@ -846,7 +881,7 @@ describe("iMessage Photon channel control plane", () => {
       new URL("./fixtures/synthetic.heic", import.meta.url),
     );
     const event = photonEvent(3, t.f.chat, "");
-    event.message.content.attachments.push({
+    (event.message.content.attachments as Array<(typeof event.message.content.attachments)[number]>).push({
       guid: "photo-guid",
       fileName: "photo.heic",
       mimeType: "image/heic",
@@ -873,7 +908,7 @@ describe("iMessage Photon channel control plane", () => {
       );
     expect(delivery.state).toBe("retry");
     expect(
-      delivery.normalizedEvent.message.attachments[0].recovery.locator,
+      (delivery.normalizedEvent.message as { attachments: Array<{ recovery: { locator: unknown } }> }).attachments[0]!.recovery.locator,
     ).toMatchObject({
       kind: "photon_attachment",
       messageGuid: event.message.guid,
@@ -935,99 +970,47 @@ describe("iMessage Photon channel control plane", () => {
     ).toHaveLength(1);
   }, 30_000);
 
-  it.each([false, true])(
-    "keeps completed DM replies on one task through restart and publishes committed comments live (shared=%s)",
-    async (shared) => {
-      const t = await setup(shared);
-      const original = await t.start();
-      await t.qualify();
-      await issueService(db).update(original.issueId, {
-        status: "done",
-        actorUserId: t.userId,
-      });
-      // Recover rows that the previous implementation marked completed without
-      // an explicit control. A restart must not require an SDK chat cache.
-      await db
-        .update(chatConversations)
-        .set({ state: "completed" })
-        .where(eq(chatConversations.id, original.id));
-      const service = await t.restart();
-      const visibleComments: Promise<unknown>[] = [];
-      const unsubscribe = subscribeCompanyLiveEvents(t.companyId, (event) => {
-        if (
-          event.type === "activity.logged" &&
-          event.payload.action === "issue.comment_added"
-        ) {
-          expect(event.payload.entityId).toBe(original.issueId);
-          const details = event.payload.details as { commentId: string };
-          visibleComments.push(
-            db
-              .select()
-              .from(issueComments)
-              .where(eq(issueComments.id, details.commentId)),
-          );
-        }
-      });
-      try {
-        const followUp = photonEvent(3, t.f.chat, "Continue our conversation");
-        await t.deliver(followUp);
-        await t.deliver(followUp);
-        expect(await service.listConversations(t.endpoint.id)).toMatchObject([
-          { id: original.id, issueId: original.issueId, state: "active" },
-        ]);
-        expect(
-          (
-            await db
-              .select()
-              .from(issues)
-              .where(eq(issues.id, original.issueId))
-          )[0].status,
-        ).toBe("todo");
-        expect(t.wakeup).toHaveBeenCalledTimes(2);
-        expect(visibleComments).toHaveLength(1);
-        expect(await visibleComments[0]).toMatchObject([
-          {
-            issueId: original.issueId,
-            body: "Continue our conversation",
-            metadata: { sourceChannel: "imessage-photon" },
-          },
-        ]);
-        expect(
-          await db
-            .select()
-            .from(activityLog)
-            .where(
-              and(
-                eq(activityLog.entityId, original.issueId),
-                eq(activityLog.action, "issue.comment_added"),
-              ),
-            ),
-        ).toHaveLength(2);
-      } finally {
-        unsubscribe();
+  it.each([false, true])("keeps completed DM replies on one task through restart and publishes committed comments live (shared=%s)", async (shared) => {
+    const t = await setup(shared);
+    const original = await t.start();
+    await t.qualify();
+    await issueService(db).update(original.issueId, { status: "done", actorUserId: t.userId });
+    // Recover rows that the previous implementation marked completed without
+    // an explicit control. A restart must not require an SDK chat cache.
+    await db.update(chatConversations).set({ state: "completed" }).where(eq(chatConversations.id, original.id));
+    const service = await t.restart();
+    const visibleComments: Promise<unknown>[] = [];
+    const unsubscribe = subscribeCompanyLiveEvents(t.companyId, (event) => {
+      if (event.type === "activity.logged" && event.payload.action === "issue.comment_added") {
+        expect(event.payload.entityId).toBe(original.issueId);
+        const details = event.payload.details as { commentId: string };
+        visibleComments.push(db.select().from(issueComments).where(eq(issueComments.id, details.commentId)));
       }
-      await issueService(db).update(original.issueId, {
-        status: "done",
-        actorUserId: t.userId,
-      });
-      await t.deliver(photonEvent(4, t.f.chat, "/status"));
-      await service.processPendingPublications();
-      expect(
-        t.f.client.messages.sendText.mock.calls.some((call) =>
-          call[1].includes(original.issueIdentifier!),
-        ),
-      ).toBe(true);
-      await t.deliver(photonEvent(5, t.f.chat, "/new"));
-      await service.processPendingPublications();
-      await t.deliver(photonEvent(6, t.f.chat, "An explicitly new task"));
-      const conversations = await service.listConversations(t.endpoint.id);
-      expect(conversations).toHaveLength(2);
-      expect(
-        conversations.find((row) => row.id !== original.id)?.issueId,
-      ).not.toBe(original.issueId);
-    },
-    30_000,
-  );
+    });
+    try {
+      const followUp = photonEvent(3, t.f.chat, "Continue our conversation");
+      await t.deliver(followUp);
+      await t.deliver(followUp);
+      expect(await service.listConversations(t.endpoint.id)).toMatchObject([{ id: original.id, issueId: original.issueId, state: "active" }]);
+      expect((await db.select().from(issues).where(eq(issues.id, original.issueId)))[0].status).toBe("todo");
+      expect(t.wakeup).toHaveBeenCalledTimes(2);
+      expect(visibleComments).toHaveLength(1);
+      expect(await visibleComments[0]).toMatchObject([{ issueId: original.issueId, body: "Continue our conversation", metadata: { sourceChannel: "imessage-photon" } }]);
+      expect(await db.select().from(activityLog).where(and(eq(activityLog.entityId, original.issueId), eq(activityLog.action, "issue.comment_added")))).toHaveLength(2);
+    } finally {
+      unsubscribe();
+    }
+    await issueService(db).update(original.issueId, { status: "done", actorUserId: t.userId });
+    await t.deliver(photonEvent(4, t.f.chat, "/status"));
+    await service.processPendingPublications();
+    expect(t.f.client.messages.sendText.mock.calls.some((call) => call[1].includes(original.issueIdentifier!))).toBe(true);
+    await t.deliver(photonEvent(5, t.f.chat, "/new"));
+    await service.processPendingPublications();
+    await t.deliver(photonEvent(6, t.f.chat, "An explicitly new task"));
+    const conversations = await service.listConversations(t.endpoint.id);
+    expect(conversations).toHaveLength(2);
+    expect(conversations.find((row) => row.id !== original.id)?.issueId).not.toBe(original.issueId);
+  }, 30_000);
 
   it("preserves reply context, rejects old quoted controls, and starts a new generation after close", async () => {
     const t = await setup();
@@ -1124,10 +1107,7 @@ describe("iMessage Photon channel control plane", () => {
     const calls = get.mock.calls.length;
     await t.deliver(photonEvent(7, group, "Late event after removal"));
     expect(get).toHaveBeenCalledTimes(calls);
-    const undiscovered = photonChat(
-      "iMessage;+;undiscovered-removed-group",
-      true,
-    );
+    const undiscovered = photonChat("iMessage;+;undiscovered-removed-group", true);
     await t.deliver({
       type: "group.changed",
       chatGuid: undiscovered.guid,
@@ -1141,200 +1121,213 @@ describe("iMessage Photon channel control plane", () => {
     } as LiveEvent);
     await t.deliver(photonEvent(9, undiscovered, "Late undiscovered event"));
     expect(get).toHaveBeenCalledTimes(calls);
-    expect(
-      (await t.service.listResources(t.endpoint.id)).filter(
-        (row) =>
-          row.type === "group_chat" && row.availability === "unavailable",
-      ),
-    ).toHaveLength(2);
+    expect((await t.service.listResources(t.endpoint.id)).filter(
+      (row) => row.type === "group_chat" && row.availability === "unavailable",
+    )).toHaveLength(2);
   }, 30_000);
-  it.each(["active", "verifying"] as const)(
-    "reconstructs native continuation authority for a linked group responder (%s)",
-    async (endpointStatus) => {
-      const t = await setup();
-      await t.start();
-      await t.qualify();
-      const group = photonChat("iMessage;+;native-group", true);
-      group.participants.push({ address: "+15555550102", service: "iMessage" });
-      t.chats.set(group.guid, group);
-      await t.deliver(photonEvent(3, group));
-      const resource = (await t.service.listResources(t.endpoint.id)).find(
-        (row) => row.type === "group_chat",
-      )!;
-      await t.service.replaceResources(
-        t.endpoint.id,
-        [{ id: resource.id, enabled: true }],
-        t.userId,
+  it.each(["active", "verifying"] as const)("reconstructs native continuation authority for a linked group responder (%s)", async (endpointStatus) => {
+    const t = await setup();
+    await t.start();
+    await t.qualify();
+    const group = photonChat("iMessage;+;native-group", true);
+    (group.participants as Array<(typeof group.participants)[number]>).push({ address: "+15555550102", service: "iMessage" });
+    t.chats.set(group.guid, group);
+    await t.deliver(photonEvent(3, group));
+    const resource = (await t.service.listResources(t.endpoint.id)).find(
+      (row) => row.type === "group_chat",
+    )!;
+    await t.service.replaceResources(
+      t.endpoint.id,
+      [{ id: resource.id, enabled: true }],
+      t.userId,
+    );
+    await t.deliver(photonEvent(4, group));
+    const conversation = (
+      await t.service.listConversations(t.endpoint.id)
+    ).find((row) => !row.isDirectMessage)!;
+    const second = randomUUID();
+    await db.insert(authUsers).values({
+      id: second,
+      name: "Responder",
+      email: `${second}@example.com`,
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.insert(companyMemberships).values({
+      companyId: t.companyId,
+      principalType: "user",
+      principalId: second,
+      status: "active",
+      membershipRole: "operator",
+    });
+    const discover = photonEvent(5, group);
+    Object.assign(discover.message, {
+      sender: { address: "+15555550102", service: "iMessage" },
+    });
+    await t.deliver(discover);
+    await t.link("+15555550102", second);
+    const [sourceLink] = await db
+      .select()
+      .from(chatMessageLinks)
+      .where(
+        and(
+          eq(chatMessageLinks.endpointId, t.endpoint.id),
+          eq(chatMessageLinks.providerMessageId, "message-4"),
+        ),
       );
-      await t.deliver(photonEvent(4, group));
-      const conversation = (
-        await t.service.listConversations(t.endpoint.id)
-      ).find((row) => !row.isDirectMessage)!;
-      const second = randomUUID();
-      await db.insert(authUsers).values({
-        id: second,
-        name: "Responder",
-        email: `${second}@example.com`,
-        emailVerified: true,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-      await db.insert(companyMemberships).values({
-        companyId: t.companyId,
-        principalType: "user",
-        principalId: second,
-        status: "active",
-        membershipRole: "operator",
-      });
-      const discover = photonEvent(5, group);
-      Object.assign(discover.message, {
-        sender: { address: "+15555550102", service: "iMessage" },
-      });
-      await t.deliver(discover);
-      await t.link("+15555550102", second);
-      const [sourceLink] = await db
-        .select()
-        .from(chatMessageLinks)
-        .where(
-          and(
-            eq(chatMessageLinks.endpointId, t.endpoint.id),
-            eq(chatMessageLinks.providerMessageId, "message-4"),
-          ),
-        );
-      const sourceRunId = randomUUID();
-      const sourceCommentId = sourceLink.commentId!;
-      await db.insert(heartbeatRuns).values({
-        id: sourceRunId,
-        companyId: t.companyId,
-        agentId: t.agentId,
-        status: "succeeded",
-        runtimeMode: "native",
-        nativeIssueId: conversation.issueId,
-        contextSnapshot: {
-          source: "chat:imessage-photon",
-          issueId: conversation.issueId,
-          wakeCommentId: sourceCommentId,
-          wakeCommentIds: [sourceCommentId],
-          taskcoreExternalChatExecutionBound: true,
-          taskcoreWake: {
-            externalChatProvider: "imessage-photon",
-            externalChatExecutionBound: true,
-          },
-        },
-      });
-      const interaction = await issueThreadInteractionService(db).create(
-        { id: conversation.issueId, companyId: t.companyId },
-        {
-          kind: "ask_user_questions",
-          continuationPolicy: "wake_assignee",
-          sourceRunId,
-          sourceCommentId,
-          payload: {
-            version: 1,
-            questions: [
-              {
-                id: "priority",
-                prompt: "Priority?",
-                selectionMode: "single",
-                required: true,
-                allowOther: false,
-                options: [
-                  { id: "one", label: "One" },
-                  { id: "two", label: "Two" },
-                ],
-              },
-            ],
-          },
-        },
-        { agentId: t.agentId, runId: sourceRunId },
-      );
-      await t.service.processPendingPublications();
-      if (endpointStatus === "verifying") {
-        await db
-          .update(chatEndpoints)
-          .set({
-            status: "verifying",
-            setup: sql`jsonb_set(${chatEndpoints.setup}, '{step}', '"test"')`,
-          })
-          .where(eq(chatEndpoints.id, t.endpoint.id));
-      }
-      const [action] = await db
-        .select()
-        .from(chatActions)
-        .where(
-          and(
-            eq(chatActions.endpointId, t.endpoint.id),
-            eq(chatActions.kind, "photon_interaction"),
-            eq(
-              sql<string>`${chatActions.payload}->>'interactionId'`,
-              interaction.id,
-            ),
-          ),
-        );
-      const reply = photonEvent(
-        6,
-        group,
-        `/answer ${action.payload.reference} 2`,
-      );
-      Object.assign(reply.message, {
-        sender: { address: "+15555550102", service: "iMessage" },
-      });
-      await t.deliver(reply);
-      expect(
-        (
-          await issueThreadInteractionService(db).listForIssue(
-            conversation.issueId,
-          )
-        )[0].resolvedByUserId,
-      ).toBe(second);
-      const runId = randomUUID(),
-        wakeId = randomUUID();
-      const context = {
-        source: "issue.interaction.respond",
+    const sourceRunId = randomUUID();
+    const sourceCommentId = sourceLink.commentId!;
+    await db.insert(heartbeatRuns).values({
+      id: sourceRunId,
+      companyId: t.companyId,
+      agentId: t.agentId,
+      status: "succeeded",
+      runtimeMode: "native",
+      nativeIssueId: conversation.issueId,
+      contextSnapshot: {
+        source: "chat:imessage-photon",
         issueId: conversation.issueId,
-        wakeReason: "issue_commented",
-        interactionId: interaction.id,
-        interactionKind: "ask_user_questions",
-        interactionStatus: "answered",
-        sourceRunId,
-        sourceCommentId,
         wakeCommentId: sourceCommentId,
         wakeCommentIds: [sourceCommentId],
-        externalChatContinuation: true,
-      };
-      await db.insert(agentWakeupRequests).values({
-        id: wakeId,
+        taskcoreExternalChatExecutionBound: true,
+        taskcoreWake: {
+          externalChatProvider: "imessage-photon",
+          externalChatExecutionBound: true,
+        },
+      },
+    });
+    const interaction = await issueThreadInteractionService(db).create(
+      { id: conversation.issueId, companyId: t.companyId },
+      {
+        kind: "ask_user_questions",
+        continuationPolicy: "wake_assignee",
+        sourceRunId,
+        sourceCommentId,
+        payload: {
+          version: 1,
+          questions: [
+            {
+              id: "priority",
+              prompt: "Priority?",
+              selectionMode: "single",
+              required: true,
+              allowOther: false,
+              options: [
+                { id: "one", label: "One" },
+                { id: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      },
+      { agentId: t.agentId, runId: sourceRunId },
+    );
+    await t.service.processPendingPublications();
+    if (endpointStatus === "verifying") {
+      await db.update(chatEndpoints).set({status: "verifying", setup: sql`jsonb_set(${chatEndpoints.setup}, '{step}', '"test"')`}).where(eq(chatEndpoints.id, t.endpoint.id));
+    }
+    const [action] = await db
+      .select()
+      .from(chatActions)
+      .where(
+        and(
+          eq(chatActions.endpointId, t.endpoint.id),
+          eq(chatActions.kind, "photon_interaction"),
+          eq(
+            sql<string>`${chatActions.payload}->>'interactionId'`,
+            interaction.id,
+          ),
+        ),
+      );
+    const reply = photonEvent(
+      6,
+      group,
+      `/answer ${action.payload.reference} 2`,
+    );
+    Object.assign(reply.message, {
+      sender: { address: "+15555550102", service: "iMessage" },
+    });
+    await t.deliver(reply);
+    expect(
+      (
+        await issueThreadInteractionService(db).listForIssue(
+          conversation.issueId,
+        )
+      )[0].resolvedByUserId,
+    ).toBe(second);
+    const runId = randomUUID(),
+      wakeId = randomUUID();
+    const context = {
+      source: "issue.interaction.respond",
+      issueId: conversation.issueId,
+      wakeReason: "issue_commented",
+      interactionId: interaction.id,
+      interactionKind: "ask_user_questions",
+      interactionStatus: "answered",
+      sourceRunId,
+      sourceCommentId,
+      wakeCommentId: sourceCommentId,
+      wakeCommentIds: [sourceCommentId],
+      externalChatContinuation: true,
+    };
+    await db.insert(agentWakeupRequests).values({
+      id: wakeId,
+      companyId: t.companyId,
+      agentId: t.agentId,
+      source: "automation",
+      status: "running",
+      runId,
+      requestedByActorType: "user",
+      requestedByActorId: second,
+      idempotencyKey: `question-response:${interaction.id}`,
+      payload: context,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: t.companyId,
+      agentId: t.agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: conversation.issueId,
+      wakeupRequestId: wakeId,
+      contextSnapshot: context,
+    });
+    await db
+      .update(issueQuestionResponseDeliveries)
+      .set({
+        status: "fallback_queued",
+        deliveryMode: "wake_fallback",
+        targetRunId: runId,
+      })
+      .where(eq(issueQuestionResponseDeliveries.interactionId, interaction.id));
+    const proof = await resolveExternalChatQuestionResponse(
+      db,
+      {
         companyId: t.companyId,
         agentId: t.agentId,
-        source: "automation",
-        status: "running",
+        issueId: conversation.issueId,
         runId,
-        requestedByActorType: "user",
-        requestedByActorId: second,
-        idempotencyKey: `question-response:${interaction.id}`,
-        payload: context,
-      });
-      await db.insert(heartbeatRuns).values({
-        id: runId,
-        companyId: t.companyId,
-        agentId: t.agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: conversation.issueId,
-        wakeupRequestId: wakeId,
-        contextSnapshot: context,
-      });
-      await db
-        .update(issueQuestionResponseDeliveries)
-        .set({
-          status: "fallback_queued",
-          deliveryMode: "wake_fallback",
-          targetRunId: runId,
-        })
-        .where(
-          eq(issueQuestionResponseDeliveries.interactionId, interaction.id),
-        );
-      const proof = await resolveExternalChatQuestionResponse(
+      },
+      context,
+      "read",
+      true,
+    );
+    expect(proof).toMatchObject({
+      provider: "imessage-photon",
+      marker: { sourceCommentId, conversationId: conversation.id },
+    });
+    await db
+      .update(chatIdentityLinks)
+      .set({ status: "revoked" })
+      .where(
+        and(
+          eq(chatIdentityLinks.endpointId, t.endpoint.id),
+          eq(chatIdentityLinks.taskcoreUserId, second),
+        ),
+      );
+    expect(
+      await resolveExternalChatQuestionResponse(
         db,
         {
           companyId: t.companyId,
@@ -1345,37 +1338,9 @@ describe("iMessage Photon channel control plane", () => {
         context,
         "read",
         true,
-      );
-      expect(proof).toMatchObject({
-        provider: "imessage-photon",
-        marker: { sourceCommentId, conversationId: conversation.id },
-      });
-      await db
-        .update(chatIdentityLinks)
-        .set({ status: "revoked" })
-        .where(
-          and(
-            eq(chatIdentityLinks.endpointId, t.endpoint.id),
-            eq(chatIdentityLinks.taskcoreUserId, second),
-          ),
-        );
-      expect(
-        await resolveExternalChatQuestionResponse(
-          db,
-          {
-            companyId: t.companyId,
-            agentId: t.agentId,
-            issueId: conversation.issueId,
-            runId,
-          },
-          context,
-          "read",
-          true,
-        ),
-      ).toBeNull();
-    },
-    30_000,
-  );
+      ),
+    ).toBeNull();
+  }, 30_000);
   it("fences checkpoint writes in the transaction that verifies receiver ownership", async () => {
     const t = await setup();
     await t.start();
