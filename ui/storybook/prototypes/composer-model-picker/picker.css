@@ -3,11 +3,7 @@
   appearance: none;
   height: calc(var(--spacing) * 2);
   border-radius: var(--radius-lg);
-  background: linear-gradient(
-    to right,
-    var(--tc-mode-ask) var(--fill),
-    var(--muted) var(--fill)
-  );
+  background: linear-gradient(to right, var(--tc-mode-ask) var(--fill), var(--muted) var(--fill));
   cursor: pointer;
 }
 
@@ -30,14 +26,9 @@
   box-shadow: var(--shadow-sm);
 }
 
-.composer-effort-range:focus-visible {
-  outline: calc(var(--spacing) * 0.5) solid var(--ring);
-  outline-offset: calc(var(--spacing) * 0.5);
-}
+.composer-effort-range:focus-visible { outline: calc(var(--spacing) * 0.5) solid var(--ring); outline-offset: calc(var(--spacing) * 0.5); }
 
-.composer-picker-accent {
-  color: var(--tc-mode-ask);
-}
+.composer-picker-accent { color: var(--tc-mode-ask); }
 
 .composer-picker-auto-height {
   overflow: hidden;
@@ -51,7 +42,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-picker-auto-height {
-    transition: none;
-  }
+  .composer-picker-auto-height { transition: none; }
 }
