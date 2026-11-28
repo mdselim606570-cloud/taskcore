@@ -11,8 +11,7 @@ function sourceFiles(root: URL): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
     const url = new URL(entry.name + (entry.isDirectory() ? "/" : ""), root);
     if (entry.isDirectory()) return sourceFiles(url);
-    if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name))
-      return [];
+    if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) return [];
     return [fileURLToPath(url)];
   });
 }
@@ -20,20 +19,10 @@ function sourceFiles(root: URL): string[] {
 describe("clipboard usage", () => {
   it("routes core and first-party plugin copy actions through shared helpers", () => {
     const coreSource = new URL("../", import.meta.url);
-    const pluginSource = new URL(
-      "../../../packages/plugins/plugin-workspace-diff/src/ui/",
-      import.meta.url,
-    );
-    const violations = [
-      ...sourceFiles(coreSource),
-      ...sourceFiles(pluginSource),
-    ]
-      .filter(
-        (file) => !file.replaceAll("\\", "/").endsWith("/lib/clipboard.ts"),
-      )
-      .filter((file) =>
-        DIRECT_CLIPBOARD_WRITE.test(readFileSync(file, "utf8")),
-      );
+    const pluginSource = new URL("../../../packages/plugins/plugin-workspace-diff/src/ui/", import.meta.url);
+    const violations = [...sourceFiles(coreSource), ...sourceFiles(pluginSource)]
+      .filter((file) => !file.replaceAll("\\", "/").endsWith("/lib/clipboard.ts"))
+      .filter((file) => DIRECT_CLIPBOARD_WRITE.test(readFileSync(file, "utf8")));
 
     expect(violations).toEqual([]);
   });
@@ -52,17 +41,13 @@ describe("clipboard usage", () => {
     // success it did not earn; `AdapterLoginChrome.test.tsx` and
     // `use-copy-action.test.ts` hold the behavioral line per site.
     const silent = sourceFiles(new URL("../", import.meta.url))
-      .filter(
-        (file) => !file.replaceAll("\\", "/").endsWith("/lib/clipboard.ts"),
-      )
+      .filter((file) => !file.replaceAll("\\", "/").endsWith("/lib/clipboard.ts"))
       .flatMap((file) => {
         const lines = readFileSync(file, "utf8").split("\n");
         return lines.flatMap((line, index) => {
           if (!line.includes("copyTextToClipboard(")) return [];
           if (line.includes("import") || line.includes("export")) return [];
-          const near = lines
-            .slice(Math.max(0, index - 8), index + 9)
-            .join("\n");
+          const near = lines.slice(Math.max(0, index - 8), index + 9).join("\n");
           return COPY_FEEDBACK.test(near) ? [] : [`${file}:${index + 1}`];
         });
       });
@@ -76,9 +61,7 @@ describe("clipboard usage", () => {
     // pattern all eleven silent sites had, and the one
     // `AdapterLoginChrome.test.tsx` refuses for its own button.
     const swallowed = sourceFiles(new URL("../", import.meta.url))
-      .filter(
-        (file) => !file.replaceAll("\\", "/").endsWith("/lib/clipboard.ts"),
-      )
+      .filter((file) => !file.replaceAll("\\", "/").endsWith("/lib/clipboard.ts"))
       .flatMap((file) => {
         const source = readFileSync(file, "utf8");
         const lines = source.split("\n");
@@ -87,9 +70,7 @@ describe("clipboard usage", () => {
           if (line.includes("import") || line.includes("export")) return [];
           // The handler can wrap onto the next lines, so read forward a little.
           const after = lines.slice(index, index + 6).join("\n");
-          return /\.catch\(\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)|,\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)/.test(
-            after,
-          )
+          return /\.catch\(\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)|,\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)/.test(after)
             ? [`${file}:${index + 1}`]
             : [];
         });
