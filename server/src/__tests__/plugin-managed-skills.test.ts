@@ -14,12 +14,11 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { companySkillService } from "../services/company-skills.js";
 import { buildHostServices } from "../services/plugin-host-services.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 function createEventBusStub() {
   return {
@@ -47,19 +46,15 @@ function manifest(): TaskcorePluginManifestV1 {
     categories: ["automation"],
     capabilities: ["skills.managed"],
     entrypoints: { worker: "./dist/worker.js" },
-    skills: [
-      {
-        skillKey: "wiki-maintainer",
-        displayName: "Wiki Maintainer Skill",
-        description: "Use LLM Wiki tools to maintain company knowledge.",
-        files: [
-          {
-            path: "references/wiki-style.md",
-            content: "# Wiki style\n\nKeep pages cited and terse.\n",
-          },
-        ],
-      },
-    ],
+    skills: [{
+      skillKey: "wiki-maintainer",
+      displayName: "Wiki Maintainer Skill",
+      description: "Use LLM Wiki tools to maintain company knowledge.",
+      files: [{
+        path: "references/wiki-style.md",
+        content: "# Wiki style\n\nKeep pages cited and terse.\n",
+      }],
+    }],
   };
 }
 
@@ -71,14 +66,10 @@ if (!embeddedPostgresSupport.supported) {
 
 describeEmbeddedPostgres("plugin-managed skills", () => {
   let db!: ReturnType<typeof createDb>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-plugin-managed-skills-",
-    );
+    tempDb = await startEmbeddedPostgresTestDatabase("taskcore-plugin-managed-skills-");
     db = createDb(tempDb.connectionString);
   }, 20_000);
 
@@ -113,16 +104,9 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
       status: "ready",
       installOrder: 1,
     });
-    const services = buildHostServices(
-      db,
-      pluginId,
-      pluginManifest.id,
-      createEventBusStub(),
-      undefined,
-      {
-        manifest: pluginManifest,
-      },
-    );
+    const services = buildHostServices(db, pluginId, pluginManifest.id, createEventBusStub(), undefined, {
+      manifest: pluginManifest,
+    });
     return { companyId, pluginId, pluginManifest, services };
   }
 
@@ -136,15 +120,14 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
 
     expect(created.status).toBe("created");
     expect(created.skill).toMatchObject({
-      name: "Wiki Maintainer Skill",
+      name: "plugin-managed-skills-test-wiki-maintainer",
+      slug: "plugin-managed-skills-test-wiki-maintainer",
       key: "plugin/taskcore-managed-skills-test/wiki-maintainer",
-      sourceType: "catalog",
+      sourceType: "managed",
+      sourceLocator: null,
       fileInventory: expect.arrayContaining([
         expect.objectContaining({ path: "SKILL.md", kind: "skill" }),
-        expect.objectContaining({
-          path: "references/wiki-style.md",
-          kind: "reference",
-        }),
+        expect.objectContaining({ path: "references/wiki-style.md", kind: "reference" }),
       ]),
     });
 
@@ -164,12 +147,38 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
     });
   });
 
+  it("keeps a same-slug user skill separate through automatic install, reset, and relinking", async () => {
+    const { companyId, services } = await seedCompanyAndPlugin();
+    const original = await companySkillService(db).createLocalSkill(companyId, { name: "Wiki Maintainer Skill", markdown: "# User instructions\n" });
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
+    expect(created.skillId).not.toBe(original.id);
+    expect(created.skill!.key).toBe("plugin/taskcore-managed-skills-test/wiki-maintainer");
+    expect(created.skill!.slug).toBe("plugin-managed-skills-test-wiki-maintainer");
+    expect(created.skill!.markdown).toContain('name: "plugin-managed-skills-test-wiki-maintainer"');
+    await services.skills.managedReset({ companyId, skillKey: "wiki-maintainer" });
+    await db.delete(pluginManagedResources).where(eq(pluginManagedResources.resourceId, created.skillId!));
+    const relinked = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
+    expect(relinked.skillId).toBe(created.skillId);
+    expect((await db.select().from(companySkills).where(eq(companySkills.id, original.id)))[0]).toMatchObject({ key: original.key, slug: original.slug, markdown: original.markdown });
+  });
+
+  it("claims the plugin name while preserving a conflicting company skill as a separate record", async () => {
+    const { companyId, services } = await seedCompanyAndPlugin();
+    const original = await companySkillService(db).createLocalSkill(companyId, {
+      name: "plugin-managed-skills-test-wiki-maintainer", markdown: "# User instructions\n",
+    });
+    const installed = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
+    expect(installed.skill!.slug).toBe(original.slug);
+    expect(installed.skill!.id).not.toBe(original.id);
+    await services.skills.managedReset({ companyId, skillKey: "wiki-maintainer" });
+    const records = (await db.select().from(companySkills)).filter(skill => [original.key, installed.skill!.key].includes(skill.key));
+    expect(records).toHaveLength(2);
+    expect(records.find(skill => skill.id === original.id)).toMatchObject({ key: original.key, markdown: original.markdown });
+    expect(await db.select().from(pluginManagedResources)).toEqual([expect.objectContaining({ resourceId: installed.skill!.id })]);
+  });
   it("preserves operator edits during reconcile and restores manifest defaults on reset", async () => {
     const { companyId, services } = await seedCompanyAndPlugin();
-    const created = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     expect(created.skillId).toBeTruthy();
 
     await db
@@ -181,36 +190,25 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
       })
       .where(eq(companySkills.id, created.skillId!));
 
-    const reconciled = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const reconciled = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     expect(reconciled.status).toBe("resolved");
     expect(reconciled.skill).toMatchObject({
       name: "Custom Wiki Skill",
       markdown: "# Custom instructions\n",
     });
 
-    const reset = await services.skills.managedReset({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const reset = await services.skills.managedReset({ companyId, skillKey: "wiki-maintainer" });
     expect(reset.status).toBe("reset");
     expect(reset.skill).toMatchObject({
-      name: "Wiki Maintainer Skill",
+      name: "plugin-managed-skills-test-wiki-maintainer",
       description: "Use LLM Wiki tools to maintain company knowledge.",
     });
-    expect(reset.skill?.markdown).toContain(
-      'key: "plugin/taskcore-managed-skills-test/wiki-maintainer"',
-    );
+    expect(reset.skill?.markdown).toContain("key: \"plugin/taskcore-managed-skills-test/wiki-maintainer\"");
   });
 
   it("does not rewrite managed skill bindings when defaults are unchanged", async () => {
     const { companyId, services } = await seedCompanyAndPlugin();
-    const created = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     expect(created.skillId).toBeTruthy();
 
     const [binding] = await db.select().from(pluginManagedResources);
@@ -220,29 +218,19 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
       .set({ updatedAt: oldUpdatedAt })
       .where(eq(pluginManagedResources.id, binding.id));
 
-    const reconciled = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const reconciled = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     const [bindingAfter] = await db.select().from(pluginManagedResources);
 
     expect(reconciled.status).toBe("resolved");
-    expect(bindingAfter.updatedAt.toISOString()).toBe(
-      oldUpdatedAt.toISOString(),
-    );
+    expect(bindingAfter.updatedAt.toISOString()).toBe(oldUpdatedAt.toISOString());
   });
 
   it("relinks an existing canonical skill without overwriting operator edits", async () => {
     const { companyId, services } = await seedCompanyAndPlugin();
-    const created = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     expect(created.skillId).toBeTruthy();
 
-    await db
-      .delete(pluginManagedResources)
-      .where(eq(pluginManagedResources.resourceId, created.skillId!));
+    await db.delete(pluginManagedResources).where(eq(pluginManagedResources.resourceId, created.skillId!));
     await db
       .update(companySkills)
       .set({
@@ -252,10 +240,7 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
       })
       .where(eq(companySkills.id, created.skillId!));
 
-    const relinked = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const relinked = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
 
     expect(relinked.status).toBe("relinked");
     expect(relinked.skillId).toBe(created.skillId);
@@ -276,10 +261,7 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
 
   it("reports drift when installed skill files differ from plugin defaults", async () => {
     const { companyId, services } = await seedCompanyAndPlugin();
-    const created = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     expect(created.defaultDrift).toBeNull();
 
     await db
@@ -290,20 +272,26 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
       })
       .where(eq(companySkills.id, created.skillId!));
 
-    const drifted = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const drifted = await services.skills.managedReconcile({ companyId, skillKey: "wiki-maintainer" });
     expect(drifted.status).toBe("resolved");
     expect(drifted.defaultDrift).toEqual({ changedFiles: ["SKILL.md"] });
 
-    const reset = await services.skills.managedReset({
-      companyId,
-      skillKey: "wiki-maintainer",
-    });
+    const reset = await services.skills.managedReset({ companyId, skillKey: "wiki-maintainer" });
     expect(reset.defaultDrift).toBeNull();
   });
 
+  it("preserves unrelated YAML while replacing quoted and multiline identity fields", async () => {
+    const declaration = manifest();
+    declaration.skills = [{ skillKey: "yaml-skill", displayName: "YAML skill", markdown:
+      '---\n"name": |\n  Previous name\nslug: old-slug\ndescription: >\n  Keep this folded description.\nmetadata:\n  "category": desktop\n# Keep this comment.\n---\nBody stays unchanged.\n' }];
+    const { companyId, services } = await seedCompanyAndPlugin(declaration);
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "yaml-skill" });
+    expect(created.skill!.markdown).toContain('name: "plugin-managed-skills-test-yaml-skill"');
+    expect(created.skill!.markdown).not.toContain("Previous name");
+    expect(created.skill!.markdown).toContain('description: >\n  Keep this folded description.\nmetadata:\n  "category": desktop\n# Keep this comment.');
+    expect(created.skill!.markdown).toMatch(/Body stays unchanged\.\n$/);
+    await services.skills.managedReset({ companyId, skillKey: "yaml-skill" });
+  });
   it("adds the canonical managed key to manifest-provided markdown skills", async () => {
     const pluginManifest = manifest();
     pluginManifest.skills = [
@@ -325,18 +313,13 @@ describeEmbeddedPostgres("plugin-managed skills", () => {
     ];
     const { companyId, services } = await seedCompanyAndPlugin(pluginManifest);
 
-    const created = await services.skills.managedReconcile({
-      companyId,
-      skillKey: "markdown-skill",
-    });
+    const created = await services.skills.managedReconcile({ companyId, skillKey: "markdown-skill" });
 
     expect(created.status).toBe("created");
     expect(created.skill).toMatchObject({
       key: "plugin/taskcore-managed-skills-test/markdown-skill",
-      name: "markdown-skill",
+      name: "plugin-managed-skills-test-markdown-skill",
     });
-    expect(created.skill?.markdown).toContain(
-      'key: "plugin/taskcore-managed-skills-test/markdown-skill"',
-    );
+    expect(created.skill?.markdown).toContain('key: "plugin/taskcore-managed-skills-test/markdown-skill"');
   });
 });
