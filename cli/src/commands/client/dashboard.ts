@@ -14,9 +14,7 @@ interface DashboardGetOptions extends BaseClientOptions {
 }
 
 export function registerDashboardCommands(program: Command): void {
-  const dashboard = program
-    .command("dashboard")
-    .description("Dashboard summary operations");
+  const dashboard = program.command("dashboard").description("Dashboard summary operations");
 
   addCommonClientOptions(
     dashboard
@@ -26,9 +24,7 @@ export function registerDashboardCommands(program: Command): void {
       .action(async (opts: DashboardGetOptions) => {
         try {
           const ctx = resolveCommandContext(opts, { requireCompany: true });
-          const row = await ctx.api.get<DashboardSummary>(
-            apiPath`/api/companies/${ctx.companyId}/dashboard`,
-          );
+          const row = await ctx.api.get<DashboardSummary>(apiPath`/api/companies/${ctx.companyId}/dashboard`);
           printOutput(row, { json: ctx.json });
         } catch (err) {
           handleCommandError(err);
