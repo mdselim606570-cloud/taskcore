@@ -1,4 +1,4 @@
-# TaskCore Chat Adapters UI Surfaces — v7
+# Taskcore Chat Adapters UI Surfaces — v7
 
 > Historical snapshot. The current permission, Access, and Conversations design is [v8](./2026-09-04-chat-adapters-ui-surfaces-v8.md). Generated wireframes are in the [Git archive](./wireframes-archive.md). Managed-install and helper-first concepts below are not shipped requirements.
 
@@ -67,8 +67,8 @@ Overview is removed. Activated connectors open on Settings and expose only four 
 | 39  | Telegram        | Conversations            | Telegram conversations                 | 1280×1160 | 375×1600 |
 | 40  | Telegram        | Activity                 | Telegram activity                      | 1280×1200 | 375×1640 |
 | 24  | Telegram        | Conversation walkthrough | How Telegram conversations work        | 1280×960  | 375×1320 |
-| 11  | Taskcore        | Task                     | Externally bound task                  | 1280×800  | 375×812  |
-| 12  | Taskcore        | Agent                    | Agent Channels                         | 1280×800  | 375×812  |
+| 11  | Taskcore       | Task                     | Externally bound task                  | 1280×800  | 375×812  |
+| 12  | Taskcore       | Agent                    | Agent Channels                         | 1280×800  | 375×812  |
 
 ## Annotation and action notes
 
