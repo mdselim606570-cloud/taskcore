@@ -1,3 +1,4 @@
+import { toolInputVariantError } from "../contracts/tool-input-variants.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
@@ -221,6 +222,11 @@ export class TaskcoreSemanticDispatcher {
       );
       return this.#denial(call, "input_invalid", descriptor, context, decision);
     }
+    const variantError = toolInputVariantError(descriptor.operationId, call.input);
+    if (variantError !== null) {
+      decision = deniedDecision(decision, "input_invalid", variantError);
+      return this.#denial(call, "input_invalid", descriptor, context, decision);
+    }
 
     const inputReceipt = createTaskcoreSemanticInputReceipt({
       operationId: descriptor.operationId,
@@ -434,7 +440,9 @@ export class TaskcoreSemanticDispatcher {
     }
 
     const code = executed.code ?? "ok";
-    const references = normalizeTaskcoreSemanticReferences(executed.references);
+    const references = normalizeTaskcoreSemanticReferences(
+      executed.references,
+    );
     const resultReceipt = createTaskcoreSemanticResultReceipt({
       operationId: descriptor.operationId,
       callId: call.callId,
@@ -602,7 +610,9 @@ export class TaskcoreSemanticDispatcher {
       outcome: "duplicate",
       code: stored.code,
       retryable: false,
-      authorizationBoundary: taskcoreSemanticAuthorizationBoundary(stored.code),
+      authorizationBoundary: taskcoreSemanticAuthorizationBoundary(
+        stored.code,
+      ),
       operationReceiptId: stored.operationReceiptId,
       duplicateOfReceiptId: stored.operationReceiptId,
       ...(validRevision(stored.stateRevision)
@@ -643,7 +653,9 @@ export class TaskcoreSemanticDispatcher {
     }
   }
 
-  #identityDenial(call: TaskcoreSemanticToolCall): TaskcoreSemanticToolDenial {
+  #identityDenial(
+    call: TaskcoreSemanticToolCall,
+  ): TaskcoreSemanticToolDenial {
     return deepFreeze({
       ok: false,
       operationId: safeIdentity(call.operationId),
