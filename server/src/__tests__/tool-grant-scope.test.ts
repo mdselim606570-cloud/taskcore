@@ -109,15 +109,13 @@ suite("tool grant restrictions", () => {
       .update(principalPermissionGrants)
       .set({ scope: {} })
       .where(eq(principalPermissionGrants.principalId, fixture.agent.id));
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: fixture.company.id,
-        connectionId: fixture.connection.id,
-        kind: "organization",
-        status: "active",
-        isDefault: true,
-      });
+    await db.insert(connectionGrants).values({
+      companyId: fixture.company.id,
+      connectionId: fixture.connection.id,
+      kind: "organization",
+      status: "active",
+      isDefault: true,
+    });
     const calls: string[] = [];
     const service = createToolGatewayService(db, {
       remoteHttpRequest: async (_url, init) => {

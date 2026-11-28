@@ -80,14 +80,12 @@ it("does not report a connection when runtime readiness passes but provider auth
   ]);
 });
 it("probes native Grok credentials with the pinned prerequisite in the selected sandbox", async () => {
-  testEnvironment
-    .mockResolvedValueOnce(ready)
-    .mockResolvedValueOnce({
-      ...ready,
-      checks: [
-        { code: "grok_hello_probe_passed", level: "info", message: "Hello" },
-      ],
-    });
+  testEnvironment.mockResolvedValueOnce(ready).mockResolvedValueOnce({
+    ...ready,
+    checks: [
+      { code: "grok_hello_probe_passed", level: "info", message: "Hello" },
+    ],
+  });
   const result = await testAgentSetup({
     ...input,
     providerAdapter: "grok_local",

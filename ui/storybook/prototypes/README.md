@@ -109,7 +109,6 @@ Task submission is also intercepted locally and displays a confirmation without
 persisting a real issue. Fixture overrides and the temporary agent cache entry
 are cleaned up on unmount.
 
-
 ## Full agent configuration review
 
 **Agents / Configuration refresh** covers Overview, Instructions, Skills,

@@ -848,19 +848,17 @@ describeEmbeddedPostgres("plugin-managed agents", () => {
           .where(eq(plugins.id, pluginId));
       } else {
         const otherId = randomUUID();
-        await db
-          .insert(plugins)
-          .values({
-            id: otherId,
-            pluginKey: "taskcore.other-owner",
-            packageName: "other",
-            version: "0.1.0",
-            apiVersion: 1,
-            categories: [],
-            manifestJson: { ...pluginManifest, id: "taskcore.other-owner" },
-            status: "ready",
-            installOrder: 2,
-          });
+        await db.insert(plugins).values({
+          id: otherId,
+          pluginKey: "taskcore.other-owner",
+          packageName: "other",
+          version: "0.1.0",
+          apiVersion: 1,
+          categories: [],
+          manifestJson: { ...pluginManifest, id: "taskcore.other-owner" },
+          status: "ready",
+          installOrder: 2,
+        });
         await db
           .update(agents)
           .set({

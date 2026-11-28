@@ -23,7 +23,9 @@ const SKILL_ID = "skill-deep-research";
 const ORIGINAL_ID = "skill-deep-research"; // external original
 const FORK_ID = "skill-deep-research-copy"; // the editable fork
 
-function usageAgent(over: Partial<CompanySkillUsageAgent>): CompanySkillUsageAgent {
+function usageAgent(
+  over: Partial<CompanySkillUsageAgent>,
+): CompanySkillUsageAgent {
   return {
     id: "agent-1",
     name: "Reviewer",
@@ -38,7 +40,12 @@ function usageAgent(over: Partial<CompanySkillUsageAgent>): CompanySkillUsageAge
 
 const USAGE_AGENTS: CompanySkillUsageAgent[] = [
   usageAgent({ id: "agent-1", name: "Reviewer", urlKey: "reviewer" }),
-  usageAgent({ id: "agent-2", name: "Coder", urlKey: "coder", adapterType: "codex_local" }),
+  usageAgent({
+    id: "agent-2",
+    name: "Coder",
+    urlKey: "coder",
+    adapterType: "codex_local",
+  }),
   usageAgent({ id: "agent-3", name: "Planner", urlKey: "planner" }),
 ];
 
@@ -108,7 +115,9 @@ function makePrecheck(
   };
 }
 
-function makeForkSummary(over: Partial<CompanySkillForkSummary> = {}): CompanySkillForkSummary {
+function makeForkSummary(
+  over: Partial<CompanySkillForkSummary> = {},
+): CompanySkillForkSummary {
   return {
     id: "fork-existing",
     name: "Deep Research (copy)",
@@ -176,7 +185,9 @@ export const ReadOnlyBannerCTA: Story = {
           </Button>
         </div>
       </div>
-      <div className="px-3 py-1.5 font-mono text-xs text-muted-foreground">SKILL.md</div>
+      <div className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
+        SKILL.md
+      </div>
     </div>
   ),
 };
@@ -187,7 +198,12 @@ export const ForkDialogAgentsSwitchOn: Story = {
     const skill = makeSkill();
     return (
       <Seed skill={skill}>
-        <ForkSkillDialog companyId={COMPANY_ID} skill={skill} open onOpenChange={() => {}} />
+        <ForkSkillDialog
+          companyId={COMPANY_ID}
+          skill={skill}
+          open
+          onOpenChange={() => {}}
+        />
       </Seed>
     );
   },
@@ -198,8 +214,16 @@ export const ForkDialogNoAgents: Story = {
   render: () => {
     const skill = makeSkill({ usedByAgents: [], attachedAgentCount: 0 });
     return (
-      <Seed skill={skill} precheck={makePrecheck({ agentUsageCount: 0, usedByAgents: [] })}>
-        <ForkSkillDialog companyId={COMPANY_ID} skill={skill} open onOpenChange={() => {}} />
+      <Seed
+        skill={skill}
+        precheck={makePrecheck({ agentUsageCount: 0, usedByAgents: [] })}
+      >
+        <ForkSkillDialog
+          companyId={COMPANY_ID}
+          skill={skill}
+          open
+          onOpenChange={() => {}}
+        />
       </Seed>
     );
   },
@@ -212,7 +236,12 @@ export const ForkDialogExistingCopy: Story = {
     const skill = makeSkill({ existingForks: existing });
     return (
       <Seed skill={skill} precheck={makePrecheck({ existingForks: existing })}>
-        <ForkSkillDialog companyId={COMPANY_ID} skill={skill} open onOpenChange={() => {}} />
+        <ForkSkillDialog
+          companyId={COMPANY_ID}
+          skill={skill}
+          open
+          onOpenChange={() => {}}
+        />
       </Seed>
     );
   },
@@ -239,7 +268,10 @@ export const ForkedSkillHeader: Story = {
         <div className="flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2">
           <span className="text-base font-semibold">Deep Research (copy)</span>
           <Badge variant="secondary">Unsaved edits</Badge>
-          <SkillLineageChip companyId={COMPANY_ID} forkedFromSkillId={ORIGINAL_ID} />
+          <SkillLineageChip
+            companyId={COMPANY_ID}
+            forkedFromSkillId={ORIGINAL_ID}
+          />
           <AgentsUsingSkillBadge companyId={COMPANY_ID} skill={fork} />
         </div>
       </Seed>

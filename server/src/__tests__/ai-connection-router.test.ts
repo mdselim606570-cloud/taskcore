@@ -164,37 +164,31 @@ beforeAll(async () => {
     { id: companyId, name: "Router fixture", issuePrefix: "RTF" },
     { id: otherCompanyId, name: "Other", issuePrefix: "RTO" },
   ]);
-  await db
-    .insert(agents)
-    .values(
-      [agentId, secondAgentId].map((id) => ({
-        id,
-        companyId,
-        name: "Router agent",
-        adapterType: "taskcore_runner",
-      })),
-    );
-  await db
-    .insert(companyMemberships)
-    .values(
-      ["alice", "bob"].map((principalId) => ({
-        companyId,
-        principalId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      })),
-    );
-  await db
-    .insert(plugins)
-    .values({
-      id: pluginId,
-      pluginKey,
-      packageName: pluginKey,
-      version: "0.1.0",
-      manifestJson: manifest,
-      status: "ready",
-    });
+  await db.insert(agents).values(
+    [agentId, secondAgentId].map((id) => ({
+      id,
+      companyId,
+      name: "Router agent",
+      adapterType: "taskcore_runner",
+    })),
+  );
+  await db.insert(companyMemberships).values(
+    ["alice", "bob"].map((principalId) => ({
+      companyId,
+      principalId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    })),
+  );
+  await db.insert(plugins).values({
+    id: pluginId,
+    pluginKey,
+    packageName: pluginKey,
+    version: "0.1.0",
+    manifestJson: manifest,
+    status: "ready",
+  });
   const accounts = aiConnectionService(db);
   const codex = await accounts.save(
     companyId,
@@ -964,19 +958,17 @@ describe("durable, authorized connection routing", () => {
       { value: "fixture-reset-cache", preserveAiSessionEpoch: true },
       { userId: "alice" },
     );
-    const spy = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(
-        async () =>
-          new Response(
-            JSON.stringify({
-              five_hour: {
-                utilization: 12,
-                resets_at: new Date(Date.now() + 200).toISOString(),
-              },
-            }),
-          ),
-      );
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            five_hour: {
+              utilization: 12,
+              resets_at: new Date(Date.now() + 200).toISOString(),
+            },
+          }),
+        ),
+    );
     try {
       const pool = await makePool({
         mode: "usage_aware",

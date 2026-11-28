@@ -174,16 +174,14 @@ describe("native workspace finalization recovery", () => {
         status: "succeeded",
       })
       .returning();
-    await db
-      .insert(workspaceOperations)
-      .values({
-        companyId,
-        heartbeatRunId: seeded.runId,
-        issueId: seeded.issueId,
-        phase: "workspace_finalize",
-        status: "failed",
-        createdAt: new Date(Date.now() + 1000),
-      });
+    await db.insert(workspaceOperations).values({
+      companyId,
+      heartbeatRunId: seeded.runId,
+      issueId: seeded.issueId,
+      phase: "workspace_finalize",
+      status: "failed",
+      createdAt: new Date(Date.now() + 1000),
+    });
     const operation = await resumeNativeWorkspaceFinalization({
       db,
       runId: seeded.runId,
@@ -204,16 +202,14 @@ describe("native workspace finalization recovery", () => {
         executionWorkspaceId: randomUUID(),
         title: "Delayed recovery admission",
       });
-      await db
-        .insert(workspaceOperations)
-        .values({
-          companyId,
-          heartbeatRunId: seeded.runId,
-          issueId: seeded.issueId,
-          phase: "workspace_finalize",
-          status: "failed",
-          stderrExcerpt: "workspace_sync_out_unsafe_archive\n",
-        });
+      await db.insert(workspaceOperations).values({
+        companyId,
+        heartbeatRunId: seeded.runId,
+        issueId: seeded.issueId,
+        phase: "workspace_finalize",
+        status: "failed",
+        stderrExcerpt: "workspace_sync_out_unsafe_archive\n",
+      });
       // A sweep can select its run before live copyback publishes this outcome,
       // then enter the export path only after the live owner releases its lock.
       await db
@@ -499,15 +495,13 @@ describe("native workspace finalization recovery", () => {
       executionWorkspaceId: randomUUID(),
       title: "Dead copyback controller",
     });
-    await db
-      .insert(workspaceOperations)
-      .values({
-        companyId,
-        heartbeatRunId: seeded.runId,
-        issueId: seeded.issueId,
-        phase: "workspace_finalize",
-        status: "succeeded",
-      });
+    await db.insert(workspaceOperations).values({
+      companyId,
+      heartbeatRunId: seeded.runId,
+      issueId: seeded.issueId,
+      phase: "workspace_finalize",
+      status: "succeeded",
+    });
     const child = spawn(
       process.execPath,
       ["-e", "setInterval(() => {}, 1000)"],

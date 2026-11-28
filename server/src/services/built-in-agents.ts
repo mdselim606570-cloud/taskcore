@@ -1503,21 +1503,19 @@ export function builtInAgentService(db: Db) {
           },
           tx,
         );
-        await tx
-          .insert(activityLog)
-          .values({
-            companyId: agent.companyId,
-            actorType: "system",
-            actorId: "built-in-reconcile",
-            action: "agent.files_updated",
-            entityType: "agent",
-            entityId: agent.id,
-            details: {
-              source: "built-in-stock-update",
-              bundleKey: definition.key,
-              stockHash: stock,
-            },
-          });
+        await tx.insert(activityLog).values({
+          companyId: agent.companyId,
+          actorType: "system",
+          actorId: "built-in-reconcile",
+          action: "agent.files_updated",
+          entityType: "agent",
+          entityId: agent.id,
+          details: {
+            source: "built-in-stock-update",
+            bundleKey: definition.key,
+            stockHash: stock,
+          },
+        });
         return stockState({
           resourceKind: "instructions",
           resourceKey: "AGENTS.md",

@@ -32,7 +32,9 @@ vi.mock("@/api/smokeLab", () => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+  Link: ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
 }));
 
 vi.mock("@/context/ToastContext", () => ({
@@ -122,7 +124,9 @@ describe("SmokeLabTab", () => {
     });
     listRunsMock.mockResolvedValue({ runs: [RUN] });
     getRunMock.mockResolvedValue({ run: RUN, steps: STEPS });
-    createRunMock.mockResolvedValue({ run: { ...RUN, id: "run-2", status: "running" } });
+    createRunMock.mockResolvedValue({
+      run: { ...RUN, id: "run-2", status: "running" },
+    });
   });
 
   afterEach(() => {
@@ -132,7 +136,9 @@ describe("SmokeLabTab", () => {
   });
 
   async function render() {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     root = createRoot(container);
     await act(async () => {
       root.render(
@@ -157,7 +163,9 @@ describe("SmokeLabTab", () => {
   it("renders services with the resolved URL, demo credentials, and the P1–P7 matrix when enabled", async () => {
     await render();
 
-    expect(container.querySelector('[data-testid="smoke-lab-tab"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="smoke-lab-tab"]'),
+    ).not.toBeNull();
     // Resolved URL printed verbatim — never an assumed port.
     expect(container.textContent).toContain(
       "http://127.0.0.1:3100/api/companies/company-1/smoke-lab/oauth/authorize",
@@ -189,6 +197,9 @@ describe("SmokeLabTab", () => {
     });
     await flushReact();
 
-    expect(createRunMock).toHaveBeenCalledWith("company-1", { trigger: "manual", summary: {} });
+    expect(createRunMock).toHaveBeenCalledWith("company-1", {
+      trigger: "manual",
+      summary: {},
+    });
   });
 });

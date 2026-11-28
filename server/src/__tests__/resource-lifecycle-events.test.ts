@@ -62,13 +62,11 @@ describePostgres("Resource lifecycle events", () => {
     vi.stubEnv("TASKCORE_MANAGED_CONFIG", undefined);
     vi.stubEnv("TASKCORE_CLOUD_TENANT_SERVER_TOKEN", undefined);
     companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Lifecycle fixture",
-        issuePrefix: `L${companyId.replaceAll("-", "").slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Lifecycle fixture",
+      issuePrefix: `L${companyId.replaceAll("-", "").slice(0, 6)}`,
+    });
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -247,14 +245,12 @@ describePostgres("Resource lifecycle events", () => {
   it("records every pause/resume cycle and termination in resource order, without duplicate hooks", async () => {
     const agent = await createAgent();
     const service = agentService(db);
-    await db
-      .insert(agentApiKeys)
-      .values({
-        agentId: agent.id,
-        companyId,
-        name: "Lifecycle key",
-        keyHash: "fixture-hash",
-      });
+    await db.insert(agentApiKeys).values({
+      agentId: agent.id,
+      companyId,
+      name: "Lifecycle key",
+      keyHash: "fixture-hash",
+    });
     await Promise.all(Array.from({ length: 4 }, () => service.pause(agent.id)));
     await Promise.all(
       Array.from({ length: 4 }, () => service.resume(agent.id)),
@@ -301,17 +297,15 @@ describePostgres("Resource lifecycle events", () => {
   it("records budget pause and resume hooks without replaying repeated budget evaluation", async () => {
     const agent = await createAgent();
     const service = budgetService(db);
-    await db
-      .insert(budgetPolicies)
-      .values({
-        companyId,
-        scopeType: "agent",
-        scopeId: agent.id,
-        metric: "billed_cents",
-        windowKind: "calendar_month_utc",
-        amount: 100,
-        notifyEnabled: false,
-      });
+    await db.insert(budgetPolicies).values({
+      companyId,
+      scopeType: "agent",
+      scopeId: agent.id,
+      metric: "billed_cents",
+      windowKind: "calendar_month_utc",
+      amount: 100,
+      notifyEnabled: false,
+    });
     const [event] = await db
       .insert(costEvents)
       .values({
@@ -347,14 +341,12 @@ describePostgres("Resource lifecycle events", () => {
     const agent = await createAgent();
     const paused = await createAgent();
     await agentService(db).pause(paused.id);
-    await db
-      .insert(agentApiKeys)
-      .values({
-        agentId: agent.id,
-        companyId,
-        name: "Retained key",
-        keyHash: "fixture-retained-hash",
-      });
+    await db.insert(agentApiKeys).values({
+      agentId: agent.id,
+      companyId,
+      name: "Retained key",
+      keyHash: "fixture-retained-hash",
+    });
     const before = await events();
     await db.execute(
       sql`ALTER TABLE resource_lifecycle_events ADD CONSTRAINT fixture_reject_hook CHECK (false) NOT VALID`,
@@ -480,13 +472,11 @@ describePostgres("Resource lifecycle events", () => {
     await recordResourceCreationEvent(db, companyId, "agent", id);
     await recordResourceCreationEvent(db, companyId, "project", id);
     const otherCompanyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: otherCompanyId,
-        name: "Other company",
-        issuePrefix: "OTHER",
-      });
+    await db.insert(companies).values({
+      id: otherCompanyId,
+      name: "Other company",
+      issuePrefix: "OTHER",
+    });
     await recordResourceCreationEvent(db, otherCompanyId, "agent", id);
     expect(await events()).toHaveLength(2);
     expect(
@@ -699,14 +689,12 @@ describePostgres("Resource lifecycle events", () => {
       .insert(projects)
       .values({ companyId, name: "Restored baseline" })
       .returning();
-    await db
-      .insert(resourceLifecycleEvents)
-      .values({
-        companyId,
-        resourceType: "project",
-        resourceId: restored.id,
-        action: "archive",
-      });
+    await db.insert(resourceLifecycleEvents).values({
+      companyId,
+      resourceType: "project",
+      resourceId: restored.id,
+      action: "archive",
+    });
     const existing = await createAgent();
     const [earlyPause] = await db
       .insert(resourceLifecycleEvents)
@@ -894,14 +882,12 @@ describePostgres("Resource lifecycle events", () => {
       })),
     );
     const first = await inbox.list(companyId, 100);
-    await db
-      .insert(resourceLifecycleEvents)
-      .values({
-        companyId,
-        resourceType: "agent",
-        resourceId: first[0].resourceId,
-        action: "pause",
-      });
+    await db.insert(resourceLifecycleEvents).values({
+      companyId,
+      resourceType: "agent",
+      resourceId: first[0].resourceId,
+      action: "pause",
+    });
     const next = await inbox.list(companyId, 100, first.at(-1)!.id);
     expect(next).toHaveLength(1);
     expect(next[0].resourceId).not.toBe(first[0].resourceId);

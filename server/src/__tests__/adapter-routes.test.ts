@@ -620,12 +620,10 @@ describe("adapter routes", () => {
     );
 
     const app = createApp({ isInstanceAdmin: true });
-    const res = await request(app)
-      .post("/api/adapters/install")
-      .send({
-        packageName: "/tmp/fake-hot-install-adapter",
-        isLocalPath: true,
-      });
+    const res = await request(app).post("/api/adapters/install").send({
+      packageName: "/tmp/fake-hot-install-adapter",
+      isLocalPath: true,
+    });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.type).toBe(HOT_INSTALL_TYPE);

@@ -1,4 +1,7 @@
-import type { StatusCardRefreshPolicy, StatusCardUpdate } from "@taskcore/shared";
+import type {
+  StatusCardRefreshPolicy,
+  StatusCardUpdate,
+} from "@taskcore/shared";
 
 /** "1.1k tok" / "940 tok" — compact token count for footers and chips. */
 export function formatTokens(tokens: number | null | undefined): string | null {
@@ -51,11 +54,16 @@ export function rollupUpdates(updates: StatusCardUpdate[]): StatusCardRollup {
  * Today-scoped rollup — only updates started since the start of the UTC
  * calendar day, matching the server-side daily token cap boundary.
  */
-export function rollupUpdatesToday(updates: StatusCardUpdate[], now = new Date()): StatusCardRollup {
+export function rollupUpdatesToday(
+  updates: StatusCardUpdate[],
+  now = new Date(),
+): StatusCardRollup {
   const startOfDay = new Date(now);
   startOfDay.setUTCHours(0, 0, 0, 0);
   const startMs = startOfDay.getTime();
-  return accumulate(updates.filter((update) => new Date(update.startedAt).getTime() >= startMs));
+  return accumulate(
+    updates.filter((update) => new Date(update.startedAt).getTime() >= startMs),
+  );
 }
 
 // Rough per-update estimates for the create/settings cost preview. These anchor
@@ -93,7 +101,9 @@ export interface StatusCardCostEstimate {
  * policy. Reacts to mode (manual / interval / reactive), interval, active
  * hours, and the daily token cap.
  */
-export function estimateStatusCardCost(policy: StatusCardRefreshPolicy): StatusCardCostEstimate {
+export function estimateStatusCardCost(
+  policy: StatusCardRefreshPolicy,
+): StatusCardCostEstimate {
   if (policy.mode === "manual") {
     const cost = `${formatCents(EST_FULL_CENTS)} · ${formatTokens(EST_FULL_TOKENS)}`;
     return {
@@ -117,7 +127,8 @@ export function estimateStatusCardCost(policy: StatusCardRefreshPolicy): StatusC
   }
 
   const cap = policy.dailyTokenCap ?? null;
-  const maxByCap = cap !== null ? Math.floor(cap / EST_INCREMENTAL_TOKENS) : Infinity;
+  const maxByCap =
+    cap !== null ? Math.floor(cap / EST_INCREMENTAL_TOKENS) : Infinity;
   const effective = Math.max(0, Math.min(maxPerDay, maxByCap));
   const cappedByTokenCap = cap !== null && maxByCap < maxPerDay;
 
@@ -136,7 +147,10 @@ export function estimateStatusCardCost(policy: StatusCardRefreshPolicy): StatusC
 }
 
 /** "0.4k in / 0.2k out" — the per-update token split shown in history rows. */
-export function formatTokenSplit(inputTokens: number, outputTokens: number): string {
+export function formatTokenSplit(
+  inputTokens: number,
+  outputTokens: number,
+): string {
   const fmt = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`);
   return `${fmt(inputTokens)} in / ${fmt(outputTokens)} out`;
 }

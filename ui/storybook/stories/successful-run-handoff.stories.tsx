@@ -19,12 +19,23 @@ function ActivityExample({ action }: { action: string }) {
   const tone = successfulRunHandoffActivityTone(action);
   const isWarning = action !== SUCCESSFUL_RUN_HANDOFF_RESOLVED_ACTION;
   return (
-    <div className={cn("space-y-1.5 rounded-lg border px-3 py-2 text-xs", tone.className)}>
+    <div
+      className={cn(
+        "space-y-1.5 rounded-lg border px-3 py-2 text-xs",
+        tone.className,
+      )}
+    >
       <div className="flex items-center gap-1.5">
-        {isWarning ? <AlertTriangle className={cn("h-3.5 w-3.5 shrink-0", tone.iconClassName)} /> : null}
+        {isWarning ? (
+          <AlertTriangle
+            className={cn("h-3.5 w-3.5 shrink-0", tone.iconClassName)}
+          />
+        ) : null}
         <Identity name="System" size="sm" />
         <span>{formatIssueActivityAction(action)}</span>
-        <span className="ml-auto shrink-0">{relativeTime(new Date(Date.now() - 3 * 60_000))}</span>
+        <span className="ml-auto shrink-0">
+          {relativeTime(new Date(Date.now() - 3 * 60_000))}
+        </span>
       </div>
     </div>
   );
@@ -63,7 +74,8 @@ function handoffIssue() {
       sourceRunId: "9cdba892-c7ca-4d93-8604-4843873b127c",
       correctiveRunId: "61fdb79b-8012-4676-ac71-2971830e126a",
       assigneeAgentId: "agent-codex",
-      detectedProgressSummary: "Updated the plan and created the first implementation notes.",
+      detectedProgressSummary:
+        "Updated the plan and created the first implementation notes.",
       createdAt: new Date(),
     },
   });
@@ -88,12 +100,20 @@ function handoffIssueInFlight() {
   });
 }
 
-function StoryFrame({ children, title = "Board-visible handoff states" }: { children: ReactNode; title?: string }) {
+function StoryFrame({
+  children,
+  title = "Board-visible handoff states",
+}: {
+  children: ReactNode;
+  title?: string;
+}) {
   return (
     <main className="min-h-screen bg-background p-4 text-foreground sm:p-8">
       <div className="mx-auto max-w-6xl space-y-5">
         <div>
-          <div className="text-xs font-medium uppercase text-muted-foreground">Successful-run next-step review</div>
+          <div className="text-xs font-medium uppercase text-muted-foreground">
+            Successful-run next-step review
+          </div>
           <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
         </div>
         {children}
@@ -106,7 +126,9 @@ function PinnedNoticePanel() {
   const issue = handoffIssue();
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">A. Pinned needs-next-step notice</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        A. Pinned needs-next-step notice
+      </div>
       <IssueBlockedNotice
         issueStatus="in_progress"
         blockers={[]}
@@ -147,7 +169,9 @@ function HandoffLivenessComparisonPanel() {
 function ActivityEventsPanel() {
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">B. Activity stream events</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        B. Activity stream events
+      </div>
       <div className="space-y-2">
         <ActivityExample action={SUCCESSFUL_RUN_HANDOFF_REQUIRED_ACTION} />
         <ActivityExample action="issue.successful_run_handoff_resolved" />
@@ -161,7 +185,9 @@ function IssueCardPanel() {
   const issue = handoffIssue();
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">C. Issue card indicator</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        C. Issue card indicator
+      </div>
       <KanbanBoard
         issues={[
           issue,
@@ -185,7 +211,9 @@ function IssueCardPanel() {
 function EscalationCommentPanel() {
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">D. Escalation comment callout</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        D. Escalation comment callout
+      </div>
       <SuccessfulRunHandoffCommentCallout
         text={[
           "Taskcore exhausted the bounded successful-run handoff correction for this issue, but it still has no valid issue disposition.",
@@ -210,11 +238,19 @@ function EscalationCommentPanel() {
 }
 
 function SuccessfulRunHandoffPinnedNotice() {
-  return <StoryFrame title="Pinned needs-next-step notice"><PinnedNoticePanel /></StoryFrame>;
+  return (
+    <StoryFrame title="Pinned needs-next-step notice">
+      <PinnedNoticePanel />
+    </StoryFrame>
+  );
 }
 
 function SuccessfulRunHandoffInFlightNoticeStory() {
-  return <StoryFrame title="Calm in-flight notice"><InFlightNoticePanel /></StoryFrame>;
+  return (
+    <StoryFrame title="Calm in-flight notice">
+      <InFlightNoticePanel />
+    </StoryFrame>
+  );
 }
 
 function SuccessfulRunHandoffLivenessComparison() {
@@ -226,15 +262,27 @@ function SuccessfulRunHandoffLivenessComparison() {
 }
 
 function SuccessfulRunHandoffActivityEvents() {
-  return <StoryFrame title="Activity stream events"><ActivityEventsPanel /></StoryFrame>;
+  return (
+    <StoryFrame title="Activity stream events">
+      <ActivityEventsPanel />
+    </StoryFrame>
+  );
 }
 
 function SuccessfulRunHandoffIssueCard() {
-  return <StoryFrame title="Issue card indicator"><IssueCardPanel /></StoryFrame>;
+  return (
+    <StoryFrame title="Issue card indicator">
+      <IssueCardPanel />
+    </StoryFrame>
+  );
 }
 
 function SuccessfulRunHandoffEscalationComment() {
-  return <StoryFrame title="Escalation comment callout"><EscalationCommentPanel /></StoryFrame>;
+  return (
+    <StoryFrame title="Escalation comment callout">
+      <EscalationCommentPanel />
+    </StoryFrame>
+  );
 }
 
 const meta = {
@@ -250,10 +298,22 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const AllStates: Story = {};
-export const PinnedNotice: Story = { render: () => <SuccessfulRunHandoffPinnedNotice /> };
+export const PinnedNotice: Story = {
+  render: () => <SuccessfulRunHandoffPinnedNotice />,
+};
 /** Handoff required, but a correction run is live — no alarm. */
-export const InFlightNotice: Story = { render: () => <SuccessfulRunHandoffInFlightNoticeStory /> };
-export const LivenessComparison: Story = { render: () => <SuccessfulRunHandoffLivenessComparison /> };
-export const ActivityEvents: Story = { render: () => <SuccessfulRunHandoffActivityEvents /> };
-export const IssueCardIndicator: Story = { render: () => <SuccessfulRunHandoffIssueCard /> };
-export const EscalationComment: Story = { render: () => <SuccessfulRunHandoffEscalationComment /> };
+export const InFlightNotice: Story = {
+  render: () => <SuccessfulRunHandoffInFlightNoticeStory />,
+};
+export const LivenessComparison: Story = {
+  render: () => <SuccessfulRunHandoffLivenessComparison />,
+};
+export const ActivityEvents: Story = {
+  render: () => <SuccessfulRunHandoffActivityEvents />,
+};
+export const IssueCardIndicator: Story = {
+  render: () => <SuccessfulRunHandoffIssueCard />,
+};
+export const EscalationComment: Story = {
+  render: () => <SuccessfulRunHandoffEscalationComment />,
+};

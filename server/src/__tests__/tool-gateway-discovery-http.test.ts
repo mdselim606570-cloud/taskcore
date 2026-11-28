@@ -30,15 +30,13 @@ suite("MCP discovery over HTTP", () => {
 
   it("finishes an admitted provider call when token cleanup runs during dispatch", async () => {
     const fixture = await createListingFixture(db, 6);
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: fixture.company.id,
-        connectionId: fixture.connection.id,
-        kind: "organization",
-        status: "active",
-        isDefault: true,
-      });
+    await db.insert(connectionGrants).values({
+      companyId: fixture.company.id,
+      connectionId: fixture.connection.id,
+      kind: "organization",
+      status: "active",
+      isDefault: true,
+    });
     let calls = 0;
     const gateway = createToolGatewayService(db, {
       remoteHttpRequest: async (_url, init) => {

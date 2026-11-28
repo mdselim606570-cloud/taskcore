@@ -1,6 +1,9 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { FrontmatterPanel, type FrontmatterPanelChange } from "@/components/FrontmatterPanel";
+import {
+  FrontmatterPanel,
+  type FrontmatterPanelChange,
+} from "@/components/FrontmatterPanel";
 
 /**
  * Stories for the Skill Studio FrontmatterPanel (PAP-13155, Option B of
@@ -33,7 +36,9 @@ function Harness({
       <div className="rounded-(--rad-8) border border-border">
         {/* Mimic the Studio file-path + Save toolbar that sits above the panel. */}
         <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
-          <span className="truncate font-mono text-xs text-muted-foreground">{fileName} · v3</span>
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            {fileName} · v3
+          </span>
           <span className="text-xs text-muted-foreground">Save</span>
         </div>
         <FrontmatterPanel
@@ -46,10 +51,14 @@ function Harness({
           onChange={onChange}
         />
         {/* Stand-in for the rich MarkdownEditor body below the panel. */}
-        <div className="px-3 py-6 text-sm text-muted-foreground"># Skill body (rich editor)…</div>
+        <div className="px-3 py-6 text-sm text-muted-foreground">
+          # Skill body (rich editor)…
+        </div>
       </div>
       <pre className="mt-3 max-w-full overflow-auto rounded-(--rad-6) bg-muted/40 p-2 text-[10px] leading-relaxed text-muted-foreground">
-        {state.hasFrontmatter ? `---\n${state.frontmatterText}\n---` : "(no frontmatter)"}
+        {state.hasFrontmatter
+          ? `---\n${state.frontmatterText}\n---`
+          : "(no frontmatter)"}
       </pre>
     </div>
   );
@@ -95,7 +104,11 @@ version-tag: beta`,
 export const YamlRoundTrippable: Story = {
   args: { frontmatterText: FULL_SKILL, hasFrontmatter: true },
   parameters: {
-    docs: { description: { story: "Round-trippable — switch to the YAML tab to edit raw." } },
+    docs: {
+      description: {
+        story: "Round-trippable — switch to the YAML tab to edit raw.",
+      },
+    },
   },
 };
 
@@ -166,7 +179,11 @@ export const NoFrontmatterSkill: Story = {
 
 /** 9b. No frontmatter on a reference file — add seeds an empty block. */
 export const NoFrontmatterReference: Story = {
-  args: { frontmatterText: "", hasFrontmatter: false, fileName: "reference/notes.md" },
+  args: {
+    frontmatterText: "",
+    hasFrontmatter: false,
+    fileName: "reference/notes.md",
+  },
 };
 
 /** 10. Read-only variant — fields shown, no edit affordances. */

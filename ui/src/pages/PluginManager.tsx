@@ -8,7 +8,15 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { PluginRecord } from "@taskcore/shared";
 import { Link } from "@/lib/router";
-import { AlertTriangle, FlaskConical, Plus, Power, Puzzle, Settings, Trash } from "lucide-react";
+import {
+  AlertTriangle,
+  FlaskConical,
+  Plus,
+  Power,
+  Puzzle,
+  Settings,
+  Trash,
+} from "lucide-react";
 import { useCompany } from "@/context/CompanyContext";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { pluginsApi } from "@/api/plugins";
@@ -40,7 +48,10 @@ function firstNonEmptyLine(value: string | null | undefined): string | null {
 }
 
 function getPluginErrorSummary(plugin: PluginRecord): string {
-  return firstNonEmptyLine(plugin.lastError) ?? "Plugin entered an error state without a stored error message.";
+  return (
+    firstNonEmptyLine(plugin.lastError) ??
+    "Plugin entered an error state without a stored error message."
+  );
 }
 
 function isExperimentalPluginIdentity(input: {
@@ -53,8 +64,13 @@ function isExperimentalPluginIdentity(input: {
 
   const packageName = input.packageName ?? "";
   const packagePath = input.packagePath ?? "";
-  if (packageName.includes("sandbox") || packagePath.includes("sandbox")) return true;
-  return input.manifestJson?.environmentDrivers?.some((driver) => driver.kind === "sandbox_provider") === true;
+  if (packageName.includes("sandbox") || packagePath.includes("sandbox"))
+    return true;
+  return (
+    input.manifestJson?.environmentDrivers?.some(
+      (driver) => driver.kind === "sandbox_provider",
+    ) === true
+  );
 }
 
 function ExperimentalBadge() {
@@ -93,9 +109,12 @@ export function PluginManager() {
 
   const [installPackage, setInstallPackage] = useState("");
   const [installDialogOpen, setInstallDialogOpen] = useState(false);
-  const [uninstallPluginId, setUninstallPluginId] = useState<string | null>(null);
+  const [uninstallPluginId, setUninstallPluginId] = useState<string | null>(
+    null,
+  );
   const [uninstallPluginName, setUninstallPluginName] = useState<string>("");
-  const [errorDetailsPlugin, setErrorDetailsPlugin] = useState<PluginRecord | null>(null);
+  const [errorDetailsPlugin, setErrorDetailsPlugin] =
+    useState<PluginRecord | null>(null);
 
   useEffect(() => {
     setBreadcrumbs([
@@ -105,7 +124,11 @@ export function PluginManager() {
     ]);
   }, [selectedCompany?.name, setBreadcrumbs]);
 
-  const { data: plugins, isLoading, error } = useQuery({
+  const {
+    data: plugins,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: queryKeys.plugins.all,
     queryFn: () => pluginsApi.list(),
   });
@@ -118,12 +141,17 @@ export function PluginManager() {
   const invalidatePluginQueries = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.plugins.all });
     queryClient.invalidateQueries({ queryKey: queryKeys.plugins.examples });
-    queryClient.invalidateQueries({ queryKey: queryKeys.plugins.uiContributions });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.plugins.uiContributions,
+    });
   };
 
   const installMutation = useMutation({
-    mutationFn: (params: { packageName: string; version?: string; isLocalPath?: boolean }) =>
-      pluginsApi.install(params),
+    mutationFn: (params: {
+      packageName: string;
+      version?: string;
+      isLocalPath?: boolean;
+    }) => pluginsApi.install(params),
     onSuccess: () => {
       invalidatePluginQueries();
       setInstallDialogOpen(false);
@@ -131,7 +159,11 @@ export function PluginManager() {
       pushToast({ title: "Plugin installed successfully", tone: "success" });
     },
     onError: (err: Error) => {
-      pushToast({ title: "Failed to install plugin", body: err.message, tone: "error" });
+      pushToast({
+        title: "Failed to install plugin",
+        body: err.message,
+        tone: "error",
+      });
     },
   });
 
@@ -142,7 +174,11 @@ export function PluginManager() {
       pushToast({ title: "Plugin uninstalled successfully", tone: "success" });
     },
     onError: (err: Error) => {
-      pushToast({ title: "Failed to uninstall plugin", body: err.message, tone: "error" });
+      pushToast({
+        title: "Failed to uninstall plugin",
+        body: err.message,
+        tone: "error",
+      });
     },
   });
 
@@ -153,7 +189,11 @@ export function PluginManager() {
       pushToast({ title: "Plugin enabled", tone: "success" });
     },
     onError: (err: Error) => {
-      pushToast({ title: "Failed to enable plugin", body: err.message, tone: "error" });
+      pushToast({
+        title: "Failed to enable plugin",
+        body: err.message,
+        tone: "error",
+      });
     },
   });
 
@@ -164,29 +204,50 @@ export function PluginManager() {
       pushToast({ title: "Plugin disabled", tone: "info" });
     },
     onError: (err: Error) => {
-      pushToast({ title: "Failed to disable plugin", body: err.message, tone: "error" });
+      pushToast({
+        title: "Failed to disable plugin",
+        body: err.message,
+        tone: "error",
+      });
     },
   });
 
   const installedPlugins = plugins ?? [];
   const bundledPlugins = bundledQuery.data ?? [];
-  const installedByPackageName = new Map(installedPlugins.map((plugin) => [plugin.packageName, plugin]));
-  const bundledByPackageName = new Map(bundledPlugins.map((plugin) => [plugin.packageName, plugin]));
+  const installedByPackageName = new Map(
+    installedPlugins.map((plugin) => [plugin.packageName, plugin]),
+  );
+  const bundledByPackageName = new Map(
+    bundledPlugins.map((plugin) => [plugin.packageName, plugin]),
+  );
   // Scope the in-section banner to bundled (local-path) installs so an npm-dialog
   // install failure does not surface its error in the bundled-plugins section.
   const installErrorMessage = installMutation.variables?.isLocalPath
-    ? installMutation.error?.message ?? null
+    ? (installMutation.error?.message ?? null)
     : null;
   const errorSummaryByPluginId = useMemo(
     () =>
       new Map(
-        installedPlugins.map((plugin) => [plugin.id, getPluginErrorSummary(plugin)])
+        installedPlugins.map((plugin) => [
+          plugin.id,
+          getPluginErrorSummary(plugin),
+        ]),
       ),
-    [installedPlugins]
+    [installedPlugins],
   );
 
-  if (isLoading) return <div className="p-4 text-sm text-muted-foreground">Loading plugins...</div>;
-  if (error) return <div className="p-4 text-sm text-destructive">Failed to load plugins.</div>;
+  if (isLoading)
+    return (
+      <div className="p-4 text-sm text-muted-foreground">
+        Loading plugins...
+      </div>
+    );
+  if (error)
+    return (
+      <div className="p-4 text-sm text-destructive">
+        Failed to load plugins.
+      </div>
+    );
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -195,7 +256,7 @@ export function PluginManager() {
           <Puzzle className="h-6 w-6 text-muted-foreground" />
           <h1 className="text-xl font-semibold">Plugin Manager</h1>
         </div>
-        
+
         <Dialog open={installDialogOpen} onOpenChange={setInstallDialogOpen}>
           <DialogTrigger asChild>
             <Button size="sm" className="gap-2">
@@ -222,9 +283,16 @@ export function PluginManager() {
               </div>
             </div>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setInstallDialogOpen(false)}>Cancel</Button>
               <Button
-                onClick={() => installMutation.mutate({ packageName: installPackage })}
+                variant="outline"
+                onClick={() => setInstallDialogOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() =>
+                  installMutation.mutate({ packageName: installPackage })
+                }
                 disabled={!installPackage || installMutation.isPending}
               >
                 {installMutation.isPending ? "Installing..." : "Install"}
@@ -240,7 +308,8 @@ export function PluginManager() {
           <div className="space-y-1 text-sm">
             <p className="font-medium text-foreground">Plugins are alpha.</p>
             <p className="text-muted-foreground">
-              The plugin runtime and API surface are still changing. Expect breaking changes while this feature settles.
+              The plugin runtime and API surface are still changing. Expect
+              breaking changes while this feature settles.
             </p>
           </div>
         </div>
@@ -260,93 +329,127 @@ export function PluginManager() {
         )}
 
         {bundledQuery.isLoading ? (
-          <div className="text-sm text-muted-foreground">Loading bundled plugins...</div>
+          <div className="text-sm text-muted-foreground">
+            Loading bundled plugins...
+          </div>
         ) : bundledQuery.error ? (
-          <div className="text-sm text-destructive">Failed to load bundled plugins.</div>
+          <div className="text-sm text-destructive">
+            Failed to load bundled plugins.
+          </div>
         ) : bundledPlugins.length === 0 ? (
           <div className="rounded-md border border-dashed px-4 py-3 text-sm text-muted-foreground">
             No bundled plugins were found in this checkout.
           </div>
         ) : (
           <Card className="block py-0">
-          <ul className="divide-y">
-            {bundledPlugins.map((bundledPlugin) => {
-              const installedPlugin = installedByPackageName.get(bundledPlugin.packageName);
-              const installPending =
-                installMutation.isPending &&
-                installMutation.variables?.isLocalPath &&
-                installMutation.variables.packageName === bundledPlugin.localPath;
+            <ul className="divide-y">
+              {bundledPlugins.map((bundledPlugin) => {
+                const installedPlugin = installedByPackageName.get(
+                  bundledPlugin.packageName,
+                );
+                const installPending =
+                  installMutation.isPending &&
+                  installMutation.variables?.isLocalPath &&
+                  installMutation.variables.packageName ===
+                    bundledPlugin.localPath;
 
-              return (
-                <li key={bundledPlugin.packageName}>
-                  <div className="flex items-center gap-4 px-4 py-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{bundledPlugin.displayName}</span>
-                        <Badge variant="outline">
-                          {bundledPlugin.tag === "first-party" ? "First-party" : "Example"}
-                        </Badge>
-                        {isExperimentalPluginIdentity({
-                          packageName: bundledPlugin.packageName,
-                          packagePath: bundledPlugin.localPath,
-                          bundledExperimental: bundledPlugin.experimental,
-                        }) && <ExperimentalBadge />}
-                        {installedPlugin ? (
-                          <Badge
-                            variant={installedPlugin.status === "ready" ? "default" : "secondary"}
-                            className={installedPlugin.status === "ready" ? "bg-green-600 hover:bg-green-700" : ""}
-                          >
-                            {installedPlugin.status}
+                return (
+                  <li key={bundledPlugin.packageName}>
+                    <div className="flex items-center gap-4 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">
+                            {bundledPlugin.displayName}
+                          </span>
+                          <Badge variant="outline">
+                            {bundledPlugin.tag === "first-party"
+                              ? "First-party"
+                              : "Example"}
                           </Badge>
+                          {isExperimentalPluginIdentity({
+                            packageName: bundledPlugin.packageName,
+                            packagePath: bundledPlugin.localPath,
+                            bundledExperimental: bundledPlugin.experimental,
+                          }) && <ExperimentalBadge />}
+                          {installedPlugin ? (
+                            <Badge
+                              variant={
+                                installedPlugin.status === "ready"
+                                  ? "default"
+                                  : "secondary"
+                              }
+                              className={
+                                installedPlugin.status === "ready"
+                                  ? "bg-green-600 hover:bg-green-700"
+                                  : ""
+                              }
+                            >
+                              {installedPlugin.status}
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary">Not installed</Badge>
+                          )}
+                        </div>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {bundledPlugin.description}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {bundledPlugin.packageName}
+                        </p>
+                        {installPending &&
+                          !bundledPlugin.hasBuiltEntrypoints && (
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              Building plugin...
+                            </p>
+                          )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {installedPlugin ? (
+                          <>
+                            {installedPlugin.status !== "ready" && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={enableMutation.isPending}
+                                onClick={() =>
+                                  enableMutation.mutate(installedPlugin.id)
+                                }
+                              >
+                                Enable
+                              </Button>
+                            )}
+                            <Button variant="outline" size="sm" asChild>
+                              <Link
+                                to={`/company/settings/instance/plugins/${installedPlugin.id}`}
+                              >
+                                {installedPlugin.status === "ready"
+                                  ? "Open Settings"
+                                  : "Review"}
+                              </Link>
+                            </Button>
+                          </>
                         ) : (
-                          <Badge variant="secondary">Not installed</Badge>
+                          <Button
+                            size="sm"
+                            disabled={
+                              installPending || installMutation.isPending
+                            }
+                            onClick={() =>
+                              installMutation.mutate({
+                                packageName: bundledPlugin.localPath,
+                                isLocalPath: true,
+                              })
+                            }
+                          >
+                            {installPending ? "Installing..." : "Install"}
+                          </Button>
                         )}
                       </div>
-                      <p className="mt-1 text-sm text-muted-foreground">{bundledPlugin.description}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">{bundledPlugin.packageName}</p>
-                      {installPending && !bundledPlugin.hasBuiltEntrypoints && (
-                        <p className="mt-2 text-xs text-muted-foreground">Building plugin...</p>
-                      )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {installedPlugin ? (
-                        <>
-                          {installedPlugin.status !== "ready" && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={enableMutation.isPending}
-                              onClick={() => enableMutation.mutate(installedPlugin.id)}
-                            >
-                              Enable
-                            </Button>
-                          )}
-                          <Button variant="outline" size="sm" asChild>
-                            <Link to={`/company/settings/instance/plugins/${installedPlugin.id}`}>
-                              {installedPlugin.status === "ready" ? "Open Settings" : "Review"}
-                            </Link>
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          size="sm"
-                          disabled={installPending || installMutation.isPending}
-                          onClick={() =>
-                            installMutation.mutate({
-                              packageName: bundledPlugin.localPath,
-                              isLocalPath: true,
-                            })
-                          }
-                        >
-                          {installPending ? "Installing..." : "Install"}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                  </li>
+                );
+              })}
+            </ul>
           </Card>
         )}
       </section>
@@ -369,145 +472,193 @@ export function PluginManager() {
           </Card>
         ) : (
           <Card className="block py-0">
-          <ul className="divide-y">
-            {installedPlugins.map((plugin) => (
-              <li key={plugin.id}>
-                <div className="flex items-start gap-4 px-4 py-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        to={`/company/settings/instance/plugins/${plugin.id}`}
-                        className="font-medium hover:underline truncate block"
-                        title={plugin.manifestJson.displayName ?? plugin.packageName}
+            <ul className="divide-y">
+              {installedPlugins.map((plugin) => (
+                <li key={plugin.id}>
+                  <div className="flex items-start gap-4 px-4 py-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/company/settings/instance/plugins/${plugin.id}`}
+                          className="font-medium hover:underline truncate block"
+                          title={
+                            plugin.manifestJson.displayName ??
+                            plugin.packageName
+                          }
+                        >
+                          {plugin.manifestJson.displayName ??
+                            plugin.packageName}
+                        </Link>
+                        {bundledByPackageName.has(plugin.packageName) && (
+                          <Badge variant="outline">
+                            {bundledByPackageName.get(plugin.packageName)
+                              ?.tag === "first-party"
+                              ? "First-party"
+                              : "Example"}
+                          </Badge>
+                        )}
+                        {isExperimentalPluginIdentity({
+                          packageName: plugin.packageName,
+                          packagePath: plugin.packagePath,
+                          manifestJson: plugin.manifestJson,
+                          bundledExperimental: bundledByPackageName.get(
+                            plugin.packageName,
+                          )?.experimental,
+                        }) && <ExperimentalBadge />}
+                      </div>
+                      <div>
+                        <p
+                          className="text-xs text-muted-foreground mt-0.5 truncate"
+                          title={plugin.packageName}
+                        >
+                          {plugin.packageName} · v
+                          {plugin.manifestJson.version ?? plugin.version}
+                        </p>
+                      </div>
+                      <p
+                        className="text-sm text-muted-foreground truncate mt-0.5"
+                        title={plugin.manifestJson.description}
                       >
-                        {plugin.manifestJson.displayName ?? plugin.packageName}
-                      </Link>
-                      {bundledByPackageName.has(plugin.packageName) && (
-                        <Badge variant="outline">
-                          {bundledByPackageName.get(plugin.packageName)?.tag === "first-party"
-                            ? "First-party"
-                            : "Example"}
-                        </Badge>
-                      )}
-                      {isExperimentalPluginIdentity({
-                        packageName: plugin.packageName,
-                        packagePath: plugin.packagePath,
-                        manifestJson: plugin.manifestJson,
-                        bundledExperimental: bundledByPackageName.get(plugin.packageName)?.experimental,
-                      }) && <ExperimentalBadge />}
-                    </div>
-                    <div>
-                      <p className="text-xs text-muted-foreground mt-0.5 truncate" title={plugin.packageName}>
-                        {plugin.packageName} · v{plugin.manifestJson.version ?? plugin.version}
+                        {plugin.manifestJson.description ||
+                          "No description provided."}
                       </p>
-                    </div>
-                    <p className="text-sm text-muted-foreground truncate mt-0.5" title={plugin.manifestJson.description}>
-                      {plugin.manifestJson.description || "No description provided."}
-                    </p>
-                    {plugin.status === "error" && (
-                      <div className="mt-3 rounded-md border border-red-500/25 bg-red-500/[0.06] px-3 py-2">
-                        <div className="flex flex-wrap items-start gap-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 text-sm font-medium text-red-700 dark:text-red-300">
-                              <AlertTriangle className="h-4 w-4 shrink-0" />
-                              <span>Plugin error</span>
+                      {plugin.status === "error" && (
+                        <div className="mt-3 rounded-md border border-red-500/25 bg-red-500/[0.06] px-3 py-2">
+                          <div className="flex flex-wrap items-start gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 text-sm font-medium text-red-700 dark:text-red-300">
+                                <AlertTriangle className="h-4 w-4 shrink-0" />
+                                <span>Plugin error</span>
+                              </div>
+                              <p
+                                className="mt-1 text-sm text-red-700/90 dark:text-red-200/90 break-words"
+                                title={plugin.lastError ?? undefined}
+                              >
+                                {errorSummaryByPluginId.get(plugin.id)}
+                              </p>
                             </div>
-                            <p
-                              className="mt-1 text-sm text-red-700/90 dark:text-red-200/90 break-words"
-                              title={plugin.lastError ?? undefined}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="border-red-500/30 bg-background/60 text-red-700 hover:bg-red-500/10 hover:text-red-800 dark:text-red-200 dark:hover:text-red-100"
+                              onClick={() => setErrorDetailsPlugin(plugin)}
                             >
-                              {errorSummaryByPluginId.get(plugin.id)}
-                            </p>
+                              View full error
+                            </Button>
                           </div>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 self-center">
+                      <div className="flex flex-col items-end gap-2">
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant={
+                              plugin.status === "ready"
+                                ? "default"
+                                : plugin.status === "error"
+                                  ? "destructive"
+                                  : "secondary"
+                            }
+                            className={cn(
+                              "shrink-0",
+                              plugin.status === "ready"
+                                ? "bg-green-600 hover:bg-green-700"
+                                : "",
+                            )}
+                          >
+                            {plugin.status}
+                          </Badge>
                           <Button
                             variant="outline"
-                            size="sm"
-                            className="border-red-500/30 bg-background/60 text-red-700 hover:bg-red-500/10 hover:text-red-800 dark:text-red-200 dark:hover:text-red-100"
-                            onClick={() => setErrorDetailsPlugin(plugin)}
+                            size="icon-sm"
+                            className="h-8 w-8"
+                            title={
+                              plugin.status === "ready" ? "Disable" : "Enable"
+                            }
+                            onClick={() => {
+                              if (plugin.status === "ready") {
+                                disableMutation.mutate(plugin.id);
+                              } else {
+                                enableMutation.mutate(plugin.id);
+                              }
+                            }}
+                            disabled={
+                              enableMutation.isPending ||
+                              disableMutation.isPending
+                            }
                           >
-                            View full error
+                            <Power
+                              className={cn(
+                                "h-4 w-4",
+                                plugin.status === "ready"
+                                  ? "text-green-600"
+                                  : "",
+                              )}
+                            />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon-sm"
+                            className="h-8 w-8 text-destructive hover:text-destructive"
+                            title="Uninstall"
+                            onClick={() => {
+                              setUninstallPluginId(plugin.id);
+                              setUninstallPluginName(
+                                plugin.manifestJson.displayName ??
+                                  plugin.packageName,
+                              );
+                            }}
+                            disabled={uninstallMutation.isPending}
+                          >
+                            <Trash className="h-4 w-4" />
                           </Button>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 self-center">
-                    <div className="flex flex-col items-end gap-2">
-                      <div className="flex items-center gap-2">
-                        <Badge
-                          variant={
-                            plugin.status === "ready"
-                              ? "default"
-                              : plugin.status === "error"
-                                ? "destructive"
-                              : "secondary"
-                          }
-                          className={cn(
-                            "shrink-0",
-                            plugin.status === "ready" ? "bg-green-600 hover:bg-green-700" : ""
-                          )}
-                        >
-                          {plugin.status}
-                        </Badge>
                         <Button
                           variant="outline"
-                          size="icon-sm"
-                          className="h-8 w-8"
-                          title={plugin.status === "ready" ? "Disable" : "Enable"}
-                          onClick={() => {
-                            if (plugin.status === "ready") {
-                              disableMutation.mutate(plugin.id);
-                            } else {
-                              enableMutation.mutate(plugin.id);
-                            }
-                          }}
-                          disabled={enableMutation.isPending || disableMutation.isPending}
+                          size="sm"
+                          className="mt-2 h-8"
+                          asChild
                         >
-                          <Power className={cn("h-4 w-4", plugin.status === "ready" ? "text-green-600" : "")} />
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="icon-sm"
-                          className="h-8 w-8 text-destructive hover:text-destructive"
-                          title="Uninstall"
-                          onClick={() => {
-                            setUninstallPluginId(plugin.id);
-                            setUninstallPluginName(plugin.manifestJson.displayName ?? plugin.packageName);
-                          }}
-                          disabled={uninstallMutation.isPending}
-                        >
-                          <Trash className="h-4 w-4" />
+                          <Link
+                            to={`/company/settings/instance/plugins/${plugin.id}`}
+                          >
+                            <Settings className="h-4 w-4" />
+                            Configure
+                          </Link>
                         </Button>
                       </div>
-                      <Button variant="outline" size="sm" className="mt-2 h-8" asChild>
-                        <Link to={`/company/settings/instance/plugins/${plugin.id}`}>
-                          <Settings className="h-4 w-4" />
-                          Configure
-                        </Link>
-                      </Button>
                     </div>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
           </Card>
         )}
       </section>
 
       <Dialog
         open={uninstallPluginId !== null}
-        onOpenChange={(open) => { if (!open) setUninstallPluginId(null); }}
+        onOpenChange={(open) => {
+          if (!open) setUninstallPluginId(null);
+        }}
       >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Uninstall Plugin</DialogTitle>
             <DialogDescription>
-              Are you sure you want to uninstall <strong>{uninstallPluginName}</strong>? This action cannot be undone.
+              Are you sure you want to uninstall{" "}
+              <strong>{uninstallPluginName}</strong>? This action cannot be
+              undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setUninstallPluginId(null)}>Cancel</Button>
+            <Button
+              variant="outline"
+              onClick={() => setUninstallPluginId(null)}
+            >
+              Cancel
+            </Button>
             <Button
               variant="destructive"
               disabled={uninstallMutation.isPending}
@@ -527,13 +678,18 @@ export function PluginManager() {
 
       <Dialog
         open={errorDetailsPlugin !== null}
-        onOpenChange={(open) => { if (!open) setErrorDetailsPlugin(null); }}
+        onOpenChange={(open) => {
+          if (!open) setErrorDetailsPlugin(null);
+        }}
       >
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Error Details</DialogTitle>
             <DialogDescription>
-              {errorDetailsPlugin?.manifestJson.displayName ?? errorDetailsPlugin?.packageName ?? "Plugin"} hit an error state.
+              {errorDetailsPlugin?.manifestJson.displayName ??
+                errorDetailsPlugin?.packageName ??
+                "Plugin"}{" "}
+              hit an error state.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -545,7 +701,9 @@ export function PluginManager() {
                     What errored
                   </p>
                   <p className="text-red-700/90 dark:text-red-200/90 break-words">
-                    {errorDetailsPlugin ? getPluginErrorSummary(errorDetailsPlugin) : "No error summary available."}
+                    {errorDetailsPlugin
+                      ? getPluginErrorSummary(errorDetailsPlugin)
+                      : "No error summary available."}
                   </p>
                 </div>
               </div>
@@ -558,7 +716,10 @@ export function PluginManager() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setErrorDetailsPlugin(null)}>
+            <Button
+              variant="outline"
+              onClick={() => setErrorDetailsPlugin(null)}
+            >
               Close
             </Button>
           </DialogFooter>

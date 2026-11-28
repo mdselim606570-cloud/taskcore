@@ -44,15 +44,13 @@ afterAll(async () => {
 });
 async function fixture(requireApproval = false) {
   const userId = randomUUID();
-  await db
-    .insert(authUsers)
-    .values({
-      id: userId,
-      name: "Operator",
-      email: `${userId}@example.test`,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+  await db.insert(authUsers).values({
+    id: userId,
+    name: "Operator",
+    email: `${userId}@example.test`,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
   const [company] = await db
     .insert(companies)
     .values({
@@ -61,23 +59,19 @@ async function fixture(requireApproval = false) {
       requireBoardApprovalForNewAgents: requireApproval,
     })
     .returning();
-  await db
-    .insert(companyMemberships)
-    .values({
-      companyId: company!.id,
-      principalType: "user",
-      principalId: userId,
-      membershipRole: "owner",
-      status: "active",
-    });
-  await db
-    .insert(principalPermissionGrants)
-    .values({
-      companyId: company!.id,
-      principalType: "user",
-      principalId: userId,
-      permissionKey: "agents:create",
-    });
+  await db.insert(companyMemberships).values({
+    companyId: company!.id,
+    principalType: "user",
+    principalId: userId,
+    membershipRole: "owner",
+    status: "active",
+  });
+  await db.insert(principalPermissionGrants).values({
+    companyId: company!.id,
+    principalType: "user",
+    principalId: userId,
+    permissionKey: "agents:create",
+  });
   return { userId, companyId: company!.id };
 }
 it("atomically resumes one pending invite across retries and never persists a pairing secret", async () => {

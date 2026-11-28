@@ -1,21 +1,40 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import type { Agent, CompanySecret, EnvBinding, Project, RoutineVariable } from "@taskcore/shared";
+import type {
+  Agent,
+  CompanySecret,
+  EnvBinding,
+  Project,
+  RoutineVariable,
+} from "@taskcore/shared";
 import { Code2, FileText, ListPlus, RotateCcw, Table2 } from "lucide-react";
 import { EnvironmentVariablesEditor } from "@/components/environment-variables-editor";
 import { ExecutionParticipantPicker } from "@/components/ExecutionParticipantPicker";
 import { FoldCurtain } from "@/components/FoldCurtain";
 import { InlineEditor } from "@/components/InlineEditor";
-import { InlineEntitySelector, type InlineEntityOption } from "@/components/InlineEntitySelector";
-import { JsonSchemaForm, type JsonSchemaNode, getDefaultValues } from "@/components/JsonSchemaForm";
+import {
+  InlineEntitySelector,
+  type InlineEntityOption,
+} from "@/components/InlineEntitySelector";
+import {
+  JsonSchemaForm,
+  type JsonSchemaNode,
+  getDefaultValues,
+} from "@/components/JsonSchemaForm";
 import { MarkdownBody } from "@/components/MarkdownBody";
-import { MarkdownEditor, type MentionOption } from "@/components/MarkdownEditor";
+import {
+  MarkdownEditor,
+  type MentionOption,
+} from "@/components/MarkdownEditor";
 import { ReportsToPicker } from "@/components/ReportsToPicker";
 import {
   RoutineRunVariablesDialog,
   type RoutineRunDialogSubmitData,
 } from "@/components/RoutineRunVariablesDialog";
-import { RoutineVariablesEditor, RoutineVariablesHint } from "@/components/RoutineVariablesEditor";
+import {
+  RoutineVariablesEditor,
+  RoutineVariablesHint,
+} from "@/components/RoutineVariablesEditor";
 import { ScheduleEditor, describeSchedule } from "@/components/ScheduleEditor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,7 +60,9 @@ function Section({
           <div>
             <h2 className="text-xl font-semibold">{title}</h2>
             {description ? (
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">{description}</p>
+              <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
+                {description}
+              </p>
             ) : null}
           </div>
         </div>
@@ -67,11 +88,17 @@ function StatePanel({
       <div className="mb-3 flex min-h-6 flex-wrap items-start justify-between gap-2">
         <div>
           <div className="text-sm font-medium">{label}</div>
-          {detail ? <div className="mt-1 text-xs leading-5 text-muted-foreground">{detail}</div> : null}
+          {detail ? (
+            <div className="mt-1 text-xs leading-5 text-muted-foreground">
+              {detail}
+            </div>
+          ) : null}
         </div>
         {disabled ? <Badge variant="outline">disabled</Badge> : null}
       </div>
-      <div className={disabled ? "pointer-events-none opacity-55" : undefined}>{children}</div>
+      <div className={disabled ? "pointer-events-none opacity-55" : undefined}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -106,10 +133,33 @@ const shouldRun = issue.status === "in_progress" && issue.companyId === company.
 See [the implementation notes](https://github.com/khulnasoft/taskcore).`;
 
 const editorMentions: MentionOption[] = [
-  { id: "agent-codex", name: "CodexCoder", kind: "agent", agentId: "agent-codex", agentIcon: "code" },
-  { id: "agent-qa", name: "QAChecker", kind: "agent", agentId: "agent-qa", agentIcon: "shield" },
-  { id: "project-board-ui", name: "Board UI", kind: "project", projectId: "project-board-ui", projectColor: "#0f766e" },
-  { id: "user-board", name: "Board Operator", kind: "user", userId: "user-board" },
+  {
+    id: "agent-codex",
+    name: "CodexCoder",
+    kind: "agent",
+    agentId: "agent-codex",
+    agentIcon: "code",
+  },
+  {
+    id: "agent-qa",
+    name: "QAChecker",
+    kind: "agent",
+    agentId: "agent-qa",
+    agentIcon: "shield",
+  },
+  {
+    id: "project-board-ui",
+    name: "Board UI",
+    kind: "project",
+    projectId: "project-board-ui",
+    projectColor: "#0f766e",
+  },
+  {
+    id: "user-board",
+    name: "Board Operator",
+    kind: "user",
+    userId: "user-board",
+  },
 ];
 
 const adapterSchema: JsonSchemaNode = {
@@ -166,8 +216,17 @@ const adapterSchema: JsonSchemaNode = {
       type: "object",
       title: "Advanced guardrails",
       properties: {
-        timeoutSeconds: { type: "integer", title: "Timeout seconds", minimum: 60, default: 900 },
-        requireApproval: { type: "boolean", title: "Require board approval", default: false },
+        timeoutSeconds: {
+          type: "integer",
+          title: "Timeout seconds",
+          minimum: 60,
+          default: 900,
+        },
+        requireApproval: {
+          type: "boolean",
+          title: "Require board approval",
+          default: false,
+        },
       },
     },
   },
@@ -180,8 +239,12 @@ const validAdapterValues = {
   apiKey: "secret:openai-api-key",
   concurrency: 2,
   dryRun: true,
-  notes: "Use the project worktree and post a concise task update before handoff.",
-  allowedCommands: ["pnpm --filter @taskcore/ui typecheck", "pnpm build-storybook"],
+  notes:
+    "Use the project worktree and post a concise task update before handoff.",
+  allowedCommands: [
+    "pnpm --filter @taskcore/ui typecheck",
+    "pnpm build-storybook",
+  ],
   advanced: { timeoutSeconds: 900, requireApproval: false },
 };
 
@@ -199,50 +262,50 @@ const adapterErrors = {
 };
 
 const storybookSecrets: CompanySecret[] = [
-	  {
-	    id: "secret-openai",
-	    companyId: "company-storybook",
-	    scope: "company",
-	    ownerUserId: null,
-	    userSecretDefinitionId: null,
-	    key: "openai-api-key",
-	    name: "OPENAI_API_KEY",
-	    provider: "local_encrypted",
-	    status: "active",
-	    managedMode: "taskcore_managed",
-	    externalRef: null,
-	    providerConfigId: null,
-	    providerMetadata: null,
-	    latestVersion: 3,
-	    description: null,
-	    lastResolvedAt: new Date("2026-04-20T09:00:00.000Z"),
-	    lastRotatedAt: new Date("2026-04-18T10:00:00.000Z"),
-	    deletedAt: null,
-	    createdByAgentId: null,
+  {
+    id: "secret-openai",
+    companyId: "company-storybook",
+    scope: "company",
+    ownerUserId: null,
+    userSecretDefinitionId: null,
+    key: "openai-api-key",
+    name: "OPENAI_API_KEY",
+    provider: "local_encrypted",
+    status: "active",
+    managedMode: "taskcore_managed",
+    externalRef: null,
+    providerConfigId: null,
+    providerMetadata: null,
+    latestVersion: 3,
+    description: null,
+    lastResolvedAt: new Date("2026-04-20T09:00:00.000Z"),
+    lastRotatedAt: new Date("2026-04-18T10:00:00.000Z"),
+    deletedAt: null,
+    createdByAgentId: null,
     createdByUserId: "user-board",
     createdAt: new Date("2026-04-18T10:00:00.000Z"),
     updatedAt: new Date("2026-04-20T10:00:00.000Z"),
   },
-	  {
-	    id: "secret-github",
-	    companyId: "company-storybook",
-	    scope: "company",
-	    ownerUserId: null,
-	    userSecretDefinitionId: null,
-	    key: "github-token",
-	    name: "GITHUB_TOKEN",
-	    provider: "local_encrypted",
-	    status: "active",
-	    managedMode: "taskcore_managed",
-	    externalRef: null,
-	    providerConfigId: null,
-	    providerMetadata: null,
-	    latestVersion: 1,
-	    description: null,
-	    lastResolvedAt: null,
-	    lastRotatedAt: new Date("2026-04-19T10:00:00.000Z"),
-	    deletedAt: null,
-	    createdByAgentId: null,
+  {
+    id: "secret-github",
+    companyId: "company-storybook",
+    scope: "company",
+    ownerUserId: null,
+    userSecretDefinitionId: null,
+    key: "github-token",
+    name: "GITHUB_TOKEN",
+    provider: "local_encrypted",
+    status: "active",
+    managedMode: "taskcore_managed",
+    externalRef: null,
+    providerConfigId: null,
+    providerMetadata: null,
+    latestVersion: 1,
+    description: null,
+    lastResolvedAt: null,
+    lastRotatedAt: new Date("2026-04-19T10:00:00.000Z"),
+    deletedAt: null,
+    createdByAgentId: null,
     createdByUserId: "user-board",
     createdAt: new Date("2026-04-19T10:00:00.000Z"),
     updatedAt: new Date("2026-04-19T10:00:00.000Z"),
@@ -251,7 +314,11 @@ const storybookSecrets: CompanySecret[] = [
 
 const filledEnv: Record<string, EnvBinding> = {
   NODE_ENV: { type: "plain", value: "development" },
-  OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+  OPENAI_API_KEY: {
+    type: "secret_ref",
+    secretId: "secret-openai",
+    version: "latest",
+  },
 };
 
 const routineVariables: RoutineVariable[] = [
@@ -297,7 +364,8 @@ const storybookProject: Project = {
   goalIds: ["goal-company"],
   goals: [{ id: "goal-company", title: "We're building Taskcore" }],
   name: "Board UI",
-  description: "Control-plane interface, Storybook review surfaces, and operator workflows.",
+  description:
+    "Control-plane interface, Storybook review surfaces, and operator workflows.",
   status: "in_progress",
   leadAgentId: "agent-codex",
   targetDate: null,
@@ -326,15 +394,29 @@ const storybookProject: Project = {
 };
 
 const entityOptions: InlineEntityOption[] = [
-  { id: "issue-1672", label: "Storybook forms and editors", searchText: "PAP-1672 ui story coverage" },
-  { id: "project-board-ui", label: "Board UI", searchText: "project frontend Storybook" },
-  { id: "agent-codex", label: "CodexCoder", searchText: "engineer implementation" },
+  {
+    id: "issue-1672",
+    label: "Storybook forms and editors",
+    searchText: "PAP-1672 ui story coverage",
+  },
+  {
+    id: "project-board-ui",
+    label: "Board UI",
+    searchText: "project frontend Storybook",
+  },
+  {
+    id: "agent-codex",
+    label: "CodexCoder",
+    searchText: "engineer implementation",
+  },
 ];
 
 function MarkdownEditorGallery() {
   const [emptyMarkdown, setEmptyMarkdown] = useState("");
   const [filledMarkdown, setFilledMarkdown] = useState(reviewMarkdown);
-  const [actionMarkdown, setActionMarkdown] = useState("Draft an update for @CodexCoder and /check-pr.");
+  const [actionMarkdown, setActionMarkdown] = useState(
+    "Draft an update for @CodexCoder and /check-pr.",
+  );
 
   return (
     <Section
@@ -343,7 +425,10 @@ function MarkdownEditorGallery() {
       description="The editor is controlled in all examples so reviewers can type, trigger mentions, and see command insertion behavior."
     >
       <div className="grid gap-4 lg:grid-cols-2">
-        <StatePanel label="Empty" detail="Placeholder, border, and mention-ready empty state.">
+        <StatePanel
+          label="Empty"
+          detail="Placeholder, border, and mention-ready empty state."
+        >
           <MarkdownEditor
             value={emptyMarkdown}
             onChange={setEmptyMarkdown}
@@ -351,36 +436,100 @@ function MarkdownEditorGallery() {
             mentions={editorMentions}
           />
         </StatePanel>
-        <StatePanel label="Filled" detail="Long-form markdown with a table and fenced code block.">
-          <MarkdownEditor value={filledMarkdown} onChange={setFilledMarkdown} mentions={editorMentions} />
+        <StatePanel
+          label="Filled"
+          detail="Long-form markdown with a table and fenced code block."
+        >
+          <MarkdownEditor
+            value={filledMarkdown}
+            onChange={setFilledMarkdown}
+            mentions={editorMentions}
+          />
         </StatePanel>
-        <StatePanel label="Read-only" detail="Uses the editor rendering path without accepting edits." disabled>
-          <MarkdownEditor value={reviewMarkdown} onChange={() => undefined} readOnly mentions={editorMentions} />
+        <StatePanel
+          label="Read-only"
+          detail="Uses the editor rendering path without accepting edits."
+          disabled
+        >
+          <MarkdownEditor
+            value={reviewMarkdown}
+            onChange={() => undefined}
+            readOnly
+            mentions={editorMentions}
+          />
         </StatePanel>
-        <StatePanel label="Toolbar actions" detail="External controls exercise insertion actions around the editor.">
+        <StatePanel
+          label="Toolbar actions"
+          detail="External controls exercise insertion actions around the editor."
+        >
           <div className="mb-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => setActionMarkdown((value) => `${value}\n\n## Next action\n`)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setActionMarkdown((value) => `${value}\n\n## Next action\n`)
+              }
+            >
               <FileText className="mr-2 h-4 w-4" />
               Heading
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setActionMarkdown((value) => `${value}\n\n- Verify typecheck\n- Build Storybook\n`)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setActionMarkdown(
+                  (value) =>
+                    `${value}\n\n- Verify typecheck\n- Build Storybook\n`,
+                )
+              }
+            >
               <ListPlus className="mr-2 h-4 w-4" />
               List
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setActionMarkdown((value) => `${value}\n\n| Field | State |\n| --- | --- |\n| Forms | Ready |\n`)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setActionMarkdown(
+                  (value) =>
+                    `${value}\n\n| Field | State |\n| --- | --- |\n| Forms | Ready |\n`,
+                )
+              }
+            >
               <Table2 className="mr-2 h-4 w-4" />
               Table
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setActionMarkdown((value) => `${value}\n\n\`\`\`sh\npnpm build-storybook\n\`\`\`\n`)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setActionMarkdown(
+                  (value) =>
+                    `${value}\n\n\`\`\`sh\npnpm build-storybook\n\`\`\`\n`,
+                )
+              }
+            >
               <Code2 className="mr-2 h-4 w-4" />
               Code
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setActionMarkdown("Draft an update for @CodexCoder and /check-pr.")}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                setActionMarkdown(
+                  "Draft an update for @CodexCoder and /check-pr.",
+                )
+              }
+            >
               <RotateCcw className="mr-2 h-4 w-4" />
               Reset
             </Button>
           </div>
-          <MarkdownEditor value={actionMarkdown} onChange={setActionMarkdown} mentions={editorMentions} />
+          <MarkdownEditor
+            value={actionMarkdown}
+            onChange={setActionMarkdown}
+            mentions={editorMentions}
+          />
         </StatePanel>
       </div>
     </Section>
@@ -395,16 +544,25 @@ function MarkdownBodyGallery() {
       description="GFM coverage includes headings, task lists, links, tables, and code blocks in the app's prose wrapper."
     >
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <StatePanel label="Filled markdown" detail="Mixed document syntax with code and table overflow handling.">
-          <MarkdownBody linkIssueReferences={false}>{reviewMarkdown}</MarkdownBody>
+        <StatePanel
+          label="Filled markdown"
+          detail="Mixed document syntax with code and table overflow handling."
+        >
+          <MarkdownBody linkIssueReferences={false}>
+            {reviewMarkdown}
+          </MarkdownBody>
         </StatePanel>
         <div className="space-y-4">
           <StatePanel label="Empty">
             <MarkdownBody>{""}</MarkdownBody>
-            <p className="text-sm text-muted-foreground">No markdown body content.</p>
+            <p className="text-sm text-muted-foreground">
+              No markdown body content.
+            </p>
           </StatePanel>
           <StatePanel label="Disabled container" disabled>
-            <MarkdownBody linkIssueReferences={false}>A read-only preview can be dimmed by the parent surface.</MarkdownBody>
+            <MarkdownBody linkIssueReferences={false}>
+              A read-only preview can be dimmed by the parent surface.
+            </MarkdownBody>
           </StatePanel>
         </div>
       </div>
@@ -413,8 +571,10 @@ function MarkdownBodyGallery() {
 }
 
 function JsonSchemaFormGallery() {
-  const [filledValues, setFilledValues] = useState<Record<string, unknown>>(validAdapterValues);
-  const [errorValues, setErrorValues] = useState<Record<string, unknown>>(invalidAdapterValues);
+  const [filledValues, setFilledValues] =
+    useState<Record<string, unknown>>(validAdapterValues);
+  const [errorValues, setErrorValues] =
+    useState<Record<string, unknown>>(invalidAdapterValues);
 
   return (
     <Section
@@ -424,16 +584,34 @@ function JsonSchemaFormGallery() {
     >
       <div className="grid gap-4 xl:grid-cols-2">
         <StatePanel label="Filled">
-          <JsonSchemaForm schema={adapterSchema} values={filledValues} onChange={setFilledValues} />
+          <JsonSchemaForm
+            schema={adapterSchema}
+            values={filledValues}
+            onChange={setFilledValues}
+          />
         </StatePanel>
         <StatePanel label="Validation errors">
-          <JsonSchemaForm schema={adapterSchema} values={errorValues} onChange={setErrorValues} errors={adapterErrors} />
+          <JsonSchemaForm
+            schema={adapterSchema}
+            values={errorValues}
+            onChange={setErrorValues}
+            errors={adapterErrors}
+          />
         </StatePanel>
         <StatePanel label="Empty schema">
-          <JsonSchemaForm schema={{ type: "object", properties: {} }} values={{}} onChange={() => undefined} />
+          <JsonSchemaForm
+            schema={{ type: "object", properties: {} }}
+            values={{}}
+            onChange={() => undefined}
+          />
         </StatePanel>
         <StatePanel label="Disabled" disabled>
-          <JsonSchemaForm schema={adapterSchema} values={filledValues} onChange={() => undefined} disabled />
+          <JsonSchemaForm
+            schema={adapterSchema}
+            values={filledValues}
+            onChange={() => undefined}
+            disabled
+          />
         </StatePanel>
       </div>
     </Section>
@@ -448,16 +626,45 @@ function InlineEditorGallery() {
   const [emptyTitle, setEmptyTitle] = useState("");
 
   return (
-    <Section eyebrow="InlineEditor" title="Inline title and description editing">
+    <Section
+      eyebrow="InlineEditor"
+      title="Inline title and description editing"
+    >
       <div className="grid gap-4 lg:grid-cols-3">
-        <StatePanel label="Title editing" detail="Click the title to edit and press Enter to save.">
-          <InlineEditor value={title} onSave={setTitle} as="h2" className="text-2xl font-semibold" />
+        <StatePanel
+          label="Title editing"
+          detail="Click the title to edit and press Enter to save."
+        >
+          <InlineEditor
+            value={title}
+            onSave={setTitle}
+            as="h2"
+            className="text-2xl font-semibold"
+          />
         </StatePanel>
-        <StatePanel label="Description editing" detail="Multiline markdown editor with autosave affordance.">
-          <InlineEditor value={description} onSave={setDescription} as="p" multiline nullable />
+        <StatePanel
+          label="Description editing"
+          detail="Multiline markdown editor with autosave affordance."
+        >
+          <InlineEditor
+            value={description}
+            onSave={setDescription}
+            as="p"
+            multiline
+            nullable
+          />
         </StatePanel>
-        <StatePanel label="Empty nullable title" detail="Placeholder state for optional inline fields.">
-          <InlineEditor value={emptyTitle} onSave={setEmptyTitle} as="h2" nullable placeholder="Untitled issue" />
+        <StatePanel
+          label="Empty nullable title"
+          detail="Placeholder state for optional inline fields."
+        >
+          <InlineEditor
+            value={emptyTitle}
+            onSave={setEmptyTitle}
+            as="h2"
+            nullable
+            placeholder="Untitled issue"
+          />
         </StatePanel>
       </div>
     </Section>
@@ -475,16 +682,41 @@ function EnvironmentVariablesEditorGallery() {
   });
 
   return (
-    <Section eyebrow="EnvironmentVariablesEditor" title="Runtime environment bindings">
+    <Section
+      eyebrow="EnvironmentVariablesEditor"
+      title="Runtime environment bindings"
+    >
       <div className="grid gap-4 lg:grid-cols-3">
-        <StatePanel label="Empty add row" detail="Explicit + Add variable button; no trailing ghost row.">
-          <EnvironmentVariablesEditor value={emptyEnv} secrets={storybookSecrets} onCreateSecret={createSecret} onChange={(next) => setEmptyEnv(next ?? {})} />
+        <StatePanel
+          label="Empty add row"
+          detail="Explicit + Add variable button; no trailing ghost row."
+        >
+          <EnvironmentVariablesEditor
+            value={emptyEnv}
+            secrets={storybookSecrets}
+            onCreateSecret={createSecret}
+            onChange={(next) => setEmptyEnv(next ?? {})}
+          />
         </StatePanel>
-        <StatePanel label="Plain and secret values" detail="Filled rows show text, secret picker, version tag, and remove controls.">
-          <EnvironmentVariablesEditor value={env} secrets={storybookSecrets} onCreateSecret={createSecret} onChange={(next) => setEnv(next ?? {})} />
+        <StatePanel
+          label="Plain and secret values"
+          detail="Filled rows show text, secret picker, version tag, and remove controls."
+        >
+          <EnvironmentVariablesEditor
+            value={env}
+            secrets={storybookSecrets}
+            onCreateSecret={createSecret}
+            onChange={(next) => setEnv(next ?? {})}
+          />
         </StatePanel>
         <StatePanel label="Disabled shell" disabled>
-          <EnvironmentVariablesEditor value={filledEnv} secrets={storybookSecrets} onCreateSecret={createSecret} onChange={() => undefined} disabled />
+          <EnvironmentVariablesEditor
+            value={filledEnv}
+            secrets={storybookSecrets}
+            onCreateSecret={createSecret}
+            onChange={() => undefined}
+            disabled
+          />
         </StatePanel>
       </div>
     </Section>
@@ -497,7 +729,10 @@ function ScheduleEditorGallery() {
   const [customCron, setCustomCron] = useState("15 16 1 * *");
 
   return (
-    <Section eyebrow="ScheduleEditor" title="Cron picker with human-readable previews">
+    <Section
+      eyebrow="ScheduleEditor"
+      title="Cron picker with human-readable previews"
+    >
       <div className="grid gap-4 lg:grid-cols-3">
         <StatePanel label="Empty default" detail={describeSchedule(emptyCron)}>
           <ScheduleEditor value={emptyCron} onChange={setEmptyCron} />
@@ -505,7 +740,11 @@ function ScheduleEditorGallery() {
         <StatePanel label="Weekly filled" detail={describeSchedule(weeklyCron)}>
           <ScheduleEditor value={weeklyCron} onChange={setWeeklyCron} />
         </StatePanel>
-        <StatePanel label="Custom disabled preview" detail={describeSchedule(customCron)} disabled>
+        <StatePanel
+          label="Custom disabled preview"
+          detail={describeSchedule(customCron)}
+          disabled
+        >
           <ScheduleEditor value={customCron} onChange={setCustomCron} />
         </StatePanel>
       </div>
@@ -514,7 +753,8 @@ function ScheduleEditorGallery() {
 }
 
 function RoutineVariablesGallery() {
-  const [variables, setVariables] = useState<RoutineVariable[]>(routineVariables);
+  const [variables, setVariables] =
+    useState<RoutineVariable[]>(routineVariables);
 
   return (
     <Section
@@ -581,31 +821,54 @@ function PickerGallery() {
       description="Closed trigger states stay compact, while the dropdowns are interactive for search and selection review."
     >
       <div className="grid gap-4 xl:grid-cols-3">
-        <StatePanel label="ExecutionParticipantPicker" detail="Review and approval participants share the same policy object.">
+        <StatePanel
+          label="ExecutionParticipantPicker"
+          detail="Review and approval participants share the same policy object."
+        >
           <div className="flex flex-wrap gap-3">
             <ExecutionParticipantPicker
               issue={issue}
               stageType="review"
               agents={storybookAgents}
               currentUserId="user-board"
-              onUpdate={(patch) => setIssue((current) => ({ ...current, ...patch }))}
+              onUpdate={(patch) =>
+                setIssue((current) => ({ ...current, ...patch }))
+              }
             />
             <ExecutionParticipantPicker
               issue={issue}
               stageType="approval"
               agents={storybookAgents}
               currentUserId="user-board"
-              onUpdate={(patch) => setIssue((current) => ({ ...current, ...patch }))}
+              onUpdate={(patch) =>
+                setIssue((current) => ({ ...current, ...patch }))
+              }
             />
           </div>
         </StatePanel>
-        <StatePanel label="ReportsToPicker" detail="Selected manager, CEO disabled state, and filtered hierarchy choices.">
+        <StatePanel
+          label="ReportsToPicker"
+          detail="Selected manager, CEO disabled state, and filtered hierarchy choices."
+        >
           <div className="flex flex-wrap gap-3">
-            <ReportsToPicker agents={agentsWithTerminated} value={manager} onChange={setManager} excludeAgentIds={["agent-codex"]} />
-            <ReportsToPicker agents={agentsWithTerminated} value={null} onChange={() => undefined} disabled />
+            <ReportsToPicker
+              agents={agentsWithTerminated}
+              value={manager}
+              onChange={setManager}
+              excludeAgentIds={["agent-codex"]}
+            />
+            <ReportsToPicker
+              agents={agentsWithTerminated}
+              value={null}
+              onChange={() => undefined}
+              disabled
+            />
           </div>
         </StatePanel>
-        <StatePanel label="InlineEntitySelector" detail="Search/select dropdown for issue, project, and agent entities.">
+        <StatePanel
+          label="InlineEntitySelector"
+          detail="Search/select dropdown for issue, project, and agent entities."
+        >
           <div className="flex flex-wrap gap-3">
             <InlineEntitySelector
               value={selectorValue}
@@ -642,10 +905,13 @@ function FormsEditorsShowcase() {
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div>
             <div className="taskcore-story__label">Forms and editors</div>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight">Taskcore form controls under realistic state</h1>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+              Taskcore form controls under realistic state
+            </h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-              Dense control-plane forms need to hold empty, filled, validation, and disabled states without losing scan
-              speed. These fixtures keep the components reviewable outside production routes.
+              Dense control-plane forms need to hold empty, filled, validation,
+              and disabled states without losing scan speed. These fixtures keep
+              the components reviewable outside production routes.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -671,7 +937,9 @@ function FormsEditorsShowcase() {
 
 function RoutineRunDialogStory() {
   const [open, setOpen] = useState(true);
-  const [submitted, setSubmitted] = useState<RoutineRunDialogSubmitData | null>(null);
+  const [submitted, setSubmitted] = useState<RoutineRunDialogSubmitData | null>(
+    null,
+  );
 
   return (
     <StoryShell>
@@ -687,7 +955,9 @@ function RoutineRunDialogStory() {
               {JSON.stringify(submitted, null, 2)}
             </pre>
           ) : (
-            <span className="text-sm text-muted-foreground">Submit the dialog to inspect the payload.</span>
+            <span className="text-sm text-muted-foreground">
+              Submit the dialog to inspect the payload.
+            </span>
           )}
         </div>
       </Section>
@@ -781,7 +1051,8 @@ const foldCurtainLongMarkdown = [
   "All of this is described in more detail in the design doc linked from the home page.",
 ].join("\n");
 
-const foldCurtainShortMarkdown = "This description is short. No curtain should appear.";
+const foldCurtainShortMarkdown =
+  "This description is short. No curtain should appear.";
 
 function FoldCurtainStory() {
   return (
@@ -797,7 +1068,9 @@ function FoldCurtainStory() {
             detail="Default state on every fresh page load. Natural height far exceeds the collapsed height, so the curtain activates."
           >
             <FoldCurtain>
-              <MarkdownBody className="text-[15px] leading-7">{foldCurtainLongMarkdown}</MarkdownBody>
+              <MarkdownBody className="text-[15px] leading-7">
+                {foldCurtainLongMarkdown}
+              </MarkdownBody>
             </FoldCurtain>
           </StatePanel>
           <StatePanel
@@ -805,7 +1078,9 @@ function FoldCurtainStory() {
             detail="Content below the activation threshold renders with no curtain and no button."
           >
             <FoldCurtain>
-              <MarkdownBody className="text-[15px] leading-7">{foldCurtainShortMarkdown}</MarkdownBody>
+              <MarkdownBody className="text-[15px] leading-7">
+                {foldCurtainShortMarkdown}
+              </MarkdownBody>
             </FoldCurtain>
           </StatePanel>
         </div>

@@ -1,7 +1,15 @@
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Copy, Fingerprint, KeyRound, Link2, ShieldAlert, Variable, ServerCog } from "lucide-react";
+import {
+  Copy,
+  Fingerprint,
+  KeyRound,
+  Link2,
+  ShieldAlert,
+  Variable,
+  ServerCog,
+} from "lucide-react";
 import type {
   CompanySecretProviderConfig,
   SecretProposalAgentRef,
@@ -21,7 +29,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useToastActions } from "../../context/ToastContext";
 import { secretsApi } from "../../api/secrets";
 import { ApiError } from "../../api/client";
@@ -40,9 +53,17 @@ import { SecretPathName } from "./SecretPathName";
 /* -------------------------------------------------------------------------- */
 
 /** Short, non-reversible fingerprint label. Never renders the value. */
-export function fingerprintLabel(fingerprint: string | null, length: number | null): string {
-  const digest = fingerprint ? `sha256:${fingerprint.slice(0, 10)}…` : "no fingerprint";
-  const size = typeof length === "number" ? `${length} ${length === 1 ? "byte" : "bytes"}` : null;
+export function fingerprintLabel(
+  fingerprint: string | null,
+  length: number | null,
+): string {
+  const digest = fingerprint
+    ? `sha256:${fingerprint.slice(0, 10)}…`
+    : "no fingerprint";
+  const size =
+    typeof length === "number"
+      ? `${length} ${length === 1 ? "byte" : "bytes"}`
+      : null;
   return size ? `${digest} · ${size}` : digest;
 }
 
@@ -64,7 +85,9 @@ export function FingerprintChip({
   const label = fingerprintLabel(fingerprint, length);
   if (!fingerprint) {
     return (
-      <span className={cn("inline-flex items-center gap-1 font-mono", className)}>
+      <span
+        className={cn("inline-flex items-center gap-1 font-mono", className)}
+      >
         <Fingerprint className="size-3 shrink-0" />
         {label}
       </span>
@@ -76,8 +99,12 @@ export function FingerprintChip({
       type="button"
       onClick={() => {
         copyTextToClipboard(full)
-          .then(() => pushToast({ title: "Fingerprint copied", tone: "success" }))
-          .catch(() => pushToast({ title: "Couldn’t copy fingerprint", tone: "error" }));
+          .then(() =>
+            pushToast({ title: "Fingerprint copied", tone: "success" }),
+          )
+          .catch(() =>
+            pushToast({ title: "Couldn’t copy fingerprint", tone: "error" }),
+          );
       }}
       title={`Copy full digest — ${full}`}
       className={cn(
@@ -108,7 +135,9 @@ export function ProposalJustification({
 }) {
   return (
     <div className={cn("space-y-0.5", className)}>
-      <p className="text-(length:--text-micro) text-muted-foreground">Reason given by the agent</p>
+      <p className="text-(length:--text-micro) text-muted-foreground">
+        Reason given by the agent
+      </p>
       <p className="whitespace-pre-wrap break-words text-xs text-foreground/80">
         “{justification}”
       </p>
@@ -126,7 +155,11 @@ export function AgentRefChip({
 }) {
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
-      <AgentAvatar agent={agent} size={16} className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/>
+      <AgentAvatar
+        agent={agent}
+        size={16}
+        className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+      />
       <span className="min-w-0 truncate">{agent.name}</span>
     </span>
   );
@@ -142,12 +175,18 @@ export function DeliveryBadge({ configPath }: { configPath: string | null }) {
       variant="outline"
       className={cn(
         "h-5 gap-1 px-1.5 text-(length:--text-nano) font-normal",
-        isEnv && "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-        isApi && "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+        isEnv &&
+          "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+        isApi &&
+          "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
         !isEnv && !isApi && "border-border bg-muted/40 text-muted-foreground",
       )}
     >
-      {isEnv ? <Variable className="size-3" /> : isApi ? <ServerCog className="size-3" /> : null}
+      {isEnv ? (
+        <Variable className="size-3" />
+      ) : isApi ? (
+        <ServerCog className="size-3" />
+      ) : null}
       {deliveryModeLabel(mode)}
     </Badge>
   );
@@ -180,13 +219,17 @@ export function bindingSecretLabel(proposal: SecretProposalView): {
   pending: boolean;
 } {
   if (proposal.secretProposalId) {
-    return { name: proposal.secretProposalName ?? "proposed secret", pending: true };
+    return {
+      name: proposal.secretProposalName ?? "proposed secret",
+      pending: true,
+    };
   }
   return { name: proposal.secretName ?? "secret", pending: false };
 }
 
 function readableError(error: unknown): string {
-  if (error instanceof ApiError) return error.message || `Request failed: ${error.status}`;
+  if (error instanceof ApiError)
+    return error.message || `Request failed: ${error.status}`;
   if (error instanceof Error) return error.message;
   return "Something went wrong. Try again.";
 }
@@ -230,14 +273,20 @@ export function useProposalReview(
   const { pushToast } = useToastActions();
 
   const [approveDraft, setApproveDraft] = useState<ApproveDraft | null>(null);
-  const [rejectTarget, setRejectTarget] = useState<SecretProposalView | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<SecretProposalView | null>(
+    null,
+  );
   const [rejectReason, setRejectReason] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const invalidate = useCallback(() => {
     if (!companyId) return;
-    queryClient.invalidateQueries({ queryKey: ["secret-proposals", companyId] });
-    queryClient.invalidateQueries({ queryKey: queryKeys.secrets.list(companyId) });
+    queryClient.invalidateQueries({
+      queryKey: ["secret-proposals", companyId],
+    });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.secrets.list(companyId),
+    });
   }, [companyId, queryClient]);
 
   const approveMutation = useMutation({
@@ -261,7 +310,8 @@ export function useProposalReview(
     },
     onSuccess: (result) => {
       pushToast({
-        title: result.kind === "secret" ? "Secret approved" : "Binding approved",
+        title:
+          result.kind === "secret" ? "Secret approved" : "Binding approved",
         body:
           result.kind === "secret"
             ? (result.proposedName ?? "Secret created")
@@ -276,12 +326,23 @@ export function useProposalReview(
   });
 
   const rejectMutation = useMutation({
-    mutationFn: ({ proposal, reason }: { proposal: SecretProposalView; reason: string }) =>
-      secretsApi.rejectProposal(companyId!, proposal.id, { reason: reason.trim() }),
+    mutationFn: ({
+      proposal,
+      reason,
+    }: {
+      proposal: SecretProposalView;
+      reason: string;
+    }) =>
+      secretsApi.rejectProposal(companyId!, proposal.id, {
+        reason: reason.trim(),
+      }),
     onSuccess: (result) => {
       pushToast({
         title: "Proposal rejected",
-        body: result.kind === "secret" ? (result.proposedName ?? undefined) : undefined,
+        body:
+          result.kind === "secret"
+            ? (result.proposedName ?? undefined)
+            : undefined,
         tone: "info",
       });
       setRejectTarget(null);
@@ -305,7 +366,8 @@ export function useProposalReview(
         // "" = deployment default vault; the dialog dropdown lets the approver pick one.
         providerConfigId:
           providerConfigs.find(
-            (config) => config.provider === "local_encrypted" && config.isDefault,
+            (config) =>
+              config.provider === "local_encrypted" && config.isDefault,
           )?.id ?? "",
         // A binding on a still-pending secret proposal REQUIRES cascade to land.
         cascade: Boolean(proposal.secretProposalId),
@@ -346,7 +408,11 @@ export function useProposalReview(
           setError(null);
         }}
         onConfirm={() =>
-          rejectTarget && rejectMutation.mutate({ proposal: rejectTarget, reason: rejectReason })
+          rejectTarget &&
+          rejectMutation.mutate({
+            proposal: rejectTarget,
+            reason: rejectReason,
+          })
         }
       />
     </>
@@ -387,7 +453,9 @@ function ApproveDialog({
       ? `${draft.folder.trim().replace(/\/+$/, "")}/${draft.leaf.trim()}`
       : draft.leaf.trim()
     : "";
-  const localConfigs = providerConfigs.filter((config) => config.provider === "local_encrypted");
+  const localConfigs = providerConfigs.filter(
+    (config) => config.provider === "local_encrypted",
+  );
   const canConfirm = isSecret ? Boolean(draft && draft.leaf.trim()) : true;
 
   return (
@@ -410,9 +478,14 @@ function ApproveDialog({
             <div className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2.5 text-xs">
               <div className="flex items-center gap-1.5 text-muted-foreground">
                 <span>Proposed by</span>
-                <AgentRefChip agent={draft.proposal.proposedBy} className="font-medium text-foreground" />
+                <AgentRefChip
+                  agent={draft.proposal.proposedBy}
+                  className="font-medium text-foreground"
+                />
               </div>
-              <ProposalJustification justification={draft.proposal.justification} />
+              <ProposalJustification
+                justification={draft.proposal.justification}
+              />
             </div>
 
             {isSecret ? (
@@ -423,7 +496,9 @@ function ApproveDialog({
                     <Input
                       id="approve-folder"
                       value={draft.folder}
-                      onChange={(event) => onChange({ ...draft, folder: event.target.value })}
+                      onChange={(event) =>
+                        onChange({ ...draft, folder: event.target.value })
+                      }
                       placeholder="dev/github"
                       className="font-mono text-xs"
                     />
@@ -433,7 +508,9 @@ function ApproveDialog({
                     <Input
                       id="approve-name"
                       value={draft.leaf}
-                      onChange={(event) => onChange({ ...draft, leaf: event.target.value })}
+                      onChange={(event) =>
+                        onChange({ ...draft, leaf: event.target.value })
+                      }
                       placeholder="client-secret"
                       autoFocus
                       aria-invalid={!draft.leaf.trim()}
@@ -455,19 +532,26 @@ function ApproveDialog({
                   <Input
                     id="approve-description"
                     value={draft.description}
-                    onChange={(event) => onChange({ ...draft, description: event.target.value })}
+                    onChange={(event) =>
+                      onChange({ ...draft, description: event.target.value })
+                    }
                     placeholder="Optional"
                   />
                 </div>
 
                 {localConfigs.length > 0 ? (
                   <div className="space-y-1">
-                    <Label htmlFor="approve-provider-config">Provider vault</Label>
+                    <Label htmlFor="approve-provider-config">
+                      Provider vault
+                    </Label>
                     <select
                       id="approve-provider-config"
                       value={draft.providerConfigId}
                       onChange={(event) =>
-                        onChange({ ...draft, providerConfigId: event.target.value })
+                        onChange({
+                          ...draft,
+                          providerConfigId: event.target.value,
+                        })
                       }
                       className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
@@ -535,7 +619,10 @@ function BindingApproveBody({
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">Target agent</span>
           {proposal.target ? (
-            <AgentRefChip agent={proposal.target} className="text-sm font-medium" />
+            <AgentRefChip
+              agent={proposal.target}
+              className="text-sm font-medium"
+            />
           ) : (
             <span className="text-muted-foreground">—</span>
           )}
@@ -544,7 +631,9 @@ function BindingApproveBody({
           <span className="text-xs text-muted-foreground">Delivered as</span>
           <span className="flex items-center gap-1.5">
             <DeliveryBadge configPath={proposal.configPath} />
-            <code className="font-mono text-xs">{envKey || proposal.configPath}</code>
+            <code className="font-mono text-xs">
+              {envKey || proposal.configPath}
+            </code>
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
@@ -562,14 +651,16 @@ function BindingApproveBody({
         <label className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs">
           <Checkbox
             checked={draft.cascade}
-            onCheckedChange={(checked) => onChange({ ...draft, cascade: checked === true })}
+            onCheckedChange={(checked) =>
+              onChange({ ...draft, cascade: checked === true })
+            }
             className="mt-0.5"
             aria-label="Also approve the proposed secret"
           />
           <span className="text-foreground/90">
             Also approve the proposed secret{" "}
-            <span className="font-medium">{secret.name}</span> and create it in the same step. The
-            binding can’t land without it.
+            <span className="font-medium">{secret.name}</span> and create it in
+            the same step. The binding can’t land without it.
           </span>
         </label>
       ) : null}
@@ -600,7 +691,10 @@ function RejectDialog({
 }) {
   const canConfirm = reason.trim().length > 0;
   return (
-    <Dialog open={Boolean(proposal)} onOpenChange={(open) => !open && onCancel()}>
+    <Dialog
+      open={Boolean(proposal)}
+      onOpenChange={(open) => !open && onCancel()}
+    >
       <DialogContent className="sm:max-w-md">
         {proposal ? (
           <>
@@ -608,8 +702,11 @@ function RejectDialog({
               <DialogTitle>Reject proposal</DialogTitle>
               <DialogDescription>
                 The reason is sent back to{" "}
-                <AgentRefChip agent={proposal.proposedBy} className="text-foreground" />. Dependent
-                bindings are rejected too.
+                <AgentRefChip
+                  agent={proposal.proposedBy}
+                  className="text-foreground"
+                />
+                . Dependent bindings are rejected too.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-1">
@@ -632,7 +729,11 @@ function RejectDialog({
               <Button variant="ghost" onClick={onCancel} disabled={pending}>
                 Cancel
               </Button>
-              <Button variant="destructive" onClick={onConfirm} disabled={pending || !canConfirm}>
+              <Button
+                variant="destructive"
+                onClick={onConfirm}
+                disabled={pending || !canConfirm}
+              >
                 {pending ? "Rejecting…" : "Reject"}
               </Button>
             </DialogFooter>
@@ -681,7 +782,8 @@ export function ProposalActions({
               <span tabIndex={0}>{approveButton}</span>
             </TooltipTrigger>
             <TooltipContent className="max-w-72">
-              {proposal.approveBlockReason ?? "You don’t have permission to approve this."}
+              {proposal.approveBlockReason ??
+                "You don’t have permission to approve this."}
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>

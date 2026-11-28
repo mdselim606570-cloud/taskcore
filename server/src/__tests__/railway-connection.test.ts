@@ -80,15 +80,13 @@ const initialTools = [
           issuePrefix: `RW${randomUUID().slice(0, 6)}`,
         })
         .returning();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: company.id,
-          principalType: "user",
-          principalId: actor.actorId,
-          status: "active",
-          membershipRole: "admin",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: actor.actorId,
+        status: "active",
+        membershipRole: "admin",
+      });
       let tools: unknown[] = [...initialTools];
       let apiStatus = 200;
       let tokenStatus = 200;
@@ -355,14 +353,12 @@ const initialTools = [
           defaultAction: "allow",
         })
         .returning();
-      await db
-        .insert(toolProfileBindings)
-        .values({
-          companyId: f.company.id,
-          profileId: profile.id,
-          targetType: "agent",
-          targetId: agent.id,
-        });
+      await db.insert(toolProfileBindings).values({
+        companyId: f.company.id,
+        profileId: profile.id,
+        targetType: "agent",
+        targetId: agent.id,
+      });
       const [existing] = await db
         .select()
         .from(toolCatalogEntries)
@@ -378,17 +374,15 @@ const initialTools = [
         "taskcoreRailwayDeployRevision",
       ];
       // Reproduce active catalog rows persisted by an older server, before refresh.
-      await db
-        .insert(toolCatalogEntries)
-        .values(
-          names.map((name) => ({
-            ...existing,
-            id: randomUUID(),
-            name,
-            toolName: name,
-            inputSchema: { type: "object" },
-          })),
-        );
+      await db.insert(toolCatalogEntries).values(
+        names.map((name) => ({
+          ...existing,
+          id: randomUUID(),
+          name,
+          toolName: name,
+          inputSchema: { type: "object" },
+        })),
+      );
       const gateway = createToolGatewayService(db, {
         remoteHttpRequest: f.request,
       });
@@ -539,14 +533,12 @@ const initialTools = [
           defaultAction: "allow",
         })
         .returning();
-      await db
-        .insert(toolProfileBindings)
-        .values({
-          companyId: f.company.id,
-          profileId: profile.id,
-          targetType: "agent",
-          targetId: agent.id,
-        });
+      await db.insert(toolProfileBindings).values({
+        companyId: f.company.id,
+        profileId: profile.id,
+        targetType: "agent",
+        targetId: agent.id,
+      });
       const gateway = createToolGatewayService(db, {
         remoteHttpRequest: f.request,
         toolActionSigningSecret: "railway-fixture-signing-key",

@@ -378,12 +378,10 @@ describe("OnboardingWizard restore-gate (stale localStorage across accounts)", (
       authorizationUrl: "https://claude.ai/oauth/authorize?code=true",
       code: "TEST-CODE",
     });
-    managedApi.connectLocal
-      .mockReset()
-      .mockResolvedValue({
-        connectionId: "local-connection",
-        grantId: "local-grant",
-      });
+    managedApi.connectLocal.mockReset().mockResolvedValue({
+      connectionId: "local-connection",
+      grantId: "local-grant",
+    });
     mockAuthApi.getSession.mockResolvedValue({
       session: { id: "session-b", userId: SESSION_USER_ID },
       user: {

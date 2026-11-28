@@ -5189,12 +5189,10 @@ export function issueRoutes(
     },
   ) {
     if (req.actor.type !== "board" || !req.actor.userId) {
-      res
-        .status(403)
-        .json({
-          error:
-            "Only a responsible user, issue owner, or administrator can manage issue privacy",
-        });
+      res.status(403).json({
+        error:
+          "Only a responsible user, issue owner, or administrator can manage issue privacy",
+      });
       return false;
     }
     if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin)
@@ -5237,12 +5235,10 @@ export function issueRoutes(
       (membership.role === "owner" || membership.role === "admin")
     )
       return true;
-    res
-      .status(403)
-      .json({
-        error:
-          "Only a responsible user, issue owner, or administrator can manage issue privacy",
-      });
+    res.status(403).json({
+      error:
+        "Only a responsible user, issue owner, or administrator can manage issue privacy",
+    });
     return false;
   }
 

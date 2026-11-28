@@ -66,25 +66,137 @@ function makeTool(
 }
 
 const GMAIL_TOOLS: ToolCatalogEntry[] = [
-  makeTool("g-list", "gmail.list_messages", "read", "List messages in a mailbox", "app-gmail", "conn-gmail"),
-  makeTool("g-read", "gmail.get_message", "read", "Read a single message", "app-gmail", "conn-gmail"),
-  makeTool("g-search", "gmail.search", "read", "Search the mailbox", "app-gmail", "conn-gmail"),
-  makeTool("g-labels", "gmail.list_labels", "read", "List labels", "app-gmail", "conn-gmail"),
-  makeTool("g-draft", "gmail.create_draft", "write", "Create a draft", "app-gmail", "conn-gmail"),
-  makeTool("g-send", "gmail.send_message", "write", "Send a message", "app-gmail", "conn-gmail"),
-  makeTool("g-label", "gmail.modify_labels", "write", "Add or remove labels", "app-gmail", "conn-gmail"),
-  makeTool("g-archive", "gmail.archive", "write", "Archive a thread", "app-gmail", "conn-gmail"),
-  makeTool("g-trash", "gmail.trash_message", "destructive", "Move a message to trash", "app-gmail", "conn-gmail"),
-  makeTool("g-delete", "gmail.delete_message", "destructive", "Permanently delete a message", "app-gmail", "conn-gmail"),
-  makeTool("g-purge", "gmail.empty_trash", "destructive", "Empty the trash", "app-gmail", "conn-gmail"),
-  makeTool("g-filter", "gmail.delete_filter", "destructive", "Delete a filter", "app-gmail", "conn-gmail"),
+  makeTool(
+    "g-list",
+    "gmail.list_messages",
+    "read",
+    "List messages in a mailbox",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-read",
+    "gmail.get_message",
+    "read",
+    "Read a single message",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-search",
+    "gmail.search",
+    "read",
+    "Search the mailbox",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-labels",
+    "gmail.list_labels",
+    "read",
+    "List labels",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-draft",
+    "gmail.create_draft",
+    "write",
+    "Create a draft",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-send",
+    "gmail.send_message",
+    "write",
+    "Send a message",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-label",
+    "gmail.modify_labels",
+    "write",
+    "Add or remove labels",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-archive",
+    "gmail.archive",
+    "write",
+    "Archive a thread",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-trash",
+    "gmail.trash_message",
+    "destructive",
+    "Move a message to trash",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-delete",
+    "gmail.delete_message",
+    "destructive",
+    "Permanently delete a message",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-purge",
+    "gmail.empty_trash",
+    "destructive",
+    "Empty the trash",
+    "app-gmail",
+    "conn-gmail",
+  ),
+  makeTool(
+    "g-filter",
+    "gmail.delete_filter",
+    "destructive",
+    "Delete a filter",
+    "app-gmail",
+    "conn-gmail",
+  ),
 ];
 
 const SLACK_TOOLS: ToolCatalogEntry[] = [
-  makeTool("s-list", "slack.list_channels", "read", "List channels", "app-slack", "conn-slack"),
-  makeTool("s-history", "slack.channel_history", "read", "Read channel history", "app-slack", "conn-slack"),
-  makeTool("s-post", "slack.post_message", "write", "Post a message", "app-slack", "conn-slack"),
-  makeTool("s-archive", "slack.archive_channel", "destructive", "Archive a channel", "app-slack", "conn-slack"),
+  makeTool(
+    "s-list",
+    "slack.list_channels",
+    "read",
+    "List channels",
+    "app-slack",
+    "conn-slack",
+  ),
+  makeTool(
+    "s-history",
+    "slack.channel_history",
+    "read",
+    "Read channel history",
+    "app-slack",
+    "conn-slack",
+  ),
+  makeTool(
+    "s-post",
+    "slack.post_message",
+    "write",
+    "Post a message",
+    "app-slack",
+    "conn-slack",
+  ),
+  makeTool(
+    "s-archive",
+    "slack.archive_channel",
+    "destructive",
+    "Archive a channel",
+    "app-slack",
+    "conn-slack",
+  ),
 ];
 
 const CATALOG = [...GMAIL_TOOLS, ...SLACK_TOOLS];
@@ -143,15 +255,60 @@ function profile(
 }
 
 const PROFILES: ToolProfileWithDetails[] = [
-  profile("read-only", "Read-only starter", "active", { allowedToolCount: 6, allowedApplicationCount: 0, appliesToAgentCount: 3 }, "2026-06-11T10:00:00Z"),
-  profile("everyday", "Everyday work", "active", { allowedToolCount: 12, allowedApplicationCount: 1, appliesToAgentCount: 2 }, "2026-06-12T09:00:00Z"),
-  profile("company-baseline", "Company baseline", "active", { accessMode: "all_except", excludedToolCount: 4, isCompanyDefault: true }, "2026-06-09T14:00:00Z"),
-  profile("marketing", "Marketing reach", "active", { allowedToolCount: 3, allowedApplicationCount: 0 }, "2026-06-10T08:00:00Z"),
-  profile("half-built", "Onboarding bot access", "draft", { allowedToolCount: 2 }, "2026-06-12T16:30:00Z"),
+  profile(
+    "read-only",
+    "Read-only starter",
+    "active",
+    { allowedToolCount: 6, allowedApplicationCount: 0, appliesToAgentCount: 3 },
+    "2026-06-11T10:00:00Z",
+  ),
+  profile(
+    "everyday",
+    "Everyday work",
+    "active",
+    {
+      allowedToolCount: 12,
+      allowedApplicationCount: 1,
+      appliesToAgentCount: 2,
+    },
+    "2026-06-12T09:00:00Z",
+  ),
+  profile(
+    "company-baseline",
+    "Company baseline",
+    "active",
+    { accessMode: "all_except", excludedToolCount: 4, isCompanyDefault: true },
+    "2026-06-09T14:00:00Z",
+  ),
+  profile(
+    "marketing",
+    "Marketing reach",
+    "active",
+    { allowedToolCount: 3, allowedApplicationCount: 0 },
+    "2026-06-10T08:00:00Z",
+  ),
+  profile(
+    "half-built",
+    "Onboarding bot access",
+    "draft",
+    { allowedToolCount: 2 },
+    "2026-06-12T16:30:00Z",
+  ),
 ];
 
 const DETAIL_PROFILE: ToolProfileWithDetails = {
-  ...profile("detail", "Everyday work", "active", { allowedToolCount: 12, allowedApplicationCount: 1, appliesToAgentCount: 2, assignmentCount: 2 }, "2026-06-12T09:00:00Z"),
+  ...profile(
+    "detail",
+    "Everyday work",
+    "active",
+    {
+      allowedToolCount: 12,
+      allowedApplicationCount: 1,
+      appliesToAgentCount: 2,
+      assignmentCount: 2,
+    },
+    "2026-06-12T09:00:00Z",
+  ),
   description: "Read and make routine changes across connected work apps.",
   entries: [
     {
@@ -348,21 +505,31 @@ function SeededIndex({
 }) {
   const client = useMemo(() => {
     const c = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false } },
+      defaultOptions: {
+        queries: {
+          staleTime: Infinity,
+          gcTime: Infinity,
+          retry: false,
+          refetchOnMount: false,
+        },
+      },
     });
     c.setQueryData(queryKeys.tools.profiles(COMPANY), { profiles });
     c.setQueryData(queryKeys.tools.applications(COMPANY), { applications: [] });
     c.setQueryData(queryKeys.tools.connections(COMPANY), { connections: [] });
     c.setQueryData(queryKeys.agents.list(COMPANY), AGENTS);
-    c.setQueryData(queryKeys.tools.effectiveProfilesForAgent(COMPANY, "a-sage"), {
-      agentId: "a-sage",
-      profiles: [DETAIL_PROFILE],
-      entries: DETAIL_PROFILE.entries,
-      bindings: DETAIL_PROFILE.bindings,
-      allowedTools: GMAIL_TOOLS.slice(0, 4),
-      allowedToolNames: GMAIL_TOOLS.slice(0, 4).map((tool) => tool.toolName),
-      installedConnections: [],
-    } satisfies ToolProfileEffectiveSummary);
+    c.setQueryData(
+      queryKeys.tools.effectiveProfilesForAgent(COMPANY, "a-sage"),
+      {
+        agentId: "a-sage",
+        profiles: [DETAIL_PROFILE],
+        entries: DETAIL_PROFILE.entries,
+        bindings: DETAIL_PROFILE.bindings,
+        allowedTools: GMAIL_TOOLS.slice(0, 4),
+        allowedToolNames: GMAIL_TOOLS.slice(0, 4).map((tool) => tool.toolName),
+        installedConnections: [],
+      } satisfies ToolProfileEffectiveSummary,
+    );
     c.setQueryData(queryKeys.projects.list(COMPANY), []);
     c.setQueryData(queryKeys.routines.list(COMPANY), []);
     return c;
@@ -395,9 +562,18 @@ function SeededDetail({
 }) {
   const client = useMemo(() => {
     const c = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false } },
+      defaultOptions: {
+        queries: {
+          staleTime: Infinity,
+          gcTime: Infinity,
+          retry: false,
+          refetchOnMount: false,
+        },
+      },
     });
-    c.setQueryData(queryKeys.tools.profiles(COMPANY), { profiles: [profile, ...PROFILES] });
+    c.setQueryData(queryKeys.tools.profiles(COMPANY), {
+      profiles: [profile, ...PROFILES],
+    });
     c.setQueryData(queryKeys.tools.applications(COMPANY), {
       applications: [
         { id: "app-gmail", name: "Gmail" },
@@ -405,9 +581,23 @@ function SeededDetail({
       ],
     });
     c.setQueryData(queryKeys.tools.connections(COMPANY), { connections });
-    c.setQueryData(queryKeys.tools.catalog("conn-gmail"), { catalog: catalog.filter((tool) => tool.connectionId === "conn-gmail") });
-    c.setQueryData(queryKeys.tools.catalog("conn-slack"), { catalog: catalog.filter((tool) => tool.connectionId === "conn-slack") });
-    c.setQueryData(queryKeys.tools.profileNewTools(profile.id), profile.newToolsPendingCount ? NEW_TOOLS_REVIEW : { profileId: profile.id, reviewedAt: null, pendingCount: 0, tools: [] });
+    c.setQueryData(queryKeys.tools.catalog("conn-gmail"), {
+      catalog: catalog.filter((tool) => tool.connectionId === "conn-gmail"),
+    });
+    c.setQueryData(queryKeys.tools.catalog("conn-slack"), {
+      catalog: catalog.filter((tool) => tool.connectionId === "conn-slack"),
+    });
+    c.setQueryData(
+      queryKeys.tools.profileNewTools(profile.id),
+      profile.newToolsPendingCount
+        ? NEW_TOOLS_REVIEW
+        : {
+            profileId: profile.id,
+            reviewedAt: null,
+            pendingCount: 0,
+            tools: [],
+          },
+    );
     c.setQueryData(queryKeys.agents.list(COMPANY), AGENTS);
     c.setQueryData(queryKeys.projects.list(COMPANY), []);
     c.setQueryData(queryKeys.routines.list(COMPANY), []);
@@ -447,27 +637,59 @@ function SeededAgentTools() {
   };
   const client = useMemo(() => {
     const c = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false } },
+      defaultOptions: {
+        queries: {
+          staleTime: Infinity,
+          gcTime: Infinity,
+          retry: false,
+          refetchOnMount: false,
+        },
+      },
     });
-    c.setQueryData(queryKeys.tools.effectiveProfilesForAgent(COMPANY, "a-sage"), {
-      agentId: "a-sage",
-      profiles: [{ ...DETAIL_PROFILE, summary: summary({ allowedToolCount: allowed.length, allowedApplicationCount: 1, assignmentCount: 1, appliesToAgentCount: 1, isCompanyDefault: true }) }],
-      entries: DETAIL_PROFILE.entries,
-      bindings: DETAIL_PROFILE.bindings,
-      allowedTools: allowed,
-      allowedToolNames: allowed.map((tool) => tool.toolName),
-      installedConnections: CONNECTIONS.filter((connection) => connection.id === "conn-gmail"),
-    } satisfies ToolProfileEffectiveSummary);
-    c.setQueryData(queryKeys.tools.connections(COMPANY), { connections: CONNECTIONS });
-    c.setQueryData(queryKeys.tools.catalog("conn-gmail"), { catalog: GMAIL_TOOLS });
-    c.setQueryData(queryKeys.tools.catalog("conn-slack"), { catalog: SLACK_TOOLS });
+    c.setQueryData(
+      queryKeys.tools.effectiveProfilesForAgent(COMPANY, "a-sage"),
+      {
+        agentId: "a-sage",
+        profiles: [
+          {
+            ...DETAIL_PROFILE,
+            summary: summary({
+              allowedToolCount: allowed.length,
+              allowedApplicationCount: 1,
+              assignmentCount: 1,
+              appliesToAgentCount: 1,
+              isCompanyDefault: true,
+            }),
+          },
+        ],
+        entries: DETAIL_PROFILE.entries,
+        bindings: DETAIL_PROFILE.bindings,
+        allowedTools: allowed,
+        allowedToolNames: allowed.map((tool) => tool.toolName),
+        installedConnections: CONNECTIONS.filter(
+          (connection) => connection.id === "conn-gmail",
+        ),
+      } satisfies ToolProfileEffectiveSummary,
+    );
+    c.setQueryData(queryKeys.tools.connections(COMPANY), {
+      connections: CONNECTIONS,
+    });
+    c.setQueryData(queryKeys.tools.catalog("conn-gmail"), {
+      catalog: GMAIL_TOOLS,
+    });
+    c.setQueryData(queryKeys.tools.catalog("conn-slack"), {
+      catalog: SLACK_TOOLS,
+    });
     c.setQueryData(queryKeys.tools.policies(COMPANY), { policies: [policy] });
     return c;
   }, [allowed, policy]);
   return (
     <QueryClientProvider client={client}>
       <div className="mx-auto max-w-6xl p-6">
-        <AgentToolsTab agent={{ id: "a-sage", name: "Sage" } as never} companyId={COMPANY} />
+        <AgentToolsTab
+          agent={{ id: "a-sage", name: "Sage" } as never}
+          companyId={COMPANY}
+        />
       </div>
     </QueryClientProvider>
   );
@@ -500,7 +722,11 @@ export const IndexLongProfileName: Story = {
           "long-profile-name",
           "This profile has an exceptionally long name that should truncate before the Allows column",
           "active",
-          { allowedToolCount: 14, allowedApplicationCount: 2, appliesToAgentCount: 1 },
+          {
+            allowedToolCount: 14,
+            allowedApplicationCount: 2,
+            appliesToAgentCount: 1,
+          },
           "2026-06-12T18:00:00Z",
         ),
         ...PROFILES,
@@ -521,7 +747,21 @@ export const IndexEmpty: Story = {
 
 export const IndexArchived: Story = {
   name: "Index — archived filter",
-  render: () => <SeededIndex initialStatusFilter="archived" profiles={[...PROFILES, profile("old-profile", "Archived profile", "archived", { allowedToolCount: 5, assignmentCount: 1 }, "2026-06-08T10:00:00Z")]} />,
+  render: () => (
+    <SeededIndex
+      initialStatusFilter="archived"
+      profiles={[
+        ...PROFILES,
+        profile(
+          "old-profile",
+          "Archived profile",
+          "archived",
+          { allowedToolCount: 5, assignmentCount: 1 },
+          "2026-06-08T10:00:00Z",
+        ),
+      ]}
+    />
+  ),
 };
 
 export const DetailAssigned: Story = {
@@ -558,7 +798,12 @@ export const DetailUnassignedPostCreate: Story = {
         ...DETAIL_PROFILE,
         id: "detail-unassigned",
         bindings: [],
-        summary: summary({ allowedToolCount: 12, allowedApplicationCount: 1, assignmentCount: 0, appliesToAgentCount: 0 }),
+        summary: summary({
+          allowedToolCount: 12,
+          allowedApplicationCount: 1,
+          assignmentCount: 0,
+          appliesToAgentCount: 0,
+        }),
       }}
     />
   ),
@@ -584,9 +829,21 @@ export const DetailDegraded: Story = {
       profile={{
         ...DETAIL_PROFILE,
         id: "detail-degraded",
-        summary: summary({ allowedToolCount: 12, allowedApplicationCount: 1, appliesToAgentCount: 2, assignmentCount: 2 }),
+        summary: summary({
+          allowedToolCount: 12,
+          allowedApplicationCount: 1,
+          appliesToAgentCount: 2,
+          assignmentCount: 2,
+        }),
       }}
-      connections={[{ ...CONNECTIONS[0], status: "disabled", healthStatus: "error" } as ToolConnection, CONNECTIONS[1]]}
+      connections={[
+        {
+          ...CONNECTIONS[0],
+          status: "disabled",
+          healthStatus: "error",
+        } as ToolConnection,
+        CONNECTIONS[1],
+      ]}
     />
   ),
 };
@@ -594,9 +851,13 @@ export const DetailDegraded: Story = {
 export const WizardStep1: Story = {
   name: "Wizard — step 1 (Name)",
   render: function Step1() {
-    const [template, setTemplate] = useState<(typeof TEMPLATES)[number]["key"] | null>("everyday");
+    const [template, setTemplate] = useState<
+      (typeof TEMPLATES)[number]["key"] | null
+    >("everyday");
     const [name, setName] = useState("Everyday work");
-    const [description, setDescription] = useState("Read and make routine changes — no destructive tools.");
+    const [description, setDescription] = useState(
+      "Read and make routine changes — no destructive tools.",
+    );
     const [profileKey, setProfileKey] = useState("everyday");
     return (
       <div className="mx-auto max-w-3xl p-6">
@@ -652,7 +913,13 @@ export const WizardStep2Partial: Story = {
       "app-slack": { kind: "all" },
     });
     const [rules, setRules] = useState<AdvancedRule[]>([
-      { id: "r1", kind: "risk_level", value: "destructive", riskLevel: "destructive", effect: "exclude" },
+      {
+        id: "r1",
+        kind: "risk_level",
+        value: "destructive",
+        riskLevel: "destructive",
+        effect: "exclude",
+      },
     ]);
     const [action, setAction] = useState<"deny" | "allow">("deny");
     return (

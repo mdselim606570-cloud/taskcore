@@ -85,41 +85,33 @@ async function fixture(
   const userId = `owner-${companyId}`;
   const binding = { provider, method, mode: "responsible_user" } as const;
   const adapterType = provider === "anthropic" ? "claude_local" : "codex_local";
-  await db
-    .insert(companies)
-    .values({
-      id: companyId,
-      name: "Hiring connection test",
-      issuePrefix: `H${companyId.slice(0, 7)}`,
-      defaultResponsibleUserId: userId,
-    });
-  await db
-    .insert(companyMemberships)
-    .values({
-      companyId,
-      principalType: "user",
-      principalId: userId,
-      membershipRole: "owner",
-      status: "active",
-    });
-  await db
-    .insert(principalPermissionGrants)
-    .values({
-      companyId,
-      principalType: "user",
-      principalId: userId,
-      permissionKey: "agents:create",
-    });
-  await db
-    .insert(agents)
-    .values({
-      id: agentId,
-      companyId,
-      name: "Manager",
-      role: "ceo",
-      adapterType,
-      runtimeConfig: { aiConnection: binding },
-    });
+  await db.insert(companies).values({
+    id: companyId,
+    name: "Hiring connection test",
+    issuePrefix: `H${companyId.slice(0, 7)}`,
+    defaultResponsibleUserId: userId,
+  });
+  await db.insert(companyMemberships).values({
+    companyId,
+    principalType: "user",
+    principalId: userId,
+    membershipRole: "owner",
+    status: "active",
+  });
+  await db.insert(principalPermissionGrants).values({
+    companyId,
+    principalType: "user",
+    principalId: userId,
+    permissionKey: "agents:create",
+  });
+  await db.insert(agents).values({
+    id: agentId,
+    companyId,
+    name: "Manager",
+    role: "ceo",
+    adapterType,
+    runtimeConfig: { aiConnection: binding },
+  });
   const [run] = await db
     .insert(heartbeatRuns)
     .values({
@@ -213,15 +205,13 @@ async function poolFixture(
     aiConnectionRouter: { name: "AI connection pool", description: "Fixture" },
     entrypoints: { worker: "worker.js" },
   };
-  await db
-    .insert(plugins)
-    .values({
-      pluginKey,
-      packageName: pluginKey,
-      version: "0.1.0",
-      manifestJson: manifest,
-      status: "ready",
-    });
+  await db.insert(plugins).values({
+    pluginKey,
+    packageName: pluginKey,
+    version: "0.1.0",
+    manifestJson: manifest,
+    status: "ready",
+  });
   const member: AiConnectionPoolMember = {
     id: randomUUID(),
     binding: {
@@ -511,14 +501,12 @@ describe("agent-created hires use managed AI connections", () => {
   it("rejects a saved pool binding when no member is installed for that agent", async () => {
     const f = await fixture("openai");
     const p = await poolFixture(f);
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId: f.companyId,
-        principalType: "user",
-        principalId: f.userId,
-        permissionKey: "agents:configure",
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId: f.companyId,
+      principalType: "user",
+      principalId: f.userId,
+      permissionKey: "agents:configure",
+    });
     await db
       .delete(toolConnectionInstalls)
       .where(eq(toolConnectionInstalls.connectionId, f.account.connectionId));
@@ -539,15 +527,13 @@ describe("agent-created hires use managed AI connections", () => {
   it("does not install a restricted shared connection through pool membership", async () => {
     const f = await fixture("openai");
     const otherOwner = `other-${f.companyId}`;
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: f.companyId,
-        principalType: "user",
-        principalId: otherOwner,
-        membershipRole: "member",
-        status: "active",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: f.companyId,
+      principalType: "user",
+      principalId: otherOwner,
+      membershipRole: "member",
+      status: "active",
+    });
     const account = await aiConnectionService(db).save(
       f.companyId,
       otherOwner,
@@ -645,14 +631,12 @@ describe("agent-created hires use managed AI connections", () => {
         });
       }
       const p = await poolFixture(f, extra);
-      await db
-        .insert(principalPermissionGrants)
-        .values({
-          companyId: f.companyId,
-          principalType: "user",
-          principalId: f.userId,
-          permissionKey: "agents:configure",
-        });
+      await db.insert(principalPermissionGrants).values({
+        companyId: f.companyId,
+        principalType: "user",
+        principalId: f.userId,
+        permissionKey: "agents:configure",
+      });
       await db
         .update(agents)
         .set({ runtimeConfig: { aiConnection: p.binding } })
@@ -682,14 +666,12 @@ describe("agent-created hires use managed AI connections", () => {
       `${operation} changes API-key health only for a provider rejection (status: %s)`,
       async (status) => {
         const f = await fixture("anthropic", "api_key");
-        await db
-          .insert(principalPermissionGrants)
-          .values({
-            companyId: f.companyId,
-            principalType: "user",
-            principalId: f.userId,
-            permissionKey: "agents:configure",
-          });
+        await db.insert(principalPermissionGrants).values({
+          companyId: f.companyId,
+          principalType: "user",
+          principalId: f.userId,
+          permissionKey: "agents:configure",
+        });
         const original = getServerAdapter(f.adapterType);
         registerServerAdapter({
           ...original,
@@ -742,14 +724,12 @@ describe("agent-created hires use managed AI connections", () => {
     "%s marks a hello-test authentication rejection as needing attention and reconnect repairs the same default",
     async (operation) => {
       const f = await fixture("anthropic", "subscription");
-      await db
-        .insert(principalPermissionGrants)
-        .values({
-          companyId: f.companyId,
-          principalType: "user",
-          principalId: f.userId,
-          permissionKey: "agents:configure",
-        });
+      await db.insert(principalPermissionGrants).values({
+        companyId: f.companyId,
+        principalType: "user",
+        principalId: f.userId,
+        permissionKey: "agents:configure",
+      });
       const original = getServerAdapter(f.adapterType);
       registerServerAdapter({
         ...original,
@@ -880,14 +860,12 @@ describe("agent-created hires use managed AI connections", () => {
     "a failed environment test preserves connection health for a runtime failure or a newer reconnect (reconnected: %s)",
     async (reconnected) => {
       const f = await fixture("anthropic", "subscription");
-      await db
-        .insert(principalPermissionGrants)
-        .values({
-          companyId: f.companyId,
-          principalType: "user",
-          principalId: f.userId,
-          permissionKey: "agents:configure",
-        });
+      await db.insert(principalPermissionGrants).values({
+        companyId: f.companyId,
+        principalType: "user",
+        principalId: f.userId,
+        permissionKey: "agents:configure",
+      });
       const original = getServerAdapter(f.adapterType);
       registerServerAdapter({
         ...original,

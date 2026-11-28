@@ -2,12 +2,21 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Folder } from "lucide-react";
 import { GithubIcon } from "@/components/icons/github-icon";
-import { AgentSkillRow, type AgentSkillRowData } from "@/pages/agent-skills/AgentSkillRow";
+import {
+  AgentSkillRow,
+  type AgentSkillRowData,
+} from "@/pages/agent-skills/AgentSkillRow";
 
 const ENABLED: AgentSkillRowData = {
   key: "agent-browser",
   name: "agent-browser",
-  icon: { key: "agent-browser", name: "agent-browser", slug: "agent-browser", iconUrl: null, color: null },
+  icon: {
+    key: "agent-browser",
+    name: "agent-browser",
+    slug: "agent-browser",
+    iconUrl: null,
+    color: null,
+  },
   summary: "Drive a real browser to inspect and interact with web pages.",
   chip: "automation",
   sourceMeta: { icon: GithubIcon, label: "GitHub · vercel-labs/agent-browser" },
@@ -20,7 +29,13 @@ const ENABLED: AgentSkillRowData = {
 const AVAILABLE: AgentSkillRowData = {
   key: "para-memory-files",
   name: "para-memory-files",
-  icon: { key: "para-memory-files", name: "para-memory-files", slug: "para", iconUrl: null, color: "#7c3aed" },
+  icon: {
+    key: "para-memory-files",
+    name: "para-memory-files",
+    slug: "para",
+    iconUrl: null,
+    color: "#7c3aed",
+  },
   summary: "File-based memory system using Tiago Forte's PARA method.",
   chip: "memory",
   sourceMeta: { icon: Folder, label: "Local folder" },
@@ -33,7 +48,13 @@ const AVAILABLE: AgentSkillRowData = {
 const READONLY: AgentSkillRowData = {
   key: "user-installed-linter",
   name: "user-installed-linter",
-  icon: { key: "user-installed-linter", name: "user-installed-linter", slug: null, iconUrl: null, color: null },
+  icon: {
+    key: "user-installed-linter",
+    name: "user-installed-linter",
+    slug: null,
+    iconUrl: null,
+    color: null,
+  },
   summary: "Detected in the adapter's skill directory.",
   chip: null,
   linkTo: null,
@@ -57,7 +78,13 @@ export default meta;
 
 type Story = StoryObj<typeof AgentSkillRow>;
 
-function ToggleableRow({ data, initial }: { data: AgentSkillRowData; initial: boolean }) {
+function ToggleableRow({
+  data,
+  initial,
+}: {
+  data: AgentSkillRowData;
+  initial: boolean;
+}) {
   const [checked, setChecked] = useState(initial);
   return (
     <AgentSkillRow

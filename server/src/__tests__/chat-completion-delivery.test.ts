@@ -75,46 +75,38 @@ const support = await getEmbeddedPostgresTestSupport();
         agentId = randomUUID(),
         sourceId = randomUUID(),
         runId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Completion",
-          issuePrefix: companyId.slice(0, 8),
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Lead",
-          status: "idle",
-          adapterType: "process",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: sourceId,
-          companyId,
-          title: "Chat",
-          status: "in_progress",
-          conversationAgentId: agentId,
-          conversationUserId: "operator",
-          conversationState: "waiting",
-          assigneeAgentId: agentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          status: "succeeded",
-          contextSnapshot: {
-            issueId: sourceId,
-            conversationSessionGeneration: 0,
-          },
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Completion",
+        issuePrefix: companyId.slice(0, 8),
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Lead",
+        status: "idle",
+        adapterType: "process",
+      });
+      await db.insert(issues).values({
+        id: sourceId,
+        companyId,
+        title: "Chat",
+        status: "in_progress",
+        conversationAgentId: agentId,
+        conversationUserId: "operator",
+        conversationState: "waiting",
+        assigneeAgentId: agentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "succeeded",
+        contextSnapshot: {
+          issueId: sourceId,
+          conversationSessionGeneration: 0,
+        },
+      });
       const create = () =>
         issueService(db).create(companyId, {
           title: `Write note ${randomUUID()}`,
@@ -146,16 +138,14 @@ const support = await getEmbeddedPostgresTestSupport();
             contextSnapshot: options.contextSnapshot,
           })
           .returning();
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            companyId,
-            agentId,
-            source: "automation",
-            status: "queued",
-            idempotencyKey: options.idempotencyKey,
-            runId: run.id,
-          });
+        await db.insert(agentWakeupRequests).values({
+          companyId,
+          agentId,
+          source: "automation",
+          status: "queued",
+          idempotencyKey: options.idempotencyKey,
+          runId: run.id,
+        });
         return run;
       });
       const service = chatCompletionDeliveryService(db, { wakeup } as any);
@@ -242,14 +232,12 @@ const support = await getEmbeddedPostgresTestSupport();
           })
           .where(eq(issues.id, f.task.id));
         if (kind === "sibling-open")
-          await db
-            .insert(issues)
-            .values({
-              companyId: f.companyId,
-              parentId: f.sourceId,
-              title: "Pending child",
-              status: "todo",
-            });
+          await db.insert(issues).values({
+            companyId: f.companyId,
+            parentId: f.sourceId,
+            title: "Pending child",
+            status: "todo",
+          });
         const input = {
           companyId: kind === "other-company" ? randomUUID() : f.companyId,
           issueId: f.sourceId,
@@ -474,16 +462,14 @@ const support = await getEmbeddedPostgresTestSupport();
           status: "running",
         })
         .returning();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          source: "automation",
-          status: "claimed",
-          runId: run.id,
-          idempotencyKey: `chat-completion:${delivery.id}:0`,
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        source: "automation",
+        status: "claimed",
+        runId: run.id,
+        idempotencyKey: `chat-completion:${delivery.id}:0`,
+      });
       await f.service.deliver(delivery.id);
       expect(f.wakeup).not.toHaveBeenCalled();
     });
@@ -684,19 +670,17 @@ const support = await getEmbeddedPostgresTestSupport();
           .set({ scheduledRetryAttempt: 2 })
           .where(eq(heartbeatRuns.id, run.id));
       if (kind === "active-lease" || kind === "cleanup-failed")
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId: f.companyId,
-            heartbeatRunId: run.id,
-            ...(kind === "cleanup-failed"
-              ? {
-                  status: "released",
-                  releasedAt: new Date(),
-                  cleanupStatus: "failed",
-                }
-              : {}),
-          });
+        await db.insert(environmentLeases).values({
+          companyId: f.companyId,
+          heartbeatRunId: run.id,
+          ...(kind === "cleanup-failed"
+            ? {
+                status: "released",
+                releasedAt: new Date(),
+                cleanupStatus: "failed",
+              }
+            : {}),
+        });
       expect(
         await settleInterruptedNativeBootstrap(db, {
           run,
@@ -720,16 +704,14 @@ const support = await getEmbeddedPostgresTestSupport();
       const f = await seed();
       await f.finish();
       const [delivery] = await f.rows();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          source: "automation",
-          status: "skipped",
-          reason: "heartbeat.daily_run_limit",
-          idempotencyKey: `chat-completion:${delivery.id}:0`,
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        source: "automation",
+        status: "skipped",
+        reason: "heartbeat.daily_run_limit",
+        idempotencyKey: `chat-completion:${delivery.id}:0`,
+      });
       await f.service.deliver(delivery.id);
       expect(await f.rows()).toMatchObject([
         { status: "pending", attempts: 1 },

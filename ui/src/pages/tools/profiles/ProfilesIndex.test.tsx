@@ -4,7 +4,10 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ToolProfileSummary, ToolProfileWithDetails } from "@taskcore/shared";
+import type {
+  ToolProfileSummary,
+  ToolProfileWithDetails,
+} from "@taskcore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -19,27 +22,40 @@ const api = vi.hoisted(() => ({
 
 vi.mock("@/lib/router", () => ({
   useNavigate: () => navigate,
-  Link: ({ to, children }: { to: string; children: unknown }) => createElement("a", { href: to }, children as never),
+  Link: ({ to, children }: { to: string; children: unknown }) =>
+    createElement("a", { href: to }, children as never),
 }));
 
-vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ pushToast: vi.fn() }) }));
+vi.mock("@/context/ToastContext", () => ({
+  useToast: () => ({ pushToast: vi.fn() }),
+}));
 
-vi.mock("../ProfilesTab", () => ({ EffectiveAgentPanel: () => createElement("div", null, "resolver") }));
+vi.mock("../ProfilesTab", () => ({
+  EffectiveAgentPanel: () => createElement("div", null, "resolver"),
+}));
 
 vi.mock("@/api/tools", () => ({ toolsApi: api }));
 
 vi.mock("@/components/ui/sheet", () => ({
-  Sheet: ({ open, children }: { open?: boolean; children: unknown }) => (open ? createElement("div", null, children as never) : null),
-  SheetContent: ({ children }: { children: unknown }) => createElement("div", null, children as never),
-  SheetHeader: ({ children }: { children: unknown }) => createElement("div", null, children as never),
-  SheetTitle: ({ children }: { children: unknown }) => createElement("h2", null, children as never),
-  SheetDescription: ({ children }: { children: unknown }) => createElement("p", null, children as never),
+  Sheet: ({ open, children }: { open?: boolean; children: unknown }) =>
+    open ? createElement("div", null, children as never) : null,
+  SheetContent: ({ children }: { children: unknown }) =>
+    createElement("div", null, children as never),
+  SheetHeader: ({ children }: { children: unknown }) =>
+    createElement("div", null, children as never),
+  SheetTitle: ({ children }: { children: unknown }) =>
+    createElement("h2", null, children as never),
+  SheetDescription: ({ children }: { children: unknown }) =>
+    createElement("p", null, children as never),
 }));
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: unknown }) => createElement("div", null, children as never),
-  DropdownMenuTrigger: ({ children }: { children: unknown }) => createElement("div", null, children as never),
-  DropdownMenuContent: ({ children }: { children: unknown }) => createElement("div", null, children as never),
+  DropdownMenu: ({ children }: { children: unknown }) =>
+    createElement("div", null, children as never),
+  DropdownMenuTrigger: ({ children }: { children: unknown }) =>
+    createElement("div", null, children as never),
+  DropdownMenuContent: ({ children }: { children: unknown }) =>
+    createElement("div", null, children as never),
   DropdownMenuItem: ({
     children,
     className,
@@ -48,15 +64,24 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
     children: unknown;
     className?: string;
     onSelect?: () => void;
-  }) => createElement("button", { type: "button", className, onClick: onSelect }, children as never),
+  }) =>
+    createElement(
+      "button",
+      { type: "button", className, onClick: onSelect },
+      children as never,
+    ),
   DropdownMenuSeparator: () => createElement("hr"),
 }));
 
-vi.mock("./useProfilesData", () => ({ useProfilesData: () => profilesData.current }));
+vi.mock("./useProfilesData", () => ({
+  useProfilesData: () => profilesData.current,
+}));
 
 import { ProfilesIndex } from "./ProfilesIndex";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 function summary(partial: Partial<ToolProfileSummary>): ToolProfileSummary {
   return {
@@ -72,7 +97,9 @@ function summary(partial: Partial<ToolProfileSummary>): ToolProfileSummary {
   };
 }
 
-function profile(partial: Partial<ToolProfileWithDetails> & { name: string }): ToolProfileWithDetails {
+function profile(
+  partial: Partial<ToolProfileWithDetails> & { name: string },
+): ToolProfileWithDetails {
   return {
     id: partial.id ?? partial.name,
     companyId: "c1",
@@ -93,7 +120,12 @@ function profile(partial: Partial<ToolProfileWithDetails> & { name: string }): T
 
 function setData(profiles: ToolProfileWithDetails[]) {
   profilesData.current = {
-    profiles: { isLoading: false, isError: false, data: { profiles }, refetch: vi.fn() },
+    profiles: {
+      isLoading: false,
+      isError: false,
+      data: { profiles },
+      refetch: vi.fn(),
+    },
     agents: { data: [] },
   };
 }
@@ -117,8 +149,12 @@ describe("ProfilesIndex", () => {
     vi.clearAllMocks();
   });
 
-  async function render(props: Partial<Parameters<typeof ProfilesIndex>[0]> = {}) {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  async function render(
+    props: Partial<Parameters<typeof ProfilesIndex>[0]> = {},
+  ) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     flushSync(() => {
       root.render(
         <QueryClientProvider client={client}>
@@ -131,8 +167,22 @@ describe("ProfilesIndex", () => {
 
   it("renders a row per profile with the friendly Allows and Assigned columns", async () => {
     setData([
-      profile({ name: "Everyday work", summary: summary({ allowedToolCount: 9, allowedApplicationCount: 3, appliesToAgentCount: 2 }) }),
-      profile({ name: "Company baseline", summary: summary({ accessMode: "all_except", excludedToolCount: 2, isCompanyDefault: true }) }),
+      profile({
+        name: "Everyday work",
+        summary: summary({
+          allowedToolCount: 9,
+          allowedApplicationCount: 3,
+          appliesToAgentCount: 2,
+        }),
+      }),
+      profile({
+        name: "Company baseline",
+        summary: summary({
+          accessMode: "all_except",
+          excludedToolCount: 2,
+          isCompanyDefault: true,
+        }),
+      }),
     ]);
     await render();
 
@@ -148,7 +198,11 @@ describe("ProfilesIndex", () => {
       profile({
         name: "Gmail",
         newToolsPendingCount: 3,
-        summary: summary({ allowedToolCount: 4, allowedApplicationCount: 1, appliesToAgentCount: 1 }),
+        summary: summary({
+          allowedToolCount: 4,
+          allowedApplicationCount: 1,
+          appliesToAgentCount: 1,
+        }),
       }),
     ]);
     await render();
@@ -158,7 +212,8 @@ describe("ProfilesIndex", () => {
   });
 
   it("constrains long profile names to the Profile column", async () => {
-    const longName = "A very long profile name that should truncate before it can overlap the Allows column";
+    const longName =
+      "A very long profile name that should truncate before it can overlap the Allows column";
     setData([
       profile({
         name: longName,
@@ -168,7 +223,9 @@ describe("ProfilesIndex", () => {
     await render();
 
     const table = container.querySelector("table");
-    const profileButton = container.querySelector<HTMLButtonElement>(`button[title="${longName}"]`);
+    const profileButton = container.querySelector<HTMLButtonElement>(
+      `button[title="${longName}"]`,
+    );
 
     expect(table?.className).toContain("table-fixed");
     expect(profileButton?.className).toContain("w-full");
@@ -195,7 +252,9 @@ describe("ProfilesIndex", () => {
     expect(container.textContent).not.toContain("Old one");
     expect(container.textContent).toContain("Create your first access profile");
 
-    const archived = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Archived"));
+    const archived = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Archived"),
+    );
     flushSync(() => {
       archived?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -215,7 +274,9 @@ describe("ProfilesIndex", () => {
   it("navigates to the wizard from New profile", async () => {
     setData([profile({ name: "Anything" })]);
     await render();
-    const newBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("New profile"));
+    const newBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("New profile"),
+    );
     flushSync(() => {
       newBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -225,10 +286,18 @@ describe("ProfilesIndex", () => {
 
   it("uses the styled delete dialog from the row menu without native confirm", async () => {
     const confirm = vi.spyOn(window, "confirm");
-    setData([profile({ id: "p-delete", name: "Everyday work", summary: summary({ assignmentCount: 2 }) })]);
+    setData([
+      profile({
+        id: "p-delete",
+        name: "Everyday work",
+        summary: summary({ assignmentCount: 2 }),
+      }),
+    ]);
     await render();
 
-    const deleteItem = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete");
+    const deleteItem = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Delete",
+    );
     flushSync(() => {
       deleteItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -239,7 +308,9 @@ describe("ProfilesIndex", () => {
     expect(document.body.textContent).toContain("removes 2 assignments");
     expect(api.deleteProfile).not.toHaveBeenCalled();
 
-    const dialogDelete = [...document.body.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Delete");
+    const dialogDelete = [
+      ...document.body.querySelectorAll('[role="dialog"] button'),
+    ].find((b) => b.textContent?.trim() === "Delete");
     flushSync(() => {
       dialogDelete?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -259,25 +330,36 @@ describe("ProfilesIndex", () => {
     ]);
     await render();
 
-    const deleteItem = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete");
+    const deleteItem = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Delete",
+    );
     flushSync(() => {
       deleteItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await Promise.resolve();
 
     expect(confirm).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("Reassign the organization default to another profile before deleting it.");
-    const dialogDelete = [...document.body.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Delete") as HTMLButtonElement | undefined;
+    expect(document.body.textContent).toContain(
+      "Reassign the organization default to another profile before deleting it.",
+    );
+    const dialogDelete = [
+      ...document.body.querySelectorAll('[role="dialog"] button'),
+    ].find((b) => b.textContent?.trim() === "Delete") as
+      HTMLButtonElement | undefined;
     expect(dialogDelete?.disabled).toBe(true);
     expect(api.deleteProfile).not.toHaveBeenCalled();
   });
 
   it("uses the styled restore dialog from archived row menus", async () => {
     const confirm = vi.spyOn(window, "confirm");
-    setData([profile({ id: "p-archived", name: "Old one", status: "archived" })]);
+    setData([
+      profile({ id: "p-archived", name: "Old one", status: "archived" }),
+    ]);
     await render({ initialStatusFilter: "archived" });
 
-    const restoreItem = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Restore");
+    const restoreItem = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Restore",
+    );
     flushSync(() => {
       restoreItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -286,12 +368,16 @@ describe("ProfilesIndex", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Restore profile");
 
-    const dialogRestore = [...document.body.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Restore");
+    const dialogRestore = [
+      ...document.body.querySelectorAll('[role="dialog"] button'),
+    ].find((b) => b.textContent?.trim() === "Restore");
     flushSync(() => {
       dialogRestore?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await Promise.resolve();
 
-    expect(api.updateProfile).toHaveBeenCalledWith("p-archived", { status: "active" });
+    expect(api.updateProfile).toHaveBeenCalledWith("p-archived", {
+      status: "active",
+    });
   });
 });

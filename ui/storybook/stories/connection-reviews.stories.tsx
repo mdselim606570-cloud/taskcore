@@ -244,7 +244,12 @@ export const SavingPermission: Story = {
   render: () => <TaskScreen hold />,
   play: async (context) => {
     await clickAction("Approval options")(context);
-    await userEvent.click(await within(context.canvasElement.ownerDocument.body).findByRole("menuitem", { name: "Always allow" }));
+    await userEvent.click(
+      await within(context.canvasElement.ownerDocument.body).findByRole(
+        "menuitem",
+        { name: "Always allow" },
+      ),
+    );
   },
 };
 export const Declining: Story = {
@@ -297,18 +302,30 @@ export const Succeeded: Story = {
   render: () => <TaskScreen initial={[executedToolActionInteraction]} />,
 };
 export const ResultDetails: Story = {
-  render: () => <TaskScreen initial={[{
-    ...executedToolActionInteraction,
-    result: {
-      ...executedToolActionInteraction.result!,
-      toolAction: {
-        ...executedToolActionInteraction.result!.toolAction!,
-        resultSummary: JSON.stringify({ pages: [{ title: "Roadmap" }, { title: "Meeting notes" }] }),
-      },
-    },
-  }]} />,
+  render: () => (
+    <TaskScreen
+      initial={[
+        {
+          ...executedToolActionInteraction,
+          result: {
+            ...executedToolActionInteraction.result!,
+            toolAction: {
+              ...executedToolActionInteraction.result!.toolAction!,
+              resultSummary: JSON.stringify({
+                pages: [{ title: "Roadmap" }, { title: "Meeting notes" }],
+              }),
+            },
+          },
+        },
+      ]}
+    />
+  ),
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole("button", { name: "Show result details" }));
+    await userEvent.click(
+      within(canvasElement).getByRole("button", {
+        name: "Show result details",
+      }),
+    );
   },
 };
 export const ExecutionFailed: Story = {

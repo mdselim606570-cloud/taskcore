@@ -52,7 +52,9 @@ function callEvent(overrides: Partial<ToolCallEvent>): ToolCallEvent {
   } as ToolCallEvent;
 }
 
-function lifecycle(overrides: Partial<ToolConnectionLifecycleEvent>): ToolConnectionLifecycleEvent {
+function lifecycle(
+  overrides: Partial<ToolConnectionLifecycleEvent>,
+): ToolConnectionLifecycleEvent {
   return {
     id: "life",
     connectionId: CONNECTION_ID,
@@ -68,7 +70,11 @@ function lifecycle(overrides: Partial<ToolConnectionLifecycleEvent>): ToolConnec
 }
 
 const LIFECYCLE_EVENTS: ToolConnectionLifecycleEvent[] = [
-  lifecycle({ id: "life-connected", type: "app_connected", createdAt: new Date(Date.now() - 180 * MIN) }),
+  lifecycle({
+    id: "life-connected",
+    type: "app_connected",
+    createdAt: new Date(Date.now() - 180 * MIN),
+  }),
   lifecycle({
     id: "life-allowlist",
     type: "allowlist_changed",
@@ -84,12 +90,26 @@ const LIFECYCLE_EVENTS: ToolConnectionLifecycleEvent[] = [
     details: { count: 2 },
     createdAt: new Date(Date.now() - 60 * MIN),
   }),
-  lifecycle({ id: "life-paused", type: "app_paused", details: { enabled: false }, createdAt: new Date(Date.now() - 25 * MIN) }),
-  lifecycle({ id: "life-resumed", type: "app_resumed", details: { enabled: true }, createdAt: new Date(Date.now() - 10 * MIN) }),
+  lifecycle({
+    id: "life-paused",
+    type: "app_paused",
+    details: { enabled: false },
+    createdAt: new Date(Date.now() - 25 * MIN),
+  }),
+  lifecycle({
+    id: "life-resumed",
+    type: "app_resumed",
+    details: { enabled: true },
+    createdAt: new Date(Date.now() - 10 * MIN),
+  }),
 ];
 
 const CALL_EVENTS: ToolCallEvent[] = [
-  callEvent({ id: "evt-1", toolName: "Get value", createdAt: new Date(Date.now() - 40 * MIN) }),
+  callEvent({
+    id: "evt-1",
+    toolName: "Get value",
+    createdAt: new Date(Date.now() - 40 * MIN),
+  }),
   callEvent({
     id: "evt-2",
     eventType: "call_denied",
@@ -99,7 +119,9 @@ const CALL_EVENTS: ToolCallEvent[] = [
   }),
 ];
 
-function panelProps(overrides: Partial<ActivityPanelProps> = {}): ActivityPanelProps {
+function panelProps(
+  overrides: Partial<ActivityPanelProps> = {},
+): ActivityPanelProps {
   return {
     events: CALL_EVENTS,
     lifecycleEvents: LIFECYCLE_EVENTS,

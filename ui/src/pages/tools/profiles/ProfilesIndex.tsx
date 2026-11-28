@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore, MoreHorizontal, Plus, ShieldCheck, Users } from "lucide-react";
+import {
+  ArchiveRestore,
+  MoreHorizontal,
+  Plus,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import type { ToolProfileWithDetails } from "@taskcore/shared";
 import { useNavigate } from "@/lib/router";
 import { toolsApi } from "@/api/tools";
@@ -24,11 +30,24 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/context/ToastContext";
 import { EffectiveAgentPanel } from "../ProfilesTab";
-import { ErrorState, LoadingState, RelativeTime, ToolsPageHeader } from "../shared";
-import { ProfileActionDialog, type ProfileActionDialogKind } from "./ProfileActionDialog";
+import {
+  ErrorState,
+  LoadingState,
+  RelativeTime,
+  ToolsPageHeader,
+} from "../shared";
+import {
+  ProfileActionDialog,
+  type ProfileActionDialogKind,
+} from "./ProfileActionDialog";
 import { TEMPLATES, type TemplateKey } from "./profile-model";
 import { useProfilesData } from "./useProfilesData";
-import { allowsLabel, assignedLabel, isDraft, STATUS_LABEL } from "./profile-summary";
+import {
+  allowsLabel,
+  assignedLabel,
+  isDraft,
+  STATUS_LABEL,
+} from "./profile-summary";
 
 /** The wizard route for a fresh profile, optionally seeded with a template. */
 function newProfileHref(template?: TemplateKey): string {
@@ -37,7 +56,9 @@ function newProfileHref(template?: TemplateKey): string {
     : "/apps/advanced/profiles/new";
 }
 
-function statusVariant(status: ToolProfileWithDetails["status"]): "default" | "secondary" | "outline" {
+function statusVariant(
+  status: ToolProfileWithDetails["status"],
+): "default" | "secondary" | "outline" {
   if (status === "active") return "default";
   if (status === "draft") return "secondary";
   return "outline";
@@ -56,15 +77,20 @@ export function ProfilesIndex({
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const { profiles, agents } = useProfilesData(companyId);
-  const [resolverOpen, setResolverOpen] = useState(Boolean(initialResolverOpen));
-  const [statusFilter, setStatusFilter] = useState<"active" | "archived">(initialStatusFilter ?? "active");
+  const [resolverOpen, setResolverOpen] = useState(
+    Boolean(initialResolverOpen),
+  );
+  const [statusFilter, setStatusFilter] = useState<"active" | "archived">(
+    initialStatusFilter ?? "active",
+  );
   const [actionDialog, setActionDialog] = useState<{
     kind: ProfileActionDialogKind;
     profile: ToolProfileWithDetails;
   } | null>(null);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("check") === "1") setResolverOpen(true);
+    if (new URLSearchParams(window.location.search).get("check") === "1")
+      setResolverOpen(true);
   }, []);
 
   const agentOptions = useMemo(
@@ -73,21 +99,34 @@ export function ProfilesIndex({
   );
 
   const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.tools.profiles(companyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.tools.testAgentAccesses() });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.tools.profiles(companyId),
+    });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.tools.testAgentAccesses(),
+    });
   };
 
-  const errorBody = (error: unknown) => String((error as Error)?.message ?? error);
+  const errorBody = (error: unknown) =>
+    String((error as Error)?.message ?? error);
 
   const duplicate = useMutation({
     mutationFn: (profile: ToolProfileWithDetails) =>
       toolsApi.duplicateProfile(profile.id, { name: `${profile.name} (copy)` }),
     onSuccess: () => {
-      pushToast({ title: "Profile duplicated", body: "The copy is not assigned to anyone yet.", tone: "success" });
+      pushToast({
+        title: "Profile duplicated",
+        body: "The copy is not assigned to anyone yet.",
+        tone: "success",
+      });
       invalidate();
     },
     onError: (error: unknown) =>
-      pushToast({ title: "Could not duplicate", body: errorBody(error), tone: "error" }),
+      pushToast({
+        title: "Could not duplicate",
+        body: errorBody(error),
+        tone: "error",
+      }),
   });
 
   const archive = useMutation({
@@ -97,7 +136,12 @@ export function ProfilesIndex({
       pushToast({ title: "Profile archived", tone: "success" });
       invalidate();
     },
-    onError: (error: unknown) => pushToast({ title: "Could not archive", body: errorBody(error), tone: "error" }),
+    onError: (error: unknown) =>
+      pushToast({
+        title: "Could not archive",
+        body: errorBody(error),
+        tone: "error",
+      }),
   });
 
   const restore = useMutation({
@@ -107,16 +151,27 @@ export function ProfilesIndex({
       pushToast({ title: "Profile restored", tone: "success" });
       invalidate();
     },
-    onError: (error: unknown) => pushToast({ title: "Could not restore", body: errorBody(error), tone: "error" }),
+    onError: (error: unknown) =>
+      pushToast({
+        title: "Could not restore",
+        body: errorBody(error),
+        tone: "error",
+      }),
   });
 
   const remove = useMutation({
-    mutationFn: (profile: ToolProfileWithDetails) => toolsApi.deleteProfile(profile.id),
+    mutationFn: (profile: ToolProfileWithDetails) =>
+      toolsApi.deleteProfile(profile.id),
     onSuccess: () => {
       pushToast({ title: "Profile deleted", tone: "success" });
       invalidate();
     },
-    onError: (error: unknown) => pushToast({ title: "Could not delete", body: errorBody(error), tone: "error" }),
+    onError: (error: unknown) =>
+      pushToast({
+        title: "Could not delete",
+        body: errorBody(error),
+        tone: "error",
+      }),
   });
 
   const header = (
@@ -144,11 +199,15 @@ export function ProfilesIndex({
         <SheetHeader className="border-b border-border">
           <SheetTitle>Check an agent's access</SheetTitle>
           <SheetDescription>
-            See exactly which tools an agent can use right now, and which profile allows each one.
+            See exactly which tools an agent can use right now, and which
+            profile allows each one.
           </SheetDescription>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col p-4">
-          <EffectiveAgentPanel companyId={companyId} agentOptions={agentOptions} />
+          <EffectiveAgentPanel
+            companyId={companyId}
+            agentOptions={agentOptions}
+          />
         </div>
       </SheetContent>
     </Sheet>
@@ -172,7 +231,11 @@ export function ProfilesIndex({
   }
 
   const allRows = profiles.data?.profiles ?? [];
-  const rows = allRows.filter((p) => (statusFilter === "archived" ? p.status === "archived" : p.status !== "archived"));
+  const rows = allRows.filter((p) =>
+    statusFilter === "archived"
+      ? p.status === "archived"
+      : p.status !== "archived",
+  );
 
   return (
     <div className="space-y-5">
@@ -186,7 +249,9 @@ export function ProfilesIndex({
             onClick={() => setStatusFilter(key)}
             className={cn(
               "rounded px-3 py-1 text-sm font-medium",
-              statusFilter === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+              statusFilter === key
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {key === "active" ? "Active" : "Archived"}
@@ -200,7 +265,9 @@ export function ProfilesIndex({
             No archived profiles.
           </div>
         ) : (
-          <EmptyTemplatePicker onPick={(key) => navigate(newProfileHref(key))} />
+          <EmptyTemplatePicker
+            onPick={(key) => navigate(newProfileHref(key))}
+          />
         )
       ) : (
         <div className="overflow-hidden rounded-lg border border-border">
@@ -227,7 +294,12 @@ export function ProfilesIndex({
               {rows.map((profile) => {
                 const assigned = assignedLabel(profile.summary);
                 const draft = isDraft(profile);
-                const open = () => navigate(draft ? `/apps/advanced/profiles/${profile.id}/edit` : `/apps/advanced/profiles/${profile.id}`);
+                const open = () =>
+                  navigate(
+                    draft
+                      ? `/apps/advanced/profiles/${profile.id}/edit`
+                      : `/apps/advanced/profiles/${profile.id}`,
+                  );
                 return (
                   <tr
                     key={profile.id}
@@ -247,7 +319,10 @@ export function ProfilesIndex({
                       <span className="inline-flex items-center gap-2">
                         <span>{allowsLabel(profile.summary)}</span>
                         {(profile.newToolsPendingCount ?? 0) > 0 ? (
-                          <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200">
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                          >
                             {profile.newToolsPendingCount} new
                           </Badge>
                         ) : null}
@@ -257,7 +332,9 @@ export function ProfilesIndex({
                       {assigned.unassigned ? (
                         <span className="text-muted-foreground">
                           {assigned.text}
-                          <span className="ml-1 text-xs text-muted-foreground/70">— does not change access</span>
+                          <span className="ml-1 text-xs text-muted-foreground/70">
+                            — does not change access
+                          </span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-foreground">
@@ -270,7 +347,9 @@ export function ProfilesIndex({
                     </td>
                     <td className="px-3 py-1.5">
                       <span className="inline-flex items-center gap-2">
-                        <Badge variant={statusVariant(profile.status)}>{STATUS_LABEL[profile.status]}</Badge>
+                        <Badge variant={statusVariant(profile.status)}>
+                          {STATUS_LABEL[profile.status]}
+                        </Badge>
                         {draft ? (
                           <button
                             type="button"
@@ -290,8 +369,15 @@ export function ProfilesIndex({
                         onEdit={open}
                         onDuplicate={() => duplicate.mutate(profile)}
                         onArchive={() => archive.mutate(profile)}
-                        onRestore={profile.status === "archived" ? () => setActionDialog({ kind: "restore", profile }) : undefined}
-                        onDelete={() => setActionDialog({ kind: "delete", profile })}
+                        onRestore={
+                          profile.status === "archived"
+                            ? () =>
+                                setActionDialog({ kind: "restore", profile })
+                            : undefined
+                        }
+                        onDelete={() =>
+                          setActionDialog({ kind: "delete", profile })
+                        }
                       />
                     </td>
                   </tr>
@@ -310,15 +396,21 @@ export function ProfilesIndex({
         onClose={() => setActionDialog(null)}
         onArchive={() => {
           if (!actionDialog) return;
-          archive.mutate(actionDialog.profile, { onSuccess: () => setActionDialog(null) });
+          archive.mutate(actionDialog.profile, {
+            onSuccess: () => setActionDialog(null),
+          });
         }}
         onRestore={() => {
           if (!actionDialog) return;
-          restore.mutate(actionDialog.profile, { onSuccess: () => setActionDialog(null) });
+          restore.mutate(actionDialog.profile, {
+            onSuccess: () => setActionDialog(null),
+          });
         }}
         onDelete={() => {
           if (!actionDialog) return;
-          remove.mutate(actionDialog.profile, { onSuccess: () => setActionDialog(null) });
+          remove.mutate(actionDialog.profile, {
+            onSuccess: () => setActionDialog(null),
+          });
         }}
       />
     </div>
@@ -361,7 +453,10 @@ function RowMenu({
           <DropdownMenuItem onSelect={onArchive}>Archive</DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
+        <DropdownMenuItem
+          onSelect={onDelete}
+          className="text-destructive focus:text-destructive"
+        >
           Delete
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -370,13 +465,20 @@ function RowMenu({
 }
 
 /** Empty state (AP2): the same five step-1 template cards the wizard opens with. */
-function EmptyTemplatePicker({ onPick }: { onPick: (key: TemplateKey) => void }) {
+function EmptyTemplatePicker({
+  onPick,
+}: {
+  onPick: (key: TemplateKey) => void;
+}) {
   return (
     <div className="rounded-lg border border-dashed border-border p-6">
       <div className="mb-4 max-w-2xl">
-        <h3 className="text-base font-semibold text-foreground">Create your first access profile</h3>
+        <h3 className="text-base font-semibold text-foreground">
+          Create your first access profile
+        </h3>
         <p className="text-sm text-muted-foreground">
-          Pick a starting point. You can fine-tune exactly which tools it allows in the next step.
+          Pick a starting point. You can fine-tune exactly which tools it allows
+          in the next step.
         </p>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -390,8 +492,12 @@ function EmptyTemplatePicker({ onPick }: { onPick: (key: TemplateKey) => void })
               "hover:border-primary hover:bg-primary/5",
             )}
           >
-            <span className="text-sm font-medium text-foreground">{template.title}</span>
-            <span className="text-xs text-muted-foreground">{template.description}</span>
+            <span className="text-sm font-medium text-foreground">
+              {template.title}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {template.description}
+            </span>
           </button>
         ))}
       </div>

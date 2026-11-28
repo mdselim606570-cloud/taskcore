@@ -47,7 +47,9 @@ describe("plugin slot export registration", () => {
       new Set(["Page"]),
     );
 
-    expect(exports).toEqual(new Set(["Page", "RouteSidebar", "webComponentTag"]));
+    expect(exports).toEqual(
+      new Set(["Page", "RouteSidebar", "webComponentTag"]),
+    );
   });
 
   it("updates an already-mounted placeholder when the slot export registers later", async () => {
@@ -68,17 +70,23 @@ describe("plugin slot export registration", () => {
     };
 
     flushSync(() => {
-      root.render(createElement(PluginSlotMount, {
-        slot,
-        context: { companyId: "company-1", companyPrefix: "PAP" },
-        missingBehavior: "placeholder",
-      }));
+      root.render(
+        createElement(PluginSlotMount, {
+          slot,
+          context: { companyId: "company-1", companyPrefix: "PAP" },
+          missingBehavior: "placeholder",
+        }),
+      );
     });
 
     expect(container.textContent).toContain("Content Machine: Content");
 
     flushSync(() => {
-      registerPluginWebComponent("content-machine", "ContentMachineRouteSidebar", "taskcore-test-sidebar");
+      registerPluginWebComponent(
+        "content-machine",
+        "ContentMachineRouteSidebar",
+        "taskcore-test-sidebar",
+      );
     });
 
     expect(container.textContent).not.toContain("Content Machine: Content");

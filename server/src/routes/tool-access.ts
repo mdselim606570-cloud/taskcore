@@ -967,13 +967,11 @@ export function toolAccessRoutes(
     error: unknown,
   ) {
     if (error instanceof ToolGatewayHttpError) {
-      res
-        .status(error.status)
-        .json({
-          error: error.message,
-          reasonCode: error.reasonCode,
-          ...error.details,
-        });
+      res.status(error.status).json({
+        error: error.message,
+        reasonCode: error.reasonCode,
+        ...error.details,
+      });
       return true;
     }
     return false;
@@ -1039,12 +1037,10 @@ export function toolAccessRoutes(
       }
       const headerRunId = req.get("X-Taskcore-Run-Id")?.trim();
       if (headerRunId && headerRunId !== req.actor.runId) {
-        res
-          .status(403)
-          .json({
-            error: "Run id header does not match agent token",
-            code: "run_id_mismatch",
-          });
+        res.status(403).json({
+          error: "Run id header does not match agent token",
+          code: "run_id_mismatch",
+        });
         return;
       }
       const result = await svc.mintConnectionTokenForAgent({

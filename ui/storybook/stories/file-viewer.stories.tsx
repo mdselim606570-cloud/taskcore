@@ -111,7 +111,7 @@ function StoryFrame({ children }: { children: ReactNode }) {
 
 interface HydratorProps {
   seed?: (client: ReturnType<typeof useQueryClient>) => void;
-  stubFetch?: () => (() => void);
+  stubFetch?: () => () => void;
   children: ReactNode;
 }
 
@@ -157,7 +157,14 @@ function FileViewerShell({
             state={
               showPromptWhenEmpty
                 ? null
-                : { path, line, column, workspace, projectId: null, workspaceId: null }
+                : {
+                    path,
+                    line,
+                    column,
+                    workspace,
+                    projectId: null,
+                    workspaceId: null,
+                  }
             }
             showPromptWhenEmpty={showPromptWhenEmpty}
             open
@@ -275,11 +282,7 @@ export const TextContentLongPathTruncation: Story = {
 export const OpenFilePrompt: Story = {
   name: "Open file prompt (no selection)",
   render: () => (
-    <FileViewerShell
-      path=""
-      workspace="auto"
-      showPromptWhenEmpty
-    />
+    <FileViewerShell path="" workspace="auto" showPromptWhenEmpty />
   ),
 };
 
@@ -485,7 +488,13 @@ export const TooLargeToPreview: Story = {
         path="data/exports/dataset.csv"
         workspace="auto"
         seed={(client) =>
-          seedContent(client, "data/exports/dataset.csv", "auto", resource, null)
+          seedContent(
+            client,
+            "data/exports/dataset.csv",
+            "auto",
+            resource,
+            null,
+          )
         }
       />
     );

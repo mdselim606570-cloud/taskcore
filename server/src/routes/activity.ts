@@ -220,11 +220,9 @@ export function activityRoutes(db: Db) {
       resource: { type: "company", companyId },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error: "Activity is outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error: "Activity is outside this actor's authorization boundary",
+    });
     return false;
   }
 
@@ -256,11 +254,9 @@ export function activityRoutes(db: Db) {
       },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error: "Issue activity is outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error: "Issue activity is outside this actor's authorization boundary",
+    });
     return false;
   }
 

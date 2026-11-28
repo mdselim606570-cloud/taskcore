@@ -6,18 +6,16 @@ afterEach(() => {
 });
 
 it("lists and caches public OpenRouter models in popularity order without sending credentials", async () => {
-  const fetch = vi
-    .fn()
-    .mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [
-          { id: "z-ai/glm-5", name: "Z.AI GLM" },
-          { id: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet" },
-          { id: 42 },
-        ],
-      }),
-    });
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      data: [
+        { id: "z-ai/glm-5", name: "Z.AI GLM" },
+        { id: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet" },
+        { id: 42 },
+      ],
+    }),
+  });
   vi.stubGlobal("fetch", fetch);
   const { listOpenRouterModels } = await import("./openrouter-models.js");
   expect(await listOpenRouterModels()).toEqual([

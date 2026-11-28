@@ -93,13 +93,11 @@ describe("HTTP logger redaction", () => {
     app.get("/mcp/oauth/authorize", (_req, res) =>
       res.redirect("https://client.example/callback?code=redirect-canary"),
     );
-    await request(app)
-      .post("/mcp/oauth/token")
-      .send({
-        code: "code-canary",
-        code_verifier: "pkce-canary",
-        refresh_token: "refresh-canary",
-      });
+    await request(app).post("/mcp/oauth/token").send({
+      code: "code-canary",
+      code_verifier: "pkce-canary",
+      refresh_token: "refresh-canary",
+    });
     await request(app).get("/mcp/oauth/authorize?state=state-canary");
     await request(app)
       .post("/mcp/taskcore")

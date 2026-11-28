@@ -30,9 +30,7 @@ function Creation({
       ...(draft
         ? {}
         : {
-            title: parent
-              ? "Research market benchmarks"
-              : taskTitle,
+            title: parent ? "Research market benchmarks" : taskTitle,
           }),
       ...(parent
         ? {
@@ -51,7 +49,16 @@ function Creation({
 const meta = {
   title: "Private tasks/01 Creation",
   decorators: [privacyDecorator],
-  parameters: { ...privacyParameters, waitForViewport: true, docs: { description: { component: "Route /PAP/issues with the new-task composer. Choose Private task from +; the lock chip keeps the selection visible. Hover, focus, or tap an inherited chip to see the parent task or private project that requires privacy. Mobile stories use the real shell and check that menu actions and composer controls stay inside the viewport." } } },
+  parameters: {
+    ...privacyParameters,
+    waitForViewport: true,
+    docs: {
+      description: {
+        component:
+          "Route /PAP/issues with the new-task composer. Choose Private task from +; the lock chip keeps the selection visible. Hover, focus, or tap an inherited chip to see the parent task or private project that requires privacy. Mobile stories use the real shell and check that menu actions and composer controls stay inside the viewport.",
+      },
+    },
+  },
   args: { taskTitle: "Prepare my board briefing" },
   argTypes: { taskTitle: { control: "text" } },
   render: (args) => <Creation {...args} />,
@@ -62,13 +69,19 @@ export const OpenByDefault: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await page.findByRole("button", { name: "Add to composer" });
-    await waitFor(() => expect(page.queryByTestId("composer-private-chip")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        page.queryByTestId("composer-private-chip"),
+      ).not.toBeInTheDocument(),
+    );
   },
 };
 export const PrivacyInPlusMenu: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Add to composer" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Add to composer" }),
+    );
     await expect(await page.findByTestId("composer-add-private")).toBeVisible();
   },
 };
@@ -76,15 +89,23 @@ export const PrivateBeforeSaving: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await choosePrivateTask(page);
-    await expect(await page.findByRole("button", { name: "Remove private task" })).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Remove private task" }),
+    ).toBeVisible();
   },
 };
 export const RemovePrivateChoice: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await choosePrivateTask(page);
-    await userEvent.click(await page.findByRole("button", { name: "Remove private task" }));
-    await waitFor(() => expect(page.queryByTestId("composer-private-chip")).not.toBeInTheDocument());
+    await userEvent.click(
+      await page.findByRole("button", { name: "Remove private task" }),
+    );
+    await waitFor(() =>
+      expect(
+        page.queryByTestId("composer-private-chip"),
+      ).not.toBeInTheDocument(),
+    );
   },
 };
 export const ChildInheritsPrivacy: Story = {
@@ -94,10 +115,15 @@ export const ChildInheritsPrivacy: Story = {
     const chip = await page.findByRole("button", { name: "Private task" });
     await expect(chip).toBeDisabled();
     await userEvent.hover(chip.parentElement!);
-    await expect(await page.findByRole("tooltip")).toHaveTextContent("Subtask of private task Prepare my board briefing");
+    await expect(await page.findByRole("tooltip")).toHaveTextContent(
+      "Subtask of private task Prepare my board briefing",
+    );
   },
 };
-export const MobilePrivateChoice: Story = { ...PrivateBeforeSaving, globals: mobile };
+export const MobilePrivateChoice: Story = {
+  ...PrivateBeforeSaving,
+  globals: mobile,
+};
 async function expectInsideViewport(element: HTMLElement) {
   await waitFor(() => {
     const rect = element.getBoundingClientRect();
@@ -111,32 +137,91 @@ async function expectInsideViewport(element: HTMLElement) {
 }
 async function openMobilePlusMenu(canvasElement: HTMLElement) {
   const page = within(canvasElement.ownerDocument.body);
-  await userEvent.click(await page.findByRole("button", { name: "Add to composer" }));
+  await userEvent.click(
+    await page.findByRole("button", { name: "Add to composer" }),
+  );
   const menu = await page.findByRole("dialog", { name: "Add" });
   await expectInsideViewport(menu);
-  await expectInsideViewport(within(menu).getByRole("button", { name: "Close Add menu" }));
-  for (const action of within(menu).getAllByRole("button")) await expectInsideViewport(action);
+  await expectInsideViewport(
+    within(menu).getByRole("button", { name: "Close Add menu" }),
+  );
+  for (const action of within(menu).getAllByRole("button"))
+    await expectInsideViewport(action);
   return page;
 }
 export const MobilePlusMenu: Story = {
   globals: mobile,
-  parameters: { docs: { description: { story: "390 × 844. The Add menu stays below the safe-area inset; its header, close action, and every option remain on screen." } } },
-  play: async ({ canvasElement }) => { await openMobilePlusMenu(canvasElement); },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "390 × 844. The Add menu stays below the safe-area inset; its header, close action, and every option remain on screen.",
+      },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await openMobilePlusMenu(canvasElement);
+  },
 };
 export const SmallPhonePlusMenu: Story = {
   ...MobilePlusMenu,
   globals: { viewport: { value: "smallPhone", isRotated: false } },
-  parameters: { viewport: { options: { smallPhone: { name: "Small phone", styles: { width: "320px", height: "568px" } } } }, docs: { description: { story: "320 × 568. All menu actions remain reachable on the smallest supported phone layout." } } },
+  parameters: {
+    viewport: {
+      options: {
+        smallPhone: {
+          name: "Small phone",
+          styles: { width: "320px", height: "568px" },
+        },
+      },
+    },
+    docs: {
+      description: {
+        story:
+          "320 × 568. All menu actions remain reachable on the smallest supported phone layout.",
+      },
+    },
+  },
 };
 export const ShortViewportPlusMenu: Story = {
   ...MobilePlusMenu,
   globals: { viewport: { value: "shortPhone", isRotated: false } },
-  parameters: { viewport: { options: { shortPhone: { name: "Short phone viewport", styles: { width: "390px", height: "360px" } } } }, docs: { description: { story: "390 × 360. A short visible viewport exercises the menu's height limit and internal scrolling. This is a layout check, not a simulation of a native software keyboard." } } },
+  parameters: {
+    viewport: {
+      options: {
+        shortPhone: {
+          name: "Short phone viewport",
+          styles: { width: "390px", height: "360px" },
+        },
+      },
+    },
+    docs: {
+      description: {
+        story:
+          "390 × 360. A short visible viewport exercises the menu's height limit and internal scrolling. This is a layout check, not a simulation of a native software keyboard.",
+      },
+    },
+  },
 };
 export const LandscapePlusMenu: Story = {
   ...MobilePlusMenu,
   globals: { viewport: { value: "landscapePhone", isRotated: false } },
-  parameters: { viewport: { options: { landscapePhone: { name: "Landscape phone", styles: { width: "667px", height: "375px" } } } }, docs: { description: { story: "667 × 375. The same mobile menu fits when the phone is rotated." } } },
+  parameters: {
+    viewport: {
+      options: {
+        landscapePhone: {
+          name: "Landscape phone",
+          styles: { width: "667px", height: "375px" },
+        },
+      },
+    },
+    docs: {
+      description: {
+        story:
+          "667 × 375. The same mobile menu fits when the phone is rotated.",
+      },
+    },
+  },
 };
 export const PrivateProject: Story = {
   render: () => <Creation project />,
@@ -145,7 +230,9 @@ export const PrivateProject: Story = {
     const chip = await page.findByRole("button", { name: "Private task" });
     await expect(chip).toBeDisabled();
     await userEvent.hover(chip.parentElement!);
-    await expect(await page.findByRole("tooltip")).toHaveTextContent("In private project Executive planning");
+    await expect(await page.findByRole("tooltip")).toHaveTextContent(
+      "In private project Executive planning",
+    );
   },
 };
 export const PersonalProject: Story = {
@@ -176,7 +263,9 @@ export const MobilePrivateChild: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const chip = await page.findByRole("button", { name: "Private task" });
     await userEvent.click(chip.parentElement!);
-    await expect(await page.findByRole("tooltip")).toHaveTextContent("Subtask of private task Prepare my board briefing");
+    await expect(await page.findByRole("tooltip")).toHaveTextContent(
+      "Subtask of private task Prepare my board briefing",
+    );
   },
 };
 export const MobilePrivateProject: Story = {
@@ -186,7 +275,9 @@ export const MobilePrivateProject: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const chip = await page.findByRole("button", { name: "Private task" });
     await userEvent.click(chip.parentElement!);
-    await expect(await page.findByRole("tooltip")).toHaveTextContent("In private project Executive planning");
+    await expect(await page.findByRole("tooltip")).toHaveTextContent(
+      "In private project Executive planning",
+    );
   },
 };
 export const SmallPhoneComposer: Story = {
@@ -195,27 +286,59 @@ export const SmallPhoneComposer: Story = {
   play: async ({ canvasElement }) => {
     const page = await openMobilePlusMenu(canvasElement);
     await userEvent.click(page.getByTestId("composer-add-private"));
-    await userEvent.type(page.getByRole("textbox", { name: "Task title" }), " with a longer title");
+    await userEvent.type(
+      page.getByRole("textbox", { name: "Task title" }),
+      " with a longer title",
+    );
     await expectInsideViewport(page.getByTestId("composer-private-chip"));
-    await expectInsideViewport(page.getByRole("button", { name: "Create task" }));
-    await userEvent.click(page.getByRole("button", { name: "Add to composer" }));
+    await expectInsideViewport(
+      page.getByRole("button", { name: "Create task" }),
+    );
+    await userEvent.click(
+      page.getByRole("button", { name: "Add to composer" }),
+    );
     await userEvent.click(page.getByTestId("composer-add-plan"));
     await expectInsideViewport(page.getByTestId("task-chat-composer-mode"));
-    await expectInsideViewport(page.getByRole("button", { name: "Create task" }));
-    await userEvent.click(page.getByRole("button", { name: "Remove private task" }));
-    await expect(page.queryByTestId("composer-private-chip")).not.toBeInTheDocument();
-    await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue("Prepare my board briefing with a longer title");
+    await expectInsideViewport(
+      page.getByRole("button", { name: "Create task" }),
+    );
+    await userEvent.click(
+      page.getByRole("button", { name: "Remove private task" }),
+    );
+    await expect(
+      page.queryByTestId("composer-private-chip"),
+    ).not.toBeInTheDocument();
+    await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue(
+      "Prepare my board briefing with a longer title",
+    );
     await choosePrivateTask(page);
     await expectInsideViewport(page.getByTestId("composer-private-chip"));
-    await waitFor(() => expect(page.getByTestId("task-chat-composer-mode").getBoundingClientRect().right)
-      .toBeLessThanOrEqual(page.getByTestId("task-chat-composer-selection").getBoundingClientRect().left));
-    await userEvent.click(page.getByRole("button", { name: "Select assignee" }));
-    await expectInsideViewport(await page.findByRole("dialog", { name: "Select assignee" }));
+    await waitFor(() =>
+      expect(
+        page.getByTestId("task-chat-composer-mode").getBoundingClientRect()
+          .right,
+      ).toBeLessThanOrEqual(
+        page.getByTestId("task-chat-composer-selection").getBoundingClientRect()
+          .left,
+      ),
+    );
+    await userEvent.click(
+      page.getByRole("button", { name: "Select assignee" }),
+    );
+    await expectInsideViewport(
+      await page.findByRole("dialog", { name: "Select assignee" }),
+    );
     await userEvent.click(page.getByRole("button", { name: "Close picker" }));
-    await userEvent.click(page.getByRole("button", { name: "Select model and effort" }));
-    await expectInsideViewport(await page.findByRole("dialog", { name: "Select model and effort" }));
+    await userEvent.click(
+      page.getByRole("button", { name: "Select model and effort" }),
+    );
+    await expectInsideViewport(
+      await page.findByRole("dialog", { name: "Select model and effort" }),
+    );
     await userEvent.click(page.getByRole("button", { name: "Close picker" }));
-    await expectInsideViewport(page.getByRole("button", { name: "Create task" }));
+    await expectInsideViewport(
+      page.getByRole("button", { name: "Create task" }),
+    );
   },
 };
 export const LightPrivateDraft: Story = {
@@ -229,10 +352,18 @@ export const ParentAccessLoading: Story = {
   render: (args) => <Creation {...args} parent />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByText("Checking parent access…")).toBeVisible();
-    await expect(await page.findByRole("button", { name: "Create sub-task" })).toBeDisabled();
-    await userEvent.click(await page.findByRole("button", { name: "Add to composer" }));
-    await expect(page.queryByTestId("composer-add-private")).not.toBeInTheDocument();
+    await expect(
+      await page.findByText("Checking parent access…"),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Create sub-task" }),
+    ).toBeDisabled();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Add to composer" }),
+    );
+    await expect(
+      page.queryByTestId("composer-add-private"),
+    ).not.toBeInTheDocument();
   },
 };
 export const ParentAccessUnavailable: Story = {
@@ -240,8 +371,12 @@ export const ParentAccessUnavailable: Story = {
   render: (args) => <Creation {...args} parent />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByText("Couldn't check parent access.")).toBeVisible();
-    await expect(await page.findByRole("button", { name: "Create sub-task" })).toBeDisabled();
+    await expect(
+      await page.findByText("Couldn't check parent access."),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Create sub-task" }),
+    ).toBeDisabled();
   },
 };
 export const RetryParentAccess: Story = {
@@ -250,8 +385,15 @@ export const RetryParentAccess: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: "Retry" }));
-    await expect(await page.findByRole("button", { name: "Private task" })).toBeDisabled();
-    await expect(await page.findByRole("button", { name: "Create sub-task" })).toBeEnabled();
+    await expect(
+      await page.findByRole("button", { name: "Private task" }),
+    ).toBeDisabled();
+    await expect(
+      await page.findByRole("button", { name: "Create sub-task" }),
+    ).toBeEnabled();
   },
 };
-export const MobileParentAccessUnavailable: Story = { ...ParentAccessUnavailable, globals: mobile };
+export const MobileParentAccessUnavailable: Story = {
+  ...ParentAccessUnavailable,
+  globals: mobile,
+};

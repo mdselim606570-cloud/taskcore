@@ -372,28 +372,24 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
       const firstIssueId = randomUUID();
       const secondIssueId = sameIssue ? firstIssueId : randomUUID();
       for (const id of new Set([firstIssueId, secondIssueId])) {
-        await db
-          .insert(issues)
-          .values({
-            id,
-            companyId,
-            title: "Concurrent assignment",
-            status: "todo",
-            assigneeAgentId: agentId,
-          });
+        await db.insert(issues).values({
+          id,
+          companyId,
+          title: "Concurrent assignment",
+          status: "todo",
+          assigneeAgentId: agentId,
+        });
       }
       async function queue(issueId: string, kind: string) {
         const commentId = kind === "assignment" ? null : randomUUID();
         if (commentId)
-          await db
-            .insert(issueComments)
-            .values({
-              id: commentId,
-              companyId,
-              issueId,
-              authorUserId: "local-board",
-              body: "Continue this task.",
-            });
+          await db.insert(issueComments).values({
+            id: commentId,
+            companyId,
+            issueId,
+            authorUserId: "local-board",
+            body: "Continue this task.",
+          });
         const queued = await seedQueuedRun({
           companyId,
           agentId,
@@ -480,28 +476,24 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
       const { companyId, agentId } = await seedCompanyAndAgent();
       const issueId = randomUUID(),
         previousId = randomUUID();
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Remote cleanup",
-          status: "todo",
-          assigneeAgentId: agentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: previousId,
-          companyId,
-          agentId,
-          status: "succeeded",
-          runtimeMode: "native",
-          nativeIssueId: issueId,
-          invocationSource: "assignment",
-          contextSnapshot: { issueId },
-          finishedAt: new Date(),
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Remote cleanup",
+        status: "todo",
+        assigneeAgentId: agentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: previousId,
+        companyId,
+        agentId,
+        status: "succeeded",
+        runtimeMode: "native",
+        nativeIssueId: issueId,
+        invocationSource: "assignment",
+        contextSnapshot: { issueId },
+        finishedAt: new Date(),
+      });
       await db
         .update(issues)
         .set({ executionRunId: previousId })
@@ -512,48 +504,43 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
         retained ||
         ["active_lease", "pending_cleanup", "failed_cleanup"].includes(pending);
       if (hasLease)
-        await db
-          .insert(environmentLeases)
-          .values({
-            id: leaseId,
-            companyId,
-            issueId,
-            heartbeatRunId: previousId,
-            provider: "daytona",
-            status: retained
-              ? "retained"
-              : pending === "pending_cleanup"
-                ? "pending_cleanup"
-                : "released",
-            leasePolicy:
-              pending === "retained_wrong_policy"
-                ? "retain_on_failure"
-                : retained
-                  ? "reuse_by_environment"
-                  : "ephemeral",
-            releasedAt:
-              retained || pending === "active_lease" ? null : new Date(),
-            cleanupStatus: ["retained_ready", "retained_wrong_policy"].includes(
-              pending,
-            )
-              ? "success"
-              : ["failed_cleanup", "retained_failed"].includes(pending)
-                ? "failed"
-                : null,
-          });
-      await db
-        .insert(nativeRunFinalizations)
-        .values({
-          runId: previousId,
+        await db.insert(environmentLeases).values({
+          id: leaseId,
           companyId,
           issueId,
-          phase:
-            pending === "workspace_finalization"
-              ? "workspace_finalizing"
-              : "committed",
-          leaseOwner:
-            pending === "finalizer_lease" ? "another-controller" : null,
+          heartbeatRunId: previousId,
+          provider: "daytona",
+          status: retained
+            ? "retained"
+            : pending === "pending_cleanup"
+              ? "pending_cleanup"
+              : "released",
+          leasePolicy:
+            pending === "retained_wrong_policy"
+              ? "retain_on_failure"
+              : retained
+                ? "reuse_by_environment"
+                : "ephemeral",
+          releasedAt:
+            retained || pending === "active_lease" ? null : new Date(),
+          cleanupStatus: ["retained_ready", "retained_wrong_policy"].includes(
+            pending,
+          )
+            ? "success"
+            : ["failed_cleanup", "retained_failed"].includes(pending)
+              ? "failed"
+              : null,
         });
+      await db.insert(nativeRunFinalizations).values({
+        runId: previousId,
+        companyId,
+        issueId,
+        phase:
+          pending === "workspace_finalization"
+            ? "workspace_finalizing"
+            : "committed",
+        leaseOwner: pending === "finalizer_lease" ? "another-controller" : null,
+      });
       const next = await seedQueuedRun({
         companyId,
         agentId,
@@ -1629,27 +1616,25 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
       await db
         .insert(agentRuntimeState)
         .values({ companyId, agentId, adapterType, sessionId });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId,
-          agentId,
-          status: "succeeded",
-          sessionIdAfter: sessionId,
-          usageJson: {
-            ...(rawInputIncludesCached === false
-              ? { rawInputIncludesCached }
-              : {}),
-            inputTokens,
-            cachedInputTokens,
-            outputTokens: 10,
-            rawInputTokens: inputTokens,
-            rawCachedInputTokens: cachedInputTokens,
-          },
-          resultJson: { summary: "Continue from this completed turn" },
-          startedAt: new Date(),
-          finishedAt: new Date(),
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId,
+        agentId,
+        status: "succeeded",
+        sessionIdAfter: sessionId,
+        usageJson: {
+          ...(rawInputIncludesCached === false
+            ? { rawInputIncludesCached }
+            : {}),
+          inputTokens,
+          cachedInputTokens,
+          outputTokens: 10,
+          rawInputTokens: inputTokens,
+          rawCachedInputTokens: cachedInputTokens,
+        },
+        resultJson: { summary: "Continue from this completed turn" },
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      });
       mockAdapterExecute.mockResolvedValueOnce({
         exitCode: 0,
         signal: null,
@@ -2196,16 +2181,14 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
           executionRunId: checkedRunId,
         });
       };
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Waiting for connection",
-          status: "in_review",
-          priority: "medium",
-          assigneeAgentId: agentId,
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Waiting for connection",
+        status: "in_review",
+        priority: "medium",
+        assigneeAgentId: agentId,
+      });
       await db.insert(issueComments).values({
         id: wakeCommentId,
         companyId,

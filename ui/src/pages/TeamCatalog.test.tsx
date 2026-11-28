@@ -81,7 +81,8 @@ class ResizeObserverStub {
   disconnect() {}
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(globalThis as any).ResizeObserver = (globalThis as any).ResizeObserver ?? ResizeObserverStub;
+(globalThis as any).ResizeObserver =
+  (globalThis as any).ResizeObserver ?? ResizeObserverStub;
 // jsdom has no matchMedia. Default to desktop (min-width queries match, max-width don't).
 if (typeof window !== "undefined" && !window.matchMedia) {
   window.matchMedia = ((query: string) => ({
@@ -101,9 +102,14 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
 
 describe("TeamCatalog routes", () => {
   it("round-trips file paths containing literal tildes", () => {
-    const route = teamRoute("taskcore/bundled/test/team", "agents/a~b/AGENTS.md");
+    const route = teamRoute(
+      "taskcore/bundled/test/team",
+      "agents/a~b/AGENTS.md",
+    );
 
-    expect(route).toBe("/teams-catalog/taskcore%2Fbundled%2Ftest%2Fteam/files/agents%7Ea~b%7EAGENTS.md");
+    expect(route).toBe(
+      "/teams-catalog/taskcore%2Fbundled%2Ftest%2Fteam/files/agents%7Ea~b%7EAGENTS.md",
+    );
     expect(parseTeamRoute(route.replace("/teams-catalog/", ""))).toEqual({
       catalogRef: "taskcore/bundled/test/team",
       filePath: "agents/a~b/AGENTS.md",
@@ -111,18 +117,29 @@ describe("TeamCatalog routes", () => {
   });
 
   it("fails closed for Taskcore Runner until adapter availability is loaded and enabled", () => {
-    expect(listTeamInstallAdapterTypes(new Set(), false)).not.toContain("taskcore_runner");
-    expect(listTeamInstallAdapterTypes(new Set(), false)).not.toContain("process");
+    expect(listTeamInstallAdapterTypes(new Set(), false)).not.toContain(
+      "taskcore_runner",
+    );
+    expect(listTeamInstallAdapterTypes(new Set(), false)).not.toContain(
+      "process",
+    );
     expect(listTeamInstallAdapterTypes(new Set(), false)).not.toContain("http");
-    expect(listTeamInstallAdapterTypes(new Set(["taskcore_runner"]), true))
-      .not.toContain("taskcore_runner");
-    expect(listTeamInstallAdapterTypes(new Set(), true)).toContain("taskcore_runner");
-    expect(resolveTeamInstallAdapterType("taskcore_runner", ["claude_local", "codex_local"]))
-      .toBe("claude_local");
-    expect(resolveTeamInstallAdapterType("taskcore_runner", ["codex_local"]))
-      .toBe("codex_local");
-    expect(resolveTeamInstallAdapterType("taskcore_runner", []))
-      .toBeNull();
+    expect(
+      listTeamInstallAdapterTypes(new Set(["taskcore_runner"]), true),
+    ).not.toContain("taskcore_runner");
+    expect(listTeamInstallAdapterTypes(new Set(), true)).toContain(
+      "taskcore_runner",
+    );
+    expect(
+      resolveTeamInstallAdapterType("taskcore_runner", [
+        "claude_local",
+        "codex_local",
+      ]),
+    ).toBe("claude_local");
+    expect(
+      resolveTeamInstallAdapterType("taskcore_runner", ["codex_local"]),
+    ).toBe("codex_local");
+    expect(resolveTeamInstallAdapterType("taskcore_runner", [])).toBeNull();
   });
 });
 
@@ -183,7 +200,13 @@ function makePreview(): CatalogTeamImportPreviewResult {
   return {
     team: makeTeam(),
     portabilityPreview: {
-      include: { company: false, agents: true, projects: true, issues: false, skills: true },
+      include: {
+        company: false,
+        agents: true,
+        projects: true,
+        issues: false,
+        skills: true,
+      },
       targetCompanyId: "company-1",
       targetCompanyName: "Taskcore",
       collisionStrategy: "rename",
@@ -191,11 +214,29 @@ function makePreview(): CatalogTeamImportPreviewResult {
       plan: {
         companyAction: "none",
         agentPlans: [
-          { slug: "ceo", action: "create", plannedName: "CEO", existingAgentId: null, reason: null },
-          { slug: "cto", action: "create", plannedName: "CTO", existingAgentId: null, reason: null },
+          {
+            slug: "ceo",
+            action: "create",
+            plannedName: "CEO",
+            existingAgentId: null,
+            reason: null,
+          },
+          {
+            slug: "cto",
+            action: "create",
+            plannedName: "CTO",
+            existingAgentId: null,
+            reason: null,
+          },
         ],
         projectPlans: [
-          { slug: "launch", action: "create", plannedName: "Launch", existingProjectId: null, reason: null },
+          {
+            slug: "launch",
+            action: "create",
+            plannedName: "Launch",
+            existingProjectId: null,
+            reason: null,
+          },
         ],
         issuePlans: [],
       },
@@ -203,7 +244,13 @@ function makePreview(): CatalogTeamImportPreviewResult {
         schemaVersion: 1,
         generatedAt: "2026-06-03T00:00:00.000Z",
         source: null,
-        includes: { company: false, agents: true, projects: true, issues: false, skills: true },
+        includes: {
+          company: false,
+          agents: true,
+          projects: true,
+          issues: false,
+          skills: true,
+        },
         company: null,
         sidebar: null,
         agents: [],
@@ -224,7 +271,10 @@ function makePreview(): CatalogTeamImportPreviewResult {
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value",
+  )?.set;
   setter?.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
@@ -270,7 +320,9 @@ describe("TeamCatalog install preview path", () => {
 
   async function renderPage() {
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
@@ -355,13 +407,15 @@ describe("TeamCatalog install preview path", () => {
     });
     await flushReact();
 
-    const footerInstall = Array.from(document.querySelectorAll("button")).filter((b) =>
-      (b.textContent ?? "").includes("Install team"),
-    ).at(-1) as HTMLButtonElement;
+    const footerInstall = Array.from(document.querySelectorAll("button"))
+      .filter((b) => (b.textContent ?? "").includes("Install team"))
+      .at(-1) as HTMLButtonElement;
     expect(footerInstall.disabled).toBe(true);
     expect(document.body.textContent).toContain("Required secrets missing: 1");
 
-    const secretInput = document.querySelector('input[aria-label="OPENAI_API_KEY value"]') as HTMLInputElement;
+    const secretInput = document.querySelector(
+      'input[aria-label="OPENAI_API_KEY value"]',
+    ) as HTMLInputElement;
     expect(secretInput).toBeTruthy();
     await act(async () => {
       setInputValue(secretInput, "sk-imported");
@@ -388,7 +442,12 @@ describe("TeamCatalog install preview path", () => {
   it("requires a target manager before continuing when the team has root agents", async () => {
     currentRoute = "team-with-root";
     mockTeamCatalogApi.catalogList.mockResolvedValue([
-      makeTeam({ id: "team-with-root", slug: "team-with-root", rootAgentSlugs: ["ceo"], agentSlugs: ["ceo", "cto"] }),
+      makeTeam({
+        id: "team-with-root",
+        slug: "team-with-root",
+        rootAgentSlugs: ["ceo"],
+        agentSlugs: ["ceo", "cto"],
+      }),
     ]);
     mockAgentsApi.list.mockResolvedValue([
       {
@@ -458,7 +517,9 @@ describe("TeamCatalog install preview path", () => {
     expect(findButton("Install team")).toBeFalsy();
 
     // The out-of-date badge in the list row exposes an accessible label.
-    expect(document.querySelector('[aria-label="Update available"]')).toBeTruthy();
+    expect(
+      document.querySelector('[aria-label="Update available"]'),
+    ).toBeTruthy();
   });
 
   it("renders an Installed badge (no update chip) when the installed team is current", async () => {

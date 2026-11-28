@@ -59,31 +59,25 @@ const support = externalTestDatabaseUrl
         agentId = randomUUID(),
         issueId = randomUUID(),
         runId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Workspace recovery",
-          issuePrefix: companyId.slice(0, 8),
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Engineer",
-          role: "engineer",
-          adapterType: "codex_local",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Restore files",
-          status: options.taskDone ? "done" : "in_progress",
-          assigneeAgentId: agentId,
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Workspace recovery",
+        issuePrefix: companyId.slice(0, 8),
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Engineer",
+        role: "engineer",
+        adapterType: "codex_local",
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Restore files",
+        status: options.taskDone ? "done" : "in_progress",
+        assigneeAgentId: agentId,
+      });
       const [run] = await db
         .insert(heartbeatRuns)
         .values({
@@ -583,15 +577,13 @@ const support = externalTestDatabaseUrl
             .where(eq(issues.id, f.issueId));
         if (scenario === "new_owner") {
           const id = randomUUID();
-          await db
-            .insert(agents)
-            .values({
-              id,
-              companyId: f.companyId,
-              name: "New owner",
-              role: "engineer",
-              adapterType: "codex_local",
-            });
+          await db.insert(agents).values({
+            id,
+            companyId: f.companyId,
+            name: "New owner",
+            role: "engineer",
+            adapterType: "codex_local",
+          });
           await db
             .update(issues)
             .set({ assigneeAgentId: id })
@@ -633,16 +625,14 @@ const support = externalTestDatabaseUrl
     it("keeps a late source hold alongside a newer incident without replacing its execution", async () => {
       const f = await seed(),
         newerRunId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: newerRunId,
-          companyId: f.companyId,
-          agentId: f.run.agentId,
-          status: "running",
-          runtimeMode: "legacy",
-          contextSnapshot: { issueId: f.issueId },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: newerRunId,
+        companyId: f.companyId,
+        agentId: f.run.agentId,
+        status: "running",
+        runtimeMode: "legacy",
+        contextSnapshot: { issueId: f.issueId },
+      });
       await db
         .update(issues)
         .set({ executionRunId: newerRunId, checkoutRunId: newerRunId })

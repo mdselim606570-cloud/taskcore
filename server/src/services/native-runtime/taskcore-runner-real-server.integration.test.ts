@@ -58,13 +58,11 @@ describe("taskcore-runner real server vertical slice", () => {
     "runs Rust runnerd through Taskcore PRP and reads the real bound task",
     async () => {
       const db = createDb(temporary.connectionString);
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Real runner slice",
-          issuePrefix: "RRS",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Real runner slice",
+        issuePrefix: "RRS",
+      });
       await db.insert(agents).values({
         id: agentId,
         companyId,

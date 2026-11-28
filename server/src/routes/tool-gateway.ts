@@ -214,13 +214,11 @@ async function handleMcpGatewayProtocol(
       const params = body.params ?? {};
       const name = typeof params.name === "string" ? params.name : "";
       if (!name) {
-        res
-          .status(400)
-          .json({
-            jsonrpc: "2.0",
-            id,
-            error: { code: -32602, message: "params.name is required" },
-          });
+        res.status(400).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "params.name is required" },
+        });
         return;
       }
       const contextMethods = {
@@ -302,13 +300,11 @@ async function handleMcpGatewayProtocol(
       res.json({ jsonrpc: "2.0", id, result });
       return;
     }
-    res
-      .status(404)
-      .json({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32601, message: "Method not found" },
-      });
+    res.status(404).json({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: "Method not found" },
+    });
   } catch (err) {
     if (res.destroyed) return;
     if (err instanceof ToolGatewayHttpError) {
@@ -537,12 +533,10 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
       await assertBoardPermission(req, req.params.companyId, "tools:admin");
       const parsed = createToolMcpGatewaySchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        res
-          .status(422)
-          .json({
-            error: "Invalid gateway payload",
-            issues: parsed.error.issues,
-          });
+        res.status(422).json({
+          error: "Invalid gateway payload",
+          issues: parsed.error.issues,
+        });
         return;
       }
       const actor = getActorInfo(req);
@@ -572,12 +566,10 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
       await assertBoardPermission(req, companyId, "tools:admin");
       const parsed = updateToolMcpGatewaySchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        res
-          .status(422)
-          .json({
-            error: "Invalid gateway payload",
-            issues: parsed.error.issues,
-          });
+        res.status(422).json({
+          error: "Invalid gateway payload",
+          issues: parsed.error.issues,
+        });
         return;
       }
       const { companyId: _companyId, ...body } =
@@ -606,12 +598,10 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
       await assertBoardPermission(req, companyId, "tools:admin");
       const parsed = createToolMcpGatewayTokenSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        res
-          .status(422)
-          .json({
-            error: "Invalid gateway token payload",
-            issues: parsed.error.issues,
-          });
+        res.status(422).json({
+          error: "Invalid gateway token payload",
+          issues: parsed.error.issues,
+        });
         return;
       }
       const actor = getActorInfo(req);

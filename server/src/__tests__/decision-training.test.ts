@@ -81,13 +81,11 @@ describeEmbeddedPostgres("decision training", () => {
     const atCutoffId = randomUUID();
     const afterId = randomUUID();
 
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Decision Co",
-        issuePrefix: `D${companyId.slice(0, 4)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Decision Co",
+      issuePrefix: `D${companyId.slice(0, 4)}`,
+    });
     await db
       .insert(projects)
       .values({ id: projectId, companyId, name: "Decisions" });

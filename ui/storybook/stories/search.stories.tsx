@@ -10,11 +10,17 @@ import { Input } from "@/components/ui/input";
 import { PageTabBar, type PageTabItem } from "@/components/PageTabBar";
 import { MatchSourceChip } from "@/components/search/MatchSourceChip";
 import { SearchResultRow } from "@/components/search/SearchResultRow";
-import { SearchFilterBar, type SearchFilterDataProps } from "@/components/search/SearchFilterBar";
+import {
+  SearchFilterBar,
+  type SearchFilterDataProps,
+} from "@/components/search/SearchFilterBar";
 import { SearchFilterChips } from "@/components/search/SearchFilterChips";
 import { ZeroResultsRecovery } from "@/components/search/ZeroResultsRecovery";
 import type { FilterChipLookups, SearchFilters } from "@/lib/search-filters";
-import { SEARCH_OPERATOR_QUICK_FILTERS, searchOperatorSuggestions } from "@/lib/search-query-parser";
+import {
+  SEARCH_OPERATOR_QUICK_FILTERS,
+  searchOperatorSuggestions,
+} from "@/lib/search-query-parser";
 import { Tabs } from "@/components/ui/tabs";
 import {
   Bot,
@@ -39,7 +45,11 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { StatusBadge } from "@/components/StatusBadge";
-import { storybookAgents, storybookProjects, storybookIssues } from "../fixtures/taskcoreData";
+import {
+  storybookAgents,
+  storybookProjects,
+  storybookIssues,
+} from "../fixtures/taskcoreData";
 
 const agentsById = new Map(storybookAgents.map((agent) => [agent.id, agent]));
 
@@ -47,17 +57,24 @@ type IssueResultOverrides = Omit<Partial<CompanySearchResult>, "issue"> & {
   issue?: Partial<NonNullable<CompanySearchResult["issue"]>>;
 };
 
-function buildIssueResult(overrides: IssueResultOverrides): CompanySearchResult {
+function buildIssueResult(
+  overrides: IssueResultOverrides,
+): CompanySearchResult {
   const baseIssue = {
     id: overrides.issue?.id ?? "issue-1",
     identifier: overrides.issue?.identifier ?? "PAP-3142",
-    title: overrides.issue?.title ?? "Auth middleware flakes on cold-start when session token is rotated",
+    title:
+      overrides.issue?.title ??
+      "Auth middleware flakes on cold-start when session token is rotated",
     status: overrides.issue?.status ?? "in_progress",
     priority: overrides.issue?.priority ?? "high",
-    assigneeAgentId: overrides.issue?.assigneeAgentId ?? storybookAgents[0]?.id ?? null,
+    assigneeAgentId:
+      overrides.issue?.assigneeAgentId ?? storybookAgents[0]?.id ?? null,
     assigneeUserId: overrides.issue?.assigneeUserId ?? null,
     projectId: overrides.issue?.projectId ?? storybookProjects[0]?.id ?? null,
-    updatedAt: overrides.issue?.updatedAt ?? new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString(),
+    updatedAt:
+      overrides.issue?.updatedAt ??
+      new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString(),
   } satisfies NonNullable<CompanySearchResult["issue"]>;
   return {
     id: overrides.id ?? baseIssue.id,
@@ -92,7 +109,10 @@ const fixtureResults: CompanySearchResult[] = [
         field: "comment",
         label: "Comment",
         text: "we hit another flake in the morning batch — auth middleware ate the request",
-        highlights: [{ start: 16, end: 21 }, { start: 47, end: 51 }],
+        highlights: [
+          { start: 16, end: 21 },
+          { start: 47, end: 51 },
+        ],
       },
     ],
   }),
@@ -119,7 +139,10 @@ const fixtureResults: CompanySearchResult[] = [
         field: "document",
         label: "PLAN",
         text: "the deflake plan ranks auth regressions above latency tickets",
-        highlights: [{ start: 12, end: 16 }, { start: 26, end: 30 }],
+        highlights: [
+          { start: 12, end: 16 },
+          { start: 26, end: 30 },
+        ],
       },
     ],
     previewImageUrl:
@@ -146,51 +169,55 @@ const fixtureResults: CompanySearchResult[] = [
   }),
 ];
 
-const fixtureAgents: CompanySearchResult[] = storybookAgents.slice(0, 1).map((agent) => ({
-  id: agent.id,
-  type: "agent" as const,
-  score: 80,
-  title: agent.name,
-  href: `/PAP/agents/${agent.id}`,
-  matchedFields: ["agent"],
-  sourceLabel: "Agent",
-  snippet: agent.capabilities ?? null,
-  snippets: agent.capabilities
-    ? [
-        {
-          field: "capabilities",
-          label: "Agent",
-          text: agent.capabilities,
-          highlights: [],
-        },
-      ]
-    : [],
-  updatedAt: new Date().toISOString(),
-  previewImageUrl: null,
-}));
+const fixtureAgents: CompanySearchResult[] = storybookAgents
+  .slice(0, 1)
+  .map((agent) => ({
+    id: agent.id,
+    type: "agent" as const,
+    score: 80,
+    title: agent.name,
+    href: `/PAP/agents/${agent.id}`,
+    matchedFields: ["agent"],
+    sourceLabel: "Agent",
+    snippet: agent.capabilities ?? null,
+    snippets: agent.capabilities
+      ? [
+          {
+            field: "capabilities",
+            label: "Agent",
+            text: agent.capabilities,
+            highlights: [],
+          },
+        ]
+      : [],
+    updatedAt: new Date().toISOString(),
+    previewImageUrl: null,
+  }));
 
-const fixtureProjects: CompanySearchResult[] = storybookProjects.slice(0, 1).map((project) => ({
-  id: project.id,
-  type: "project" as const,
-  score: 70,
-  title: project.name,
-  href: `/PAP/projects/${project.id}`,
-  matchedFields: ["project"],
-  sourceLabel: "Project",
-  snippet: project.description ?? null,
-  snippets: project.description
-    ? [
-        {
-          field: "description",
-          label: "Project",
-          text: project.description,
-          highlights: [],
-        },
-      ]
-    : [],
-  updatedAt: new Date().toISOString(),
-  previewImageUrl: null,
-}));
+const fixtureProjects: CompanySearchResult[] = storybookProjects
+  .slice(0, 1)
+  .map((project) => ({
+    id: project.id,
+    type: "project" as const,
+    score: 70,
+    title: project.name,
+    href: `/PAP/projects/${project.id}`,
+    matchedFields: ["project"],
+    sourceLabel: "Project",
+    snippet: project.description ?? null,
+    snippets: project.description
+      ? [
+          {
+            field: "description",
+            label: "Project",
+            text: project.description,
+            highlights: [],
+          },
+        ]
+      : [],
+    updatedAt: new Date().toISOString(),
+    previewImageUrl: null,
+  }));
 
 const fixtureResponse: CompanySearchResponse = {
   query: "auth flake",
@@ -225,7 +252,14 @@ function ScopeTabsPreview({
   active,
   response,
 }: {
-  active: "all" | "issues" | "comments" | "documents" | "artifacts" | "agents" | "projects";
+  active:
+    | "all"
+    | "issues"
+    | "comments"
+    | "documents"
+    | "artifacts"
+    | "agents"
+    | "projects";
   response: CompanySearchResponse;
 }) {
   const total =
@@ -235,12 +269,59 @@ function ScopeTabsPreview({
     (response.countsByType.project ?? 0);
   const items: PageTabItem[] = [
     { value: "all", label: <ScopeTabLabel label="All" count={total} /> },
-    { value: "issues", label: <ScopeTabLabel label="Issues" count={response.countsByType.issue} /> },
-    { value: "comments", label: <ScopeTabLabel label="Comments" count={response.results.filter((result) => result.matchedFields.includes("comment")).length} /> },
-    { value: "documents", label: <ScopeTabLabel label="Documents" count={response.results.filter((result) => result.matchedFields.includes("document")).length} /> },
-    { value: "artifacts", label: <ScopeTabLabel label="Artifacts" count={response.countsByType.artifact} /> },
-    { value: "agents", label: <ScopeTabLabel label="Agents" count={response.countsByType.agent} /> },
-    { value: "projects", label: <ScopeTabLabel label="Projects" count={response.countsByType.project} /> },
+    {
+      value: "issues",
+      label: (
+        <ScopeTabLabel label="Issues" count={response.countsByType.issue} />
+      ),
+    },
+    {
+      value: "comments",
+      label: (
+        <ScopeTabLabel
+          label="Comments"
+          count={
+            response.results.filter((result) =>
+              result.matchedFields.includes("comment"),
+            ).length
+          }
+        />
+      ),
+    },
+    {
+      value: "documents",
+      label: (
+        <ScopeTabLabel
+          label="Documents"
+          count={
+            response.results.filter((result) =>
+              result.matchedFields.includes("document"),
+            ).length
+          }
+        />
+      ),
+    },
+    {
+      value: "artifacts",
+      label: (
+        <ScopeTabLabel
+          label="Artifacts"
+          count={response.countsByType.artifact}
+        />
+      ),
+    },
+    {
+      value: "agents",
+      label: (
+        <ScopeTabLabel label="Agents" count={response.countsByType.agent} />
+      ),
+    },
+    {
+      value: "projects",
+      label: (
+        <ScopeTabLabel label="Projects" count={response.countsByType.project} />
+      ),
+    },
   ];
   return (
     <Tabs value={active}>
@@ -253,7 +334,10 @@ function ScopeTabLabel({ label, count }: { label: string; count: number }) {
   return (
     <span className="flex items-center">
       {label}
-      <Badge variant="outline" className="ml-1.5 px-1.5 py-0 text-[10px] tabular-nums font-normal">
+      <Badge
+        variant="outline"
+        className="ml-1.5 px-1.5 py-0 text-[10px] tabular-nums font-normal"
+      >
         {count}
       </Badge>
     </span>
@@ -297,7 +381,11 @@ function SearchPagePreview({
           </div>
           <div className="flex flex-col gap-y-1">
             {response.results.map((result) => (
-              <SearchResultRow key={result.id} result={result} agentsById={agentsById} />
+              <SearchResultRow
+                key={result.id}
+                result={result}
+                agentsById={agentsById}
+              />
             ))}
           </div>
         </div>
@@ -309,18 +397,24 @@ function SearchPagePreview({
             No results for &ldquo;{query}&rdquo;
           </div>
           <p className="text-sm text-muted-foreground">
-            We couldn&rsquo;t find a match in all scopes. Try widening the scope or rephrasing your query.
+            We couldn&rsquo;t find a match in all scopes. Try widening the scope
+            or rephrasing your query.
           </p>
           <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
             <li>Try fewer tokens or a single distinctive term.</li>
-            <li>Use an identifier shortcut like <code className="rounded bg-muted px-1 py-0.5">PAP-123</code>.</li>
+            <li>
+              Use an identifier shortcut like{" "}
+              <code className="rounded bg-muted px-1 py-0.5">PAP-123</code>.
+            </li>
           </ul>
         </div>
       ) : null}
 
       {state === "loading" ? (
         <div className="flex flex-col gap-2 px-2 py-3 sm:px-4">
-          <div className="px-3 text-xs text-muted-foreground">Searching for &ldquo;{query}&rdquo;…</div>
+          <div className="px-3 text-xs text-muted-foreground">
+            Searching for &ldquo;{query}&rdquo;…
+          </div>
           <div className="flex flex-col">
             {Array.from({ length: 5 }).map((_, index) => (
               <div key={index} className="flex items-start gap-3 px-3 py-2">
@@ -338,23 +432,34 @@ function SearchPagePreview({
       {state === "initial" ? (
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 py-10 sm:px-6">
           <div>
-            <h2 className="text-lg font-semibold">Type to search company memory.</h2>
+            <h2 className="text-lg font-semibold">
+              Type to search company memory.
+            </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Issues, comments, plan documents, agents, projects — same surface, ranked by relevance.
+              Issues, comments, plan documents, agents, projects — same surface,
+              ranked by relevance.
             </p>
           </div>
           <ul className="space-y-1 text-xs text-muted-foreground">
             <li>
-              <span className="font-medium text-foreground">Identifier lookup:</span> type{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-[11px]">PAP-123</code> to jump straight to an issue.
+              <span className="font-medium text-foreground">
+                Identifier lookup:
+              </span>{" "}
+              type{" "}
+              <code className="rounded bg-muted px-1 py-0.5 text-[11px]">
+                PAP-123
+              </code>{" "}
+              to jump straight to an issue.
             </li>
             <li>
-              <span className="font-medium text-foreground">Quoted phrases:</span> wrap a phrase in quotes to match the
-              exact sequence.
+              <span className="font-medium text-foreground">
+                Quoted phrases:
+              </span>{" "}
+              wrap a phrase in quotes to match the exact sequence.
             </li>
             <li>
-              <span className="font-medium text-foreground">⌘K:</span> reopens the command palette pre-seeded with your
-              current query.
+              <span className="font-medium text-foreground">⌘K:</span> reopens
+              the command palette pre-seeded with your current query.
             </li>
           </ul>
         </div>
@@ -369,14 +474,24 @@ function SearchOperatorInputPreview() {
     <div className="border-t border-border bg-background p-4">
       <div className="relative">
         <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value="auth status:blocked updated:>7d" readOnly className="h-10 pl-9 pr-4 text-sm" />
+        <Input
+          value="auth status:blocked updated:>7d"
+          readOnly
+          className="h-10 pl-9 pr-4 text-sm"
+        />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-(length:--text-micro) text-muted-foreground">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant="outline" className="px-1.5 py-0 text-(length:--text-micro) font-normal normal-case">
+          <Badge
+            variant="outline"
+            className="px-1.5 py-0 text-(length:--text-micro) font-normal normal-case"
+          >
             status:blocked
           </Badge>
-          <Badge variant="outline" className="px-1.5 py-0 text-(length:--text-micro) font-normal normal-case">
+          <Badge
+            variant="outline"
+            className="px-1.5 py-0 text-(length:--text-micro) font-normal normal-case"
+          >
             updated:&gt;7d
           </Badge>
         </div>
@@ -386,8 +501,12 @@ function SearchOperatorInputPreview() {
               key={suggestion.token}
               className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5"
             >
-              <span className="font-mono text-(length:--text-micro)">{suggestion.token}</span>
-              <span className="hidden text-(length:--text-micro) sm:inline">{suggestion.description}</span>
+              <span className="font-mono text-(length:--text-micro)">
+                {suggestion.token}
+              </span>
+              <span className="hidden text-(length:--text-micro) sm:inline">
+                {suggestion.description}
+              </span>
             </span>
           ))}
         </div>
@@ -405,14 +524,21 @@ function CommandPaletteWithSearchAll({
 }) {
   return (
     <Command className="rounded-md border border-border bg-popover shadow-lg">
-      <CommandInput value={query} readOnly placeholder="Search issues, agents, projects..." />
+      <CommandInput
+        value={query}
+        readOnly
+        placeholder="Search issues, agents, projects..."
+      />
       <CommandList className="max-h-none">
         {emptyResults ? (
           <CommandEmpty>
             <span>
               No quick issue matches. Press{" "}
-              <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px]">↵</kbd>{" "}
-              to <span className="font-medium">search all</span> or keep typing to refine.
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px]">
+                ↵
+              </kbd>{" "}
+              to <span className="font-medium">search all</span> or keep typing
+              to refine.
             </span>
           </CommandEmpty>
         ) : null}
@@ -423,11 +549,14 @@ function CommandPaletteWithSearchAll({
           >
             <SearchIcon className="mr-2 h-4 w-4" />
             <span className="flex-1 truncate">
-              Search all for <span className="font-semibold">&ldquo;{query}&rdquo;</span>
+              Search all for{" "}
+              <span className="font-semibold">&ldquo;{query}&rdquo;</span>
             </span>
             <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>open full search</span>
-              <kbd className="rounded border border-border bg-background px-1 py-0.5 text-[10px]">↵</kbd>
+              <kbd className="rounded border border-border bg-background px-1 py-0.5 text-[10px]">
+                ↵
+              </kbd>
             </span>
           </CommandItem>
         </CommandGroup>
@@ -490,7 +619,9 @@ function CommandPaletteWithSearchAll({
               {storybookIssues.slice(0, 3).map((issue) => (
                 <CommandItem key={issue.id}>
                   <CircleDot className="mr-2 h-4 w-4" />
-                  <span className="mr-2 font-mono text-xs text-muted-foreground">{issue.identifier}</span>
+                  <span className="mr-2 font-mono text-xs text-muted-foreground">
+                    {issue.identifier}
+                  </span>
                   <span className="flex-1 truncate">{issue.title}</span>
                   <StatusBadge status={issue.status} />
                 </CommandItem>
@@ -515,7 +646,14 @@ function CommandPaletteWithSearchAll({
 const noop = () => {};
 
 const searchFilterCounts: CompanySearchFilterOptionCounts = {
-  status: { in_progress: 4, todo: 3, backlog: 2, in_review: 1, blocked: 1, done: 8 },
+  status: {
+    in_progress: 4,
+    todo: 3,
+    backlog: 2,
+    in_review: 1,
+    blocked: 1,
+    done: 8,
+  },
   priority: { critical: 1, high: 3, medium: 5, low: 2 },
   assigneeAgentId: storybookAgents[0]?.id ? { [storybookAgents[0].id]: 4 } : {},
   assigneeUserId: {},
@@ -527,7 +665,10 @@ const searchFilterCounts: CompanySearchFilterOptionCounts = {
 const searchFilterData: SearchFilterDataProps = {
   counts: searchFilterCounts,
   agents: storybookAgents.map((agent) => ({ id: agent.id, name: agent.name })),
-  projects: storybookProjects.map((project) => ({ id: project.id, name: project.name })),
+  projects: storybookProjects.map((project) => ({
+    id: project.id,
+    name: project.name,
+  })),
   labels: [
     { id: "label-infra", name: "infra", color: "#a78bfa" },
     { id: "label-auth", name: "auth", color: "#34d399" },
@@ -545,17 +686,34 @@ const activeSearchFilters: SearchFilters = {
 const searchFilterLookups: FilterChipLookups = {
   agentName: (id) => storybookAgents.find((agent) => agent.id === id)?.name,
   userName: () => "Me",
-  projectName: (id) => storybookProjects.find((project) => project.id === id)?.name,
-  labelName: (id) => searchFilterData.labels.find((label) => label.id === id)?.name,
+  projectName: (id) =>
+    storybookProjects.find((project) => project.id === id)?.name,
+  labelName: (id) =>
+    searchFilterData.labels.find((label) => label.id === id)?.name,
   currentUserId: "user-1",
 };
 
 const zeroResultsFixture: CompanySearchZeroResults = {
   unfilteredTotal: 42,
   loosenSuggestions: [
-    { filter: "status", values: ["in_progress", "todo"], resultCount: 30, additionalCount: 30 },
-    { filter: "priority", values: ["high"], resultCount: 12, additionalCount: 12 },
-    { filter: "updatedWithin", values: ["7d"], resultCount: 6, additionalCount: 6 },
+    {
+      filter: "status",
+      values: ["in_progress", "todo"],
+      resultCount: 30,
+      additionalCount: 30,
+    },
+    {
+      filter: "priority",
+      values: ["high"],
+      resultCount: 12,
+      additionalCount: 12,
+    },
+    {
+      filter: "updatedWithin",
+      values: ["7d"],
+      resultCount: 6,
+      additionalCount: 6,
+    },
   ],
 };
 
@@ -565,25 +723,37 @@ function SearchStories() {
       <main className="taskcore-story__inner max-w-[1320px] space-y-6">
         <section className="taskcore-story__frame p-6">
           <div className="taskcore-story__label">Search</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Full search page and Command K handoff</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+            Full search page and Command K handoff
+          </h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-            Snippet-forward results, scope tabs, match-source chips, and the supporting empty / loading / initial
-            states. Cmd K palette renders the persistent &ldquo;Search all for…&rdquo; row when a query is non-empty.
+            Snippet-forward results, scope tabs, match-source chips, and the
+            supporting empty / loading / initial states. Cmd K palette renders
+            the persistent &ldquo;Search all for…&rdquo; row when a query is
+            non-empty.
           </p>
         </section>
 
         <section className="taskcore-story__frame overflow-hidden">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">/search</div>
-            <h2 className="mt-1 text-lg font-semibold">Results, query &ldquo;auth flake&rdquo;</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Results, query &ldquo;auth flake&rdquo;
+            </h2>
           </div>
-          <SearchPagePreview response={fixtureResponse} state="results" query="auth flake" />
+          <SearchPagePreview
+            response={fixtureResponse}
+            state="results"
+            query="auth flake"
+          />
         </section>
 
         <section className="taskcore-story__frame overflow-hidden">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">/search · screen 3</div>
-            <h2 className="mt-1 text-lg font-semibold">Typed operators, pills &amp; autocomplete</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Typed operators, pills &amp; autocomplete
+            </h2>
           </div>
           <SearchOperatorInputPreview />
         </section>
@@ -591,9 +761,15 @@ function SearchStories() {
         <section className="taskcore-story__frame overflow-hidden">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">/search</div>
-            <h2 className="mt-1 text-lg font-semibold">Initial state — no query</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Initial state — no query
+            </h2>
           </div>
-          <SearchPagePreview response={fixtureResponse} state="initial" query="" />
+          <SearchPagePreview
+            response={fixtureResponse}
+            state="initial"
+            query=""
+          />
         </section>
 
         <section className="taskcore-story__frame overflow-hidden">
@@ -601,7 +777,11 @@ function SearchStories() {
             <div className="taskcore-story__label">/search</div>
             <h2 className="mt-1 text-lg font-semibold">Loading skeleton</h2>
           </div>
-          <SearchPagePreview response={fixtureResponse} state="loading" query="auth flake" />
+          <SearchPagePreview
+            response={fixtureResponse}
+            state="loading"
+            query="auth flake"
+          />
         </section>
 
         <section className="taskcore-story__frame overflow-hidden">
@@ -609,13 +789,30 @@ function SearchStories() {
             <div className="taskcore-story__label">/search</div>
             <h2 className="mt-1 text-lg font-semibold">No results state</h2>
           </div>
-          <SearchPagePreview response={{ ...fixtureResponse, results: [], countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 } }} state="empty" query="ghostbuster" />
+          <SearchPagePreview
+            response={{
+              ...fixtureResponse,
+              results: [],
+              countsByType: {
+                issue: 0,
+                comment: 0,
+                document: 0,
+                artifact: 0,
+                agent: 0,
+                project: 0,
+              },
+            }}
+            state="empty"
+            query="ghostbuster"
+          />
         </section>
 
         <section className="taskcore-story__frame overflow-hidden">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">/search · screen 1</div>
-            <h2 className="mt-1 text-lg font-semibold">Filter bar, active chips &amp; honest meta</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Filter bar, active chips &amp; honest meta
+            </h2>
           </div>
           <div className="flex flex-col gap-2 border-t border-border bg-background p-4">
             <SearchFilterBar
@@ -640,7 +837,9 @@ function SearchStories() {
         <section className="taskcore-story__frame overflow-hidden">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">/search · screen 4</div>
-            <h2 className="mt-1 text-lg font-semibold">Zero-results recovery</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Zero-results recovery
+            </h2>
           </div>
           <div className="border-t border-border bg-background">
             <ZeroResultsRecovery
@@ -657,7 +856,9 @@ function SearchStories() {
         <section className="taskcore-story__frame overflow-hidden p-4">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">Match-source chips</div>
-            <h2 className="mt-1 text-lg font-semibold">Type-coded chip variants</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Type-coded chip variants
+            </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2 p-2">
             <MatchSourceChip kind="title" />
@@ -671,7 +872,9 @@ function SearchStories() {
         <section className="taskcore-story__frame overflow-hidden p-4">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">Cmd+K palette</div>
-            <h2 className="mt-1 text-lg font-semibold">Search-all row with quick results</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Search-all row with quick results
+            </h2>
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <div>
@@ -692,7 +895,9 @@ function SearchStories() {
         <section className="taskcore-story__frame overflow-hidden p-4">
           <div className="taskcore-story__title-block">
             <div className="taskcore-story__label">Search result row</div>
-            <h2 className="mt-1 text-lg font-semibold">Issue, agent, project rows</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              Issue, agent, project rows
+            </h2>
           </div>
           <div className="flex w-full max-w-[960px] flex-col gap-y-1">
             {fixtureResults.map((result) => (

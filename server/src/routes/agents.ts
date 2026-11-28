@@ -1497,11 +1497,9 @@ export function agentRoutes(
       resource: { type: "company", companyId },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error: "Run telemetry is outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error: "Run telemetry is outside this actor's authorization boundary",
+    });
     return false;
   }
 
@@ -7644,11 +7642,9 @@ export function agentRoutes(
     if (!existing) return;
 
     if (hasOwn(req.body as object, "permissions")) {
-      res
-        .status(422)
-        .json({
-          error: "Use /api/agents/:id/permissions for permission changes",
-        });
+      res.status(422).json({
+        error: "Use /api/agents/:id/permissions for permission changes",
+      });
       return;
     }
 
@@ -9139,11 +9135,9 @@ export function agentRoutes(
           // capability with a fixed 400.
           const capability = getRegistryLoginCapability(data.adapterType);
           if (capability?.completionClaim !== "storedSessionId") {
-            res
-              .status(400)
-              .json({
-                error: "This adapter does not support a setup-token login.",
-              });
+            res.status(400).json({
+              error: "This adapter does not support a setup-token login.",
+            });
             return true;
           }
           // The five follow-up routes and the restart reaper both read only the
@@ -9155,11 +9149,9 @@ export function agentRoutes(
           // same fixed 400 as the capability check above, so the response
           // discloses no difference between the two rejection reasons.
           if (data.adapterType !== SETUP_TOKEN_ADAPTER_TYPE) {
-            res
-              .status(400)
-              .json({
-                error: "This adapter does not support a setup-token login.",
-              });
+            res.status(400).json({
+              error: "This adapter does not support a setup-token login.",
+            });
             return true;
           }
           if (!SETUP_TOKEN_LOGIN_TRANSPORT_READY) {

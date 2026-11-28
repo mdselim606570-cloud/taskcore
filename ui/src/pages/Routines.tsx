@@ -2,7 +2,15 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useSearchParams } from "@/lib/router";
-import { ArrowUpDown, Check, ChevronDown, ChevronRight, Layers, Plus, Repeat } from "lucide-react";
+import {
+  ArrowUpDown,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  Plus,
+  Repeat,
+} from "lucide-react";
 import { routinesApi } from "../api/routines";
 import { foldersApi } from "../api/folders";
 import { agentsApi } from "../api/agents";
@@ -19,25 +27,50 @@ import { queryKeys } from "../lib/queryKeys";
 import { groupBy } from "../lib/groupBy";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { collectLiveIssueIds } from "../lib/liveIssueIds";
-import { getRecentAssigneeIds, sortAgentsByRecency, trackRecentAssignee } from "../lib/recent-assignees";
-import { getRecentProjectIds, trackRecentProject } from "../lib/recent-projects";
+import {
+  getRecentAssigneeIds,
+  sortAgentsByRecency,
+  trackRecentAssignee,
+} from "../lib/recent-assignees";
+import {
+  getRecentProjectIds,
+  trackRecentProject,
+} from "../lib/recent-projects";
 import { EmptyState } from "../components/EmptyState";
 import { IssuesList } from "../components/IssuesList";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { PageTabBar } from "../components/PageTabBar";
-import { InlineEntitySelector, type InlineEntityOption } from "../components/InlineEntitySelector";
-import { MarkdownEditor, type MarkdownEditorRef, type MentionOption } from "../components/MarkdownEditor";
+import {
+  InlineEntitySelector,
+  type InlineEntityOption,
+} from "../components/InlineEntitySelector";
+import {
+  MarkdownEditor,
+  type MarkdownEditorRef,
+  type MentionOption,
+} from "../components/MarkdownEditor";
 import { RoutineListRow, nextRoutineStatus } from "../components/RoutineList";
 import {
   RoutineRunVariablesDialog,
   type RoutineRunDialogSubmitData,
 } from "../components/RoutineRunVariablesDialog";
-import { RoutineVariablesEditor, RoutineVariablesHint } from "../components/RoutineVariablesEditor";
+import {
+  RoutineVariablesEditor,
+  RoutineVariablesHint,
+} from "../components/RoutineVariablesEditor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -47,7 +80,10 @@ import {
 } from "@/components/ui/select";
 import { auditSectionHref } from "./audit/audit-navigation";
 import { routineDetailHref } from "../components/RoutineContextualSidebar";
-import { usePublishSharedQueryData, useSharedPollingQuery } from "../hooks/useSharedPolling";
+import {
+  usePublishSharedQueryData,
+  useSharedPollingQuery,
+} from "../hooks/useSharedPolling";
 import { useStreamlinedUiEnabled } from "../hooks/useStreamlinedUiEnabled";
 import type { RoutineListItem, RoutineVariable } from "@taskcore/shared";
 import type { FolderListItem } from "@taskcore/shared";
@@ -68,16 +104,24 @@ import {
   type FolderSelection,
 } from "../components/folders/FolderControls";
 
-const concurrencyPolicies = ["coalesce_if_active", "always_enqueue", "skip_if_active"];
+const concurrencyPolicies = [
+  "coalesce_if_active",
+  "always_enqueue",
+  "skip_if_active",
+];
 const catchUpPolicies = ["skip_missed", "enqueue_missed_with_cap"];
 const concurrencyPolicyDescriptions: Record<string, string> = {
-  coalesce_if_active: "If a run is already active, keep just one follow-up run queued.",
-  always_enqueue: "Queue every trigger occurrence, even if the routine is already running.",
+  coalesce_if_active:
+    "If a run is already active, keep just one follow-up run queued.",
+  always_enqueue:
+    "Queue every trigger occurrence, even if the routine is already running.",
   skip_if_active: "Drop new trigger occurrences while a run is still active.",
 };
 const catchUpPolicyDescriptions: Record<string, string> = {
-  skip_missed: "Ignore windows that were missed while the scheduler or routine was paused.",
-  enqueue_missed_with_cap: "Catch up missed schedule windows after recovery; sub-hourly schedules are combined into one catch-up run, slower schedules replay each missed window up to a cap.",
+  skip_missed:
+    "Ignore windows that were missed while the scheduler or routine was paused.",
+  enqueue_missed_with_cap:
+    "Catch up missed schedule windows after recovery; sub-hourly schedules are combined into one catch-up run, slower schedules replay each missed window up to a cap.",
 };
 
 function autoResizeTextarea(element: HTMLTextAreaElement | null) {
@@ -133,8 +177,13 @@ function timestampValue(value: Date | string | null | undefined) {
   return Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
 }
 
-function compareNullableText(left: string | null | undefined, right: string | null | undefined) {
-  return (left ?? "").localeCompare(right ?? "", undefined, { sensitivity: "base" });
+function compareNullableText(
+  left: string | null | undefined,
+  right: string | null | undefined,
+) {
+  return (left ?? "").localeCompare(right ?? "", undefined, {
+    sensitivity: "base",
+  });
 }
 
 type RoutineFolderGroupMeta = { name: string; position?: number | null };
@@ -171,7 +220,10 @@ export function buildRoutineGroups(
   }
 
   if (groupByValue === "folder") {
-    const groups = groupBy(routines, (routine) => routine.folderId ?? "__unfiled");
+    const groups = groupBy(
+      routines,
+      (routine) => routine.folderId ?? "__unfiled",
+    );
     return Object.keys(groups)
       .sort((left, right) => {
         if (left === "__unfiled" || right === "__unfiled") {
@@ -181,50 +233,81 @@ export function buildRoutineGroups(
 
         const leftFolder = folderById.get(left);
         const rightFolder = folderById.get(right);
-        const leftPosition = Number.isFinite(leftFolder?.position) ? leftFolder!.position! : Number.POSITIVE_INFINITY;
-        const rightPosition = Number.isFinite(rightFolder?.position) ? rightFolder!.position! : Number.POSITIVE_INFINITY;
+        const leftPosition = Number.isFinite(leftFolder?.position)
+          ? leftFolder!.position!
+          : Number.POSITIVE_INFINITY;
+        const rightPosition = Number.isFinite(rightFolder?.position)
+          ? rightFolder!.position!
+          : Number.POSITIVE_INFINITY;
         const positionCompare = leftPosition - rightPosition;
         if (positionCompare !== 0) return positionCompare;
 
-        const labelCompare = (leftFolder?.name ?? "Unknown folder").localeCompare(
-          rightFolder?.name ?? "Unknown folder",
-          undefined,
-          { sensitivity: "base" },
-        );
+        const labelCompare = (
+          leftFolder?.name ?? "Unknown folder"
+        ).localeCompare(rightFolder?.name ?? "Unknown folder", undefined, {
+          sensitivity: "base",
+        });
         return labelCompare || left.localeCompare(right);
       })
       .map((key) => ({
         key,
-        label: key === "__unfiled" ? "Unfiled" : (folderById.get(key)?.name ?? "Unknown folder"),
+        label:
+          key === "__unfiled"
+            ? "Unfiled"
+            : (folderById.get(key)?.name ?? "Unknown folder"),
         items: groups[key]!,
       }));
   }
 
   if (groupByValue === "project") {
-    const groups = groupBy(routines, (routine) => routine.projectId ?? "__no_project");
+    const groups = groupBy(
+      routines,
+      (routine) => routine.projectId ?? "__no_project",
+    );
     return Object.keys(groups)
       .sort((left, right) => {
-        const leftLabel = left === "__no_project" ? "No project" : (projectById.get(left)?.name ?? "Unknown project");
-        const rightLabel = right === "__no_project" ? "No project" : (projectById.get(right)?.name ?? "Unknown project");
+        const leftLabel =
+          left === "__no_project"
+            ? "No project"
+            : (projectById.get(left)?.name ?? "Unknown project");
+        const rightLabel =
+          right === "__no_project"
+            ? "No project"
+            : (projectById.get(right)?.name ?? "Unknown project");
         return leftLabel.localeCompare(rightLabel);
       })
       .map((key) => ({
         key,
-        label: key === "__no_project" ? "No project" : (projectById.get(key)?.name ?? "Unknown project"),
+        label:
+          key === "__no_project"
+            ? "No project"
+            : (projectById.get(key)?.name ?? "Unknown project"),
         items: groups[key]!,
       }));
   }
 
-  const groups = groupBy(routines, (routine) => routine.assigneeAgentId ?? "__unassigned");
+  const groups = groupBy(
+    routines,
+    (routine) => routine.assigneeAgentId ?? "__unassigned",
+  );
   return Object.keys(groups)
     .sort((left, right) => {
-      const leftLabel = left === "__unassigned" ? "Unassigned" : (agentById.get(left)?.name ?? "Unknown agent");
-      const rightLabel = right === "__unassigned" ? "Unassigned" : (agentById.get(right)?.name ?? "Unknown agent");
+      const leftLabel =
+        left === "__unassigned"
+          ? "Unassigned"
+          : (agentById.get(left)?.name ?? "Unknown agent");
+      const rightLabel =
+        right === "__unassigned"
+          ? "Unassigned"
+          : (agentById.get(right)?.name ?? "Unknown agent");
       return leftLabel.localeCompare(rightLabel);
     })
     .map((key) => ({
       key,
-      label: key === "__unassigned" ? "Unassigned" : (agentById.get(key)?.name ?? "Unknown agent"),
+      label:
+        key === "__unassigned"
+          ? "Unassigned"
+          : (agentById.get(key)?.name ?? "Unknown agent"),
       items: groups[key]!,
     }));
 }
@@ -241,14 +324,24 @@ export function buildRoutineSections(
   folderById: Map<string, { name: string }>,
 ): RoutineGroup[] {
   const builtInRoutines = routines.filter(isBuiltInRoutine);
-  const customRoutines = routines.filter((routine) => !isBuiltInRoutine(routine));
-  const customGroups = buildRoutineGroups(customRoutines, groupByValue, projectById, agentById, folderById)
+  const customRoutines = routines.filter(
+    (routine) => !isBuiltInRoutine(routine),
+  );
+  const customGroups = buildRoutineGroups(
+    customRoutines,
+    groupByValue,
+    projectById,
+    agentById,
+    folderById,
+  )
     .filter((group) => group.items.length > 0)
-    .map((group) => (
-      builtInRoutines.length > 0 && groupByValue === "none" && group.key === "__all"
+    .map((group) =>
+      builtInRoutines.length > 0 &&
+      groupByValue === "none" &&
+      group.key === "__all"
         ? { ...group, label: "Custom routines" }
-        : group
-    ));
+        : group,
+    );
 
   if (builtInRoutines.length === 0) return customGroups;
 
@@ -276,7 +369,8 @@ export function sortRoutines(
     } else if (sortField === "created") {
       result = timestampValue(left.createdAt) - timestampValue(right.createdAt);
     } else if (sortField === "lastRun") {
-      result = timestampValue(left.lastRun?.triggeredAt ?? left.lastTriggeredAt) -
+      result =
+        timestampValue(left.lastRun?.triggeredAt ?? left.lastTriggeredAt) -
         timestampValue(right.lastRun?.triggeredAt ?? right.lastTriggeredAt);
     } else {
       result = timestampValue(left.updatedAt) - timestampValue(right.updatedAt);
@@ -304,9 +398,7 @@ function RoutineSectionHeader({
           {label}
         </span>
       </CollapsibleTrigger>
-      <span className="text-xs text-muted-foreground">
-        {count}
-      </span>
+      <span className="text-xs text-muted-foreground">{count}</span>
     </div>
   );
 }
@@ -323,20 +415,26 @@ export function Routines() {
   const assigneeSelectorRef = useRef<HTMLButtonElement | null>(null);
   const projectSelectorRef = useRef<HTMLButtonElement | null>(null);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
-  const [folderDialogTarget, setFolderDialogTarget] = useState<FolderListItem | null>(null);
-  const [deleteFolderTarget, setDeleteFolderTarget] = useState<FolderListItem | null>(null);
+  const [folderDialogTarget, setFolderDialogTarget] =
+    useState<FolderListItem | null>(null);
+  const [deleteFolderTarget, setDeleteFolderTarget] =
+    useState<FolderListItem | null>(null);
   const [mobileFoldersOpen, setMobileFoldersOpen] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedRoutineIds, setSelectedRoutineIds] = useState<string[]>([]);
   const [moveAfterCreateIds, setMoveAfterCreateIds] = useState<string[]>([]);
   const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
-  const [statusMutationRoutineId, setStatusMutationRoutineId] = useState<string | null>(null);
-  const [runDialogRoutine, setRunDialogRoutine] = useState<RoutineListItem | null>(null);
+  const [statusMutationRoutineId, setStatusMutationRoutineId] = useState<
+    string | null
+  >(null);
+  const [runDialogRoutine, setRunDialogRoutine] =
+    useState<RoutineListItem | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const { enabled: streamlinedUiEnabled } = useStreamlinedUiEnabled();
   const legacyRunsRequested = searchParams.get("tab") === "runs";
-  const activeTab: RoutinesTab = !streamlinedUiEnabled && legacyRunsRequested ? "runs" : "routines";
+  const activeTab: RoutinesTab =
+    !streamlinedUiEnabled && legacyRunsRequested ? "runs" : "routines";
   const [draft, setDraft] = useState<{
     title: string;
     description: string;
@@ -361,7 +459,9 @@ export function Routines() {
   const routineViewStateKey = selectedCompanyId
     ? `taskcore:routines-view:${selectedCompanyId}`
     : "taskcore:routines-view";
-  const [routineViewState, setRoutineViewState] = useState<RoutineViewState>(() => getRoutineViewState(routineViewStateKey));
+  const [routineViewState, setRoutineViewState] = useState<RoutineViewState>(
+    () => getRoutineViewState(routineViewStateKey),
+  );
   const folderSelection = normalizeFolderSelection(searchParams.get("folder"));
 
   useEffect(() => {
@@ -372,7 +472,11 @@ export function Routines() {
     setRoutineViewState(getRoutineViewState(routineViewStateKey));
   }, [routineViewStateKey]);
 
-  const { data: routines, isLoading, error } = useQuery({
+  const {
+    data: routines,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: queryKeys.routines.list(selectedCompanyId!),
     queryFn: () => routinesApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
@@ -388,8 +492,11 @@ export function Routines() {
     enabled: !!selectedCompanyId,
   });
   const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!, { includeArchived: true }),
-    queryFn: () => projectsApi.list(selectedCompanyId!, { includeArchived: true }),
+    queryKey: queryKeys.projects.list(selectedCompanyId!, {
+      includeArchived: true,
+    }),
+    queryFn: () =>
+      projectsApi.list(selectedCompanyId!, { includeArchived: true }),
     enabled: !!selectedCompanyId,
   });
   const { data: companyMembers } = useQuery({
@@ -397,17 +504,27 @@ export function Routines() {
     queryFn: () => accessApi.listUserDirectory(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
-  const { data: routineExecutionIssues, isLoading: recentRunsLoading, error: recentRunsError } = useQuery({
-    queryKey: [...queryKeys.issues.list(selectedCompanyId!), "routine-executions"],
-    queryFn: () => issuesApi.list(selectedCompanyId!, { originKind: "routine_execution" }),
-    enabled: !!selectedCompanyId && !streamlinedUiEnabled && activeTab === "runs",
+  const {
+    data: routineExecutionIssues,
+    isLoading: recentRunsLoading,
+    error: recentRunsError,
+  } = useQuery({
+    queryKey: [
+      ...queryKeys.issues.list(selectedCompanyId!),
+      "routine-executions",
+    ],
+    queryFn: () =>
+      issuesApi.list(selectedCompanyId!, { originKind: "routine_execution" }),
+    enabled:
+      !!selectedCompanyId && !streamlinedUiEnabled && activeTab === "runs",
   });
   const liveRunsQueryKey = queryKeys.liveRuns(selectedCompanyId!);
   const sharedLiveRuns = useSharedPollingQuery({
     companyId: selectedCompanyId,
     resourceKey: "live-runs",
     queryKey: liveRunsQueryKey,
-    enabled: !!selectedCompanyId && !streamlinedUiEnabled && activeTab === "runs",
+    enabled:
+      !!selectedCompanyId && !streamlinedUiEnabled && activeTab === "runs",
     refetchInterval: false,
     leaderOnly: true,
   });
@@ -432,7 +549,10 @@ export function Routines() {
 
   const createRoutine = useMutation({
     mutationFn: () =>
-      routinesApi.create(selectedCompanyId!, buildRoutineMutationPayload(draft)),
+      routinesApi.create(
+        selectedCompanyId!,
+        buildRoutineMutationPayload(draft),
+      ),
     onSuccess: async (routine) => {
       setDraft({
         title: "",
@@ -447,7 +567,9 @@ export function Routines() {
       });
       setComposerOpen(false);
       setAdvancedOpen(false);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.routines.list(selectedCompanyId!),
+      });
       pushToast({
         title: "Routine created",
         body: routine.assigneeAgentId
@@ -464,22 +586,37 @@ export function Routines() {
     onSuccess: async (folder) => {
       setFolderDialogOpen(false);
       setFolderDialogTarget(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.folders.list(selectedCompanyId!, "routine") });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.folders.list(selectedCompanyId!, "routine"),
+      });
       if (moveAfterCreateIds.length > 0) {
         const ids = moveAfterCreateIds;
         setMoveAfterCreateIds([]);
         try {
-          await Promise.all(ids.map((itemId) =>
-            foldersApi.moveItem(selectedCompanyId!, { kind: "routine", itemId, folderId: folder.id })
-          ));
+          await Promise.all(
+            ids.map((itemId) =>
+              foldersApi.moveItem(selectedCompanyId!, {
+                kind: "routine",
+                itemId,
+                folderId: folder.id,
+              }),
+            ),
+          );
           await Promise.all([
-            queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) }),
-            queryClient.invalidateQueries({ queryKey: queryKeys.folders.list(selectedCompanyId!, "routine") }),
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.routines.list(selectedCompanyId!),
+            }),
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.folders.list(selectedCompanyId!, "routine"),
+            }),
           ]);
         } catch (moveError) {
           pushToast({
             title: "Folder created, move failed",
-            body: moveError instanceof Error ? moveError.message : "Taskcore could not move the selected routines.",
+            body:
+              moveError instanceof Error
+                ? moveError.message
+                : "Taskcore could not move the selected routines.",
             tone: "error",
           });
           return;
@@ -487,77 +624,128 @@ export function Routines() {
       } else {
         setFolderSelection(folder.id);
       }
-      pushToast({ title: "Folder created", body: folder.name, tone: "success" });
+      pushToast({
+        title: "Folder created",
+        body: folder.name,
+        tone: "success",
+      });
     },
     onError: (mutationError) => {
       pushToast({
         title: "Failed to save folder",
-        body: mutationError instanceof Error ? mutationError.message : "Taskcore could not save the folder.",
+        body:
+          mutationError instanceof Error
+            ? mutationError.message
+            : "Taskcore could not save the folder.",
         tone: "error",
       });
     },
   });
   const updateFolder = useMutation({
-    mutationFn: ({ folderId, payload }: { folderId: string; payload: { name?: string; color?: string | null } }) =>
-      foldersApi.update(selectedCompanyId!, folderId, payload),
+    mutationFn: ({
+      folderId,
+      payload,
+    }: {
+      folderId: string;
+      payload: { name?: string; color?: string | null };
+    }) => foldersApi.update(selectedCompanyId!, folderId, payload),
     onSuccess: async () => {
       setFolderDialogOpen(false);
       setFolderDialogTarget(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.folders.list(selectedCompanyId!, "routine") });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.folders.list(selectedCompanyId!, "routine"),
+      });
     },
     onError: (mutationError) => {
       pushToast({
         title: "Folder save failed",
-        body: mutationError instanceof Error ? mutationError.message : "Taskcore could not update the folder.",
+        body:
+          mutationError instanceof Error
+            ? mutationError.message
+            : "Taskcore could not update the folder.",
         tone: "error",
       });
     },
   });
   const deleteFolder = useMutation({
-    mutationFn: (folderId: string) => foldersApi.delete(selectedCompanyId!, folderId),
+    mutationFn: (folderId: string) =>
+      foldersApi.delete(selectedCompanyId!, folderId),
     onSuccess: async (_, folderId) => {
       if (folderSelection === folderId) setFolderSelection("all");
       setDeleteFolderTarget(null);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.folders.list(selectedCompanyId!, "routine") }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.list(selectedCompanyId!),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.folders.list(selectedCompanyId!, "routine"),
+        }),
       ]);
-      pushToast({ title: "Folder deleted", body: "Items moved to Unfiled.", tone: "success" });
+      pushToast({
+        title: "Folder deleted",
+        body: "Items moved to Unfiled.",
+        tone: "success",
+      });
     },
     onError: (mutationError) => {
       pushToast({
         title: "Folder delete failed",
-        body: mutationError instanceof Error ? mutationError.message : "Taskcore could not delete the folder.",
+        body:
+          mutationError instanceof Error
+            ? mutationError.message
+            : "Taskcore could not delete the folder.",
         tone: "error",
       });
     },
   });
   const moveRoutineToFolder = useMutation({
-    mutationFn: ({ itemId, folderId }: { itemId: string; folderId: string | null }) =>
-      foldersApi.moveItem(selectedCompanyId!, { kind: "routine", itemId, folderId }),
+    mutationFn: ({
+      itemId,
+      folderId,
+    }: {
+      itemId: string;
+      folderId: string | null;
+    }) =>
+      foldersApi.moveItem(selectedCompanyId!, {
+        kind: "routine",
+        itemId,
+        folderId,
+      }),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.folders.list(selectedCompanyId!, "routine") }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.list(selectedCompanyId!),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.folders.list(selectedCompanyId!, "routine"),
+        }),
       ]);
     },
     onError: (mutationError) => {
       pushToast({
         title: "Move failed",
-        body: mutationError instanceof Error ? mutationError.message : "Taskcore could not move the routine.",
+        body:
+          mutationError instanceof Error
+            ? mutationError.message
+            : "Taskcore could not move the routine.",
         tone: "error",
       });
     },
   });
   const updateRoutineStatus = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) => routinesApi.update(id, { status }),
+    mutationFn: ({ id, status }: { id: string; status: string }) =>
+      routinesApi.update(id, { status }),
     onMutate: ({ id }) => {
       setStatusMutationRoutineId(id);
     },
     onSuccess: async (_, variables) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.detail(variables.id) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.list(selectedCompanyId!),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.detail(variables.id),
+        }),
       ]);
     },
     onSettled: () => {
@@ -566,33 +754,53 @@ export function Routines() {
     onError: (mutationError) => {
       pushToast({
         title: "Failed to update routine",
-        body: mutationError instanceof Error ? mutationError.message : "Taskcore could not update the routine.",
+        body:
+          mutationError instanceof Error
+            ? mutationError.message
+            : "Taskcore could not update the routine.",
         tone: "error",
       });
     },
   });
 
   const runRoutine = useMutation({
-    mutationFn: ({ id, data }: { id: string; data?: RoutineRunDialogSubmitData }) => routinesApi.run(id, {
-      ...(data?.variables && Object.keys(data.variables).length > 0 ? { variables: data.variables } : {}),
-      ...(data?.assigneeAgentId !== undefined ? { assigneeAgentId: data.assigneeAgentId } : {}),
-      ...(data?.projectId !== undefined ? { projectId: data.projectId } : {}),
-      ...(data?.executionWorkspaceId !== undefined ? { executionWorkspaceId: data.executionWorkspaceId } : {}),
-      ...(data?.executionWorkspacePreference !== undefined
-        ? { executionWorkspacePreference: data.executionWorkspacePreference }
-        : {}),
-      ...(data?.executionWorkspaceSettings !== undefined
-        ? { executionWorkspaceSettings: data.executionWorkspaceSettings }
-        : {}),
-    }),
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data?: RoutineRunDialogSubmitData;
+    }) =>
+      routinesApi.run(id, {
+        ...(data?.variables && Object.keys(data.variables).length > 0
+          ? { variables: data.variables }
+          : {}),
+        ...(data?.assigneeAgentId !== undefined
+          ? { assigneeAgentId: data.assigneeAgentId }
+          : {}),
+        ...(data?.projectId !== undefined ? { projectId: data.projectId } : {}),
+        ...(data?.executionWorkspaceId !== undefined
+          ? { executionWorkspaceId: data.executionWorkspaceId }
+          : {}),
+        ...(data?.executionWorkspacePreference !== undefined
+          ? { executionWorkspacePreference: data.executionWorkspacePreference }
+          : {}),
+        ...(data?.executionWorkspaceSettings !== undefined
+          ? { executionWorkspaceSettings: data.executionWorkspaceSettings }
+          : {}),
+      }),
     onMutate: ({ id }) => {
       setRunningRoutineId(id);
     },
     onSuccess: async (_, { id }) => {
       setRunDialogRoutine(null);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.detail(id) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.list(selectedCompanyId!),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.detail(id),
+        }),
       ]);
     },
     onSettled: () => {
@@ -601,13 +809,19 @@ export function Routines() {
     onError: (mutationError) => {
       pushToast({
         title: "Routine run failed",
-        body: mutationError instanceof Error ? mutationError.message : "Taskcore could not start the routine run.",
+        body:
+          mutationError instanceof Error
+            ? mutationError.message
+            : "Taskcore could not start the routine run.",
         tone: "error",
       });
     },
   });
 
-  const recentAssigneeIds = useMemo(() => getRecentAssigneeIds(), [composerOpen]);
+  const recentAssigneeIds = useMemo(
+    () => getRecentAssigneeIds(),
+    [composerOpen],
+  );
   const recentProjectIds = useMemo(() => getRecentProjectIds(), [composerOpen]);
   const assigneeOptions = useMemo<InlineEntityOption[]>(
     () =>
@@ -623,11 +837,13 @@ export function Routines() {
   );
   const projectOptions = useMemo<InlineEntityOption[]>(
     () =>
-      (projects ?? []).filter((project) => !project.archivedAt).map((project) => ({
-        id: project.id,
-        label: project.name,
-        searchText: project.description ?? "",
-      })),
+      (projects ?? [])
+        .filter((project) => !project.archivedAt)
+        .map((project) => ({
+          id: project.id,
+          label: project.name,
+          searchText: project.description ?? "",
+        })),
     [projects],
   );
   const agentById = useMemo(
@@ -639,7 +855,10 @@ export function Routines() {
     [projects],
   );
   const folderById = useMemo(
-    () => new Map((routineFolders?.folders ?? []).map((folder) => [folder.id, folder])),
+    () =>
+      new Map(
+        (routineFolders?.folders ?? []).map((folder) => [folder.id, folder]),
+      ),
     [routineFolders],
   );
   const visibleRoutines = useMemo(
@@ -651,14 +870,23 @@ export function Routines() {
     [liveRuns, routineExecutionIssues],
   );
   const recentRunsIssueLinkState = useMemo(
-    () => createIssueDetailLocationState("Recent Runs", "/routines?tab=runs", "issues"),
+    () =>
+      createIssueDetailLocationState(
+        "Recent Runs",
+        "/routines?tab=runs",
+        "issues",
+      ),
     [],
   );
   const updateIssue = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => issuesApi.update(id, data),
+    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
+      issuesApi.update(id, data),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: [...queryKeys.issues.list(selectedCompanyId!), "routine-executions"],
+        queryKey: [
+          ...queryKeys.issues.list(selectedCompanyId!),
+          "routine-executions",
+        ],
       });
     },
   });
@@ -672,8 +900,11 @@ export function Routines() {
   const folderFilteredRoutines = useMemo(() => {
     if (routineViewState.groupBy !== "folder") return visibleRoutines;
     if (folderSelection === "all") return visibleRoutines;
-    if (folderSelection === "unfiled") return visibleRoutines.filter((routine) => !routine.folderId);
-    return visibleRoutines.filter((routine) => routine.folderId === folderSelection);
+    if (folderSelection === "unfiled")
+      return visibleRoutines.filter((routine) => !routine.folderId);
+    return visibleRoutines.filter(
+      (routine) => routine.folderId === folderSelection,
+    );
   }, [folderSelection, routineViewState.groupBy, visibleRoutines]);
   // Rail counts reflect the page's visible scope (archived hidden), not raw DB
   // counts (ux-spec §5.3).
@@ -682,7 +913,8 @@ export function Routines() {
     const counts = new Map<string, number>();
     let unfiled = 0;
     for (const routine of visibleRoutines) {
-      if (routine.folderId) counts.set(routine.folderId, (counts.get(routine.folderId) ?? 0) + 1);
+      if (routine.folderId)
+        counts.set(routine.folderId, (counts.get(routine.folderId) ?? 0) + 1);
       else unfiled += 1;
     }
     return {
@@ -696,18 +928,48 @@ export function Routines() {
     };
   }, [routineFolders, visibleRoutines]);
   const sortedRoutines = useMemo(
-    () => sortRoutines(folderFilteredRoutines, routineViewState.sortField, routineViewState.sortDir),
-    [folderFilteredRoutines, routineViewState.sortDir, routineViewState.sortField],
+    () =>
+      sortRoutines(
+        folderFilteredRoutines,
+        routineViewState.sortField,
+        routineViewState.sortDir,
+      ),
+    [
+      folderFilteredRoutines,
+      routineViewState.sortDir,
+      routineViewState.sortField,
+    ],
   );
   const routineSections = useMemo(
-    () => buildRoutineSections(sortedRoutines, routineViewState.groupBy, projectById, agentById, folderById),
-    [agentById, folderById, projectById, routineViewState.groupBy, sortedRoutines],
+    () =>
+      buildRoutineSections(
+        sortedRoutines,
+        routineViewState.groupBy,
+        projectById,
+        agentById,
+        folderById,
+      ),
+    [
+      agentById,
+      folderById,
+      projectById,
+      routineViewState.groupBy,
+      sortedRoutines,
+    ],
   );
-  const currentAssignee = draft.assigneeAgentId ? agentById.get(draft.assigneeAgentId) ?? null : null;
-  const currentProject = draft.projectId ? projectById.get(draft.projectId) ?? null : null;
-  const activeFolder = selectedFolderFromList(routineFolders?.folders ?? [], folderSelection);
+  const currentAssignee = draft.assigneeAgentId
+    ? (agentById.get(draft.assigneeAgentId) ?? null)
+    : null;
+  const currentProject = draft.projectId
+    ? (projectById.get(draft.projectId) ?? null)
+    : null;
+  const activeFolder = selectedFolderFromList(
+    routineFolders?.folders ?? [],
+    folderSelection,
+  );
   const hasRoutineFolders = (routineFolders?.folders.length ?? 0) > 0;
-  const showFolderRail = routineViewState.groupBy === "folder" && hasRoutineFolders;
+  const showFolderRail =
+    routineViewState.groupBy === "folder" && hasRoutineFolders;
 
   function updateRoutineView(patch: Partial<RoutineViewState>) {
     setRoutineViewState((current) => {
@@ -736,7 +998,10 @@ export function Routines() {
   function openCreateRoutine() {
     setDraft((current) => ({
       ...current,
-      folderId: folderSelection === "all" || folderSelection === "unfiled" ? null : folderSelection,
+      folderId:
+        folderSelection === "all" || folderSelection === "unfiled"
+          ? null
+          : folderSelection,
     }));
     setComposerOpen(true);
   }
@@ -745,18 +1010,37 @@ export function Routines() {
     const ids = selectedRoutineIds;
     if (ids.length === 0) return;
     try {
-      await Promise.all(ids.map((itemId) => foldersApi.moveItem(selectedCompanyId!, { kind: "routine", itemId, folderId })));
+      await Promise.all(
+        ids.map((itemId) =>
+          foldersApi.moveItem(selectedCompanyId!, {
+            kind: "routine",
+            itemId,
+            folderId,
+          }),
+        ),
+      );
       setSelectedRoutineIds([]);
       setSelectMode(false);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.routines.list(selectedCompanyId!) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.folders.list(selectedCompanyId!, "routine") }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.routines.list(selectedCompanyId!),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.folders.list(selectedCompanyId!, "routine"),
+        }),
       ]);
-      pushToast({ title: "Routines moved", body: `${ids.length} routine${ids.length === 1 ? "" : "s"} filed.`, tone: "success" });
+      pushToast({
+        title: "Routines moved",
+        body: `${ids.length} routine${ids.length === 1 ? "" : "s"} filed.`,
+        tone: "success",
+      });
     } catch (moveError) {
       pushToast({
         title: "Failed to move routines",
-        body: moveError instanceof Error ? moveError.message : "Taskcore could not move the selected routines.",
+        body:
+          moveError instanceof Error
+            ? moveError.message
+            : "Taskcore could not move the selected routines.",
         tone: "error",
       });
     }
@@ -789,7 +1073,12 @@ export function Routines() {
   }
 
   if (!selectedCompanyId) {
-    return <EmptyState icon={Repeat} message="Select an organization to view routines." />;
+    return (
+      <EmptyState
+        icon={Repeat}
+        message="Select an organization to view routines."
+      />
+    );
   }
 
   if (streamlinedUiEnabled && legacyRunsRequested) {
@@ -807,7 +1096,8 @@ export function Routines() {
           <div className="space-y-1">
             <h1 className="text-2xl font-semibold tracking-tight">Routines</h1>
             <p className="text-sm text-muted-foreground">
-              Recurring work definitions that materialize into auditable execution tasks.
+              Recurring work definitions that materialize into auditable
+              execution tasks.
             </p>
           </div>
           <Button onClick={openCreateRoutine}>
@@ -847,7 +1137,8 @@ export function Routines() {
         <div className="space-y-1">
           <h1 className="text-xl font-bold">Routines</h1>
           <p className="text-sm text-muted-foreground">
-            Recurring work definitions that materialize into auditable execution tasks.
+            Recurring work definitions that materialize into auditable execution
+            tasks.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -880,92 +1171,131 @@ export function Routines() {
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            {visibleRoutines.length} routine{visibleRoutines.length === 1 ? "" : "s"}
+            {visibleRoutines.length} routine
+            {visibleRoutines.length === 1 ? "" : "s"}
           </p>
           <div className="flex items-center gap-1">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="ghost" size="sm" className="text-xs" title="Sort">
-                    <ArrowUpDown className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" />
-                    <span className="hidden sm:inline">Sort</span>
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-44 p-0">
-                  <div className="p-2 space-y-0.5">
-                    {([
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs"
+                  title="Sort"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" />
+                  <span className="hidden sm:inline">Sort</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-44 p-0">
+                <div className="p-2 space-y-0.5">
+                  {(
+                    [
                       ["updated", "Updated"],
                       ["created", "Created"],
                       ["lastRun", "Last run"],
                       ["title", "Title"],
-                    ] as const).map(([field, label]) => (
-                      <button
-                        key={field}
-                        className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-sm ${
+                    ] as const
+                  ).map(([field, label]) => (
+                    <button
+                      key={field}
+                      className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-sm ${
+                        routineViewState.sortField === field
+                          ? "bg-accent/50 text-foreground"
+                          : "text-muted-foreground hover:bg-accent/50"
+                      }`}
+                      onClick={() => {
+                        updateRoutineView(
                           routineViewState.sortField === field
-                            ? "bg-accent/50 text-foreground"
-                            : "text-muted-foreground hover:bg-accent/50"
-                        }`}
-                        onClick={() => {
-                          updateRoutineView(
-                            routineViewState.sortField === field
-                              ? { sortDir: routineViewState.sortDir === "asc" ? "desc" : "asc" }
-                              : { sortField: field, sortDir: field === "title" ? "asc" : "desc" },
-                          );
-                        }}
-                      >
-                        <span>{label}</span>
-                        {routineViewState.sortField === field ? (
-                          <span className="text-xs text-muted-foreground">
-                            {routineViewState.sortDir === "asc" ? "Asc" : "Desc"}
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                </PopoverContent>
-              </Popover>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="ghost" size="sm" className="text-xs" title="Group">
-                    <Layers className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" />
-                    <span className="hidden sm:inline">Group</span>
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-44 p-0">
-                  <div className="p-2 space-y-0.5">
-                    {([
+                            ? {
+                                sortDir:
+                                  routineViewState.sortDir === "asc"
+                                    ? "desc"
+                                    : "asc",
+                              }
+                            : {
+                                sortField: field,
+                                sortDir: field === "title" ? "asc" : "desc",
+                              },
+                        );
+                      }}
+                    >
+                      <span>{label}</span>
+                      {routineViewState.sortField === field ? (
+                        <span className="text-xs text-muted-foreground">
+                          {routineViewState.sortDir === "asc" ? "Asc" : "Desc"}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs"
+                  title="Group"
+                >
+                  <Layers className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" />
+                  <span className="hidden sm:inline">Group</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-44 p-0">
+                <div className="p-2 space-y-0.5">
+                  {(
+                    [
                       ["folder", "Folder"],
                       ["project", "Project"],
                       ["assignee", "Agent"],
                       ["none", "None"],
-                    ] as const).map(([value, label]) => (
-                      <button
-                        key={value}
-                        className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-sm ${
-                          routineViewState.groupBy === value
-                            ? "bg-accent/50 text-foreground"
-                            : "text-muted-foreground hover:bg-accent/50"
-                        }`}
-                        onClick={() => updateRoutineView({ groupBy: value, collapsedGroups: [] })}
-                      >
-                        <span>{label}</span>
-                        {routineViewState.groupBy === value ? <Check className="h-3.5 w-3.5" /> : null}
-                      </button>
-                    ))}
-                  </div>
-                </PopoverContent>
-              </Popover>
-              {routineViewState.groupBy === "folder" && !hasRoutineFolders ? (
-                <Button variant="outline" size="sm" onClick={() => openCreateFolder()}>
-                  <Plus className="mr-2 h-3.5 w-3.5" />
-                  New folder
-                </Button>
-              ) : null}
-              {showFolderRail ? (
-                <Button variant="ghost" size="sm" className="text-xs" onClick={() => setSelectMode((current) => !current)}>
-                  {selectMode ? "Done" : "Select"}
-                </Button>
-              ) : null}
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-sm ${
+                        routineViewState.groupBy === value
+                          ? "bg-accent/50 text-foreground"
+                          : "text-muted-foreground hover:bg-accent/50"
+                      }`}
+                      onClick={() =>
+                        updateRoutineView({
+                          groupBy: value,
+                          collapsedGroups: [],
+                        })
+                      }
+                    >
+                      <span>{label}</span>
+                      {routineViewState.groupBy === value ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+            {routineViewState.groupBy === "folder" && !hasRoutineFolders ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => openCreateFolder()}
+              >
+                <Plus className="mr-2 h-3.5 w-3.5" />
+                New folder
+              </Button>
+            ) : null}
+            {showFolderRail ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-xs"
+                onClick={() => setSelectMode((current) => !current)}
+              >
+                {selectMode ? "Done" : "Select"}
+              </Button>
+            ) : null}
           </div>
         </div>
         {routineViewState.groupBy === "folder" ? (
@@ -994,9 +1324,12 @@ export function Routines() {
         >
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
             <div>
-              <p className="text-xs font-medium uppercase tracking-(--tracking-caps) text-muted-foreground">New routine</p>
+              <p className="text-xs font-medium uppercase tracking-(--tracking-caps) text-muted-foreground">
+                New routine
+              </p>
               <p className="text-sm text-muted-foreground">
-                Define the recurring work first. Default project and agent are optional for draft routines.
+                Define the recurring work first. Default project and agent are
+                optional for draft routines.
               </p>
             </div>
             <Button
@@ -1021,11 +1354,19 @@ export function Routines() {
                 rows={1}
                 value={draft.title}
                 onChange={(event) => {
-                  setDraft((current) => ({ ...current, title: event.target.value }));
+                  setDraft((current) => ({
+                    ...current,
+                    title: event.target.value,
+                  }));
                   autoResizeTextarea(event.target);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
+                  if (
+                    event.key === "Enter" &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
                     event.preventDefault();
                     descriptionEditorRef.current?.focus();
                     return;
@@ -1075,22 +1416,35 @@ export function Routines() {
                       option ? (
                         currentAssignee ? (
                           <>
-                            <AgentAvatar agent={currentAssignee} size={16} className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/>
+                            <AgentAvatar
+                              agent={currentAssignee}
+                              size={16}
+                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            />
                             <span className="truncate">{option.label}</span>
                           </>
                         ) : (
                           <span className="truncate">{option.label}</span>
                         )
                       ) : (
-                        <span className="text-muted-foreground">Responsible</span>
+                        <span className="text-muted-foreground">
+                          Responsible
+                        </span>
                       )
                     }
                     renderOption={(option) => {
-                      if (!option.id) return <span className="truncate">{option.label}</span>;
+                      if (!option.id)
+                        return <span className="truncate">{option.label}</span>;
                       const assignee = agentById.get(option.id);
                       return (
                         <>
-                          {assignee ? <AgentAvatar agent={assignee} size={16} className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/> : null}
+                          {assignee ? (
+                            <AgentAvatar
+                              agent={assignee}
+                              size={16}
+                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            />
+                          ) : null}
                           <span className="truncate">{option.label}</span>
                         </>
                       );
@@ -1116,7 +1470,10 @@ export function Routines() {
                         <>
                           <span
                             className="h-3.5 w-3.5 shrink-0 rounded-sm"
-                            style={{ backgroundColor: currentProject.color ?? "var(--project-none)" }}
+                            style={{
+                              backgroundColor:
+                                currentProject.color ?? "var(--project-none)",
+                            }}
                           />
                           <span className="truncate">{option.label}</span>
                         </>
@@ -1125,13 +1482,17 @@ export function Routines() {
                       )
                     }
                     renderOption={(option) => {
-                      if (!option.id) return <span className="truncate">{option.label}</span>;
+                      if (!option.id)
+                        return <span className="truncate">{option.label}</span>;
                       const project = projectById.get(option.id);
                       return (
                         <>
                           <span
                             className="h-3.5 w-3.5 shrink-0 rounded-sm"
-                            style={{ backgroundColor: project?.color ?? "var(--project-none)" }}
+                            style={{
+                              backgroundColor:
+                                project?.color ?? "var(--project-none)",
+                            }}
                           />
                           <span className="truncate">{option.label}</span>
                         </>
@@ -1141,10 +1502,12 @@ export function Routines() {
                   <span>filed in</span>
                   <Select
                     value={draft.folderId ?? "__unfiled"}
-                    onValueChange={(value) => setDraft((current) => ({
-                      ...current,
-                      folderId: value === "__unfiled" ? null : value,
-                    }))}
+                    onValueChange={(value) =>
+                      setDraft((current) => ({
+                        ...current,
+                        folderId: value === "__unfiled" ? null : value,
+                      }))
+                    }
                   >
                     <SelectTrigger className="h-8 w-auto min-w-32 border-0 bg-muted/50 px-2 shadow-none">
                       <SelectValue />
@@ -1166,13 +1529,20 @@ export function Routines() {
               <MarkdownEditor
                 ref={descriptionEditorRef}
                 value={draft.description}
-                onChange={(description) => setDraft((current) => ({ ...current, description }))}
+                onChange={(description) =>
+                  setDraft((current) => ({ ...current, description }))
+                }
                 placeholder="Add instructions..."
                 bordered={false}
                 contentClassName="min-h-(--sz-160px) text-sm text-muted-foreground"
                 mentions={mentionOptions}
                 onSubmit={() => {
-                  if (!createRoutine.isPending && draft.title.trim() && draft.projectId && draft.assigneeAgentId) {
+                  if (
+                    !createRoutine.isPending &&
+                    draft.title.trim() &&
+                    draft.projectId &&
+                    draft.assigneeAgentId
+                  ) {
                     createRoutine.mutate();
                   }
                 }}
@@ -1183,46 +1553,73 @@ export function Routines() {
               <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
                 <CollapsibleTrigger className="flex w-full items-center justify-between text-left">
                   <div>
-                    <p className="text-sm font-medium">Advanced delivery settings</p>
-                    <p className="text-sm text-muted-foreground">Keep policy controls secondary to the work definition.</p>
+                    <p className="text-sm font-medium">
+                      Advanced delivery settings
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Keep policy controls secondary to the work definition.
+                    </p>
                   </div>
-                  {advancedOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
+                  {advancedOpen ? (
+                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                  )}
                 </CollapsibleTrigger>
                 <CollapsibleContent className="pt-3">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
-                      <p className="text-xs font-medium uppercase tracking-(--tracking-caps) text-muted-foreground">Concurrency</p>
+                      <p className="text-xs font-medium uppercase tracking-(--tracking-caps) text-muted-foreground">
+                        Concurrency
+                      </p>
                       <Select
                         value={draft.concurrencyPolicy}
-                        onValueChange={(concurrencyPolicy) => setDraft((current) => ({ ...current, concurrencyPolicy }))}
+                        onValueChange={(concurrencyPolicy) =>
+                          setDraft((current) => ({
+                            ...current,
+                            concurrencyPolicy,
+                          }))
+                        }
                       >
                         <SelectTrigger>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           {concurrencyPolicies.map((value) => (
-                            <SelectItem key={value} value={value}>{value.replaceAll("_", " ")}</SelectItem>
+                            <SelectItem key={value} value={value}>
+                              {value.replaceAll("_", " ")}
+                            </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                      <p className="text-xs text-muted-foreground">{concurrencyPolicyDescriptions[draft.concurrencyPolicy]}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {concurrencyPolicyDescriptions[draft.concurrencyPolicy]}
+                      </p>
                     </div>
                     <div className="space-y-2">
-                      <p className="text-xs font-medium uppercase tracking-(--tracking-caps) text-muted-foreground">Catch-up</p>
+                      <p className="text-xs font-medium uppercase tracking-(--tracking-caps) text-muted-foreground">
+                        Catch-up
+                      </p>
                       <Select
                         value={draft.catchUpPolicy}
-                        onValueChange={(catchUpPolicy) => setDraft((current) => ({ ...current, catchUpPolicy }))}
+                        onValueChange={(catchUpPolicy) =>
+                          setDraft((current) => ({ ...current, catchUpPolicy }))
+                        }
                       >
                         <SelectTrigger>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           {catchUpPolicies.map((value) => (
-                            <SelectItem key={value} value={value}>{value.replaceAll("_", " ")}</SelectItem>
+                            <SelectItem key={value} value={value}>
+                              {value.replaceAll("_", " ")}
+                            </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                      <p className="text-xs text-muted-foreground">{catchUpPolicyDescriptions[draft.catchUpPolicy]}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {catchUpPolicyDescriptions[draft.catchUpPolicy]}
+                      </p>
                     </div>
                   </div>
                 </CollapsibleContent>
@@ -1232,22 +1629,22 @@ export function Routines() {
 
           <div className="shrink-0 flex flex-col gap-3 border-t border-border/60 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm text-muted-foreground">
-              After creation, Taskcore takes you straight to trigger setup. Draft routines stay paused until you add a default agent.
+              After creation, Taskcore takes you straight to trigger setup.
+              Draft routines stay paused until you add a default agent.
             </div>
             <div className="flex flex-col gap-2 sm:items-end">
               <Button
                 onClick={() => createRoutine.mutate()}
-                disabled={
-                  createRoutine.isPending ||
-                  !draft.title.trim()
-                }
+                disabled={createRoutine.isPending || !draft.title.trim()}
               >
                 <Plus className="mr-2 h-4 w-4" />
                 {createRoutine.isPending ? "Creating..." : "Create routine"}
               </Button>
               {createRoutine.isError ? (
                 <p className="text-sm text-destructive">
-                  {createRoutine.error instanceof Error ? createRoutine.error.message : "Failed to create routine"}
+                  {createRoutine.error instanceof Error
+                    ? createRoutine.error.message
+                    : "Failed to create routine"}
                 </p>
               ) : null}
             </div>
@@ -1264,36 +1661,53 @@ export function Routines() {
       ) : null}
 
       <div className={cn(showFolderRail && "flex gap-4")}>
-          {showFolderRail ? (
-            <FolderRail
-              result={railFolderResult}
-              selection={folderSelection}
-              allLabel="All routines"
-              itemLabelPlural="routines"
-              loading={foldersLoading}
-              onSelect={setFolderSelection}
-              onCreate={() => openCreateFolder()}
-              onRename={(folder, name) => updateFolder.mutate({ folderId: folder.id, payload: { name } })}
-              onEdit={(folder) => {
-                setFolderDialogTarget(folder);
-                setFolderDialogOpen(true);
-              }}
-              onDelete={setDeleteFolderTarget}
-            />
-          ) : null}
-          <div className="min-w-0 flex-1">
+        {showFolderRail ? (
+          <FolderRail
+            result={railFolderResult}
+            selection={folderSelection}
+            allLabel="All routines"
+            itemLabelPlural="routines"
+            loading={foldersLoading}
+            onSelect={setFolderSelection}
+            onCreate={() => openCreateFolder()}
+            onRename={(folder, name) =>
+              updateFolder.mutate({ folderId: folder.id, payload: { name } })
+            }
+            onEdit={(folder) => {
+              setFolderDialogTarget(folder);
+              setFolderDialogOpen(true);
+            }}
+            onDelete={setDeleteFolderTarget}
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">
           {routineViewState.groupBy === "folder" && hasRoutineFolders ? (
             <div className="mb-3 flex flex-wrap items-center gap-2">
-              {folderSelection === "all" ? <FolderIconHeader label="All routines" count={sortedRoutines.length} /> : (
+              {folderSelection === "all" ? (
+                <FolderIconHeader
+                  label="All routines"
+                  count={sortedRoutines.length}
+                />
+              ) : (
                 <div className="flex min-w-0 items-center gap-2 text-sm">
                   <FolderSwatch color={activeFolder?.color} />
-                  <span className="truncate font-medium">{folderSelection === "unfiled" ? "Unfiled" : activeFolder?.name ?? "Folder"}</span>
-                  <span className="text-muted-foreground">{sortedRoutines.length} routine{sortedRoutines.length === 1 ? "" : "s"}</span>
+                  <span className="truncate font-medium">
+                    {folderSelection === "unfiled"
+                      ? "Unfiled"
+                      : (activeFolder?.name ?? "Folder")}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {sortedRoutines.length} routine
+                    {sortedRoutines.length === 1 ? "" : "s"}
+                  </span>
                 </div>
               )}
             </div>
           ) : null}
-          {routineViewState.groupBy === "folder" && !hasRoutineFolders && !foldersLoading && visibleRoutines.length > 0 ? (
+          {routineViewState.groupBy === "folder" &&
+          !hasRoutineFolders &&
+          !foldersLoading &&
+          visibleRoutines.length > 0 ? (
             <AllUnfiledBanner
               storageKey={`taskcore:routines-folder-nudge:${selectedCompanyId ?? "none"}`}
               itemLabelPlural="routines"
@@ -1324,7 +1738,11 @@ export function Routines() {
             <div className="py-12">
               <EmptyState
                 icon={Repeat}
-                message={folderSelection === "all" ? "No routines match this view." : "This folder is empty."}
+                message={
+                  folderSelection === "all"
+                    ? "No routines match this view."
+                    : "This folder is empty."
+                }
               />
               {folderSelection !== "all" ? (
                 <div className="mt-3 flex justify-center">
@@ -1338,7 +1756,9 @@ export function Routines() {
           ) : (
             <div className="flex flex-col gap-3">
               {routineSections.map((group) => {
-                const isOpen = !routineViewState.collapsedGroups.includes(group.key);
+                const isOpen = !routineViewState.collapsedGroups.includes(
+                  group.key,
+                );
                 return (
                   <Collapsible
                     key={group.key}
@@ -1346,7 +1766,9 @@ export function Routines() {
                     onOpenChange={(open) => {
                       updateRoutineView({
                         collapsedGroups: open
-                          ? routineViewState.collapsedGroups.filter((item) => item !== group.key)
+                          ? routineViewState.collapsedGroups.filter(
+                              (item) => item !== group.key,
+                            )
                           : [...routineViewState.collapsedGroups, group.key],
                       });
                     }}
@@ -1378,8 +1800,12 @@ export function Routines() {
                           onSelectChange={(selectedRoutine, selected) => {
                             setSelectedRoutineIds((current) =>
                               selected
-                                ? Array.from(new Set([...current, selectedRoutine.id]))
-                                : current.filter((id) => id !== selectedRoutine.id)
+                                ? Array.from(
+                                    new Set([...current, selectedRoutine.id]),
+                                  )
+                                : current.filter(
+                                    (id) => id !== selectedRoutine.id,
+                                  ),
                             );
                           }}
                           extraMenuItems={
@@ -1387,8 +1813,12 @@ export function Routines() {
                               folders={routineFolders?.folders ?? []}
                               currentFolderId={routine.folderId ?? null}
                               onMove={(folderId) => {
-                                const previousFolderId = routine.folderId ?? null;
-                                moveRoutineToFolder.mutate({ itemId: routine.id, folderId });
+                                const previousFolderId =
+                                  routine.folderId ?? null;
+                                moveRoutineToFolder.mutate({
+                                  itemId: routine.id,
+                                  folderId,
+                                });
                                 pushToast({
                                   title: "Routine moved",
                                   body: folderId
@@ -1397,11 +1827,17 @@ export function Routines() {
                                   tone: "success",
                                   action: {
                                     label: "Undo",
-                                    onClick: () => moveRoutineToFolder.mutate({ itemId: routine.id, folderId: previousFolderId }),
+                                    onClick: () =>
+                                      moveRoutineToFolder.mutate({
+                                        itemId: routine.id,
+                                        folderId: previousFolderId,
+                                      }),
                                   },
                                 });
                               }}
-                              onCreateAndMove={() => openCreateFolder([routine.id])}
+                              onCreateAndMove={() =>
+                                openCreateFolder([routine.id])
+                              }
                             />
                           }
                         />
@@ -1412,8 +1848,8 @@ export function Routines() {
               })}
             </div>
           )}
-          </div>
         </div>
+      </div>
 
       <FolderFormDialog
         open={folderDialogOpen}
@@ -1422,7 +1858,8 @@ export function Routines() {
         pending={createFolder.isPending || updateFolder.isPending}
         onOpenChange={setFolderDialogOpen}
         onSubmit={(payload) => {
-          if (folderDialogTarget) updateFolder.mutate({ folderId: folderDialogTarget.id, payload });
+          if (folderDialogTarget)
+            updateFolder.mutate({ folderId: folderDialogTarget.id, payload });
           else createFolder.mutate(payload);
         }}
       />
@@ -1476,7 +1913,9 @@ function FolderIconHeader({ label, count }: { label: string; count: number }) {
     <div className="flex min-w-0 items-center gap-2 text-sm">
       <Repeat className="h-3.5 w-3.5 text-muted-foreground" />
       <span className="truncate font-medium">{label}</span>
-      <span className="text-muted-foreground">{count} routine{count === 1 ? "" : "s"}</span>
+      <span className="text-muted-foreground">
+        {count} routine{count === 1 ? "" : "s"}
+      </span>
     </div>
   );
 }

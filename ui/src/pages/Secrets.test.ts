@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from "vitest";
-import type { CompanySecretProviderConfig, SecretProviderDescriptor } from "@taskcore/shared";
+import type {
+  CompanySecretProviderConfig,
+  SecretProviderDescriptor,
+} from "@taskcore/shared";
 import {
   findCreateProviderReplacement,
   getAwsManagedPathPreview,
@@ -30,7 +33,8 @@ const localProvider: SecretProviderDescriptor = {
 };
 
 function providerConfig(
-  overrides: Partial<CompanySecretProviderConfig> & Pick<CompanySecretProviderConfig, "id" | "provider">,
+  overrides: Partial<CompanySecretProviderConfig> &
+    Pick<CompanySecretProviderConfig, "id" | "provider">,
 ): CompanySecretProviderConfig {
   return {
     companyId: "company-1",
@@ -145,13 +149,9 @@ describe("Secrets page provider helpers", () => {
   });
 
   it("blocks provider modes the backend does not support", () => {
-    expect(
-      getCreateProviderBlockReason(
-        localProvider,
-        "external",
-        null,
-      ),
-    ).toBe("Local encrypted (default) does not support linked external references.");
+    expect(getCreateProviderBlockReason(localProvider, "external", null)).toBe(
+      "Local encrypted (default) does not support linked external references.",
+    );
   });
 
   it("switching to external mode prefers AWS instead of staying on local encrypted when a ready AWS vault exists", () => {

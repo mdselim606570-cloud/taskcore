@@ -37,7 +37,9 @@ vi.mock("@/context/CompanyContext", () => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   Navigate: () => null,
   useParams: () => ({ companyPrefix: "PAP", pluginId: "plugin-1" }),
 }));
@@ -113,7 +115,12 @@ function folderStatus(overrides: Record<string, unknown> = {}) {
     missingDirectories: ["raw", "wiki"],
     missingFiles: ["WIKI.md", "index.md"],
     healthy: false,
-    problems: [{ code: "not_configured", message: "No local folder path is configured." }],
+    problems: [
+      {
+        code: "not_configured",
+        message: "No local folder path is configured.",
+      },
+    ],
     checkedAt: "2026-05-02T16:00:00.000Z",
     ...overrides,
   };
@@ -130,7 +137,10 @@ async function renderSettings(
   // The local-folders section is a host-path surface, so it stays hidden until
   // the managed-sandbox-only policy is known. Seed the policy as off; the tests
   // below are about folder rendering, not about the gate.
-  queryClient.setQueryData(queryKeys.instance.experimentalSettings, experimentalSettings);
+  queryClient.setQueryData(
+    queryKeys.instance.experimentalSettings,
+    experimentalSettings,
+  );
 
   await act(async () => {
     root.render(
@@ -153,7 +163,12 @@ describe("PluginSettings", () => {
 
     mockPluginsApi.get.mockResolvedValue(basePlugin());
     mockPluginsApi.dashboard.mockResolvedValue(null);
-    mockPluginsApi.health.mockResolvedValue({ pluginId: "plugin-1", status: "ready", healthy: true, checks: [] });
+    mockPluginsApi.health.mockResolvedValue({
+      pluginId: "plugin-1",
+      status: "ready",
+      healthy: true,
+      checks: [],
+    });
     mockPluginsApi.logs.mockResolvedValue([]);
     mockPluginsApi.listLocalFolders.mockResolvedValue({
       pluginId: "plugin-1",
@@ -172,9 +187,15 @@ describe("PluginSettings", () => {
   it("routes environment-provider plugins to instance environments when they have no instance config", async () => {
     const root = await renderSettings(container);
 
-    expect(container.textContent).toContain("Configure this plugin from Settings → Environments.");
-    expect(container.textContent).toContain("secret bindings still resolve through the selected organization context");
-    const link = container.querySelector('a[href="/company/settings/instance/environments"]');
+    expect(container.textContent).toContain(
+      "Configure this plugin from Settings → Environments.",
+    );
+    expect(container.textContent).toContain(
+      "secret bindings still resolve through the selected organization context",
+    );
+    const link = container.querySelector(
+      'a[href="/company/settings/instance/environments"]',
+    );
     expect(link?.textContent).toContain("Open Environments");
 
     await act(async () => {
@@ -184,19 +205,21 @@ describe("PluginSettings", () => {
 
   it("renders unconfigured manifest local folders with required paths", async () => {
     const declaration = wikiFolderDeclaration();
-    mockPluginsApi.get.mockResolvedValue(basePlugin({
-      pluginKey: "taskcore.plugin-llm-wiki",
-      packageName: "@taskcore/plugin-llm-wiki",
-      status: "ready",
-      manifestJson: {
-        displayName: "LLM Wiki",
-        version: "0.1.0",
-        description: "Local-file LLM Wiki plugin.",
-        author: "Taskcore",
-        capabilities: ["local.folders"],
-        localFolders: [declaration],
-      },
-    }));
+    mockPluginsApi.get.mockResolvedValue(
+      basePlugin({
+        pluginKey: "taskcore.plugin-llm-wiki",
+        packageName: "@taskcore/plugin-llm-wiki",
+        status: "ready",
+        manifestJson: {
+          displayName: "LLM Wiki",
+          version: "0.1.0",
+          description: "Local-file LLM Wiki plugin.",
+          author: "Taskcore",
+          capabilities: ["local.folders"],
+          localFolders: [declaration],
+        },
+      }),
+    );
     mockPluginsApi.listLocalFolders.mockResolvedValue({
       pluginId: "plugin-1",
       companyId: "company-1",
@@ -209,7 +232,9 @@ describe("PluginSettings", () => {
     expect(container.textContent).toContain("Local folders");
     expect(container.textContent).toContain("Wiki root");
     expect(container.textContent).toContain("Needs attention");
-    expect(container.textContent).toContain("No local folder path is configured.");
+    expect(container.textContent).toContain(
+      "No local folder path is configured.",
+    );
     expect(container.textContent).toContain("Missing directories: raw, wiki");
     expect(container.textContent).toContain("Missing files: WIKI.md, index.md");
 
@@ -220,19 +245,21 @@ describe("PluginSettings", () => {
 
   it("hides local folders when the instance runs agents only in the platform-managed environment", async () => {
     const declaration = wikiFolderDeclaration();
-    mockPluginsApi.get.mockResolvedValue(basePlugin({
-      pluginKey: "taskcore.plugin-llm-wiki",
-      packageName: "@taskcore/plugin-llm-wiki",
-      status: "ready",
-      manifestJson: {
-        displayName: "LLM Wiki",
-        version: "0.1.0",
-        description: "Local-file LLM Wiki plugin.",
-        author: "Taskcore",
-        capabilities: ["local.folders"],
-        localFolders: [declaration],
-      },
-    }));
+    mockPluginsApi.get.mockResolvedValue(
+      basePlugin({
+        pluginKey: "taskcore.plugin-llm-wiki",
+        packageName: "@taskcore/plugin-llm-wiki",
+        status: "ready",
+        manifestJson: {
+          displayName: "LLM Wiki",
+          version: "0.1.0",
+          description: "Local-file LLM Wiki plugin.",
+          author: "Taskcore",
+          capabilities: ["local.folders"],
+          localFolders: [declaration],
+        },
+      }),
+    );
     mockPluginsApi.listLocalFolders.mockResolvedValue({
       pluginId: "plugin-1",
       companyId: "company-1",
@@ -240,7 +267,9 @@ describe("PluginSettings", () => {
       folders: [folderStatus()],
     });
 
-    const root = await renderSettings(container, { enableManagedSandboxOnly: true });
+    const root = await renderSettings(container, {
+      enableManagedSandboxOnly: true,
+    });
 
     // The platform-managed environment owns the filesystem, so the whole
     // section disappears rather than showing paths nobody can act on.
@@ -253,30 +282,40 @@ describe("PluginSettings", () => {
 
   it("renders invalid configured folders with validation problems", async () => {
     const declaration = wikiFolderDeclaration();
-    mockPluginsApi.get.mockResolvedValue(basePlugin({
-      manifestJson: {
-        displayName: "LLM Wiki",
-        version: "0.1.0",
-        description: "Local-file LLM Wiki plugin.",
-        author: "Taskcore",
-        capabilities: ["local.folders"],
-        localFolders: [declaration],
-      },
-    }));
+    mockPluginsApi.get.mockResolvedValue(
+      basePlugin({
+        manifestJson: {
+          displayName: "LLM Wiki",
+          version: "0.1.0",
+          description: "Local-file LLM Wiki plugin.",
+          author: "Taskcore",
+          capabilities: ["local.folders"],
+          localFolders: [declaration],
+        },
+      }),
+    );
     mockPluginsApi.listLocalFolders.mockResolvedValue({
       pluginId: "plugin-1",
       companyId: "company-1",
       declarations: [declaration],
-      folders: [folderStatus({
-        configured: true,
-        path: "/tmp/wiki",
-        realPath: "/tmp/wiki",
-        readable: true,
-        writable: true,
-        missingDirectories: [],
-        missingFiles: ["WIKI.md"],
-        problems: [{ code: "missing_file", message: "Required file is missing.", path: "WIKI.md" }],
-      })],
+      folders: [
+        folderStatus({
+          configured: true,
+          path: "/tmp/wiki",
+          realPath: "/tmp/wiki",
+          readable: true,
+          writable: true,
+          missingDirectories: [],
+          missingFiles: ["WIKI.md"],
+          problems: [
+            {
+              code: "missing_file",
+              message: "Required file is missing.",
+              path: "WIKI.md",
+            },
+          ],
+        }),
+      ],
     });
 
     const root = await renderSettings(container);
@@ -295,36 +334,50 @@ describe("PluginSettings", () => {
 
   it("does not render required paths as present when the configured root cannot be inspected", async () => {
     const declaration = wikiFolderDeclaration();
-    mockPluginsApi.get.mockResolvedValue(basePlugin({
-      manifestJson: {
-        displayName: "LLM Wiki",
-        version: "0.1.0",
-        description: "Local-file LLM Wiki plugin.",
-        author: "Taskcore",
-        capabilities: ["local.folders"],
-        localFolders: [declaration],
-      },
-    }));
+    mockPluginsApi.get.mockResolvedValue(
+      basePlugin({
+        manifestJson: {
+          displayName: "LLM Wiki",
+          version: "0.1.0",
+          description: "Local-file LLM Wiki plugin.",
+          author: "Taskcore",
+          capabilities: ["local.folders"],
+          localFolders: [declaration],
+        },
+      }),
+    );
     mockPluginsApi.listLocalFolders.mockResolvedValue({
       pluginId: "plugin-1",
       companyId: "company-1",
       declarations: [declaration],
-      folders: [folderStatus({
-        configured: true,
-        path: "/tmp/wiki-missing",
-        readable: false,
-        writable: false,
-        missingDirectories: [],
-        missingFiles: [],
-        problems: [{ code: "missing", message: "Configured local folder cannot be inspected.", path: "/tmp/wiki-missing" }],
-      })],
+      folders: [
+        folderStatus({
+          configured: true,
+          path: "/tmp/wiki-missing",
+          readable: false,
+          writable: false,
+          missingDirectories: [],
+          missingFiles: [],
+          problems: [
+            {
+              code: "missing",
+              message: "Configured local folder cannot be inspected.",
+              path: "/tmp/wiki-missing",
+            },
+          ],
+        }),
+      ],
     });
 
     const root = await renderSettings(container);
 
-    expect(container.textContent).toContain("Configured local folder cannot be inspected.");
+    expect(container.textContent).toContain(
+      "Configured local folder cannot be inspected.",
+    );
     expect(container.textContent).toContain("Not inspected");
-    expect(container.textContent).toContain("Configured root was not inspected.");
+    expect(container.textContent).toContain(
+      "Configured root was not inspected.",
+    );
     expect(container.textContent).not.toContain("Present");
 
     await act(async () => {
@@ -334,31 +387,35 @@ describe("PluginSettings", () => {
 
   it("renders healthy folders without validation problems", async () => {
     const declaration = wikiFolderDeclaration();
-    mockPluginsApi.get.mockResolvedValue(basePlugin({
-      manifestJson: {
-        displayName: "LLM Wiki",
-        version: "0.1.0",
-        description: "Local-file LLM Wiki plugin.",
-        author: "Taskcore",
-        capabilities: ["local.folders"],
-        localFolders: [declaration],
-      },
-    }));
+    mockPluginsApi.get.mockResolvedValue(
+      basePlugin({
+        manifestJson: {
+          displayName: "LLM Wiki",
+          version: "0.1.0",
+          description: "Local-file LLM Wiki plugin.",
+          author: "Taskcore",
+          capabilities: ["local.folders"],
+          localFolders: [declaration],
+        },
+      }),
+    );
     mockPluginsApi.listLocalFolders.mockResolvedValue({
       pluginId: "plugin-1",
       companyId: "company-1",
       declarations: [declaration],
-      folders: [folderStatus({
-        configured: true,
-        path: "/tmp/wiki",
-        realPath: "/private/tmp/wiki",
-        readable: true,
-        writable: true,
-        missingDirectories: [],
-        missingFiles: [],
-        healthy: true,
-        problems: [],
-      })],
+      folders: [
+        folderStatus({
+          configured: true,
+          path: "/tmp/wiki",
+          realPath: "/private/tmp/wiki",
+          readable: true,
+          writable: true,
+          missingDirectories: [],
+          missingFiles: [],
+          healthy: true,
+          problems: [],
+        }),
+      ],
     });
 
     const root = await renderSettings(container);

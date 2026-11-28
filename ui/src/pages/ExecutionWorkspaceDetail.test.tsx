@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "../lib/queryKeys";
 import { ExecutionWorkspaceDetail } from "./ExecutionWorkspaceDetail";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockExecutionWorkspacesApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -20,7 +22,11 @@ const mockProjectsApi = vi.hoisted(() => ({ get: vi.fn() }));
 const mockIssuesApi = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn() }));
 const mockAgentsApi = vi.hoisted(() => ({ list: vi.fn() }));
 const mockHeartbeatsApi = vi.hoisted(() => ({ liveRunsForCompany: vi.fn() }));
-const mockRoutinesApi = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), run: vi.fn() }));
+const mockRoutinesApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  run: vi.fn(),
+}));
 const mockNavigate = vi.hoisted(() => vi.fn());
 const mockSetBreadcrumbs = vi.hoisted(() => vi.fn());
 const mockUsePluginSlots = vi.hoisted(() => vi.fn());
@@ -37,7 +43,9 @@ const mockRouteLocation = vi.hoisted(() => ({
   search: "",
 }));
 
-vi.mock("../api/execution-workspaces", () => ({ executionWorkspacesApi: mockExecutionWorkspacesApi }));
+vi.mock("../api/execution-workspaces", () => ({
+  executionWorkspacesApi: mockExecutionWorkspacesApi,
+}));
 vi.mock("../api/projects", () => ({ projectsApi: mockProjectsApi }));
 vi.mock("../api/issues", () => ({ issuesApi: mockIssuesApi }));
 vi.mock("../api/agents", () => ({ agentsApi: mockAgentsApi }));
@@ -45,8 +53,18 @@ vi.mock("../api/heartbeats", () => ({ heartbeatsApi: mockHeartbeatsApi }));
 vi.mock("../api/routines", () => ({ routinesApi: mockRoutinesApi }));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ children, to, className }: { children?: ReactNode; to: string; className?: string }) => (
-    <a href={to} className={className}>{children}</a>
+  Link: ({
+    children,
+    to,
+    className,
+  }: {
+    children?: ReactNode;
+    to: string;
+    className?: string;
+  }) => (
+    <a href={to} className={className}>
+      {children}
+    </a>
   ),
   Navigate: ({ to }: { to: string }) => <div data-testid="navigate">{to}</div>,
   useLocation: () => ({ ...mockRouteLocation, hash: "", state: null }),
@@ -61,8 +79,12 @@ vi.mock("../context/CompanyContext", () => ({
     setSelectedCompanyId: vi.fn(),
   }),
 }));
-vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: mockSetBreadcrumbs }) }));
-vi.mock("../context/ToastContext", () => ({ useToastActions: () => ({ pushToast: vi.fn() }) }));
+vi.mock("../context/BreadcrumbContext", () => ({
+  useBreadcrumbs: () => ({ setBreadcrumbs: mockSetBreadcrumbs }),
+}));
+vi.mock("../context/ToastContext", () => ({
+  useToastActions: () => ({ pushToast: vi.fn() }),
+}));
 
 vi.mock("@/plugins/slots", () => ({
   PluginSlotMount: (props: unknown) => {
@@ -77,7 +99,8 @@ vi.mock("@/plugins/slots", () => ({
     mockUsePluginSlots(filters);
     const entityType = (filters as { entityType?: string }).entityType;
     return {
-      slots: entityType === "execution_workspace" ? mockPluginSlotState.slots : [],
+      slots:
+        entityType === "execution_workspace" ? mockPluginSlotState.slots : [],
       isLoading: mockPluginSlotState.isLoading,
       errorMessage: mockPluginSlotState.errorMessage,
     };
@@ -109,17 +132,25 @@ vi.mock("../components/WorkspaceServiceControlBar", () => ({
   WorkspaceServiceControlBar: () => <div data-testid="service-control-bar" />,
 }));
 vi.mock("../components/PageTabBar", () => ({
-  PageTabBar: ({ items }: { items: Array<{ value: string; label: string }> }) => (
+  PageTabBar: ({
+    items,
+  }: {
+    items: Array<{ value: string; label: string }>;
+  }) => (
     <div data-testid="page-tab-bar">
       {items.map((item) => (
-        <button key={item.value} data-tab-value={item.value} type="button">{item.label}</button>
+        <button key={item.value} data-tab-value={item.value} type="button">
+          {item.label}
+        </button>
       ))}
     </div>
   ),
 }));
 vi.mock("../components/CopyText", () => ({ CopyText: () => null }));
 
-function workspace(overrides: Partial<ExecutionWorkspace> = {}): ExecutionWorkspace {
+function workspace(
+  overrides: Partial<ExecutionWorkspace> = {},
+): ExecutionWorkspace {
   const now = new Date("2026-05-01T00:00:00Z");
   return {
     id: "workspace-1",
@@ -242,7 +273,9 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
   });
 
   async function render(hiddenSettings: string[] = []) {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     queryClient.setQueryData(queryKeys.health, { hiddenSettings });
     await act(async () => {
       root = createRoot(container);
@@ -258,9 +291,12 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
   }
 
   it("redirects a hidden configuration deep link to the workspace", async () => {
-    mockRouteLocation.pathname = "/execution-workspaces/workspace-1/configuration";
+    mockRouteLocation.pathname =
+      "/execution-workspaces/workspace-1/configuration";
     await render(["workspaces.isolation"]);
-    expect(container.querySelector('[data-testid="navigate"]')?.textContent).toBe("/execution-workspaces/workspace-1/issues");
+    expect(
+      container.querySelector('[data-testid="navigate"]')?.textContent,
+    ).toBe("/execution-workspaces/workspace-1/issues");
     expect(container.textContent).not.toContain("Workspace settings");
   });
 
@@ -274,8 +310,19 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
     await render();
 
     const enabledDetailTabFilters = mockUsePluginSlots.mock.calls
-      .map(([filters]) => filters as { slotTypes: string[]; entityType: string; companyId: string | null; enabled?: boolean })
-      .filter((filters) => filters.slotTypes.includes("detailTab") && filters.enabled !== false);
+      .map(
+        ([filters]) =>
+          filters as {
+            slotTypes: string[];
+            entityType: string;
+            companyId: string | null;
+            enabled?: boolean;
+          },
+      )
+      .filter(
+        (filters) =>
+          filters.slotTypes.includes("detailTab") && filters.enabled !== false,
+      );
 
     expect(enabledDetailTabFilters.length).toBeGreaterThan(0);
     for (const filters of enabledDetailTabFilters) {
@@ -287,12 +334,22 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
   it("mounts a toolbar PluginSlotOutlet with execution_workspace context", async () => {
     await render();
 
-    const outletCalls = mockPluginSlotOutlet.mock.calls.map(([props]) => props as {
-      slotTypes: string[];
-      entityType: string;
-      context: { entityId: string; entityType: string; companyId: string; projectId: string };
-    });
-    const toolbarOutlet = outletCalls.find((props) => props.slotTypes.includes("toolbarButton"));
+    const outletCalls = mockPluginSlotOutlet.mock.calls.map(
+      ([props]) =>
+        props as {
+          slotTypes: string[];
+          entityType: string;
+          context: {
+            entityId: string;
+            entityType: string;
+            companyId: string;
+            projectId: string;
+          };
+        },
+    );
+    const toolbarOutlet = outletCalls.find((props) =>
+      props.slotTypes.includes("toolbarButton"),
+    );
     expect(toolbarOutlet).toBeDefined();
     expect(toolbarOutlet?.entityType).toBe("execution_workspace");
     expect(toolbarOutlet?.context).toMatchObject({
@@ -304,39 +361,55 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
   });
 
   it("shows a summary scoped to the execution workspace above tasks", async () => {
-    mockExecutionWorkspacesApi.get.mockResolvedValue(workspace({ projectWorkspaceId: "project-workspace-1" }));
+    mockExecutionWorkspacesApi.get.mockResolvedValue(
+      workspace({ projectWorkspaceId: "project-workspace-1" }),
+    );
 
     await render();
 
-    expect(mockSummarySlotCard).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: "company-1",
-      scopeKind: "execution_workspace",
-      scopeId: "workspace-1",
-      title: "Workspace summary",
-    }));
-    const summary = container.querySelector('[data-testid="summary-slot-card"]');
+    expect(mockSummarySlotCard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: "company-1",
+        scopeKind: "execution_workspace",
+        scopeId: "workspace-1",
+        title: "Workspace summary",
+      }),
+    );
+    const summary = container.querySelector(
+      '[data-testid="summary-slot-card"]',
+    );
     const issues = container.querySelector('[data-testid="issues-list"]');
     expect(summary).not.toBeNull();
     expect(issues).not.toBeNull();
-    if (!summary || !issues) throw new Error("Expected summary and issues list to render");
-    expect(summary.compareDocumentPosition(issues) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    if (!summary || !issues)
+      throw new Error("Expected summary and issues list to render");
+    expect(
+      summary.compareDocumentPosition(issues) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
   });
 
   it("shows an isolated summary for standalone execution workspaces", async () => {
     await render();
 
-    expect(mockSummarySlotCard).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: "company-1",
-      scopeKind: "execution_workspace",
-      scopeId: "workspace-1",
-    }));
-    expect(container.querySelector('[data-testid="summary-slot-card"]')).not.toBeNull();
+    expect(mockSummarySlotCard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: "company-1",
+        scopeKind: "execution_workspace",
+        scopeId: "workspace-1",
+      }),
+    );
+    expect(
+      container.querySelector('[data-testid="summary-slot-card"]'),
+    ).not.toBeNull();
   });
 
   it("does not show a workspace access status card", async () => {
     await render();
 
-    expect(container.querySelector('[data-testid="workspace-access-card"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="workspace-access-card"]'),
+    ).toBeNull();
     expect(container.textContent).not.toContain("Workspace is not running");
     expect(container.textContent).not.toContain("Open workspace");
   });
@@ -344,7 +417,9 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
   it("does not mount plugin slots scoped to other entity types", async () => {
     await render();
 
-    const outletCalls = mockPluginSlotOutlet.mock.calls.map(([props]) => props as { entityType: string });
+    const outletCalls = mockPluginSlotOutlet.mock.calls.map(
+      ([props]) => props as { entityType: string },
+    );
     for (const props of outletCalls) {
       expect(props.entityType).toBe("execution_workspace");
     }
@@ -356,10 +431,18 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
 
     await render();
 
-    expect(container.textContent).toContain("Workspace plugin tab is not available.");
-    expect(container.querySelector('a[href="/execution-workspaces/workspace-1/issues"]')?.textContent).toBe("Back to tasks");
+    expect(container.textContent).toContain(
+      "Workspace plugin tab is not available.",
+    );
+    expect(
+      container.querySelector(
+        'a[href="/execution-workspaces/workspace-1/issues"]',
+      )?.textContent,
+    ).toBe("Back to tasks");
     expect(container.textContent).not.toContain("Workspace routines");
-    expect(container.querySelector('[data-testid="plugin-slot-mount"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="plugin-slot-mount"]'),
+    ).toBeNull();
   });
 
   it("orders execution workspace plugin tabs against built-in tabs by slot order", async () => {
@@ -371,7 +454,9 @@ describe("ExecutionWorkspaceDetail plugin slots", () => {
 
     await render();
 
-    const tabLabels = Array.from(container.querySelectorAll("[data-tab-value]")).map((tab) => tab.textContent);
+    const tabLabels = Array.from(
+      container.querySelectorAll("[data-tab-value]"),
+    ).map((tab) => tab.textContent);
     expect(tabLabels).toEqual([
       "Tasks",
       "Services",

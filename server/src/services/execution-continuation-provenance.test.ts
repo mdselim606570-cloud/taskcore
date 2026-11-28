@@ -44,22 +44,18 @@ const support = await getEmbeddedPostgresTestSupport();
         interactionId = randomUUID(),
         targetCommentId = randomUUID(),
         producerCommentId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Provenance fixture",
-          issuePrefix: `PRV${companyId.slice(0, 8)}`,
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Executor",
-          role: "engineer",
-          adapterType: "taskcore_runner",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Provenance fixture",
+        issuePrefix: `PRV${companyId.slice(0, 8)}`,
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Executor",
+        role: "engineer",
+        adapterType: "taskcore_runner",
+      });
       await db.insert(issues).values([
         {
           id: issueId,
@@ -98,53 +94,49 @@ const support = await getEmbeddedPostgresTestSupport();
         issueId: producerIssueId,
         commentId: producerCommentId,
       };
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: producerRunId,
-          companyId,
-          agentId,
-          status: "succeeded",
-          contextSnapshot: producerContext,
-          resultJson: {
-            summary: "Unrelated producer work.",
-            apiToolReceipts: {
-              saved: {
-                state: "completed",
-                operationId: "producer_operation",
-                result: "Unrelated result.",
-              },
+      await db.insert(heartbeatRuns).values({
+        id: producerRunId,
+        companyId,
+        agentId,
+        status: "succeeded",
+        contextSnapshot: producerContext,
+        resultJson: {
+          summary: "Unrelated producer work.",
+          apiToolReceipts: {
+            saved: {
+              state: "completed",
+              operationId: "producer_operation",
+              result: "Unrelated result.",
             },
           },
-        });
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: interactionId,
-          companyId,
-          issueId,
-          kind: "ask_user_questions",
-          status: "answered",
-          sourceRunId: producerRunId,
-          originCommentIds: [producerCommentId, targetCommentId],
-          resolvedByUserId: "local-board",
-          resolvedAt: new Date(),
-          payload: {
-            version: 1,
-            questions: [
-              {
-                id: "scope",
-                prompt: "Which scope?",
-                selectionMode: "single",
-                options: [{ id: "target", label: "Target" }],
-              },
-            ],
-          },
-          result: {
-            version: 1,
-            answers: [{ questionId: "scope", optionIds: ["target"] }],
-          },
-        });
+        },
+      });
+      await db.insert(issueThreadInteractions).values({
+        id: interactionId,
+        companyId,
+        issueId,
+        kind: "ask_user_questions",
+        status: "answered",
+        sourceRunId: producerRunId,
+        originCommentIds: [producerCommentId, targetCommentId],
+        resolvedByUserId: "local-board",
+        resolvedAt: new Date(),
+        payload: {
+          version: 1,
+          questions: [
+            {
+              id: "scope",
+              prompt: "Which scope?",
+              selectionMode: "single",
+              options: [{ id: "target", label: "Target" }],
+            },
+          ],
+        },
+        result: {
+          version: 1,
+          answers: [{ questionId: "scope", optionIds: ["target"] }],
+        },
+      });
       const build = (context: Record<string, unknown> = {}) =>
         buildExecutionContinuation({
           db,
@@ -261,28 +253,26 @@ const support = await getEmbeddedPostgresTestSupport();
       async (key) => {
         const f = await fixture(),
           resumeRunId = randomUUID();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: resumeRunId,
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "interrupted",
-            contextSnapshot: {
-              issueId: f.issueId,
-              commentId: f.targetCommentId,
-            },
-            resultJson: {
-              summary: "Target work.",
-              apiToolReceipts: {
-                saved: {
-                  state: "completed",
-                  operationId: "target_operation",
-                  result: "Target result.",
-                },
+        await db.insert(heartbeatRuns).values({
+          id: resumeRunId,
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "interrupted",
+          contextSnapshot: {
+            issueId: f.issueId,
+            commentId: f.targetCommentId,
+          },
+          resultJson: {
+            summary: "Target work.",
+            apiToolReceipts: {
+              saved: {
+                state: "completed",
+                operationId: "target_operation",
+                result: "Target result.",
               },
             },
-          });
+          },
+        });
         const envelope = await f.build({ [key]: resumeRunId });
         expect(envelope.trigger.sourceRunId).toBe(resumeRunId);
         expect(envelope.completedWork).toBe("Target work.");
@@ -349,21 +339,17 @@ const support = await getEmbeddedPostgresTestSupport();
         } else {
           if (kind === "other-task") {
             const thirdIssueId = randomUUID();
-            await db
-              .insert(issues)
-              .values({
-                id: thirdIssueId,
-                companyId: f.companyId,
-                title: "Unrelated third task",
-              });
-            await db
-              .insert(issueComments)
-              .values({
-                id: invalidId,
-                companyId: f.companyId,
-                issueId: thirdIssueId,
-                body: "Third task.",
-              });
+            await db.insert(issues).values({
+              id: thirdIssueId,
+              companyId: f.companyId,
+              title: "Unrelated third task",
+            });
+            await db.insert(issueComments).values({
+              id: invalidId,
+              companyId: f.companyId,
+              issueId: thirdIssueId,
+              body: "Third task.",
+            });
           }
           await db
             .update(heartbeatRuns)

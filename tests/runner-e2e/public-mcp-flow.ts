@@ -66,17 +66,15 @@ export async function establishPublicMcpSession(
   for (const cookie of cookies)
     secrets.push(cookie.slice(cookie.indexOf("=") + 1));
   api.setBrowserSession(cookies.join("; "));
-  await page
-    .context()
-    .addCookies(
-      cookies.map((cookie) => ({
-        name: cookie.slice(0, cookie.indexOf("=")),
-        value: cookie.slice(cookie.indexOf("=") + 1),
-        url: api.baseURL,
-        httpOnly: true,
-        sameSite: "Lax",
-      })),
-    );
+  await page.context().addCookies(
+    cookies.map((cookie) => ({
+      name: cookie.slice(0, cookie.indexOf("=")),
+      value: cookie.slice(cookie.indexOf("=") + 1),
+      url: api.baseURL,
+      httpOnly: true,
+      sameSite: "Lax",
+    })),
+  );
   await api.post("/api/bootstrap/claim");
   await api.patch("/api/instance/settings/experimental", {
     enablePublicMcp: true,

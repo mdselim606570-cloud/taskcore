@@ -98,15 +98,13 @@ describeEmbeddedPostgres("stale issue execution lock routes", () => {
         updatedAt: new Date(),
       })
       .onConflictDoNothing();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalType: "user",
-        principalId: "board-user",
-        status: "active",
-        membershipRole: "admin",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalType: "user",
+      principalId: "board-user",
+      status: "active",
+      membershipRole: "admin",
+    });
     await db.insert(agents).values({
       id: agentId,
       companyId,

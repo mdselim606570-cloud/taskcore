@@ -127,13 +127,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
   async function createPinnedRuntimeFixture() {
     const companyId = randomUUID();
     const skillId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Cache tests",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Cache tests",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     await db.insert(companySkills).values({
       id: skillId,
       companyId,
@@ -290,13 +288,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("keeps upstream changes dormant until explicit update and refreshes supporting-only changes", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Update cache",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Update cache",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     let revision = "a".repeat(40);
     const markdown =
       "---\nname: cached\ndescription: A fixture\n---\n# Unchanged skill\n";
@@ -373,13 +369,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("observes edits to a direct local source on the next preparation", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Local cache",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Local cache",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const skill = await svc.createLocalSkill(companyId, {
       name: "Local source",
       slug: "local-source",
@@ -402,13 +396,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("serializes same-slug creates and preserves the winner's files", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Concurrent creates",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Concurrent creates",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const first = companySkillService(db);
     const second = companySkillService(db);
     const results = await Promise.allSettled([
@@ -447,13 +439,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("recovers an identical create after the outer transaction rolls back", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Rollback retry",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Rollback retry",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const input = {
       name: "Retryable",
       slug: "retryable",
@@ -486,13 +476,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("reuses a deleted managed skill name with different instructions", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Recreate skills",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Recreate skills",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const original = await svc.createLocalSkill(companyId, {
       name: "Recreate",
       slug: "recreate",
@@ -524,13 +512,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
     "rejects a stale file %s after the skill is replaced",
     async (operation) => {
       const companyId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Stale editor",
-          issuePrefix: `T${companyId.slice(0, 6)}`,
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Stale editor",
+        issuePrefix: `T${companyId.slice(0, 6)}`,
+      });
       const original = await svc.createLocalSkill(companyId, {
         name: "Editor",
         slug: "stale-editor",
@@ -637,13 +623,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("restores managed source files when the deletion transaction fails", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Delete rollback",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Delete rollback",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const original = await svc.createLocalSkill(companyId, {
       name: "Retained",
       slug: "retained",
@@ -680,13 +664,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("serializes duplicate deletes with recreation without removing new files", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Delete concurrency",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Delete concurrency",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const original = await svc.createLocalSkill(companyId, {
       name: "Concurrent",
       slug: "concurrent-delete",
@@ -740,13 +722,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("does not remove imported local source files when deleting a skill", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Imported source",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Imported source",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const source = await createManagedSkillDir(
       companyId,
       "taskcore-imported-skill-",
@@ -763,13 +743,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("rejects a differing retry after rollback without changing durable bytes", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Rollback conflict",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Rollback conflict",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const original = {
       name: "Original",
       slug: "rollback-conflict",
@@ -815,13 +793,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("does not adopt an unrelated preexisting managed directory", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Existing directory",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Existing directory",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const managedRoot = path.join(
       taskcoreHome!,
       "instances",
@@ -857,13 +833,11 @@ describeEmbeddedPostgres("companySkillService.list", () => {
 
   it("observes supporting-only local file saves across runtime preparations and service restarts", async () => {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Local supporting files",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Local supporting files",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
     const skill = await svc.createLocalSkill(companyId, {
       name: "Local references",
       slug: "local-references",

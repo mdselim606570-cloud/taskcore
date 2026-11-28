@@ -25,7 +25,8 @@ function makeThread(
 ): DocumentAnnotationThreadWithComments {
   const id = overrides.id ?? "thread-1";
   const status: DocumentAnnotationThreadStatus = overrides.status ?? "open";
-  const anchorState: DocumentAnnotationAnchorState = overrides.anchorState ?? "active";
+  const anchorState: DocumentAnnotationAnchorState =
+    overrides.anchorState ?? "active";
   return {
     id,
     companyId: "co-1",
@@ -49,7 +50,12 @@ function makeThread(
     markdownEnd: 22,
     anchorSelector: {
       quote: { exact: "selection", prefix: "We ", suffix: "." },
-      position: { normalizedStart: 0, normalizedEnd: 22, markdownStart: 0, markdownEnd: 22 },
+      position: {
+        normalizedStart: 0,
+        normalizedEnd: 22,
+        markdownStart: 0,
+        markdownEnd: 22,
+      },
     },
     createdByAgentId: null,
     createdByUserId: currentUserId,
@@ -81,7 +87,12 @@ function makeThread(
 const pendingAnchor: PendingAnchor = {
   selector: {
     quote: { exact: "extremely snappy", prefix: "feels ", suffix: "." },
-    position: { normalizedStart: 0, normalizedEnd: 16, markdownStart: 0, markdownEnd: 16 },
+    position: {
+      normalizedStart: 0,
+      normalizedEnd: 16,
+      markdownStart: 0,
+      markdownEnd: 16,
+    },
   },
   selectedText:
     "submission of comments should be optimistic so the whole interaction feels extremely snappy",
@@ -99,10 +110,17 @@ function PanelFrame({
   pending?: PendingAnchor | null;
 }) {
   const [client] = useState(() => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     qc.setQueryData(queryKeys.auth.session, {
       session: { id: "sess-1", userId: currentUserId },
-      user: { id: currentUserId, email: "dotta@example.local", name: "Dotta", image: null },
+      user: {
+        id: currentUserId,
+        email: "dotta@example.local",
+        name: "Dotta",
+        image: null,
+      },
     });
     return qc;
   });
@@ -142,12 +160,16 @@ function DocumentCommentsMatrix() {
       <main className="taskcore-story__inner">
         <section className="taskcore-story__frame overflow-hidden">
           <div className="border-b border-border px-5 py-4">
-            <div className="taskcore-story__label">Document comments · PAP-10960</div>
-            <h2 className="mt-1 text-xl font-semibold">Simplified annotation panel</h2>
+            <div className="taskcore-story__label">
+              Document comments · PAP-10960
+            </div>
+            <h2 className="mt-1 text-xl font-semibold">
+              Simplified annotation panel
+            </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              No header, no filter chips, no empty-state copy. Revision indicator sits top-right.
-              The composer shows the author avatar + name, two-line clamped quote, and a plain
-              "Reply" affordance.
+              No header, no filter chips, no empty-state copy. Revision
+              indicator sits top-right. The composer shows the author avatar +
+              name, two-line clamped quote, and a plain "Reply" affordance.
             </p>
           </div>
           <div className="flex flex-wrap items-start gap-6 p-5">
@@ -156,11 +178,19 @@ function DocumentCommentsMatrix() {
               label="With comments (one expanded)"
               threads={[
                 makeThread({ id: "thread-1" }),
-                makeThread({ id: "thread-2", status: "resolved", selectedText: "a resolved thread stays in the same list" }),
+                makeThread({
+                  id: "thread-2",
+                  status: "resolved",
+                  selectedText: "a resolved thread stays in the same list",
+                }),
               ]}
               focusedThreadId="thread-1"
             />
-            <PanelFrame label="Composing a new comment" threads={[makeThread({ id: "thread-1" })]} pending={pendingAnchor} />
+            <PanelFrame
+              label="Composing a new comment"
+              threads={[makeThread({ id: "thread-1" })]}
+              pending={pendingAnchor}
+            />
           </div>
         </section>
       </main>

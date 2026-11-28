@@ -292,14 +292,12 @@ else if(m.id!==undefined) send({id:m.id,result:{}});
         status: "paused",
       })
       .returning();
-    await server.db
-      .insert(routineDocuments)
-      .values({
-        companyId: fixture.companyId,
-        routineId: routine.id,
-        documentId: document.id,
-        key: "description",
-      });
+    await server.db.insert(routineDocuments).values({
+      companyId: fixture.companyId,
+      routineId: routine.id,
+      documentId: document.id,
+      key: "description",
+    });
     const exact = "silver-wren",
       start = document.latestBody.indexOf(exact);
     const base = "/api/routines/{id}/description/annotations";
@@ -1120,17 +1118,15 @@ else if(m.id!==undefined) send({id:m.id,result:{}});
       String(RUNNER_API_RESPONSE_MAX_BYTES),
     );
     const otherRunId = randomUUID();
-    await server.db
-      .insert(heartbeatRuns)
-      .values({
-        id: otherRunId,
-        companyId: fixture.companyId,
-        agentId: fixture.agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: fixture.blockerId,
-        contextSnapshot: { issueId: fixture.blockerId },
-      });
+    await server.db.insert(heartbeatRuns).values({
+      id: otherRunId,
+      companyId: fixture.companyId,
+      agentId: fixture.agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: fixture.blockerId,
+      contextSnapshot: { issueId: fixture.blockerId },
+    });
     await server.db
       .update(issues)
       .set({ status: "in_progress", executionRunId: otherRunId })

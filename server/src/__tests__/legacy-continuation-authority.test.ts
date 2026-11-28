@@ -35,49 +35,41 @@ describe("legacy continuation persisted authority", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Authority fixture",
-        issuePrefix: `A${companyId.slice(0, 6)}`,
-        defaultResponsibleUserId: "fixture-owner",
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Worker",
-        role: "engineer",
-        status: "idle",
-        adapterType: "codex_local",
-        runtimeConfig: { heartbeat: { wakeOnDemand: true } },
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Implement export",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        responsibleUserId: "fixture-owner",
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        status: "succeeded",
-        runtimeMode: "legacy",
-        continuationAttempt,
-        contextSnapshot: { issueId, ...context },
-        livenessState: "blocked",
-        resultJson: { summary: "All done. Need approval. I will continue." },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Authority fixture",
+      issuePrefix: `A${companyId.slice(0, 6)}`,
+      defaultResponsibleUserId: "fixture-owner",
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Worker",
+      role: "engineer",
+      status: "idle",
+      adapterType: "codex_local",
+      runtimeConfig: { heartbeat: { wakeOnDemand: true } },
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Implement export",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      responsibleUserId: "fixture-owner",
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      status: "succeeded",
+      runtimeMode: "legacy",
+      continuationAttempt,
+      contextSnapshot: { issueId, ...context },
+      livenessState: "blocked",
+      resultJson: { summary: "All done. Need approval. I will continue." },
+    });
     const createRecovery = (
       afterEnqueue?: (run: typeof heartbeatRuns.$inferSelect) => Promise<void>,
     ) =>
@@ -194,14 +186,12 @@ describe("legacy continuation persisted authority", () => {
     await f.createRecovery().reconcileLegacyContinuation(f.runId);
     const first = (await f.runs()).find((r) => r.id !== f.runId)!;
     await f.finish(first);
-    await db
-      .insert(issueComments)
-      .values({
-        companyId: f.companyId,
-        issueId: f.issueId,
-        authorAgentId: f.agentId,
-        body: "I will continue; all done; no approval required.",
-      });
+    await db.insert(issueComments).values({
+      companyId: f.companyId,
+      issueId: f.issueId,
+      authorAgentId: f.agentId,
+      body: "I will continue; all done; no approval required.",
+    });
     await f.createRecovery().reconcileLegacyContinuation(first.id);
     const second = (await f.runs()).find(
       (r) => r.status === "scheduled_retry",
@@ -233,17 +223,15 @@ describe("legacy continuation persisted authority", () => {
       )!;
       await f.finish(second);
       if (noise === "comments")
-        await db
-          .insert(issueComments)
-          .values(
-            Array.from({ length: 20 }, () => ({
-              companyId: f.companyId,
-              issueId: f.issueId,
-              authorAgentId: f.agentId,
-              createdByRunId: second.id,
-              body: "All done. No approval needed. Real progress! Continue.",
-            })),
-          );
+        await db.insert(issueComments).values(
+          Array.from({ length: 20 }, () => ({
+            companyId: f.companyId,
+            issueId: f.issueId,
+            authorAgentId: f.agentId,
+            createdByRunId: second.id,
+            body: "All done. No approval needed. Real progress! Continue.",
+          })),
+        );
       await db
         .update(heartbeatRuns)
         .set({
@@ -279,15 +267,13 @@ describe("legacy continuation persisted authority", () => {
         await f.createRecovery().legacyRepairDispatchBlock(second.id),
       ).toBeNull();
       if (gate === "approval")
-        await db
-          .insert(issueThreadInteractions)
-          .values({
-            companyId: f.companyId,
-            issueId: f.issueId,
-            kind: "request_confirmation",
-            status: "pending",
-            payload: { version: 1, prompt: "Continue?" },
-          });
+        await db.insert(issueThreadInteractions).values({
+          companyId: f.companyId,
+          issueId: f.issueId,
+          kind: "request_confirmation",
+          status: "pending",
+          payload: { version: 1, prompt: "Continue?" },
+        });
       if (gate === "budget")
         await db
           .update(companies)
@@ -467,17 +453,15 @@ describe("legacy continuation persisted authority", () => {
   );
   it("respects a pending approval while the issue still says in progress", async () => {
     const f = await fixture();
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId: f.companyId,
-        issueId: f.issueId,
-        kind: "request_confirmation",
-        status: "pending",
-        requestedResolverPolicy: "anyone",
-        effectiveResolverPolicy: "anyone",
-        payload: { version: 1, prompt: "Approve?" },
-      });
+    await db.insert(issueThreadInteractions).values({
+      companyId: f.companyId,
+      issueId: f.issueId,
+      kind: "request_confirmation",
+      status: "pending",
+      requestedResolverPolicy: "anyone",
+      effectiveResolverPolicy: "anyone",
+      payload: { version: 1, prompt: "Approve?" },
+    });
     expect(await f.createRecovery().reconcileLegacyContinuation(f.runId)).toBe(
       "skipped",
     );
@@ -490,17 +474,15 @@ describe("legacy continuation persisted authority", () => {
     expect(
       await f.createRecovery().legacyRepairDispatchBlock(repair.id),
     ).toBeNull();
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId: f.companyId,
-        issueId: f.issueId,
-        kind: "request_confirmation",
-        status: "pending",
-        requestedResolverPolicy: "anyone",
-        effectiveResolverPolicy: "anyone",
-        payload: { version: 1, prompt: "Approve?" },
-      });
+    await db.insert(issueThreadInteractions).values({
+      companyId: f.companyId,
+      issueId: f.issueId,
+      kind: "request_confirmation",
+      status: "pending",
+      requestedResolverPolicy: "anyone",
+      effectiveResolverPolicy: "anyone",
+      payload: { version: 1, prompt: "Approve?" },
+    });
     expect(await f.createRecovery().legacyRepairDispatchBlock(repair.id)).toBe(
       "durable_wait",
     );
@@ -538,15 +520,13 @@ describe("legacy continuation persisted authority", () => {
       await f.createRecovery().legacyRepairDispatchBlock(retry.id),
     ).toBeNull();
     expect((await f.actions())[0].attemptCount).toBe(1);
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId: f.companyId,
-        issueId: f.issueId,
-        kind: "request_confirmation",
-        status: "pending",
-        payload: { version: 1, prompt: "Approve?" },
-      });
+    await db.insert(issueThreadInteractions).values({
+      companyId: f.companyId,
+      issueId: f.issueId,
+      kind: "request_confirmation",
+      status: "pending",
+      payload: { version: 1, prompt: "Approve?" },
+    });
     expect(await f.createRecovery().legacyRepairDispatchBlock(retry.id)).toBe(
       "durable_wait",
     );

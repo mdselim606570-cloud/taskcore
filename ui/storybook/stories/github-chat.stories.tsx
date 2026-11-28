@@ -27,9 +27,19 @@ export const StandardTrustWarning: Story = {
   name: "01 · Agent without low-trust review",
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.selectOptions(canvas.getByRole("combobox", { name: /Taskcore agent/ }), "Atlas");
-    await expect(canvas.getByRole("alert")).toHaveTextContent("Atlas is not configured for low-trust review");
-    await expect(canvas.getByRole("link", { name: /Learn about low-trust agents/ })).toHaveAttribute("href", "https://docs.taskcore.ing/administration/trust-and-low-trust-review/");
+    await userEvent.selectOptions(
+      canvas.getByRole("combobox", { name: /Taskcore agent/ }),
+      "Atlas",
+    );
+    await expect(canvas.getByRole("alert")).toHaveTextContent(
+      "Atlas is not configured for low-trust review",
+    );
+    await expect(
+      canvas.getByRole("link", { name: /Learn about low-trust agents/ }),
+    ).toHaveAttribute(
+      "href",
+      "https://docs.taskcore.ing/administration/trust-and-low-trust-review/",
+    );
   },
 };
 export const CreateApp: Story = {

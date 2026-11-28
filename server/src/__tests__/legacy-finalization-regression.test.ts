@@ -75,14 +75,12 @@ describe("P6-32 legacy finalization regression", () => {
       status: "active",
       defaultResponsibleUserId: "responsible-user",
     });
-    await db
-      .insert(projects)
-      .values({
-        id: projectId,
-        companyId,
-        name: "Legacy project",
-        status: "active",
-      });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Legacy project",
+      status: "active",
+    });
     await db.insert(projectWorkspaces).values({
       id: projectWorkspaceId,
       companyId,

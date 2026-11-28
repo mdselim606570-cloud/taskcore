@@ -40,34 +40,28 @@ const support = await getEmbeddedPostgresTestSupport();
         projectId = randomUUID(),
         issueId = randomUUID(),
         workspaceId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Warm sandbox",
-          issuePrefix: `W${companyId.slice(0, 6)}`,
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Warm sandbox",
+        issuePrefix: `W${companyId.slice(0, 6)}`,
+      });
       await db
         .insert(projects)
         .values({ id: projectId, companyId, name: "Studio" });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          projectId,
-          title: "Continue the conversation",
-        });
-      await db
-        .insert(executionWorkspaces)
-        .values({
-          id: workspaceId,
-          companyId,
-          projectId,
-          mode,
-          strategyType: "project_primary",
-          name: "Studio workspace",
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        projectId,
+        title: "Continue the conversation",
+      });
+      await db.insert(executionWorkspaces).values({
+        id: workspaceId,
+        companyId,
+        projectId,
+        mode,
+        strategyType: "project_primary",
+        name: "Studio workspace",
+      });
       return { companyId, issueId, workspaceId };
     }
     const binding = (workspaceId: string) => ({

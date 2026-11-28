@@ -43,7 +43,13 @@ import type {
   AskUserQuestionsInteraction,
   AskUserQuestionsAnswer,
 } from "@taskcore/shared";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "@/lib/router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "@/lib/router";
 import {
   SearchableSelect,
   type SearchableSelectGroup,
@@ -59,7 +65,10 @@ import { issuesApi } from "@/api/issues";
 import { queryKeys } from "@/lib/queryKeys";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useCopyToast } from "@/lib/use-copy-action";
-import { skillStudioNewRoute, skillStudioRoute } from "@/lib/company-skill-routes";
+import {
+  skillStudioNewRoute,
+  skillStudioRoute,
+} from "@/lib/company-skill-routes";
 import {
   buildBlankSkillDraft,
   buildForkSkillDraft,
@@ -71,7 +80,10 @@ import {
   splitCategoryDraft,
   type SkillCreateDraft,
 } from "@/lib/skill-create";
-import { getRecentStudioSkillIds, trackRecentStudioSkill } from "@/lib/recent-skills";
+import {
+  getRecentStudioSkillIds,
+  trackRecentStudioSkill,
+} from "@/lib/recent-skills";
 import { AgentsUsingSkillBadge } from "@/components/skill-studio/AgentsUsingSkillDialog";
 import { ForkSkillDialog } from "@/components/skill-studio/ForkSkillDialog";
 import {
@@ -107,7 +119,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   Popover,
   PopoverContent,
@@ -128,7 +145,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FileTree, buildFileTree, type FileTreeNode } from "@/components/FileTree";
+import {
+  FileTree,
+  buildFileTree,
+  type FileTreeNode,
+} from "@/components/FileTree";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { FrontmatterPanel } from "@/components/FrontmatterPanel";
 import { joinFrontmatterBlock, splitFrontmatterBlock } from "@taskcore/shared";
@@ -140,7 +161,10 @@ import { FilterBar } from "@/components/FilterBar";
 import { Identity } from "@/components/Identity";
 import { IssueThreadInteractionCard } from "@/components/IssueThreadInteractionCard";
 import { IssueAttachmentsSection } from "@/components/IssueAttachmentsSection";
-import { ImageGalleryModal, type GalleryMediaItem } from "@/components/ImageGalleryModal";
+import {
+  ImageGalleryModal,
+  type GalleryMediaItem,
+} from "@/components/ImageGalleryModal";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { IssueOutputSection } from "@/components/issue-output/IssueOutputSection";
 import { buildLineDiff } from "@/lib/line-diff";
@@ -200,11 +224,17 @@ function useMutationErrorToast() {
       // failures keep the plain error toast.
       const denial = classifySkillDenial(error);
       if (denial) {
-        toast?.pushToast({ tone: "warn", title: denial.title, body: denial.remediation });
+        toast?.pushToast({
+          tone: "warn",
+          title: denial.title,
+          body: denial.remediation,
+        });
         return;
       }
       const body =
-        error instanceof Error && error.message ? error.message : "Please try again.";
+        error instanceof Error && error.message
+          ? error.message
+          : "Please try again.";
       toast?.pushToast({ tone: "error", title, body });
     },
     [toast],
@@ -224,9 +254,9 @@ function loadPaneLayout(): PaneLayout {
     if (!raw) return DEFAULT_LAYOUT;
     const parsed = JSON.parse(raw) as Partial<PaneLayout>;
     if (
-      typeof parsed?.skill === "number"
-      && typeof parsed?.input === "number"
-      && typeof parsed?.runs === "number"
+      typeof parsed?.skill === "number" &&
+      typeof parsed?.input === "number" &&
+      typeof parsed?.runs === "number"
     ) {
       return { skill: parsed.skill, input: parsed.input, runs: parsed.runs };
     }
@@ -242,15 +272,23 @@ function runTemplateStorageKey(companyId: string) {
 
 function loadRunTemplateSelection(companyId: string): RunTemplateSelection {
   try {
-    return parseRunTemplateSelection(localStorage.getItem(runTemplateStorageKey(companyId)));
+    return parseRunTemplateSelection(
+      localStorage.getItem(runTemplateStorageKey(companyId)),
+    );
   } catch {
     return DEFAULT_TEST_RUN_TEMPLATE_ID;
   }
 }
 
-function persistRunTemplateSelection(companyId: string, selection: RunTemplateSelection) {
+function persistRunTemplateSelection(
+  companyId: string,
+  selection: RunTemplateSelection,
+) {
   try {
-    localStorage.setItem(runTemplateStorageKey(companyId), serializeRunTemplateSelection(selection));
+    localStorage.setItem(
+      runTemplateStorageKey(companyId),
+      serializeRunTemplateSelection(selection),
+    );
   } catch {
     /* storage may be unavailable (private mode) — non-fatal */
   }
@@ -258,7 +296,8 @@ function persistRunTemplateSelection(companyId: string, selection: RunTemplateSe
 
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(
-    () => typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT,
+    () =>
+      typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT,
   );
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth < MOBILE_BREAKPOINT);
@@ -280,12 +319,18 @@ export function SkillStudio() {
   const { setBreadcrumbs } = useBreadcrumbs();
   const navigate = useNavigate();
   const companyId = selectedCompanyId ?? "";
-  const isCreateMode = location.pathname.replace(/\/+$/, "").endsWith("/skills/studio/new");
-  const forkFromSkillId = isCreateMode ? searchParams.get("forkFrom")?.trim() || null : null;
+  const isCreateMode = location.pathname
+    .replace(/\/+$/, "")
+    .endsWith("/skills/studio/new");
+  const forkFromSkillId = isCreateMode
+    ? searchParams.get("forkFrom")?.trim() || null
+    : null;
   // New skills created from a folder context (e.g. My Skills) carry their
   // destination folder through this query param; without it the created skill
   // silently lands in Unfiled (PAP-14086).
-  const newSkillFolderId = isCreateMode ? searchParams.get("folderId")?.trim() || null : null;
+  const newSkillFolderId = isCreateMode
+    ? searchParams.get("folderId")?.trim() || null
+    : null;
 
   const skillsQuery = useQuery({
     queryKey: queryKeys.companySkills.list(companyId),
@@ -314,15 +359,12 @@ export function SkillStudio() {
             { label: "New skill" },
           ]
         : skill
-        ? [
-            { label: "Skills", href: "/skills" },
-            { label: "Studio", href: "/skills/studio" },
-            { label: skill.name },
-          ]
-        : [
-            { label: "Skills", href: "/skills" },
-            { label: "Studio" },
-          ],
+          ? [
+              { label: "Skills", href: "/skills" },
+              { label: "Studio", href: "/skills/studio" },
+              { label: skill.name },
+            ]
+          : [{ label: "Skills", href: "/skills" }, { label: "Studio" }],
     );
   }, [isCreateMode, setBreadcrumbs, skill]);
 
@@ -333,7 +375,9 @@ export function SkillStudio() {
   }, [skill?.id]);
 
   if (!companyId) {
-    return <StudioMessage message="Select an organization to open Skill Studio." />;
+    return (
+      <StudioMessage message="Select an organization to open Skill Studio." />
+    );
   }
   if (isCreateMode) {
     return (
@@ -445,16 +489,23 @@ function StudioNewSkillPanel({
   const queryClient = useQueryClient();
   const toast = useOptionalToastActions();
   const initialDraft = useMemo(() => {
-    const base = forkSkill ? buildForkSkillDraft(forkSkill) : buildBlankSkillDraft();
+    const base = forkSkill
+      ? buildForkSkillDraft(forkSkill)
+      : buildBlankSkillDraft();
     // An explicit folder context from the URL wins over a fork source's folder
     // so the new skill is filed where the user launched creation (PAP-14086).
     return folderId ? { ...base, folderId } : base;
   }, [forkSkill, folderId]);
   const [draft, setDraft] = useState<SkillCreateDraft>(initialDraft);
-  const [slugDirty, setSlugDirty] = useState(initialDraft.slug.trim().length > 0);
-  const [categoryDraft, setCategoryDraft] = useState(initialDraft.categories.join(", "));
+  const [slugDirty, setSlugDirty] = useState(
+    initialDraft.slug.trim().length > 0,
+  );
+  const [categoryDraft, setCategoryDraft] = useState(
+    initialDraft.categories.join(", "),
+  );
   const parsedCategories = splitCategoryDraft(categoryDraft);
-  const effectiveSlug = draft.slug.trim() || normalizeSkillDraftSlug(draft.name);
+  const effectiveSlug =
+    draft.slug.trim() || normalizeSkillDraftSlug(draft.name);
   const nameValid = draft.name.trim().length > 0;
 
   useEffect(() => {
@@ -468,12 +519,18 @@ function StudioNewSkillPanel({
   }
 
   const createSkill = useMutation({
-    mutationFn: () => companySkillsApi.create(companyId, skillCreateDraftToPayload({
-      ...draft,
-      categories: parsedCategories,
-    })),
+    mutationFn: () =>
+      companySkillsApi.create(
+        companyId,
+        skillCreateDraftToPayload({
+          ...draft,
+          categories: parsedCategories,
+        }),
+      ),
     onSuccess: async (skill) => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.companySkills.list(companyId) });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.companySkills.list(companyId),
+      });
       toast?.pushToast({
         tone: "success",
         title: skill.forkedFromSkillId ? "Skill fork created" : "Skill created",
@@ -485,7 +542,8 @@ function StudioNewSkillPanel({
       toast?.pushToast({
         tone: "error",
         title: "Skill creation failed",
-        body: error instanceof Error ? error.message : "Failed to create skill.",
+        body:
+          error instanceof Error ? error.message : "Failed to create skill.",
       });
     },
   });
@@ -542,7 +600,9 @@ function StudioNewSkillPanel({
       <section className="space-y-3">
         <div>
           <h2 className="text-sm font-medium text-foreground">Basics</h2>
-          <p className="text-xs text-muted-foreground">Name the skill and set the route-safe slug.</p>
+          <p className="text-xs text-muted-foreground">
+            Name the skill and set the route-safe slug.
+          </p>
         </div>
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-1.5">
@@ -554,10 +614,14 @@ function StudioNewSkillPanel({
                 const nextName = event.target.value;
                 patchDraft({
                   name: nextName,
-                  slug: slugDirty ? draft.slug : normalizeSkillDraftSlug(nextName),
-                  markdown: draft.markdown === defaultSkillMarkdown(draft.name, draft.tagline)
-                    ? defaultSkillMarkdown(nextName, draft.tagline)
-                    : draft.markdown,
+                  slug: slugDirty
+                    ? draft.slug
+                    : normalizeSkillDraftSlug(nextName),
+                  markdown:
+                    draft.markdown ===
+                    defaultSkillMarkdown(draft.name, draft.tagline)
+                      ? defaultSkillMarkdown(nextName, draft.tagline)
+                      : draft.markdown,
                 });
               }}
               placeholder="Code review"
@@ -587,10 +651,14 @@ function StudioNewSkillPanel({
               const nextTagline = event.target.value;
               patchDraft({
                 tagline: nextTagline,
-                description: draft.description ? draft.description : nextTagline,
-                markdown: draft.markdown === defaultSkillMarkdown(draft.name, draft.tagline)
-                  ? defaultSkillMarkdown(draft.name, nextTagline)
-                  : draft.markdown,
+                description: draft.description
+                  ? draft.description
+                  : nextTagline,
+                markdown:
+                  draft.markdown ===
+                  defaultSkillMarkdown(draft.name, draft.tagline)
+                    ? defaultSkillMarkdown(draft.name, nextTagline)
+                    : draft.markdown,
               });
             }}
             placeholder="Review repository changes for correctness, tests, and maintainability."
@@ -602,13 +670,19 @@ function StudioNewSkillPanel({
       <section className="space-y-3">
         <div>
           <h2 className="text-sm font-medium text-foreground">Appearance</h2>
-          <p className="text-xs text-muted-foreground">Tune how the skill appears in the store and Studio switcher.</p>
+          <p className="text-xs text-muted-foreground">
+            Tune how the skill appears in the store and Studio switcher.
+          </p>
         </div>
         <div className="flex items-center gap-3">
           <SkillCardIcon card={previewCard} size={48} />
           <div className="min-w-0">
-            <div className="truncate text-sm font-medium">{previewCard.name}</div>
-            <div className="truncate text-xs text-muted-foreground">{draft.tagline || "No tagline yet."}</div>
+            <div className="truncate text-sm font-medium">
+              {previewCard.name}
+            </div>
+            <div className="truncate text-xs text-muted-foreground">
+              {draft.tagline || "No tagline yet."}
+            </div>
           </div>
         </div>
         <div className="space-y-2">
@@ -649,7 +723,9 @@ function StudioNewSkillPanel({
       <section className="space-y-3">
         <div>
           <h2 className="text-sm font-medium text-foreground">Sharing</h2>
-          <p className="text-xs text-muted-foreground">Choose who can discover this skill inside Taskcore.</p>
+          <p className="text-xs text-muted-foreground">
+            Choose who can discover this skill inside Taskcore.
+          </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           {(["company", "private"] as const).map((scope) => (
@@ -659,12 +735,18 @@ function StudioNewSkillPanel({
               onClick={() => patchDraft({ sharingScope: scope })}
               className={cn(
                 "rounded-md border px-3 py-2 text-left text-sm",
-                draft.sharingScope === scope ? "border-foreground bg-accent/50" : "border-border",
+                draft.sharingScope === scope
+                  ? "border-foreground bg-accent/50"
+                  : "border-border",
               )}
             >
-              <span className="block font-medium">{scope === "company" ? "Organization" : "Private"}</span>
+              <span className="block font-medium">
+                {scope === "company" ? "Organization" : "Private"}
+              </span>
               <span className="mt-1 block text-xs text-muted-foreground">
-                {scope === "company" ? "Visible inside this organization." : "Only visible in your library."}
+                {scope === "company"
+                  ? "Visible inside this organization."
+                  : "Only visible in your library."}
               </span>
             </button>
           ))}
@@ -680,7 +762,9 @@ function StudioNewSkillPanel({
       </section>
 
       <details className="rounded-md border border-border px-3 py-2">
-        <summary className="cursor-pointer text-sm font-medium text-foreground">Starter content</summary>
+        <summary className="cursor-pointer text-sm font-medium text-foreground">
+          Starter content
+        </summary>
         <Textarea
           value={draft.markdown}
           onChange={(event) => patchDraft({ markdown: event.target.value })}
@@ -689,12 +773,23 @@ function StudioNewSkillPanel({
       </details>
 
       <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
-        <Button variant="ghost" onClick={() => navigate("/skills/studio")} disabled={createSkill.isPending}>
+        <Button
+          variant="ghost"
+          onClick={() => navigate("/skills/studio")}
+          disabled={createSkill.isPending}
+        >
           Cancel
         </Button>
-        <Button onClick={() => createSkill.mutate()} disabled={createSkill.isPending || !nameValid}>
+        <Button
+          onClick={() => createSkill.mutate()}
+          disabled={createSkill.isPending || !nameValid}
+        >
           <FilePlus className="h-4 w-4" />
-          {createSkill.isPending ? "Creating..." : draft.forkedFromSkillId ? "Create fork" : "Create skill"}
+          {createSkill.isPending
+            ? "Creating..."
+            : draft.forkedFromSkillId
+              ? "Create fork"
+              : "Create skill"}
         </Button>
       </div>
     </div>
@@ -735,7 +830,11 @@ function StudioEmptyState({
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
             icon={FileCode}
-            message={skillsLoading ? "Loading skills..." : "Select a skill to open Studio."}
+            message={
+              skillsLoading
+                ? "Loading skills..."
+                : "Select a skill to open Studio."
+            }
             action="Create a new skill"
             onAction={onCreateNew}
           />
@@ -767,7 +866,11 @@ function StudioLanding({
   // switcher list so each cache stays sorted the way its consumer expects.
   const recentQuery = useQuery({
     queryKey: queryKeys.companySkills.listRecent(companyId),
-    queryFn: () => companySkillsApi.list(companyId, { sort: "recent", include: ["lastEditor"] }),
+    queryFn: () =>
+      companySkillsApi.list(companyId, {
+        sort: "recent",
+        include: ["lastEditor"],
+      }),
     enabled: Boolean(companyId),
   });
   const recentSkills = recentQuery.data ?? [];
@@ -777,7 +880,11 @@ function StudioLanding({
     [recentSkills],
   );
   const updated = useMemo(
-    () => orderRecentlyUpdatedSkills(recentSkills, visited.map((skill) => skill.id)),
+    () =>
+      orderRecentlyUpdatedSkills(
+        recentSkills,
+        visited.map((skill) => skill.id),
+      ),
     [recentSkills, visited],
   );
 
@@ -804,7 +911,12 @@ function StudioLanding({
             onSelectSkill={onSelectSkill}
             emptyLabel="Select skill"
           />
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={onCreateNew}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={onCreateNew}
+          >
             <Plus className="mr-1.5 h-3.5 w-3.5" />
             New skill
           </Button>
@@ -876,7 +988,9 @@ function StudioLandingRow({
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium">{skill.name}</span>
         {skill.tagline ? (
-          <span className="truncate text-xs text-muted-foreground">{skill.tagline}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            {skill.tagline}
+          </span>
         ) : null}
       </span>
       <span className="shrink-0 text-xs text-muted-foreground">
@@ -886,7 +1000,9 @@ function StudioLandingRow({
         <Tooltip>
           <TooltipTrigger asChild>
             <Avatar size="xs">
-              {editor.imageUrl ? <AvatarImage src={editor.imageUrl} alt="" /> : null}
+              {editor.imageUrl ? (
+                <AvatarImage src={editor.imageUrl} alt="" />
+              ) : null}
               <AvatarFallback>{editor.initials}</AvatarFallback>
             </Avatar>
           </TooltipTrigger>
@@ -910,7 +1026,10 @@ function SkillLandingIcon({ skill }: { skill: CompanySkillListItem }) {
     );
   }
   const accent = skillAccentColor(skill.key, skill.color);
-  const letter = (skill.slug || skill.name || "?").trim().charAt(0).toUpperCase();
+  const letter = (skill.slug || skill.name || "?")
+    .trim()
+    .charAt(0)
+    .toUpperCase();
   return (
     <span
       aria-hidden="true"
@@ -944,11 +1063,11 @@ function StudioShell({
   const queryClient = useQueryClient();
 
   // --- selection / cross-pane state ---
-  const [selectedInputId, setSelectedInputId] = useState<string | null>(
-    () => searchParams.get("input"),
+  const [selectedInputId, setSelectedInputId] = useState<string | null>(() =>
+    searchParams.get("input"),
   );
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(
-    () => searchParams.get("run"),
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(() =>
+    searchParams.get("run"),
   );
   const [adHocMode, setAdHocMode] = useState(false);
   const [adHocContent, setAdHocContent] = useState("");
@@ -1052,11 +1171,16 @@ function StudioShell({
           skillDirty={skillDirty}
           skills={skills}
           skillsLoading={skillsLoading}
-          onSelectSkill={(nextSkillId) => navigate(skillStudioRoute(nextSkillId))}
+          onSelectSkill={(nextSkillId) =>
+            navigate(skillStudioRoute(nextSkillId))
+          }
           onOpenVersions={() => setVersionSheetOpen(true)}
         />
         {projectScan ? (
-          <ProjectScanNotice skill={skill} onEditACopy={() => setForkDialogOpen(true)} />
+          <ProjectScanNotice
+            skill={skill}
+            onEditACopy={() => setForkDialogOpen(true)}
+          />
         ) : null}
         {isMobile ? (
           <MobileTabs skill={leftPane} input={middlePane} runs={rightPane} />
@@ -1070,7 +1194,11 @@ function StudioShell({
             }}
             onLayoutChanged={persistLayout}
           >
-            <ResizablePanel id="skill" minSize="280px" className="border-r border-border">
+            <ResizablePanel
+              id="skill"
+              minSize="280px"
+              className="border-r border-border"
+            >
               {leftPane}
             </ResizablePanel>
             <ResizableHandle />
@@ -1139,12 +1267,21 @@ function StudioHeader({
   const copyShareLink = useCallback(() => {
     const href = typeof window !== "undefined" ? window.location.href : "";
     void copyTextToClipboard(href)
-      .then(() => toast?.pushToast({ tone: "success", title: "Link copied", body: "Skill Studio link copied to clipboard." }))
-      .catch((error) => toast?.pushToast({
-        tone: "error",
-        title: "Copy failed",
-        body: error instanceof Error ? error.message : "Could not copy the link.",
-      }));
+      .then(() =>
+        toast?.pushToast({
+          tone: "success",
+          title: "Link copied",
+          body: "Skill Studio link copied to clipboard.",
+        }),
+      )
+      .catch((error) =>
+        toast?.pushToast({
+          tone: "error",
+          title: "Copy failed",
+          body:
+            error instanceof Error ? error.message : "Could not copy the link.",
+        }),
+      );
   }, [toast]);
 
   return (
@@ -1156,14 +1293,12 @@ function StudioHeader({
         onSelectSkill={onSelectSkill}
       />
       {version !== null && (
-        <span className="font-mono text-xs text-muted-foreground">v{version}</span>
+        <span className="font-mono text-xs text-muted-foreground">
+          v{version}
+        </span>
       )}
-      {skillDirty ? (
-        <Badge variant="secondary">Unsaved edits</Badge>
-      ) : null}
-      {!skill.editable ? (
-        <Badge variant="secondary">Read-only</Badge>
-      ) : null}
+      {skillDirty ? <Badge variant="secondary">Unsaved edits</Badge> : null}
+      {!skill.editable ? <Badge variant="secondary">Read-only</Badge> : null}
       {skill.forkedFromSkillId ? (
         <SkillLineageChip
           companyId={companyId}
@@ -1210,15 +1345,24 @@ function SkillSwitcher({
   onSelectSkill: (skillId: string) => void;
   emptyLabel?: string;
 }) {
-  const groups = useMemo<readonly SearchableSelectGroup<string, SkillSwitcherOption>[]>(() => {
-    const options: SkillSwitcherOption[] = withCurrentSkill(skills, skill).map((item) => ({
-      key: item.id,
-      value: item.id,
-      label: item.name,
-      title: item.name,
-      searchText: [item.name, item.slug, item.key, item.description ?? ""].join(" "),
-      skill: item,
-    }));
+  const groups = useMemo<
+    readonly SearchableSelectGroup<string, SkillSwitcherOption>[]
+  >(() => {
+    const options: SkillSwitcherOption[] = withCurrentSkill(skills, skill).map(
+      (item) => ({
+        key: item.id,
+        value: item.id,
+        label: item.name,
+        title: item.name,
+        searchText: [
+          item.name,
+          item.slug,
+          item.key,
+          item.description ?? "",
+        ].join(" "),
+        skill: item,
+      }),
+    );
     return [{ id: "skills", options }];
   }, [skill, skills]);
 
@@ -1240,7 +1384,9 @@ function SkillSwitcher({
       renderValue={(option) => option?.label ?? skill?.name ?? emptyLabel}
       renderOption={(option, { selected }) => (
         <span className="flex min-w-0 flex-col">
-          <span className={cn("truncate", selected && "font-medium")}>{option.label}</span>
+          <span className={cn("truncate", selected && "font-medium")}>
+            {option.label}
+          </span>
           <span className="truncate text-(length:--text-micro) text-muted-foreground">
             {option.skill.slug}
           </span>
@@ -1255,7 +1401,9 @@ function withCurrentSkill(
   skill: CompanySkillDetail | null,
 ): Array<CompanySkillListItem | CompanySkillDetail> {
   if (!skill) return skills;
-  return skills.some((candidate) => candidate.id === skill.id) ? skills : [skill, ...skills];
+  return skills.some((candidate) => candidate.id === skill.id)
+    ? skills
+    : [skill, ...skills];
 }
 
 // ---------------------------------------------------------------------------
@@ -1286,7 +1434,9 @@ function SkillPane({
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<string>("");
   const [savedContent, setSavedContent] = useState<string>("");
-  const [createDialog, setCreateDialog] = useState<"file" | "folder" | null>(null);
+  const [createDialog, setCreateDialog] = useState<"file" | "folder" | null>(
+    null,
+  );
   const [deleteFolderOpen, setDeleteFolderOpen] = useState(false);
   // Gate rich-editor onChange until the user actually interacts with the body.
   // MDXEditor can emit a normalizing onChange on mount, which would otherwise
@@ -1323,20 +1473,24 @@ function SkillPane({
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
-  const selectFile = useCallback((path: string) => {
-    if (path === selectedFile) return;
-    if (
-      dirty
-      && typeof window !== "undefined"
-      && !window.confirm("Discard unsaved edits and switch files?")
-    ) {
-      return;
-    }
-    setSelectedFile(path);
-  }, [dirty, selectedFile]);
+  const selectFile = useCallback(
+    (path: string) => {
+      if (path === selectedFile) return;
+      if (
+        dirty &&
+        typeof window !== "undefined" &&
+        !window.confirm("Discard unsaved edits and switch files?")
+      ) {
+        return;
+      }
+      setSelectedFile(path);
+    },
+    [dirty, selectedFile],
+  );
 
   const saveMutation = useMutation({
-    mutationFn: () => companySkillsApi.updateFile(companyId, skillId, selectedFile, draft),
+    mutationFn: () =>
+      companySkillsApi.updateFile(companyId, skillId, selectedFile, draft),
     onSuccess: (updated) => {
       setSavedContent(updated.content);
       queryClient.invalidateQueries({
@@ -1379,7 +1533,11 @@ function SkillPane({
     onSuccess: (result) => {
       const deleted = new Set(result.deletedPaths);
       const remaining = paths.filter((path) => !deleted.has(path));
-      setSelectedFile(remaining.find((path) => /skill\.md$/i.test(path)) ?? remaining[0] ?? "SKILL.md");
+      setSelectedFile(
+        remaining.find((path) => /skill\.md$/i.test(path)) ??
+          remaining[0] ??
+          "SKILL.md",
+      );
       setDeleteFolderOpen(false);
       queryClient.invalidateQueries({
         queryKey: queryKeys.companySkills.detail(companyId, skillId),
@@ -1397,7 +1555,8 @@ function SkillPane({
   // Read-only skills (bundled Taskcore, remote GitHub, URL, skills.sh) reject
   // file writes server-side; reflect that up-front instead of letting the user
   // type into an editor whose Save silently 422s (PAP-13001 Bug B).
-  const readOnly = skill.editable === false || fileQuery.data?.editable === false;
+  const readOnly =
+    skill.editable === false || fileQuery.data?.editable === false;
 
   if (paths.length === 0) {
     return (
@@ -1409,7 +1568,9 @@ function SkillPane({
             selectedFile={selectedFile}
             currentFolder=""
             canDeleteFile={false}
-            pending={createMutation.isPending || deleteMutation.isPending || dirty}
+            pending={
+              createMutation.isPending || deleteMutation.isPending || dirty
+            }
             onAddFile={() => setCreateDialog("file")}
             onAddFolder={() => setCreateDialog("folder")}
             onDeleteFile={() => {}}
@@ -1438,17 +1599,26 @@ function SkillPane({
 
   return (
     <PaneScaffold
-      title={<SkillPaneTitle skillName={skill.name} folder={currentFolder || "root"} />}
+      title={
+        <SkillPaneTitle
+          skillName={skill.name}
+          folder={currentFolder || "root"}
+        />
+      }
       action={
         <SkillFileActions
           readOnly={readOnly}
           selectedFile={selectedFile}
           currentFolder={currentFolder}
           canDeleteFile={selectedFile !== "SKILL.md"}
-          pending={createMutation.isPending || deleteMutation.isPending || dirty}
+          pending={
+            createMutation.isPending || deleteMutation.isPending || dirty
+          }
           onAddFile={() => setCreateDialog("file")}
           onAddFolder={() => setCreateDialog("folder")}
-          onDeleteFile={() => deleteMutation.mutate({ path: selectedFile, target: "file" })}
+          onDeleteFile={() =>
+            deleteMutation.mutate({ path: selectedFile, target: "file" })
+          }
           onDeleteFolder={() => setDeleteFolderOpen(true)}
         />
       }
@@ -1457,7 +1627,10 @@ function SkillPane({
         {dirty && !readOnly ? (
           <div className="flex items-start gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-            <span>Unsaved edits live only in this Studio session. Save to create the next version before running tests or switching files.</span>
+            <span>
+              Unsaved edits live only in this Studio session. Save to create the
+              next version before running tests or switching files.
+            </span>
           </div>
         ) : null}
         <div className="max-h-(--sz-11_75rem) overflow-auto border-b border-border p-1">
@@ -1484,8 +1657,12 @@ function SkillPane({
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
             <div className="min-w-0 flex-1">
               <p>
-                {skill.metadata?.skillSourceId ? "This skill is synced from GitHub and is read-only." : skill.editableReason ?? "This skill is read-only because it comes from an external source."}
-                {" "}Make an editable copy to change it — the original stays untouched.
+                {skill.metadata?.skillSourceId
+                  ? "This skill is synced from GitHub and is read-only."
+                  : (skill.editableReason ??
+                    "This skill is read-only because it comes from an external source.")}{" "}
+                Make an editable copy to change it — the original stays
+                untouched.
               </p>
               <Button
                 type="button"
@@ -1502,7 +1679,9 @@ function SkillPane({
         <div className="flex items-center justify-between gap-2 px-3 py-1.5">
           <span className="truncate font-mono text-xs text-muted-foreground">
             {selectedFile}
-            {skill.currentVersion ? ` · v${skill.currentVersion.revisionNumber}` : ""}
+            {skill.currentVersion
+              ? ` · v${skill.currentVersion.revisionNumber}`
+              : ""}
           </span>
           <div className="flex items-center gap-2">
             {readOnly ? (
@@ -1549,7 +1728,9 @@ function SkillPane({
           onPasteCapture={markBodyInteracted}
           onPointerDownCapture={markBodyInteracted}
         >
-          {fileQuery.data?.encoding === "base64" ? <SkillBinaryFile file={fileQuery.data} /> : isMarkdown && markdownBlock ? (
+          {fileQuery.data?.encoding === "base64" ? (
+            <SkillBinaryFile file={fileQuery.data} />
+          ) : isMarkdown && markdownBlock ? (
             <MarkdownEditor
               key={`body:${selectedFile}`}
               value={markdownBlock.body}
@@ -1624,12 +1805,20 @@ function folderSeedContent(folderPath: string) {
   return `# ${label}\n`;
 }
 
-function SkillPaneTitle({ skillName, folder }: { skillName: string; folder: string }) {
+function SkillPaneTitle({
+  skillName,
+  folder,
+}: {
+  skillName: string;
+  folder: string;
+}) {
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <span className="truncate">{skillName}</span>
       <ChevronRight className="h-3 w-3 shrink-0" />
-      <span className="truncate font-mono normal-case tracking-normal">{folder}</span>
+      <span className="truncate font-mono normal-case tracking-normal">
+        {folder}
+      </span>
     </span>
   );
 }
@@ -1661,7 +1850,13 @@ function SkillFileActions({
       <Tooltip>
         <TooltipTrigger asChild>
           <span>
-            <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={onAddFile} aria-label="Add file">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={disabled}
+              onClick={onAddFile}
+              aria-label="Add file"
+            >
               <FilePlus className="h-4 w-4" />
             </Button>
           </span>
@@ -1671,7 +1866,13 @@ function SkillFileActions({
       <Tooltip>
         <TooltipTrigger asChild>
           <span>
-            <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={onAddFolder} aria-label="Add folder">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={disabled}
+              onClick={onAddFolder}
+              aria-label="Add folder"
+            >
               <FolderPlus className="h-4 w-4" />
             </Button>
           </span>
@@ -1686,7 +1887,10 @@ function SkillFileActions({
               size="icon-sm"
               disabled={deleteDisabled}
               onClick={() => {
-                if (typeof window === "undefined" || window.confirm(`Delete ${selectedFile}?`)) {
+                if (
+                  typeof window === "undefined" ||
+                  window.confirm(`Delete ${selectedFile}?`)
+                ) {
                   onDeleteFile();
                 }
               }}
@@ -1696,12 +1900,20 @@ function SkillFileActions({
             </Button>
           </span>
         </TooltipTrigger>
-        <TooltipContent>{canDeleteFile ? "Delete file" : "SKILL.md cannot be deleted"}</TooltipContent>
+        <TooltipContent>
+          {canDeleteFile ? "Delete file" : "SKILL.md cannot be deleted"}
+        </TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
           <span>
-            <Button variant="ghost" size="icon-sm" disabled={disabled} onClick={onDeleteFolder} aria-label="Delete folder">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={disabled}
+              onClick={onDeleteFolder}
+              aria-label="Delete folder"
+            >
               <FolderMinus className="h-4 w-4" />
             </Button>
           </span>
@@ -1734,9 +1946,15 @@ function SkillPathDialog({
 
   useEffect(() => {
     if (!open || !mode) return;
-    setPathValue(mode === "folder"
-      ? normalizeStudioPath(currentFolder ? `${currentFolder}/new-folder` : "new-folder")
-      : normalizeStudioPath(currentFolder ? `${currentFolder}/new-file.md` : "notes.md"));
+    setPathValue(
+      mode === "folder"
+        ? normalizeStudioPath(
+            currentFolder ? `${currentFolder}/new-folder` : "new-folder",
+          )
+        : normalizeStudioPath(
+            currentFolder ? `${currentFolder}/new-file.md` : "notes.md",
+          ),
+    );
     setError(null);
   }, [currentFolder, mode, open]);
 
@@ -1773,7 +1991,8 @@ function SkillPathDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            Saved changes create a new version immediately. External sources are not updated until you publish or install an update.
+            Saved changes create a new version immediately. External sources are
+            not updated until you publish or install an update.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -1785,10 +2004,17 @@ function SkillPathDialog({
               setPathValue(event.target.value);
               setError(null);
             }}
-            placeholder={mode === "folder" ? "references/examples" : "references/examples.md"}
+            placeholder={
+              mode === "folder"
+                ? "references/examples"
+                : "references/examples.md"
+            }
           />
           {mode === "folder" ? (
-            <p className="text-xs text-muted-foreground">A README.md seed file is created so the folder appears in the file tree.</p>
+            <p className="text-xs text-muted-foreground">
+              A README.md seed file is created so the folder appears in the file
+              tree.
+            </p>
           ) : null}
           {error ? <p className="text-xs text-destructive">{error}</p> : null}
         </div>
@@ -1835,7 +2061,9 @@ function DeleteFolderDialog({
       setError("Folder path is required.");
       return;
     }
-    const matchingFiles = [...existingPaths].filter((path) => path.startsWith(`${normalized}/`));
+    const matchingFiles = [...existingPaths].filter((path) =>
+      path.startsWith(`${normalized}/`),
+    );
     if (matchingFiles.length === 0) {
       setError("No files exist under that folder.");
       return;
@@ -1853,7 +2081,8 @@ function DeleteFolderDialog({
         <DialogHeader>
           <DialogTitle>Delete folder</DialogTitle>
           <DialogDescription>
-            This removes every skill file under the folder and saves the result as the next version.
+            This removes every skill file under the folder and saves the result
+            as the next version.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -1938,7 +2167,9 @@ function InputPane({
 
   useEffect(() => {
     if (adHocMode) return;
-    setSavedInputDraft((previous) => syncSavedInputDraftState(previous, selectedInput));
+    setSavedInputDraft((previous) =>
+      syncSavedInputDraftState(previous, selectedInput),
+    );
   }, [adHocMode, selectedInput?.content, selectedInput?.id]);
 
   useEffect(() => {
@@ -1952,26 +2183,31 @@ function InputPane({
     [inputs],
   );
   const nodes: FileTreeNode[] = useMemo(
-    () => buildFileTree(Object.fromEntries(inputs.map((i) => [i.name, i.content]))),
+    () =>
+      buildFileTree(Object.fromEntries(inputs.map((i) => [i.name, i.content]))),
     [inputs],
   );
   const selectedName = selectedInput?.name ?? null;
-  const dirty = !adHocMode && savedInputDraftDirty(savedInputDraft, selectedInput);
+  const dirty =
+    !adHocMode && savedInputDraftDirty(savedInputDraft, selectedInput);
   const canSaveSelectedInput = Boolean(selectedInput && dirty && draft.trim());
 
   const confirmDiscardDirtyInput = useCallback(() => {
     if (!dirty) return true;
     return (
-      typeof window === "undefined"
-      || window.confirm("Discard unsaved changes to this input?")
+      typeof window === "undefined" ||
+      window.confirm("Discard unsaved changes to this input?")
     );
   }, [dirty]);
 
-  const selectSavedInput = useCallback((id: string) => {
-    if (!adHocMode && id === selectedInputId) return;
-    if (!confirmDiscardDirtyInput()) return;
-    onSelectInput(id);
-  }, [adHocMode, confirmDiscardDirtyInput, onSelectInput, selectedInputId]);
+  const selectSavedInput = useCallback(
+    (id: string) => {
+      if (!adHocMode && id === selectedInputId) return;
+      if (!confirmDiscardDirtyInput()) return;
+      onSelectInput(id);
+    },
+    [adHocMode, confirmDiscardDirtyInput, onSelectInput, selectedInputId],
+  );
 
   const selectAdHocInput = useCallback(() => {
     if (!adHocMode && !confirmDiscardDirtyInput()) return;
@@ -1980,7 +2216,12 @@ function InputPane({
 
   const updateMutation = useMutation({
     mutationFn: (payload: { content: string }) =>
-      companySkillsApi.updateTestInput(companyId, skillId, selectedInput!.id, payload),
+      companySkillsApi.updateTestInput(
+        companyId,
+        skillId,
+        selectedInput!.id,
+        payload,
+      ),
     onSuccess: (updated) => {
       setSavedInputDraft({
         inputId: updated.id,
@@ -1989,7 +2230,8 @@ function InputPane({
       });
       queryClient.setQueryData<CompanySkillTestInput[]>(
         queryKeys.companySkills.testInputs(companyId, skillId),
-        (current) => current?.map((input) => input.id === updated.id ? updated : input),
+        (current) =>
+          current?.map((input) => (input.id === updated.id ? updated : input)),
       );
       queryClient.invalidateQueries({
         queryKey: queryKeys.companySkills.testInputs(companyId, skillId),
@@ -1998,7 +2240,8 @@ function InputPane({
     onError: onError("Couldn't save input"),
   });
   const deleteMutation = useMutation({
-    mutationFn: (inputId: string) => companySkillsApi.deleteTestInput(companyId, skillId, inputId),
+    mutationFn: (inputId: string) =>
+      companySkillsApi.deleteTestInput(companyId, skillId, inputId),
     onSuccess: (deleted) => {
       if (deleted.id === selectedInputId) {
         onSelectAdHoc();
@@ -2030,7 +2273,9 @@ function InputPane({
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{collapsed ? "Expand input" : "Collapse input"}</TooltipContent>
+            <TooltipContent>
+              {collapsed ? "Expand input" : "Collapse input"}
+            </TooltipContent>
           </Tooltip>
           <span>Input</span>
         </span>
@@ -2039,7 +2284,12 @@ function InputPane({
         <div className="flex items-center gap-1">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" onClick={selectAdHocInput} aria-label="New input">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={selectAdHocInput}
+                aria-label="New input"
+              >
                 <Plus className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
@@ -2062,7 +2312,9 @@ function InputPane({
           {loading || inputs.length > 0 ? (
             <div className="max-h-(--sz-11_75rem) overflow-auto border-b border-border p-1">
               {loading ? (
-                <div className="p-3 text-xs text-muted-foreground">Loading inputs…</div>
+                <div className="p-3 text-xs text-muted-foreground">
+                  Loading inputs…
+                </div>
               ) : (
                 <>
                   {adHocMode && (
@@ -2105,7 +2357,11 @@ function InputPane({
                             <DropdownMenuItem
                               onClick={() => {
                                 const input = inputs.find((i) => i.id === id);
-                                if (input) void copyWithToast(input.content, "Input content copied");
+                                if (input)
+                                  void copyWithToast(
+                                    input.content,
+                                    "Input content copied",
+                                  );
                               }}
                             >
                               <Copy className="mr-2 h-4 w-4" /> Copy content
@@ -2139,7 +2395,11 @@ function InputPane({
           <div className="flex items-center gap-2 border-t border-border px-3 py-2">
             <div className="mr-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
               <span className="truncate">
-                {selectedInput ? selectedInput.name : adHocMode ? "New input" : "No input selected"}
+                {selectedInput
+                  ? selectedInput.name
+                  : adHocMode
+                    ? "New input"
+                    : "No input selected"}
               </span>
               {dirty ? <Badge variant="secondary">Unsaved</Badge> : null}
             </div>
@@ -2149,11 +2409,13 @@ function InputPane({
                   variant="ghost"
                   size="sm"
                   disabled={updateMutation.isPending}
-                  onClick={() => setSavedInputDraft({
-                    inputId: selectedInput.id,
-                    draft: selectedInput.content,
-                    baselineContent: selectedInput.content,
-                  })}
+                  onClick={() =>
+                    setSavedInputDraft({
+                      inputId: selectedInput.id,
+                      draft: selectedInput.content,
+                      baselineContent: selectedInput.content,
+                    })
+                  }
                 >
                   Revert
                 </Button>
@@ -2219,14 +2481,22 @@ function SaveInputDialog({
   }, [open, initialContent]);
 
   const createMutation = useMutation({
-    mutationFn: () => companySkillsApi.createTestInput(companyId, skillId, { name: name.trim(), content }),
+    mutationFn: () =>
+      companySkillsApi.createTestInput(companyId, skillId, {
+        name: name.trim(),
+        content,
+      }),
     onSuccess: (input) => {
       queryClient.setQueryData<CompanySkillTestInput[]>(
         queryKeys.companySkills.testInputs(companyId, skillId),
         (current) => {
-          const withoutDuplicate = (current ?? []).filter((item) => item.id !== input.id);
-          return [...withoutDuplicate, input].sort((a, b) =>
-            a.name.localeCompare(b.name) || Number(new Date(a.createdAt)) - Number(new Date(b.createdAt)),
+          const withoutDuplicate = (current ?? []).filter(
+            (item) => item.id !== input.id,
+          );
+          return [...withoutDuplicate, input].sort(
+            (a, b) =>
+              a.name.localeCompare(b.name) ||
+              Number(new Date(a.createdAt)) - Number(new Date(b.createdAt)),
           );
         },
       );
@@ -2243,7 +2513,8 @@ function SaveInputDialog({
         <DialogHeader>
           <DialogTitle>Save test input</DialogTitle>
           <DialogDescription>
-            Runs snapshot input at run time — editing later won't change past runs.
+            Runs snapshot input at run time — editing later won't change past
+            runs.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -2255,7 +2526,9 @@ function SaveInputDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder="onboarding/happy-path"
             />
-            <p className="text-xs text-muted-foreground">Use “/” for folders, e.g. onboarding/happy-path</p>
+            <p className="text-xs text-muted-foreground">
+              Use “/” for folders, e.g. onboarding/happy-path
+            </p>
           </div>
           <div className="space-y-1">
             <Label htmlFor="input-content">Content</Label>
@@ -2272,7 +2545,9 @@ function SaveInputDialog({
             Cancel
           </Button>
           <Button
-            disabled={!name.trim() || !content.trim() || createMutation.isPending}
+            disabled={
+              !name.trim() || !content.trim() || createMutation.isPending
+            }
             onClick={() => createMutation.mutate()}
           >
             Save
@@ -2326,10 +2601,10 @@ function RunsPane({
   const onError = useMutationErrorToast();
   const toast = useOptionalToastActions();
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<RunTemplateSelection>(
-    () => loadRunTemplateSelection(companyId),
-  );
-  const [templateDialog, setTemplateDialog] = useState<RunTemplateDialogState>(null);
+  const [selectedTemplateId, setSelectedTemplateId] =
+    useState<RunTemplateSelection>(() => loadRunTemplateSelection(companyId));
+  const [templateDialog, setTemplateDialog] =
+    useState<RunTemplateDialogState>(null);
 
   const agentsQuery = useQuery({
     queryKey: queryKeys.agents.list(companyId),
@@ -2343,10 +2618,13 @@ function RunsPane({
     setSelectedTemplateId(loadRunTemplateSelection(companyId));
   }, [companyId]);
 
-  const updateTemplateSelection = useCallback((selection: RunTemplateSelection) => {
-    setSelectedTemplateId(selection);
-    persistRunTemplateSelection(companyId, selection);
-  }, [companyId]);
+  const updateTemplateSelection = useCallback(
+    (selection: RunTemplateSelection) => {
+      setSelectedTemplateId(selection);
+      persistRunTemplateSelection(companyId, selection);
+    },
+    [companyId],
+  );
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.companySkills.testRunTemplates(companyId),
@@ -2357,7 +2635,10 @@ function RunsPane({
 
   useEffect(() => {
     if (!templatesQuery.isSuccess) return;
-    const resolution = resolveRunTemplateSelection(selectedTemplateId, templates);
+    const resolution = resolveRunTemplateSelection(
+      selectedTemplateId,
+      templates,
+    );
     if (!resolution.recovered) return;
     updateTemplateSelection(resolution.selection);
     toast?.pushToast({
@@ -2377,9 +2658,17 @@ function RunsPane({
 
   const filterInputId = filterInput?.id ?? null;
   const runsQuery = useQuery({
-    queryKey: queryKeys.companySkills.testRuns(companyId, skillId, filterInputId),
+    queryKey: queryKeys.companySkills.testRuns(
+      companyId,
+      skillId,
+      filterInputId,
+    ),
     queryFn: () =>
-      companySkillsApi.testRuns(companyId, skillId, filterInputId ? { inputId: filterInputId } : {}),
+      companySkillsApi.testRuns(
+        companyId,
+        skillId,
+        filterInputId ? { inputId: filterInputId } : {},
+      ),
     enabled: Boolean(companyId && skillId),
     refetchInterval: (query) => {
       const data = query.state.data as CompanySkillTestRun[] | undefined;
@@ -2388,7 +2677,9 @@ function RunsPane({
   });
   const runs = runsQuery.data ?? [];
 
-  const hasInput = adHocMode ? adHocContent.trim().length > 0 : Boolean(selectedInput?.content.trim());
+  const hasInput = adHocMode
+    ? adHocContent.trim().length > 0
+    : Boolean(selectedInput?.content.trim());
   const gate = evaluateRunGate({
     hasAgent: Boolean(selectedAgent),
     hasInput,
@@ -2420,10 +2711,14 @@ function RunsPane({
   });
 
   const updateTemplateMutation = useMutation({
-    mutationFn: ({ templateId, payload }: {
+    mutationFn: ({
+      templateId,
+      payload,
+    }: {
       templateId: string;
       payload: CompanySkillTestRunTemplateUpdateRequest;
-    }) => companySkillsApi.updateTestRunTemplate(companyId, templateId, payload),
+    }) =>
+      companySkillsApi.updateTestRunTemplate(companyId, templateId, payload),
     onSuccess: (template) => {
       setTemplateDialog(null);
       updateTemplateSelection(template.id);
@@ -2440,9 +2735,13 @@ function RunsPane({
   });
 
   const deleteTemplateMutation = useMutation({
-    mutationFn: (templateId: string) => companySkillsApi.deleteTestRunTemplate(companyId, templateId),
+    mutationFn: (templateId: string) =>
+      companySkillsApi.deleteTestRunTemplate(companyId, templateId),
     onSuccess: (template) => {
-      const fallback = resolveRunTemplateSelection(selectedTemplateId, templates.filter((entry) => entry.id !== template.id));
+      const fallback = resolveRunTemplateSelection(
+        selectedTemplateId,
+        templates.filter((entry) => entry.id !== template.id),
+      );
       if (selectedTemplateId === template.id || fallback.recovered) {
         updateTemplateSelection(fallback.selection);
       }
@@ -2458,12 +2757,15 @@ function RunsPane({
     onError: onError("Couldn't delete template"),
   });
 
-  const selectedTemplate = selectedTemplateId === null
-    ? null
-    : templates.find((template) => template.id === selectedTemplateId) ?? null;
-  const selectedTemplateName = selectedTemplateId === null
-    ? "No template"
-    : selectedTemplate?.name ?? "Default test template";
+  const selectedTemplate =
+    selectedTemplateId === null
+      ? null
+      : (templates.find((template) => template.id === selectedTemplateId) ??
+        null);
+  const selectedTemplateName =
+    selectedTemplateId === null
+      ? "No template"
+      : (selectedTemplate?.name ?? "Default test template");
   const runDisabledReason = gate.reason ?? templateGateReason;
 
   const createRunMutation = useMutation({
@@ -2471,21 +2773,38 @@ function RunsPane({
       if (!templatesQuery.isSuccess) {
         throw new Error(templateGateReason ?? "Run templates are not ready.");
       }
-      const resolution = resolveRunTemplateSelection(selectedTemplateId, templates);
+      const resolution = resolveRunTemplateSelection(
+        selectedTemplateId,
+        templates,
+      );
       if (resolution.recovered) {
         updateTemplateSelection(resolution.selection);
-        throw new Error("Selected run template is no longer available. The selection was reset.");
+        throw new Error(
+          "Selected run template is no longer available. The selection was reset.",
+        );
       }
-      return companySkillsApi.createTestRun(companyId, skillId, buildCreateRunRequest({
-        agentId: selectedAgentId!,
-        inputId: adHocMode ? null : selectedInput?.id ?? null,
-        content: adHocMode ? adHocContent : selectedInput ? null : adHocContent,
-        templateId: resolution.selection,
-      }));
+      return companySkillsApi.createTestRun(
+        companyId,
+        skillId,
+        buildCreateRunRequest({
+          agentId: selectedAgentId!,
+          inputId: adHocMode ? null : (selectedInput?.id ?? null),
+          content: adHocMode
+            ? adHocContent
+            : selectedInput
+              ? null
+              : adHocContent,
+          templateId: resolution.selection,
+        }),
+      );
     },
     onSuccess: (run) => {
       queryClient.invalidateQueries({
-        queryKey: queryKeys.companySkills.testRuns(companyId, skillId, filterInputId),
+        queryKey: queryKeys.companySkills.testRuns(
+          companyId,
+          skillId,
+          filterInputId,
+        ),
       });
       onSelectRun(run.id);
     },
@@ -2521,14 +2840,20 @@ function RunsPane({
               <span>
                 <Button
                   size="sm"
-                  disabled={gate.disabled || Boolean(templateGateReason) || createRunMutation.isPending}
+                  disabled={
+                    gate.disabled ||
+                    Boolean(templateGateReason) ||
+                    createRunMutation.isPending
+                  }
                   onClick={() => createRunMutation.mutate()}
                 >
                   <Play className="mr-1.5 h-3.5 w-3.5" /> Run
                 </Button>
               </span>
             </TooltipTrigger>
-            {runDisabledReason && <TooltipContent side="bottom">{runDisabledReason}</TooltipContent>}
+            {runDisabledReason && (
+              <TooltipContent side="bottom">{runDisabledReason}</TooltipContent>
+            )}
           </Tooltip>
         </div>
       }
@@ -2545,12 +2870,16 @@ function RunsPane({
           selectedTemplateName={selectedTemplateName}
           onSelectTemplate={updateTemplateSelection}
           onCreateTemplate={() => setTemplateDialog({ mode: "create" })}
-          onEditTemplate={(template) => setTemplateDialog({ mode: "edit", source: template })}
-          onDuplicateTemplate={(template) => setTemplateDialog({ mode: "create", source: template })}
+          onEditTemplate={(template) =>
+            setTemplateDialog({ mode: "edit", source: template })
+          }
+          onDuplicateTemplate={(template) =>
+            setTemplateDialog({ mode: "create", source: template })
+          }
           onDeleteTemplate={(template) => {
             if (
-              typeof window !== "undefined"
-              && !window.confirm(`Delete run template "${template.name}"?`)
+              typeof window !== "undefined" &&
+              !window.confirm(`Delete run template "${template.name}"?`)
             ) {
               return;
             }
@@ -2558,15 +2887,17 @@ function RunsPane({
           }}
           deletingTemplateId={deleteTemplateMutation.variables ?? null}
           actionPending={
-            createTemplateMutation.isPending
-            || updateTemplateMutation.isPending
-            || deleteTemplateMutation.isPending
+            createTemplateMutation.isPending ||
+            updateTemplateMutation.isPending ||
+            deleteTemplateMutation.isPending
           }
         />
         {filterInput && (
           <div className="px-3 pt-2">
             <FilterBar
-              filters={[{ key: "input", label: "Input", value: filterInput.name }]}
+              filters={[
+                { key: "input", label: "Input", value: filterInput.name },
+              ]}
               onRemove={onClearFilter}
               onClear={onClearFilter}
             />
@@ -2576,7 +2907,10 @@ function RunsPane({
           {runsQuery.isLoading ? (
             <div className="text-xs text-muted-foreground">Loading runs…</div>
           ) : runs.length === 0 ? (
-            <EmptyState icon={FlaskConical} message="No test runs yet. Pick an agent and Run." />
+            <EmptyState
+              icon={FlaskConical}
+              message="No test runs yet. Pick an agent and Run."
+            />
           ) : (
             <div className="space-y-1 rounded-md border border-border p-1">
               {runs.map((run) => (
@@ -2593,13 +2927,18 @@ function RunsPane({
       </div>
       <RunTemplateDialog
         state={templateDialog}
-        pending={createTemplateMutation.isPending || updateTemplateMutation.isPending}
+        pending={
+          createTemplateMutation.isPending || updateTemplateMutation.isPending
+        }
         onOpenChange={(open) => {
           if (!open) setTemplateDialog(null);
         }}
         onSubmit={(payload) => {
           if (templateDialog?.mode === "edit") {
-            updateTemplateMutation.mutate({ templateId: templateDialog.source.id, payload });
+            updateTemplateMutation.mutate({
+              templateId: templateDialog.source.id,
+              payload,
+            });
           } else {
             createTemplateMutation.mutate(payload);
           }
@@ -2655,7 +2994,9 @@ function RunTemplateAdvancedPanel({
   deletingTemplateId: string | null;
   actionPending: boolean;
 }) {
-  const templateGroups = useMemo<readonly SearchableSelectGroup<string, RunTemplateOption>[]>(() => {
+  const templateGroups = useMemo<
+    readonly SearchableSelectGroup<string, RunTemplateOption>[]
+  >(() => {
     const noTemplateOption: RunTemplateOption = {
       key: "no-template",
       value: NO_TEST_RUN_TEMPLATE_STORAGE_VALUE,
@@ -2665,25 +3006,42 @@ function RunTemplateAdvancedPanel({
       builtIn: true,
       searchText: "no template plain input",
     };
-    const toOption = (template: CompanySkillTestRunTemplate): RunTemplateOption => ({
+    const toOption = (
+      template: CompanySkillTestRunTemplate,
+    ): RunTemplateOption => ({
       key: template.id,
       value: template.id,
       label: template.name,
       title: template.name,
       description: template.description,
       builtIn: template.builtIn,
-      searchText: [template.name, template.description ?? "", template.builtIn ? "built in" : "custom"].join(" "),
+      searchText: [
+        template.name,
+        template.description ?? "",
+        template.builtIn ? "built in" : "custom",
+      ].join(" "),
     });
-    const builtIn = templates.filter((template) => template.builtIn).map(toOption);
-    const custom = templates.filter((template) => !template.builtIn).map(toOption);
+    const builtIn = templates
+      .filter((template) => template.builtIn)
+      .map(toOption);
+    const custom = templates
+      .filter((template) => !template.builtIn)
+      .map(toOption);
     return [
-      { id: "built-in", label: "Built in", options: [noTemplateOption, ...builtIn] },
-      ...(custom.length > 0 ? [{ id: "custom", label: "Custom", options: custom }] : []),
+      {
+        id: "built-in",
+        label: "Built in",
+        options: [noTemplateOption, ...builtIn],
+      },
+      ...(custom.length > 0
+        ? [{ id: "custom", label: "Custom", options: custom }]
+        : []),
     ];
   }, [templates]);
 
   const selectedValue = runTemplateOptionValue(selectedTemplateId);
-  const selectedMissing = selectedTemplateId !== null && !selectedTemplate && !templatesLoading;
+  const selectedMissing =
+    selectedTemplateId !== null && !selectedTemplate && !templatesLoading;
   const canEdit = Boolean(selectedTemplate && !selectedTemplate.builtIn);
   const canDuplicate = Boolean(selectedTemplate);
   const canDelete = Boolean(selectedTemplate && !selectedTemplate.builtIn);
@@ -2718,13 +3076,18 @@ function RunTemplateAdvancedPanel({
                 searchPlaceholder="Search templates..."
                 emptyMessage="No templates."
                 contentClassName="w-(--sz-320px)"
-                onValueChange={(value) => onSelectTemplate(runTemplateSelectionFromOption(value))}
+                onValueChange={(value) =>
+                  onSelectTemplate(runTemplateSelectionFromOption(value))
+                }
                 renderValue={(option) => option?.label ?? selectedTemplateName}
                 renderOption={(option, { selected }) => (
                   <span className="flex min-w-0 flex-col">
-                    <span className={cn("truncate", selected && "font-medium")}>{option.label}</span>
+                    <span className={cn("truncate", selected && "font-medium")}>
+                      {option.label}
+                    </span>
                     <span className="truncate text-(length:--text-micro) text-muted-foreground">
-                      {option.description ?? (option.builtIn ? "Built in" : "Custom")}
+                      {option.description ??
+                        (option.builtIn ? "Built in" : "Custom")}
                     </span>
                   </span>
                 )}
@@ -2754,7 +3117,9 @@ function RunTemplateAdvancedPanel({
                     size="icon-sm"
                     aria-label="Edit run template"
                     disabled={!canEdit || actionPending}
-                    onClick={() => selectedTemplate && onEditTemplate(selectedTemplate)}
+                    onClick={() =>
+                      selectedTemplate && onEditTemplate(selectedTemplate)
+                    }
                   >
                     <Pencil />
                   </Button>
@@ -2771,14 +3136,18 @@ function RunTemplateAdvancedPanel({
                     size="icon-sm"
                     aria-label="Duplicate run template"
                     disabled={!canDuplicate || actionPending}
-                    onClick={() => selectedTemplate && onDuplicateTemplate(selectedTemplate)}
+                    onClick={() =>
+                      selectedTemplate && onDuplicateTemplate(selectedTemplate)
+                    }
                   >
                     <Copy />
                   </Button>
                 </span>
               </TooltipTrigger>
               <TooltipContent>
-                {selectedTemplate?.builtIn ? "Duplicate built-in template" : "Duplicate template"}
+                {selectedTemplate?.builtIn
+                  ? "Duplicate built-in template"
+                  : "Duplicate template"}
               </TooltipContent>
             </Tooltip>
             <Tooltip>
@@ -2790,8 +3159,14 @@ function RunTemplateAdvancedPanel({
                     size="icon-sm"
                     aria-label="Delete run template"
                     className="text-destructive hover:text-destructive"
-                    disabled={!canDelete || actionPending || deletingTemplateId === selectedTemplate?.id}
-                    onClick={() => selectedTemplate && onDeleteTemplate(selectedTemplate)}
+                    disabled={
+                      !canDelete ||
+                      actionPending ||
+                      deletingTemplateId === selectedTemplate?.id
+                    }
+                    onClick={() =>
+                      selectedTemplate && onDeleteTemplate(selectedTemplate)
+                    }
                   >
                     <Trash2 />
                   </Button>
@@ -2802,15 +3177,23 @@ function RunTemplateAdvancedPanel({
           </div>
 
           {templatesError ? (
-            <p className="text-xs text-destructive">Run templates could not load.</p>
+            <p className="text-xs text-destructive">
+              Run templates could not load.
+            </p>
           ) : selectedTemplateId === null ? (
-            <p className="text-xs text-muted-foreground">Runs will use only the input text.</p>
+            <p className="text-xs text-muted-foreground">
+              Runs will use only the input text.
+            </p>
           ) : selectedMissing ? (
-            <p className="text-xs text-destructive">Selected template is no longer available.</p>
+            <p className="text-xs text-destructive">
+              Selected template is no longer available.
+            </p>
           ) : selectedTemplate ? (
             <div className="space-y-2">
               {selectedTemplate.description ? (
-                <p className="text-xs text-muted-foreground">{selectedTemplate.description}</p>
+                <p className="text-xs text-muted-foreground">
+                  {selectedTemplate.description}
+                </p>
               ) : null}
               <pre className="max-h-(--sz-240px) overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
                 {selectedTemplate.body}
@@ -2843,19 +3226,27 @@ function RunTemplateDialog({
 
   useEffect(() => {
     if (!state) return;
-    setName(state.mode === "edit" ? source?.name ?? "" : source ? `${source.name} copy` : "");
+    setName(
+      state.mode === "edit"
+        ? (source?.name ?? "")
+        : source
+          ? `${source.name} copy`
+          : "",
+    );
     setDescription(source?.description ?? "");
     setBody(source?.body ?? "");
   }, [source, state]);
 
-  const title = state?.mode === "edit"
-    ? "Edit run template"
-    : source?.builtIn
-      ? "Duplicate built-in template"
-      : "Create run template";
-  const descriptionText = state?.mode === "edit"
-    ? "Update the custom run instructions used by Skills Studio."
-    : "Save reusable run instructions for Skills Studio.";
+  const title =
+    state?.mode === "edit"
+      ? "Edit run template"
+      : source?.builtIn
+        ? "Duplicate built-in template"
+        : "Create run template";
+  const descriptionText =
+    state?.mode === "edit"
+      ? "Update the custom run instructions used by Skills Studio."
+      : "Save reusable run instructions for Skills Studio.";
 
   return (
     <Dialog open={Boolean(state)} onOpenChange={onOpenChange}>
@@ -2892,7 +3283,9 @@ function RunTemplateDialog({
               className="min-h-(--sz-240px) font-mono text-xs leading-5"
             />
             <p className="text-xs text-muted-foreground">
-              Placeholders: {"{{skillName}}"}, {"{{skillKey}}"}, {"{{skillInvocation}}"}, {"{{skillVersion}}"}, {"{{runId}}"}, {"{{issueId}}"}, {"{{outputDocumentKey}}"}.
+              Placeholders: {"{{skillName}}"}, {"{{skillKey}}"},{" "}
+              {"{{skillInvocation}}"}, {"{{skillVersion}}"}, {"{{runId}}"},{" "}
+              {"{{issueId}}"}, {"{{outputDocumentKey}}"}.
             </p>
           </div>
         </div>
@@ -2987,7 +3380,10 @@ function AgentPicker({
                       onSelect(agent.id);
                       setOpen(false);
                     }}
-                    className={cn("flex items-center gap-2", !selectable && "opacity-50")}
+                    className={cn(
+                      "flex items-center gap-2",
+                      !selectable && "opacity-50",
+                    )}
                   >
                     <span
                       className={cn(
@@ -3049,7 +3445,11 @@ function RunDetailView({
     mutationFn: () => companySkillsApi.cancelTestRun(companyId, skillId, runId),
     onSuccess: () =>
       queryClient.invalidateQueries({
-        queryKey: queryKeys.companySkills.testRunDetail(companyId, skillId, runId),
+        queryKey: queryKeys.companySkills.testRunDetail(
+          companyId,
+          skillId,
+          runId,
+        ),
       }),
     onError: onError("Couldn't cancel run"),
   });
@@ -3062,7 +3462,11 @@ function RunDetailView({
     mutationFn: () => {
       const d = detailQuery.data;
       if (!d) throw new Error("Run details are still loading.");
-      return companySkillsApi.createTestRun(companyId, skillId, buildReRunRequest(d));
+      return companySkillsApi.createTestRun(
+        companyId,
+        skillId,
+        buildReRunRequest(d),
+      );
     },
     onSuccess: (run) => {
       queryClient.invalidateQueries({
@@ -3085,11 +3489,20 @@ function RunDetailView({
   });
 
   const detail = detailQuery.data ?? null;
-  const additionalDocuments = useMemo(() => detail ? getRunAdditionalDocuments(detail) : [], [detail]);
-  const rawAttachments = useMemo(() => detail ? getRunRawAttachments(detail) : [], [detail]);
-  const unavailableCopy = useMemo(() => detail ? runHarnessUnavailableCopy(detail) : null, [detail]);
+  const additionalDocuments = useMemo(
+    () => (detail ? getRunAdditionalDocuments(detail) : []),
+    [detail],
+  );
+  const rawAttachments = useMemo(
+    () => (detail ? getRunRawAttachments(detail) : []),
+    [detail],
+  );
+  const unavailableCopy = useMemo(
+    () => (detail ? runHarnessUnavailableCopy(detail) : null),
+    [detail],
+  );
   const mediaGalleryItems = useMemo<GalleryMediaItem[]>(
-    () => detail ? getRunMediaGalleryItems(detail) : [],
+    () => (detail ? getRunMediaGalleryItems(detail) : []),
     [detail],
   );
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -3112,7 +3525,9 @@ function RunDetailView({
 
   const agent = agents.find((a) => a.id === detail.agentId) ?? null;
   const agentName =
-    agent?.name ?? (detail.agentConfigSnapshot?.name as string | undefined) ?? "Agent";
+    agent?.name ??
+    (detail.agentConfigSnapshot?.name as string | undefined) ??
+    "Agent";
   const removed = !agent;
   const outputMode = runOutputMode(detail);
   const nonTerminal = !isTerminalRunStatus(detail.status);
@@ -3123,7 +3538,10 @@ function RunDetailView({
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={runBadgeStatus(detail.status)} />
-          <AgentIdentity agent={agent ?? { id: detail.agentId, name: agentName }} size="xs" />
+          <AgentIdentity
+            agent={agent ?? { id: detail.agentId, name: agentName }}
+            size="xs"
+          />
           {removed && <Badge variant="secondary">removed</Badge>}
           <span className="font-mono text-xs text-muted-foreground">
             v{detail.skillVersion.revisionNumber}
@@ -3135,9 +3553,18 @@ function RunDetailView({
 
         {/* snapshot property block */}
         <div className="rounded-md border border-border text-xs">
-          <PropRow label="Input" value={detail.inputId ? "saved input" : "ad-hoc paste"} />
-          <PropRow label="Template" value={detail.templateName ?? "No template"} />
-          <PropRow label="Skill version" value={`v${detail.skillVersion.revisionNumber}`} />
+          <PropRow
+            label="Input"
+            value={detail.inputId ? "saved input" : "ad-hoc paste"}
+          />
+          <PropRow
+            label="Template"
+            value={detail.templateName ?? "No template"}
+          />
+          <PropRow
+            label="Skill version"
+            value={`v${detail.skillVersion.revisionNumber}`}
+          />
           <PropRow label="Created" value={relativeTime(detail.createdAt)} />
         </div>
 
@@ -3182,11 +3609,12 @@ function RunDetailView({
           onMediaClick={(item) => {
             const meta = item.metadata;
             if (!meta) return;
-            const idx = mediaGalleryItems.findIndex((galleryItem) => (
-              galleryItem.contentPath === meta.contentPath ||
-              galleryItem.id === `work-product-${item.id}` ||
-              galleryItem.id === meta.attachmentId
-            ));
+            const idx = mediaGalleryItems.findIndex(
+              (galleryItem) =>
+                galleryItem.contentPath === meta.contentPath ||
+                galleryItem.id === `work-product-${item.id}` ||
+                galleryItem.id === meta.attachmentId,
+            );
             setGalleryIndex(idx >= 0 ? idx : 0);
             setGalleryOpen(true);
           }}
@@ -3196,9 +3624,11 @@ function RunDetailView({
           <IssueAttachmentsSection
             attachments={rawAttachments}
             onImageClick={(attachment) => {
-              const idx = mediaGalleryItems.findIndex((item) => (
-                item.id === attachment.id || item.contentPath === attachment.contentPath
-              ));
+              const idx = mediaGalleryItems.findIndex(
+                (item) =>
+                  item.id === attachment.id ||
+                  item.contentPath === attachment.contentPath,
+              );
               setGalleryIndex(idx >= 0 ? idx : 0);
               setGalleryOpen(true);
             }}
@@ -3212,7 +3642,11 @@ function RunDetailView({
           agents={agents}
           onAnswered={() =>
             queryClient.invalidateQueries({
-              queryKey: queryKeys.companySkills.testRunDetail(companyId, skillId, runId),
+              queryKey: queryKeys.companySkills.testRunDetail(
+                companyId,
+                skillId,
+                runId,
+              ),
             })
           }
         />
@@ -3249,7 +3683,9 @@ function RunDetailView({
           )}
           {taskLink.enabled && detail.harnessIssue ? (
             <Button variant="link" size="sm" asChild>
-              <Link to={`/issues/${detail.harnessIssue.id}`}>Open test task ↗</Link>
+              <Link to={`/issues/${detail.harnessIssue.id}`}>
+                Open test task ↗
+              </Link>
             </Button>
           ) : (
             <Tooltip>
@@ -3294,20 +3730,33 @@ function RunDocumentsSection({ documents }: { documents: IssueDocument[] }) {
   return (
     <section className="space-y-2">
       <div className="flex items-center gap-2">
-        <FileText className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+        <FileText
+          className="h-3.5 w-3.5 text-muted-foreground"
+          aria-hidden="true"
+        />
         <h3 className="text-sm font-medium text-muted-foreground">Documents</h3>
-        <span className="text-xs text-muted-foreground">{documents.length}</span>
+        <span className="text-xs text-muted-foreground">
+          {documents.length}
+        </span>
       </div>
       <div className="space-y-2">
         {documents.map((document) => (
-          <article key={document.id} className="rounded-md border border-border p-3">
+          <article
+            key={document.id}
+            className="rounded-md border border-border p-3"
+          >
             <div className="mb-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
               <span className="truncate font-medium text-foreground">
                 {document.title ?? document.key}
               </span>
-              <span className="ml-auto shrink-0">{relativeTime(document.updatedAt)}</span>
+              <span className="ml-auto shrink-0">
+                {relativeTime(document.updatedAt)}
+              </span>
             </div>
-            <MarkdownBody className="taskcore-edit-in-place-content text-sm leading-7" softBreaks={false}>
+            <MarkdownBody
+              className="taskcore-edit-in-place-content text-sm leading-7"
+              softBreaks={false}
+            >
               {document.body}
             </MarkdownBody>
           </article>
@@ -3329,7 +3778,9 @@ function InteractionSection({
   onAnswered: () => void;
 }) {
   const harnessIssueId = detail.harnessIssue?.id ?? null;
-  const hasInlineAnswerable = detail.interactions.some((i) => isInteractionAnswerable(i));
+  const hasInlineAnswerable = detail.interactions.some((i) =>
+    isInteractionAnswerable(i),
+  );
 
   // Only fetch the full interaction objects (needed to render answerable cards)
   // when there is at least one pending inline interaction on a live harness issue.
@@ -3337,29 +3788,51 @@ function InteractionSection({
     queryKey: ["skill-studio", "interactions", harnessIssueId],
     queryFn: () => issuesApi.listInteractions(harnessIssueId!),
     enabled: Boolean(harnessIssueId && hasInlineAnswerable),
-    refetchInterval: (query) => interactionReadinessRefetchInterval(query.state.data, hasInlineAnswerable ? POLL_MS : false),
+    refetchInterval: (query) =>
+      interactionReadinessRefetchInterval(
+        query.state.data,
+        hasInlineAnswerable ? POLL_MS : false,
+      ),
   });
   const fullById = useMemo(
     () => new Map((fullQuery.data ?? []).map((i) => [i.id, i])),
     [fullQuery.data],
   );
-  const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  const agentMap = useMemo(
+    () => new Map(agents.map((a) => [a.id, a])),
+    [agents],
+  );
 
   const accept = useMutation({
-    mutationFn: (vars: { interaction: IssueThreadInteraction; optionIds?: string[] }) =>
+    mutationFn: (vars: {
+      interaction: IssueThreadInteraction;
+      optionIds?: string[];
+    }) =>
       issuesApi.acceptInteraction(harnessIssueId!, vars.interaction.id, {
         selectedOptionIds: vars.optionIds,
       }),
     onSuccess: onAnswered,
   });
   const respond = useMutation({
-    mutationFn: (vars: { interaction: AskUserQuestionsInteraction; answers: AskUserQuestionsAnswer[] }) =>
-      issuesApi.respondToInteraction(harnessIssueId!, vars.interaction.id, { answers: vars.answers }),
+    mutationFn: (vars: {
+      interaction: AskUserQuestionsInteraction;
+      answers: AskUserQuestionsAnswer[];
+    }) =>
+      issuesApi.respondToInteraction(harnessIssueId!, vars.interaction.id, {
+        answers: vars.answers,
+      }),
     onSuccess: onAnswered,
   });
   const reject = useMutation({
-    mutationFn: (vars: { interaction: IssueThreadInteraction; reason?: string }) =>
-      issuesApi.rejectInteraction(harnessIssueId!, vars.interaction.id, vars.reason),
+    mutationFn: (vars: {
+      interaction: IssueThreadInteraction;
+      reason?: string;
+    }) =>
+      issuesApi.rejectInteraction(
+        harnessIssueId!,
+        vars.interaction.id,
+        vars.reason,
+      ),
     onSuccess: onAnswered,
   });
 
@@ -3401,7 +3874,9 @@ function InteractionSection({
               trailing={
                 harnessIssueId ? (
                   <Button variant="link" size="xs" asChild>
-                    <Link to={`/issues/${harnessIssueId}`}>Open test task ↗</Link>
+                    <Link to={`/issues/${harnessIssueId}`}>
+                      Open test task ↗
+                    </Link>
                   </Button>
                 ) : null
               }
@@ -3448,24 +3923,45 @@ function VersionHistorySheet({
       // Restore = write each file from the chosen version back, then cut a new
       // head version (immutability: never rewrites history).
       for (const file of version.fileInventory) {
-        await companySkillsApi.updateFile(companyId, skillId, file.path, file.content, { encoding: file.encoding, executable: file.executable ?? false });
+        await companySkillsApi.updateFile(
+          companyId,
+          skillId,
+          file.path,
+          file.content,
+          { encoding: file.encoding, executable: file.executable ?? false },
+        );
       }
       return companySkillsApi.createVersion(companyId, skillId, {
         label: `Restore of v${version.revisionNumber}`,
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.companySkills.versions(companyId, skillId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.companySkills.versions(companyId, skillId),
+      });
       onRestored();
     },
   });
 
   const left = versions.find((v) => v.id === leftId) ?? null;
   const right = versions.find((v) => v.id === rightId) ?? null;
-  const diff = left && right ? buildLineDiff(
-    left.fileInventory.map((f) => `# ${f.path}${f.executable ? " (executable)" : ""}\n${f.encoding === "base64" ? "[Binary asset]" : f.content}`).join("\n\n"),
-    right.fileInventory.map((f) => `# ${f.path}${f.executable ? " (executable)" : ""}\n${f.encoding === "base64" ? "[Binary asset]" : f.content}`).join("\n\n"),
-  ) : null;
+  const diff =
+    left && right
+      ? buildLineDiff(
+          left.fileInventory
+            .map(
+              (f) =>
+                `# ${f.path}${f.executable ? " (executable)" : ""}\n${f.encoding === "base64" ? "[Binary asset]" : f.content}`,
+            )
+            .join("\n\n"),
+          right.fileInventory
+            .map(
+              (f) =>
+                `# ${f.path}${f.executable ? " (executable)" : ""}\n${f.encoding === "base64" ? "[Binary asset]" : f.content}`,
+            )
+            .join("\n\n"),
+        )
+      : null;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -3475,9 +3971,14 @@ function VersionHistorySheet({
         </SheetHeader>
         <div className="mt-3 space-y-2 overflow-auto">
           {versionsQuery.isLoading ? (
-            <div className="text-xs text-muted-foreground">Loading versions…</div>
+            <div className="text-xs text-muted-foreground">
+              Loading versions…
+            </div>
           ) : versions.length === 0 ? (
-            <EmptyState icon={History} message="No versions yet. Save changes to create the first." />
+            <EmptyState
+              icon={History}
+              message="No versions yet. Save changes to create the first."
+            />
           ) : (
             <div className="space-y-1 rounded-md border border-border p-1">
               {versions.map((v) => (
@@ -3506,7 +4007,9 @@ function VersionHistorySheet({
                         restore.mutate(v);
                       }}
                     >
-                      Restore as v{(skill.currentVersion?.revisionNumber ?? v.revisionNumber) + 1}
+                      Restore as v
+                      {(skill.currentVersion?.revisionNumber ??
+                        v.revisionNumber) + 1}
                     </Button>
                   }
                 />
@@ -3524,11 +4027,17 @@ function VersionHistorySheet({
                     key={i}
                     className={cn(
                       "whitespace-pre-wrap",
-                      row.kind === "added" && "bg-green-500/10 text-green-700 dark:text-green-300",
-                      row.kind === "removed" && "bg-red-500/10 text-red-700 dark:text-red-300",
+                      row.kind === "added" &&
+                        "bg-green-500/10 text-green-700 dark:text-green-300",
+                      row.kind === "removed" &&
+                        "bg-red-500/10 text-red-700 dark:text-red-300",
                     )}
                   >
-                    {row.kind === "added" ? "+" : row.kind === "removed" ? "-" : " "}
+                    {row.kind === "added"
+                      ? "+"
+                      : row.kind === "removed"
+                        ? "-"
+                        : " "}
                     {row.text}
                   </div>
                 ))}

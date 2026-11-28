@@ -2,15 +2,23 @@ import { useState, type ReactNode } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Project } from "@taskcore/shared";
-import { ProjectProperties, type ProjectConfigFieldKey, type ProjectFieldSaveState } from "@/components/ProjectProperties";
+import {
+  ProjectProperties,
+  type ProjectConfigFieldKey,
+  type ProjectFieldSaveState,
+} from "@/components/ProjectProperties";
 import { queryKeys } from "@/lib/queryKeys";
 import { storybookProjects } from "../fixtures/taskcoreData";
 
 const COMPANY_ID = "company-storybook";
-const boardProject = storybookProjects.find((project) => project.id === "project-board-ui") ?? storybookProjects[0]!;
+const boardProject =
+  storybookProjects.find((project) => project.id === "project-board-ui") ??
+  storybookProjects[0]!;
 
 function fieldState(field: ProjectConfigFieldKey): ProjectFieldSaveState {
-  return field === "execution_workspace_runtime_provision_command" ? "saved" : "idle";
+  return field === "execution_workspace_runtime_provision_command"
+    ? "saved"
+    : "idle";
 }
 
 function Hydrate({ children }: { children: ReactNode }) {
@@ -70,7 +78,8 @@ function StatefulConcurrency() {
           if (nextPolicy && typeof nextPolicy === "object") {
             setProject((prev) => ({
               ...prev,
-              executionWorkspacePolicy: nextPolicy as Project["executionWorkspacePolicy"],
+              executionWorkspacePolicy:
+                nextPolicy as Project["executionWorkspacePolicy"],
             }));
           }
         }}

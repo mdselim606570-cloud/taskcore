@@ -59,7 +59,10 @@ function OrgTreeNode({
             }}
           >
             <ChevronRight
-              className={cn("h-3 w-3 transition-transform", expanded && "rotate-90")}
+              className={cn(
+                "h-3 w-3 transition-transform",
+                expanded && "rotate-90",
+              )}
             />
           </button>
         ) : (
@@ -99,7 +102,12 @@ export function Org() {
   });
 
   if (!selectedCompanyId) {
-    return <EmptyState icon={GitBranch} message="Select an organization to view org chart." />;
+    return (
+      <EmptyState
+        icon={GitBranch}
+        message="Select an organization to view org chart."
+      />
+    );
   }
 
   if (isLoading) {

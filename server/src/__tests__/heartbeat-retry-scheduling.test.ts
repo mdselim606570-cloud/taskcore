@@ -333,15 +333,13 @@ describeEmbeddedPostgres("heartbeat bounded retry scheduling", () => {
         },
       });
       const issueId = randomUUID();
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Restore fixture",
-          status: "in_progress",
-          assigneeAgentId: agentId,
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Restore fixture",
+        status: "in_progress",
+        assigneeAgentId: agentId,
+      });
       await db
         .update(heartbeatRuns)
         .set({ contextSnapshot: { issueId, wakeReason: "issue_assigned" } })
@@ -746,22 +744,18 @@ describeEmbeddedPostgres("heartbeat bounded retry scheduling", () => {
         .where(eq(heartbeatRuns.id, runId));
       if (gate === "dependency") {
         const blockerId = randomUUID();
-        await db
-          .insert(issues)
-          .values({
-            id: blockerId,
-            companyId,
-            title: "Required work",
-            status: "todo",
-          });
-        await db
-          .insert(issueRelations)
-          .values({
-            companyId,
-            issueId: blockerId,
-            relatedIssueId: issueId,
-            type: "blocks",
-          });
+        await db.insert(issues).values({
+          id: blockerId,
+          companyId,
+          title: "Required work",
+          status: "todo",
+        });
+        await db.insert(issueRelations).values({
+          companyId,
+          issueId: blockerId,
+          relatedIssueId: issueId,
+          type: "blocks",
+        });
       } else if (gate === "disabled") {
         await db
           .update(agents)
@@ -814,26 +808,22 @@ describeEmbeddedPostgres("heartbeat bounded retry scheduling", () => {
         retryRunId = scheduled.run.id;
       }
       if (kind === "interaction") {
-        await db
-          .insert(issueThreadInteractions)
-          .values({
-            companyId,
-            issueId,
-            kind: "ask_user_questions",
-            status: "pending",
-            payload: { version: 1, questions: [] },
-          });
+        await db.insert(issueThreadInteractions).values({
+          companyId,
+          issueId,
+          kind: "ask_user_questions",
+          status: "pending",
+          payload: { version: 1, questions: [] },
+        });
       } else {
         const approvalId = randomUUID();
-        await db
-          .insert(approvals)
-          .values({
-            id: approvalId,
-            companyId,
-            type: "hire_agent",
-            status: "pending",
-            payload: {},
-          });
+        await db.insert(approvals).values({
+          id: approvalId,
+          companyId,
+          type: "hire_agent",
+          status: "pending",
+          payload: {},
+        });
         await db
           .insert(issueApprovals)
           .values({ companyId, issueId, approvalId });
@@ -1154,19 +1144,17 @@ describeEmbeddedPostgres("heartbeat bounded retry scheduling", () => {
         })
         .where(eq(heartbeatRuns.id, f.runId));
       if (variant !== "silent") {
-        await db
-          .insert(heartbeatRunEvents)
-          .values(
-            Array.from({ length: 10 }, (_, n) => ({
-              companyId: f.companyId,
-              runId: f.runId,
-              agentId: f.agentId,
-              seq: n + 1,
-              eventType: "tool.call",
-              stream: "system",
-              payload: { name: "read_file", status: "completed" },
-            })),
-          );
+        await db.insert(heartbeatRunEvents).values(
+          Array.from({ length: 10 }, (_, n) => ({
+            companyId: f.companyId,
+            runId: f.runId,
+            agentId: f.agentId,
+            seq: n + 1,
+            eventType: "tool.call",
+            stream: "system",
+            payload: { name: "read_file", status: "completed" },
+          })),
+        );
         await db
           .update(heartbeatRuns)
           .set({ nextEventSeq: 11 })

@@ -10,11 +10,21 @@ import type {
   FinanceEvent,
   QuotaWindow,
 } from "@taskcore/shared";
-import { AlertTriangle, CheckCircle2, CreditCard, Landmark, ReceiptText, WalletCards } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CreditCard,
+  Landmark,
+  ReceiptText,
+  WalletCards,
+} from "lucide-react";
 import { AccountingModelCard } from "@/components/AccountingModelCard";
 import { BillerSpendCard } from "@/components/BillerSpendCard";
 import { BudgetIncidentCard } from "@/components/BudgetIncidentCard";
-import { BudgetSidebarMarker, type BudgetSidebarMarkerLevel } from "@/components/BudgetSidebarMarker";
+import {
+  BudgetSidebarMarker,
+  type BudgetSidebarMarkerLevel,
+} from "@/components/BudgetSidebarMarker";
 import { ClaudeSubscriptionPanel } from "@/components/ClaudeSubscriptionPanel";
 import { CodexSubscriptionPanel } from "@/components/CodexSubscriptionPanel";
 import { FinanceBillerCard } from "@/components/FinanceBillerCard";
@@ -22,12 +32,19 @@ import { FinanceKindCard } from "@/components/FinanceKindCard";
 import { FinanceTimelineCard } from "@/components/FinanceTimelineCard";
 import { ProviderQuotaCard } from "@/components/ProviderQuotaCard";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 const now = new Date("2026-04-20T12:00:00.000Z");
 const windowStart = new Date("2026-04-01T00:00:00.000Z");
 const windowEnd = new Date("2026-05-01T00:00:00.000Z");
-const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000);
+const at = (minutesAgo: number) =>
+  new Date(now.getTime() - minutesAgo * 60_000);
 
 function Section({
   eyebrow,
@@ -70,7 +87,9 @@ function CaseFrame({
     <div className="space-y-3">
       <div className={`rounded-lg border px-3 py-2 ${toneClasses[tone]}`}>
         <div className="text-sm font-medium text-foreground">{title}</div>
-        <div className="mt-1 text-xs leading-5 text-muted-foreground">{detail}</div>
+        <div className="mt-1 text-xs leading-5 text-muted-foreground">
+          {detail}
+        </div>
       </div>
       {children}
     </div>
@@ -244,34 +263,163 @@ const providerRowsByProvider: Record<string, CostByProviderModel[]> = {
 
 const providerWindowRows: Record<string, CostWindowSpendRow[]> = {
   anthropic: [
-    { provider: "anthropic", biller: "anthropic", window: "5h", windowHours: 5, costCents: 1_240, inputTokens: 82_000, cachedInputTokens: 11_000, outputTokens: 19_000 },
-    { provider: "anthropic", biller: "anthropic", window: "24h", windowHours: 24, costCents: 3_870, inputTokens: 218_000, cachedInputTokens: 32_000, outputTokens: 64_000 },
-    { provider: "anthropic", biller: "anthropic", window: "7d", windowHours: 168, costCents: 11_240, inputTokens: 1_700_000, cachedInputTokens: 245_000, outputTokens: 477_000 },
+    {
+      provider: "anthropic",
+      biller: "anthropic",
+      window: "5h",
+      windowHours: 5,
+      costCents: 1_240,
+      inputTokens: 82_000,
+      cachedInputTokens: 11_000,
+      outputTokens: 19_000,
+    },
+    {
+      provider: "anthropic",
+      biller: "anthropic",
+      window: "24h",
+      windowHours: 24,
+      costCents: 3_870,
+      inputTokens: 218_000,
+      cachedInputTokens: 32_000,
+      outputTokens: 64_000,
+    },
+    {
+      provider: "anthropic",
+      biller: "anthropic",
+      window: "7d",
+      windowHours: 168,
+      costCents: 11_240,
+      inputTokens: 1_700_000,
+      cachedInputTokens: 245_000,
+      outputTokens: 477_000,
+    },
   ],
   openai: [
-    { provider: "openai", biller: "openai", window: "5h", windowHours: 5, costCents: 4_920, inputTokens: 148_000, cachedInputTokens: 18_000, outputTokens: 56_000 },
-    { provider: "openai", biller: "openai", window: "24h", windowHours: 24, costCents: 10_430, inputTokens: 398_000, cachedInputTokens: 52_000, outputTokens: 130_000 },
-    { provider: "openai", biller: "openai", window: "7d", windowHours: 168, costCents: 18_900, inputTokens: 1_670_000, cachedInputTokens: 255_000, outputTokens: 568_000 },
+    {
+      provider: "openai",
+      biller: "openai",
+      window: "5h",
+      windowHours: 5,
+      costCents: 4_920,
+      inputTokens: 148_000,
+      cachedInputTokens: 18_000,
+      outputTokens: 56_000,
+    },
+    {
+      provider: "openai",
+      biller: "openai",
+      window: "24h",
+      windowHours: 24,
+      costCents: 10_430,
+      inputTokens: 398_000,
+      cachedInputTokens: 52_000,
+      outputTokens: 130_000,
+    },
+    {
+      provider: "openai",
+      biller: "openai",
+      window: "7d",
+      windowHours: 168,
+      costCents: 18_900,
+      inputTokens: 1_670_000,
+      cachedInputTokens: 255_000,
+      outputTokens: 568_000,
+    },
   ],
   openrouter: [
-    { provider: "openrouter", biller: "openrouter", window: "5h", windowHours: 5, costCents: 7_880, inputTokens: 210_000, cachedInputTokens: 20_000, outputTokens: 73_000 },
-    { provider: "openrouter", biller: "openrouter", window: "24h", windowHours: 24, costCents: 14_630, inputTokens: 506_000, cachedInputTokens: 51_000, outputTokens: 150_000 },
-    { provider: "openrouter", biller: "openrouter", window: "7d", windowHours: 168, costCents: 31_560, inputTokens: 1_190_000, cachedInputTokens: 164_000, outputTokens: 338_000 },
+    {
+      provider: "openrouter",
+      biller: "openrouter",
+      window: "5h",
+      windowHours: 5,
+      costCents: 7_880,
+      inputTokens: 210_000,
+      cachedInputTokens: 20_000,
+      outputTokens: 73_000,
+    },
+    {
+      provider: "openrouter",
+      biller: "openrouter",
+      window: "24h",
+      windowHours: 24,
+      costCents: 14_630,
+      inputTokens: 506_000,
+      cachedInputTokens: 51_000,
+      outputTokens: 150_000,
+    },
+    {
+      provider: "openrouter",
+      biller: "openrouter",
+      window: "7d",
+      windowHours: 168,
+      costCents: 31_560,
+      inputTokens: 1_190_000,
+      cachedInputTokens: 164_000,
+      outputTokens: 338_000,
+    },
   ],
 };
 
 const claudeQuotaWindows: QuotaWindow[] = [
-  { label: "Current session", usedPercent: 46, resetsAt: at(-180).toISOString(), valueLabel: null, detail: "Healthy session headroom for review tasks." },
-  { label: "Current week all models", usedPercent: 74, resetsAt: at(-5_300).toISOString(), valueLabel: null, detail: "Warning threshold after the release documentation run." },
-  { label: "Current week Opus only", usedPercent: 92, resetsAt: at(-5_300).toISOString(), valueLabel: null, detail: "Critical model-specific budget: route default work to Sonnet." },
-  { label: "Extra usage", usedPercent: null, resetsAt: null, valueLabel: "$18.40 overage", detail: "Overage billing is enabled for board-approved release checks." },
+  {
+    label: "Current session",
+    usedPercent: 46,
+    resetsAt: at(-180).toISOString(),
+    valueLabel: null,
+    detail: "Healthy session headroom for review tasks.",
+  },
+  {
+    label: "Current week all models",
+    usedPercent: 74,
+    resetsAt: at(-5_300).toISOString(),
+    valueLabel: null,
+    detail: "Warning threshold after the release documentation run.",
+  },
+  {
+    label: "Current week Opus only",
+    usedPercent: 92,
+    resetsAt: at(-5_300).toISOString(),
+    valueLabel: null,
+    detail: "Critical model-specific budget: route default work to Sonnet.",
+  },
+  {
+    label: "Extra usage",
+    usedPercent: null,
+    resetsAt: null,
+    valueLabel: "$18.40 overage",
+    detail: "Overage billing is enabled for board-approved release checks.",
+  },
 ];
 
 const codexQuotaWindows: QuotaWindow[] = [
-  { label: "5h limit", usedPercent: 38, resetsAt: at(-92).toISOString(), valueLabel: null, detail: "Healthy short-window capacity." },
-  { label: "Weekly limit", usedPercent: 83, resetsAt: at(-4_720).toISOString(), valueLabel: null, detail: "Warning: schedule high-context follow-ups after reset." },
-  { label: "Credits", usedPercent: null, resetsAt: null, valueLabel: "$61.25 remaining", detail: "Credit balance after subscription-covered runs." },
-  { label: "GPT-5.3 Codex Spark weekly limit", usedPercent: 96, resetsAt: at(-4_720).toISOString(), valueLabel: null, detail: "Critical model window for Spark-heavy story generation." },
+  {
+    label: "5h limit",
+    usedPercent: 38,
+    resetsAt: at(-92).toISOString(),
+    valueLabel: null,
+    detail: "Healthy short-window capacity.",
+  },
+  {
+    label: "Weekly limit",
+    usedPercent: 83,
+    resetsAt: at(-4_720).toISOString(),
+    valueLabel: null,
+    detail: "Warning: schedule high-context follow-ups after reset.",
+  },
+  {
+    label: "Credits",
+    usedPercent: null,
+    resetsAt: null,
+    valueLabel: "$61.25 remaining",
+    detail: "Credit balance after subscription-covered runs.",
+  },
+  {
+    label: "GPT-5.3 Codex Spark weekly limit",
+    usedPercent: 96,
+    resetsAt: at(-4_720).toISOString(),
+    valueLabel: null,
+    detail: "Critical model window for Spark-heavy story generation.",
+  },
 ];
 
 const billerSpendRows: Array<{
@@ -420,7 +568,8 @@ const financeTimelineRows: FinanceEvent[] = [
     heartbeatRunId: null,
     costEventId: null,
     billingCode: "product",
-    description: "Monthly ChatGPT/Codex business plan charge for engineering agents.",
+    description:
+      "Monthly ChatGPT/Codex business plan charge for engineering agents.",
     eventKind: "platform_fee",
     direction: "debit",
     biller: "openai",
@@ -566,10 +715,14 @@ function BudgetFinanceMatrix() {
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div>
               <div className="taskcore-story__label">Budget and finance</div>
-              <h1 className="mt-2 text-3xl font-semibold tracking-tight">Spend controls, quotas, and accounting surfaces</h1>
+              <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+                Spend controls, quotas, and accounting surfaces
+              </h1>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-                Fixture-backed coverage for the board's cost-control components: active incidents, sidebar budget markers,
-                provider quotas, biller allocation, account-level finance events, and subscription quota windows.
+                Fixture-backed coverage for the board's cost-control components:
+                active incidents, sidebar budget markers, provider quotas,
+                biller allocation, account-level finance events, and
+                subscription quota windows.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -580,23 +733,38 @@ function BudgetFinanceMatrix() {
           </div>
         </section>
 
-        <Section eyebrow="Incidents" title="BudgetIncidentCard resolution, pending, and escalated states">
+        <Section
+          eyebrow="Incidents"
+          title="BudgetIncidentCard resolution, pending, and escalated states"
+        >
           <div className="grid gap-5 xl:grid-cols-3">
-            <CaseFrame title="Resolved raise-and-resume" detail="Approval approved and incident resolved after the budget was raised." tone="healthy">
+            <CaseFrame
+              title="Resolved raise-and-resume"
+              detail="Approval approved and incident resolved after the budget was raised."
+              tone="healthy"
+            >
               <BudgetIncidentCard
                 incident={budgetIncidents[0]!}
                 onKeepPaused={() => undefined}
                 onRaiseAndResume={() => undefined}
               />
             </CaseFrame>
-            <CaseFrame title="Pending board decision" detail="Project execution is paused while a budget approval waits for review." tone="warning">
+            <CaseFrame
+              title="Pending board decision"
+              detail="Project execution is paused while a budget approval waits for review."
+              tone="warning"
+            >
               <BudgetIncidentCard
                 incident={budgetIncidents[1]!}
                 onKeepPaused={() => undefined}
                 onRaiseAndResume={() => undefined}
               />
             </CaseFrame>
-            <CaseFrame title="Escalated hard stop" detail="Company spend exceeded the cap and the first approval needs revision." tone="critical">
+            <CaseFrame
+              title="Escalated hard stop"
+              detail="Company spend exceeded the cap and the first approval needs revision."
+              tone="critical"
+            >
               <BudgetIncidentCard
                 incident={budgetIncidents[2]!}
                 onKeepPaused={() => undefined}
@@ -606,19 +774,30 @@ function BudgetFinanceMatrix() {
           </div>
         </Section>
 
-        <Section eyebrow="Sidebar" title="BudgetSidebarMarker healthy, warning, and critical indicators">
+        <Section
+          eyebrow="Sidebar"
+          title="BudgetSidebarMarker healthy, warning, and critical indicators"
+        >
           <div className="grid gap-4 md:grid-cols-3">
             {sidebarMarkers.map((marker) => {
               const Icon = marker.icon;
               return (
-                <div key={marker.level} className="rounded-lg border border-border bg-background/70 p-4">
+                <div
+                  key={marker.level}
+                  className="rounded-lg border border-border bg-background/70 p-4"
+                >
                   <div className="flex items-center gap-3">
                     <Icon className="h-4 w-4 text-muted-foreground" />
                     <div className="min-w-0">
                       <div className="text-sm font-medium">{marker.label}</div>
-                      <div className="text-xs text-muted-foreground">{marker.detail}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {marker.detail}
+                      </div>
                     </div>
-                    <BudgetSidebarMarker level={marker.level} title={`${marker.label} budget indicator`} />
+                    <BudgetSidebarMarker
+                      level={marker.level}
+                      title={`${marker.label} budget indicator`}
+                    />
                   </div>
                 </div>
               );
@@ -626,9 +805,16 @@ function BudgetFinanceMatrix() {
           </div>
         </Section>
 
-        <Section eyebrow="Providers" title="ProviderQuotaCard usage bars and subscription quota windows">
+        <Section
+          eyebrow="Providers"
+          title="ProviderQuotaCard usage bars and subscription quota windows"
+        >
           <div className="grid gap-5 xl:grid-cols-3">
-            <CaseFrame title="Healthy provider" detail="Anthropic subscription usage still has room in short and weekly windows." tone="healthy">
+            <CaseFrame
+              title="Healthy provider"
+              detail="Anthropic subscription usage still has room in short and weekly windows."
+              tone="healthy"
+            >
               <ProviderQuotaCard
                 provider="anthropic"
                 rows={providerRowsByProvider.anthropic}
@@ -641,7 +827,11 @@ function BudgetFinanceMatrix() {
                 quotaSource="anthropic-oauth"
               />
             </CaseFrame>
-            <CaseFrame title="Warning provider" detail="Codex weekly usage is high and subscription overage has started." tone="warning">
+            <CaseFrame
+              title="Warning provider"
+              detail="Codex weekly usage is high and subscription overage has started."
+              tone="warning"
+            >
               <ProviderQuotaCard
                 provider="openai"
                 rows={providerRowsByProvider.openai}
@@ -654,7 +844,11 @@ function BudgetFinanceMatrix() {
                 quotaSource="codex-rpc"
               />
             </CaseFrame>
-            <CaseFrame title="Critical biller" detail="OpenRouter credits are beyond the monthly allocation and show deficit treatment." tone="critical">
+            <CaseFrame
+              title="Critical biller"
+              detail="OpenRouter credits are beyond the monthly allocation and show deficit treatment."
+              tone="critical"
+            >
               <ProviderQuotaCard
                 provider="openrouter"
                 rows={providerRowsByProvider.openrouter}
@@ -664,8 +858,20 @@ function BudgetFinanceMatrix() {
                 windowRows={providerWindowRows.openrouter}
                 showDeficitNotch
                 quotaWindows={[
-                  { label: "Credits", usedPercent: 97, resetsAt: null, valueLabel: "$8.17 remaining", detail: "Critical credit balance before next top-up." },
-                  { label: "Requests", usedPercent: 89, resetsAt: at(-520).toISOString(), valueLabel: null, detail: "Warning-level gateway request window." },
+                  {
+                    label: "Credits",
+                    usedPercent: 97,
+                    resetsAt: null,
+                    valueLabel: "$8.17 remaining",
+                    detail: "Critical credit balance before next top-up.",
+                  },
+                  {
+                    label: "Requests",
+                    usedPercent: 89,
+                    resetsAt: at(-520).toISOString(),
+                    valueLabel: null,
+                    detail: "Warning-level gateway request window.",
+                  },
                 ]}
                 quotaSource="openrouter"
               />
@@ -673,11 +879,17 @@ function BudgetFinanceMatrix() {
           </div>
         </Section>
 
-        <Section eyebrow="Accounting" title="AccountingModelCard cost allocation reference">
+        <Section
+          eyebrow="Accounting"
+          title="AccountingModelCard cost allocation reference"
+        >
           <AccountingModelCard />
         </Section>
 
-        <Section eyebrow="Billers" title="BillerSpendCard period comparison and upstream provider split">
+        <Section
+          eyebrow="Billers"
+          title="BillerSpendCard period comparison and upstream provider split"
+        >
           <div className="grid gap-5 xl:grid-cols-3">
             {billerSpendRows.map((entry) => (
               <CaseFrame
@@ -698,7 +910,10 @@ function BudgetFinanceMatrix() {
           </div>
         </Section>
 
-        <Section eyebrow="Finance" title="FinanceBillerCard, FinanceKindCard, and invoice timeline">
+        <Section
+          eyebrow="Finance"
+          title="FinanceBillerCard, FinanceKindCard, and invoice timeline"
+        >
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
             <div className="space-y-5">
               <div className="grid gap-5 md:grid-cols-2">
@@ -716,7 +931,10 @@ function BudgetFinanceMatrix() {
                     <ReceiptText className="h-4 w-4" />
                     Category fixtures
                   </CardTitle>
-                  <CardDescription>Compute, storage, and API-style finance rows are represented by provisioned capacity, log storage, and inference charges.</CardDescription>
+                  <CardDescription>
+                    Compute, storage, and API-style finance rows are represented
+                    by provisioned capacity, log storage, and inference charges.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3 text-sm sm:grid-cols-3 xl:grid-cols-1">
                   {[
@@ -726,12 +944,17 @@ function BudgetFinanceMatrix() {
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
-                      <div key={item.label} className="flex items-center justify-between gap-3 border border-border p-3">
+                      <div
+                        key={item.label}
+                        className="flex items-center justify-between gap-3 border border-border p-3"
+                      >
                         <span className="inline-flex items-center gap-2 text-muted-foreground">
                           <Icon className="h-4 w-4" />
                           {item.label}
                         </span>
-                        <span className="font-mono font-medium">{item.value}</span>
+                        <span className="font-mono font-medium">
+                          {item.value}
+                        </span>
                       </div>
                     );
                   })}
@@ -741,10 +964,19 @@ function BudgetFinanceMatrix() {
           </div>
         </Section>
 
-        <Section eyebrow="Subscriptions" title="ClaudeSubscriptionPanel and CodexSubscriptionPanel status windows">
+        <Section
+          eyebrow="Subscriptions"
+          title="ClaudeSubscriptionPanel and CodexSubscriptionPanel status windows"
+        >
           <div className="grid gap-5 xl:grid-cols-2">
-            <ClaudeSubscriptionPanel windows={claudeQuotaWindows} source="anthropic-oauth" />
-            <CodexSubscriptionPanel windows={codexQuotaWindows} source="codex-rpc" />
+            <ClaudeSubscriptionPanel
+              windows={claudeQuotaWindows}
+              source="anthropic-oauth"
+            />
+            <CodexSubscriptionPanel
+              windows={codexQuotaWindows}
+              source="codex-rpc"
+            />
           </div>
           <div className="mt-5 grid gap-5 xl:grid-cols-2">
             <ClaudeSubscriptionPanel

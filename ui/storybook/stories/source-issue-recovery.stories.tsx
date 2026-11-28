@@ -1,14 +1,33 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ReactNode } from "react";
-import type { IssueRecoveryAction, IssueRelationIssueSummary } from "@taskcore/shared";
-import { Eye, ExternalLink, OctagonAlert, RefreshCw, TriangleAlert } from "lucide-react";
+import type {
+  IssueRecoveryAction,
+  IssueRelationIssueSummary,
+} from "@taskcore/shared";
+import {
+  Eye,
+  ExternalLink,
+  OctagonAlert,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
 import { IssueRecoveryActionCard } from "@/components/IssueRecoveryActionCard";
 import { IssueRow } from "@/components/IssueRow";
 import { IssueBlockedNotice } from "@/components/IssueBlockedNotice";
-import { storybookAgentMap, storybookAgents, createIssue } from "../fixtures/taskcoreData";
+import {
+  storybookAgentMap,
+  storybookAgents,
+  createIssue,
+} from "../fixtures/taskcoreData";
 
-const claudeAgent = storybookAgents.find((agent) => agent.name.toLowerCase().startsWith("claude")) ?? storybookAgents[0]!;
-const codexAgent = storybookAgents.find((agent) => agent.name.toLowerCase().startsWith("codex")) ?? storybookAgents[0]!;
+const claudeAgent =
+  storybookAgents.find((agent) =>
+    agent.name.toLowerCase().startsWith("claude"),
+  ) ?? storybookAgents[0]!;
+const codexAgent =
+  storybookAgents.find((agent) =>
+    agent.name.toLowerCase().startsWith("codex"),
+  ) ?? storybookAgents[0]!;
 // The recovery lane must be shown by an agent that is genuinely not the source owner,
 // otherwise the "separate roles" story cannot demonstrate anything.
 const managerAgent =
@@ -16,7 +35,15 @@ const managerAgent =
   storybookAgents.find((agent) => agent.id !== codexAgent.id) ??
   codexAgent;
 
-function StoryFrame({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+function StoryFrame({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
     <main className="min-h-screen bg-background p-4 text-foreground sm:p-8">
       <div className="mx-auto max-w-5xl space-y-5">
@@ -26,7 +53,9 @@ function StoryFrame({ title, description, children }: { title: string; descripti
           </div>
           <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
           {description ? (
-            <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{description}</p>
+            <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
+              {description}
+            </p>
           ) : null}
         </header>
         {children}
@@ -35,7 +64,9 @@ function StoryFrame({ title, description, children }: { title: string; descripti
   );
 }
 
-function buildAction(overrides: Partial<IssueRecoveryAction> = {}): IssueRecoveryAction {
+function buildAction(
+  overrides: Partial<IssueRecoveryAction> = {},
+): IssueRecoveryAction {
   return {
     id: "00000000-0000-0000-0000-0000000000aa",
     companyId: "company-storybook",
@@ -51,11 +82,13 @@ function buildAction(overrides: Partial<IssueRecoveryAction> = {}): IssueRecover
     cause: "missing_disposition",
     fingerprint: "fp",
     evidence: {
-      summary: "Run finished without picking a disposition. The PR has tests passing on CI.",
+      summary:
+        "Run finished without picking a disposition. The PR has tests passing on CI.",
       sourceRunId: "7accd7a4-c9ca-4db2-9233-3228a037cc09",
       correctiveRunId: "2606404d-3859-4142-ba37-3228a037cc09",
     },
-    nextAction: "Choose and record a valid issue disposition without copying transcript content.",
+    nextAction:
+      "Choose and record a valid issue disposition without copying transcript content.",
     wakePolicy: { type: "wake_owner" },
     monitorPolicy: null,
     attemptCount: 1,
@@ -71,10 +104,17 @@ function buildAction(overrides: Partial<IssueRecoveryAction> = {}): IssueRecover
   };
 }
 
-function CardPanel({ caption, action, forcedState, canFalsePositive }: {
+function CardPanel({
+  caption,
+  action,
+  forcedState,
+  canFalsePositive,
+}: {
   caption: string;
   action: IssueRecoveryAction;
-  forcedState?: React.ComponentProps<typeof IssueRecoveryActionCard>["forcedState"];
+  forcedState?: React.ComponentProps<
+    typeof IssueRecoveryActionCard
+  >["forcedState"];
   canFalsePositive?: boolean;
 }) {
   return (
@@ -96,7 +136,11 @@ function CardPanel({ caption, action, forcedState, canFalsePositive }: {
 function AllStatesPanel() {
   return (
     <div className="grid gap-5 lg:grid-cols-1">
-      <CardPanel caption="State 1 · Recovery needed (default)" action={buildAction()} canFalsePositive />
+      <CardPanel
+        caption="State 1 · Recovery needed (default)"
+        action={buildAction()}
+        canFalsePositive
+      />
       <CardPanel
         caption="State 2 · Recovery in progress"
         action={buildAction({ outcome: "delegated", attemptCount: 2 })}
@@ -108,8 +152,12 @@ function AllStatesPanel() {
         action={buildAction({
           kind: "active_run_watchdog",
           wakePolicy: { type: "monitor", intervalLabel: "in 4m" },
-          evidence: { summary: "The active run has been silent for 7 minutes. Last log: 'continuing checks…'" },
-          nextAction: "Observe the active run; intervene only if the silence persists past timeout.",
+          evidence: {
+            summary:
+              "The active run has been silent for 7 minutes. Last log: 'continuing checks…'",
+          },
+          nextAction:
+            "Observe the active run; intervene only if the silence persists past timeout.",
         })}
       />
       <CardPanel
@@ -119,10 +167,12 @@ function AllStatesPanel() {
           attemptCount: 3,
           wakePolicy: { type: "board_escalation" },
           evidence: {
-            summary: "Three corrective wakes failed. The recovery owner has not produced a disposition.",
+            summary:
+              "Three corrective wakes failed. The recovery owner has not produced a disposition.",
             sourceRunId: "7accd7a4-c9ca-4db2-9233-3228a037cc09",
           },
-          nextAction: "Board operator: assign an invokable owner or record a manual resolution.",
+          nextAction:
+            "Board operator: assign an invokable owner or record a manual resolution.",
         })}
         canFalsePositive
       />
@@ -214,7 +264,8 @@ function buildSourceLaneAction(overrides: Partial<IssueRecoveryAction> = {}) {
     returnOwnerAgentId: codexAgent.id,
     fingerprint: "disposition_repair:v1:9f2c",
     evidence: {
-      summary: "The run parked on a review wait, but no reviewer, approval, or monitor exists.",
+      summary:
+        "The run parked on a review wait, but no reviewer, approval, or monitor exists.",
       sourceRunId: "7accd7a4-c9ca-4db2-9233-3228a037cc09",
     },
     nextAction:
@@ -242,7 +293,8 @@ function buildRecoveryLaneAction(overrides: Partial<IssueRecoveryAction> = {}) {
     nextAction:
       "Repair the source issue disposition or request an explicit reassignment decision without taking source ownership.",
     evidence: {
-      summary: "Five original-owner repair attempts finished without a durable source change.",
+      summary:
+        "Five original-owner repair attempts finished without a durable source change.",
       sourceAttemptCount: 5,
       sourceMaxAttempts: 5,
       terminalReason: "disposition_repair_attempts_exhausted",
@@ -409,13 +461,18 @@ function BlockerNoticePanel() {
   );
 }
 
-type RunCardRecoveryState = "needed" | "in_progress" | "observe_only" | "escalated";
+type RunCardRecoveryState =
+  "needed" | "in_progress" | "observe_only" | "escalated";
 
-const RUN_CARD_RECOVERY_TONE: Record<RunCardRecoveryState, { icon: typeof TriangleAlert; label: string; className: string }> = {
+const RUN_CARD_RECOVERY_TONE: Record<
+  RunCardRecoveryState,
+  { icon: typeof TriangleAlert; label: string; className: string }
+> = {
   needed: {
     icon: TriangleAlert,
     label: "Recovery needed",
-    className: "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+    className:
+      "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300",
   },
   in_progress: {
     icon: RefreshCw,
@@ -487,7 +544,9 @@ function ActiveRunCardMock({
           </div>
         </div>
       </div>
-      <div className="flex-1 px-3 py-2 text-[11px] text-muted-foreground">Live transcript…</div>
+      <div className="flex-1 px-3 py-2 text-[11px] text-muted-foreground">
+        Live transcript…
+      </div>
     </div>
   );
 }

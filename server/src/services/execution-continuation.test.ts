@@ -163,39 +163,37 @@ const support = await getEmbeddedPostgresTestSupport();
     });
     it("loads authenticated human answers from stored resolver identity", async () => {
       const answerId = randomUUID();
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: answerId,
-          companyId,
-          issueId,
-          kind: "ask_user_questions",
-          status: "answered",
-          resolvedByUserId: "local-board",
-          resolvedAt: new Date(),
-          payload: {
-            version: 1,
-            questions: [
-              {
-                id: "scope",
-                prompt: "Which scope?",
-                selectionMode: "single",
-                options: [{ id: "answer", label: "Answer", freeText: true }],
-              },
-            ],
-          },
-          result: {
-            version: 1,
-            answers: [
-              {
-                questionId: "scope",
-                optionIds: [],
-                otherText: "Plan Amber instead.",
-              },
-            ],
-            summaryMarkdown: "Generated summary is not human authority",
-          },
-        });
+      await db.insert(issueThreadInteractions).values({
+        id: answerId,
+        companyId,
+        issueId,
+        kind: "ask_user_questions",
+        status: "answered",
+        resolvedByUserId: "local-board",
+        resolvedAt: new Date(),
+        payload: {
+          version: 1,
+          questions: [
+            {
+              id: "scope",
+              prompt: "Which scope?",
+              selectionMode: "single",
+              options: [{ id: "answer", label: "Answer", freeText: true }],
+            },
+          ],
+        },
+        result: {
+          version: 1,
+          answers: [
+            {
+              questionId: "scope",
+              optionIds: [],
+              otherText: "Plan Amber instead.",
+            },
+          ],
+          summaryMarkdown: "Generated summary is not human authority",
+        },
+      });
       try {
         const envelope = await build();
         expect(envelope.humanResponses).toEqual([
@@ -225,15 +223,13 @@ const support = await getEmbeddedPostgresTestSupport();
     });
     it("carries completed work across an agent handoff using the interrupted run", async () => {
       const nextAgentId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: nextAgentId,
-          companyId,
-          name: "Replacement",
-          role: "engineer",
-          adapterType: "taskcore_runner",
-        });
+      await db.insert(agents).values({
+        id: nextAgentId,
+        companyId,
+        name: "Replacement",
+        role: "engineer",
+        adapterType: "taskcore_runner",
+      });
       await db
         .update(issues)
         .set({ assigneeAgentId: nextAgentId })
@@ -379,17 +375,15 @@ const support = await getEmbeddedPostgresTestSupport();
           createdAt: new Date("2026-09-08T10:00:00Z"),
         })
         .where(eq(heartbeatRuns.id, runId));
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: rejectedId,
-          companyId,
-          agentId,
-          status: "cancelled",
-          errorCode: "execution_reconciliation_required",
-          contextSnapshot: { issueId },
-          createdAt: new Date("2026-09-08T11:00:00Z"),
-        });
+      await db.insert(heartbeatRuns).values({
+        id: rejectedId,
+        companyId,
+        agentId,
+        status: "cancelled",
+        errorCode: "execution_reconciliation_required",
+        contextSnapshot: { issueId },
+        createdAt: new Date("2026-09-08T11:00:00Z"),
+      });
       try {
         const envelope = await build();
         expect(envelope.interruptedRunId).toBe(runId);
@@ -452,18 +446,16 @@ const support = await getEmbeddedPostgresTestSupport();
 
     it("keeps Local CLI run-authored comments as history without promoting them to human direction", async () => {
       const id = randomUUID();
-      await db
-        .insert(issueComments)
-        .values({
-          id,
-          companyId,
-          issueId,
-          authorType: "user",
-          authorUserId: "local-board",
-          createdByRunId: runId,
-          body: "Agent progress: Notion is done.",
-          createdAt: new Date("2026-09-08T11:00:00Z"),
-        });
+      await db.insert(issueComments).values({
+        id,
+        companyId,
+        issueId,
+        authorType: "user",
+        authorUserId: "local-board",
+        createdByRunId: runId,
+        body: "Agent progress: Notion is done.",
+        createdAt: new Date("2026-09-08T11:00:00Z"),
+      });
       try {
         const context = await build();
         expect(context.objective).toBe(
@@ -621,16 +613,14 @@ const support = await getEmbeddedPostgresTestSupport();
               kind === "ordinary" ? "manual" : "onboarding_first_task",
           })
           .where(eq(issues.id, issueId));
-        await db
-          .insert(issues)
-          .values({
-            id: childId,
-            companyId,
-            parentId: issueId,
-            title: "Saved result",
-            status: kind === "unfinished-child" ? "in_progress" : "done",
-            assigneeAgentId: agentId,
-          });
+        await db.insert(issues).values({
+          id: childId,
+          companyId,
+          parentId: issueId,
+          title: "Saved result",
+          status: kind === "unfinished-child" ? "in_progress" : "done",
+          assigneeAgentId: agentId,
+        });
         const report = () =>
           buildExecutionContinuation({
             db,

@@ -815,15 +815,13 @@ describeEmbeddedPostgres("tool gateway acceptance", () => {
       );
       const agent = await createAgent(db, company.id);
       await allowAllToolsForAgent(db, company.id, agent.id);
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: company.id,
-          principalType: "user",
-          principalId: "test-user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: "test-user",
+        status: "active",
+        membershipRole: "member",
+      });
       const testCall = await gateway.executeTestCall({
         companyId: company.id,
         connectionId: connection.id,
@@ -1967,15 +1965,13 @@ describeEmbeddedPostgres("tool gateway acceptance", () => {
       title: "Read",
     });
     const profile = await allowToolsForAgent(db, company.id, agent.id, []);
-    await db
-      .insert(toolProfileEntries)
-      .values({
-        companyId: company.id,
-        profileId: profile.id,
-        selectorType: "catalog_entry",
-        effect: "include",
-        catalogEntryId: remote.catalogEntry.id,
-      });
+    await db.insert(toolProfileEntries).values({
+      companyId: company.id,
+      profileId: profile.id,
+      selectorType: "catalog_entry",
+      effect: "include",
+      catalogEntryId: remote.catalogEntry.id,
+    });
     const remoteHttpRequest = vi.fn();
     const gateway = createTestToolGatewayService(db, { remoteHttpRequest });
     const session = await gateway.createSession({
@@ -6835,17 +6831,15 @@ rl.on("line", (line) => {
       lifecycleType: "app_connected",
     });
 
-    const firstPage = await request(app)
-      .get("/api/tool-gateway/audit")
-      .query({
-        companyId: company.id,
-        gateway: gateway!.id,
-        app: connection!.id,
-        agent: agent.id,
-        outcome: "allowed",
-        window: "24h",
-        limit: 1,
-      });
+    const firstPage = await request(app).get("/api/tool-gateway/audit").query({
+      companyId: company.id,
+      gateway: gateway!.id,
+      app: connection!.id,
+      agent: agent.id,
+      outcome: "allowed",
+      window: "24h",
+      limit: 1,
+    });
     expect(firstPage.status).toBe(200);
     expect(firstPage.body.events).toEqual([
       expect.objectContaining({
@@ -6893,13 +6887,11 @@ rl.on("line", (line) => {
     expect(secondPage.body.nextCursor).toBeNull();
 
     // Free-text search resolves against the raw tool name server-side.
-    const byToolName = await request(app)
-      .get("/api/tool-gateway/audit")
-      .query({
-        companyId: company.id,
-        window: "24h",
-        search: "delete_everything",
-      });
+    const byToolName = await request(app).get("/api/tool-gateway/audit").query({
+      companyId: company.id,
+      window: "24h",
+      search: "delete_everything",
+    });
     expect(byToolName.status).toBe(200);
     expect(byToolName.body.events).toEqual([
       expect.objectContaining({

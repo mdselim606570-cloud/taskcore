@@ -86,10 +86,29 @@ export const FeatureDisabled: Story = {
   args: { scenario: "disabled" },
 };
 
-export const ProjectCreated: Story = { name: "12 · Plan handed off to a project task", args: { scenario: "project-created" } };
-export const MultipleRepositories: Story = { name: "13 · Project with multiple repositories", args: { scenario: "project-multi-repo" } };
-export const ProjectWithoutRepository: Story = { name: "14 · Non-code project", args: { scenario: "project-no-repo" } };
-export const ProjectCreationFailed: Story = { name: "15 · Failed project creation retains plan", args: { scenario: "project-failed" } };
-export const ProjectLight: Story = { name: "16 · Project created · light", globals: { theme: "light" }, args: { scenario: "project-created" } };
+export const ProjectCreated: Story = {
+  name: "12 · Plan handed off to a project task",
+  args: { scenario: "project-created" },
+};
+export const MultipleRepositories: Story = {
+  name: "13 · Project with multiple repositories",
+  args: { scenario: "project-multi-repo" },
+};
+export const ProjectWithoutRepository: Story = {
+  name: "14 · Non-code project",
+  args: { scenario: "project-no-repo" },
+};
+export const ProjectCreationFailed: Story = {
+  name: "15 · Failed project creation retains plan",
+  args: { scenario: "project-failed" },
+};
+export const ProjectLight: Story = {
+  name: "16 · Project created · light",
+  globals: { theme: "light" },
+  args: { scenario: "project-created" },
+};
 
-export const ExistingProject: Story = { name: "17 · Hand off to an existing project", args: { scenario: "project-reused" } };
+export const ExistingProject: Story = {
+  name: "17 · Hand off to an existing project",
+  args: { scenario: "project-reused" },
+};

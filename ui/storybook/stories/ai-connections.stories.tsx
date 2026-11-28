@@ -14,9 +14,13 @@ const meta = {
   title: "AI Connections/Review",
   component: AiConnectionsReview,
   parameters: { layout: "fullscreen" },
-  decorators: [(Story, context) => (
-    <AiReviewFrame {...aiReviewContext(context.id, context.args)}><Story /></AiReviewFrame>
-  )],
+  decorators: [
+    (Story, context) => (
+      <AiReviewFrame {...aiReviewContext(context.id, context.args)}>
+        <Story />
+      </AiReviewFrame>
+    ),
+  ],
 } satisfies Meta<typeof AiConnectionsReview>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -27,7 +31,10 @@ const groups = [
     [
       ["Existing Connectors page with AI providers", "provider-catalog"],
       ["Connection list", "connections"],
-      ["Add account through existing Connectors", "connect-from-existing-catalog"],
+      [
+        "Add account through existing Connectors",
+        "connect-from-existing-catalog",
+      ],
       ["Provider and identity matrix", "identity-matrix"],
       ["Manage account", "management"],
       ["Change personal default", "change-personal-default"],
@@ -75,19 +82,24 @@ export const ReviewIndex: Story = {
   render: () => (
     <main className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
       <h1 className="text-xl font-semibold">AI Connections · Review index</h1>
-      <a className="text-sm underline underline-offset-2" href="/?path=/story/ai-connections-provider-routing-00-overview--start-here" target="_top">
-        Review the proposed provider routing flows: onboarding, connections, agents, management, and recovery
+      <a
+        className="text-sm underline underline-offset-2"
+        href="/?path=/story/ai-connections-provider-routing-00-overview--start-here"
+        target="_top"
+      >
+        Review the proposed provider routing flows: onboarding, connections,
+        agents, management, and recovery
       </a>
       <p className="text-sm text-muted-foreground">
         Milestone 1: shared UI, simulated accounts, no live authentication.
         Start with the existing Connectors page, then account details, provider
-        sign-in and agent connection selection. Use the Storybook toolbar for light/dark themes and narrow
-        viewports.
+        sign-in and agent connection selection. Use the Storybook toolbar for
+        light/dark themes and narrow viewports.
       </p>
       <p className="text-sm">
-        Personal defaults are per company, user, and provider; subscription or API key.
-        Connection selection never changes harness or model. Unavailable
-        accounts block without fallback.
+        Personal defaults are per company, user, and provider; subscription or
+        API key. Connection selection never changes harness or model.
+        Unavailable accounts block without fallback.
       </p>
       {groups.map(([title, links]) => (
         <section key={title} className="flex flex-col gap-2">
@@ -116,11 +128,22 @@ export const ProviderCatalog: Story = {
   args: { host: "connections", initialStage: "providers" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole("button", { name: "Add account Anthropic" })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Connect GitHub" })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Connect Gmail" })).toBeVisible();
-    await userEvent.type(canvas.getByPlaceholderText("Search connectors…"), "Claude");
-    await expect(canvas.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
+    await expect(
+      await canvas.findByRole("button", { name: "Add account Anthropic" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Connect GitHub" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Connect Gmail" }),
+    ).toBeVisible();
+    await userEvent.type(
+      canvas.getByPlaceholderText("Search connectors…"),
+      "Claude",
+    );
+    await expect(
+      canvas.queryByRole("button", { name: "Connect Gmail" }),
+    ).not.toBeInTheDocument();
     await userEvent.clear(canvas.getByPlaceholderText("Search connectors…"));
   },
 };
@@ -128,20 +151,44 @@ export const ConnectFromExistingCatalog: Story = {
   args: { host: "connections" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "Add account Anthropic" }));
-    await userEvent.click(await canvas.findByRole("radio", { name: "Any agent" }));
-    await userEvent.click(canvas.getByRole("button", { name: /^(Save and continue|Continue)$/ }));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Add account Anthropic" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("radio", { name: "Any agent" }),
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: /^(Save and continue|Continue)$/ }),
+    );
     const name = await canvas.findByLabelText("Connection name");
-    await userEvent.clear(name); await userEvent.type(name, "My additional Claude account");
+    await userEvent.clear(name);
+    await userEvent.type(name, "My additional Claude account");
     await userEvent.click(canvas.getByRole("button", { name: "Sign in" }));
-    await userEvent.type(await canvas.findByLabelText("Authorization code"), "fixture-code");
+    await userEvent.type(
+      await canvas.findByLabelText("Authorization code"),
+      "fixture-code",
+    );
     await userEvent.click(canvas.getByRole("button", { name: "Submit code" }));
-    await userEvent.click(canvas.getByRole("button", { name: "Use connection" }));
-    await expect(await canvas.findByLabelText("AI account settings")).toBeVisible();
-    await expect(canvas.getByRole("heading", { name: "My additional Claude account" })).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Use connection" }),
+    );
+    await expect(
+      await canvas.findByLabelText("AI account settings"),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", { name: "My additional Claude account" }),
+    ).toBeVisible();
     await userEvent.click(canvas.getByRole("link", { name: "Connectors" }));
-    await expect(await canvas.findByRole("button", { name: "Open My additional Claude account permissions" })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Open My Claude subscription permissions" })).toBeVisible();
+    await expect(
+      await canvas.findByRole("button", {
+        name: "Open My additional Claude account permissions",
+      }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", {
+        name: "Open My Claude subscription permissions",
+      }),
+    ).toBeVisible();
   },
 };
 export const Connections: Story = { args: { host: "connections" } };
@@ -151,28 +198,56 @@ export const IdentityMatrix: Story = {
 export const ResponsibleUser: Story = {};
 export const ResponsibleUserApiKey: Story = {
   args: {
-    requirement: { companyId: AI_REVIEW_REQUIREMENT.companyId, provider: "anthropic" },
+    requirement: {
+      companyId: AI_REVIEW_REQUIREMENT.companyId,
+      provider: "anthropic",
+    },
     currentUserId: "sam",
     initialBinding: AI_REVIEW_BINDING,
-    initialConnections: [...AI_REVIEW_CONNECTIONS, {
-      id: "sam-api", grantId: "sam-api-grant", companyId: AI_REVIEW_REQUIREMENT.companyId,
-      provider: "anthropic", method: "api_key", name: "My Claude API key",
-      ownership: "personal", ownerUserId: "sam", ownerName: "Sam", isDefault: true, status: "connected",
-    }, {
-      id: "shared-api", grantId: "shared-api-grant", companyId: AI_REVIEW_REQUIREMENT.companyId,
-      provider: "anthropic", method: "api_key", name: "Engineering Claude API",
-      ownership: "shared", status: "connected",
-    }],
+    initialConnections: [
+      ...AI_REVIEW_CONNECTIONS,
+      {
+        id: "sam-api",
+        grantId: "sam-api-grant",
+        companyId: AI_REVIEW_REQUIREMENT.companyId,
+        provider: "anthropic",
+        method: "api_key",
+        name: "My Claude API key",
+        ownership: "personal",
+        ownerUserId: "sam",
+        ownerName: "Sam",
+        isDefault: true,
+        status: "connected",
+      },
+      {
+        id: "shared-api",
+        grantId: "shared-api-grant",
+        companyId: AI_REVIEW_REQUIREMENT.companyId,
+        provider: "anthropic",
+        method: "api_key",
+        name: "Engineering Claude API",
+        ownership: "shared",
+        status: "connected",
+      },
+    ],
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const harness = canvas.getByTestId("ai-harness").textContent;
     const model = canvas.getByTestId("ai-model").textContent;
     await expect(canvas.getByText("For you: My Claude API key")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Engineering Claude API" }));
-    await expect(canvas.getByRole("button", { name: "Engineering Claude API" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(canvas.getByRole("button", { name: "Responsible user’s connection" }));
-    await expect(canvas.getByRole("button", { name: "Responsible user’s connection" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Engineering Claude API" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: "Engineering Claude API" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Responsible user’s connection" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: "Responsible user’s connection" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(canvas.getByTestId("ai-harness")).toHaveTextContent(harness!);
     await expect(canvas.getByTestId("ai-model")).toHaveTextContent(model!);
     await expect(canvas.queryByRole("status")).not.toBeInTheDocument();
@@ -199,8 +274,12 @@ export const LegacyPersonalSelectionBlocked: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole("status")).toHaveTextContent("This credential is not shared with you");
-    await expect(canvas.queryByRole("button", { name: /Sam’s Claude/ })).not.toBeInTheDocument();
+    await expect(canvas.getByRole("status")).toHaveTextContent(
+      "This credential is not shared with you",
+    );
+    await expect(
+      canvas.queryByRole("button", { name: /Sam’s Claude/ }),
+    ).not.toBeInTheDocument();
   },
 };
 export const NoAccounts: Story = { args: { initialConnections: [] } };
@@ -245,14 +324,26 @@ export const RevokedDefault: Story = {
 };
 export const ChangePersonalDefault: Story = {
   args: {
-    host: "connections", initialStage: "manage",
-    initialConnections: [AI_REVIEW_CONNECTIONS[1], ...AI_REVIEW_CONNECTIONS.filter((row) => row.id !== AI_REVIEW_CONNECTIONS[1].id)],
+    host: "connections",
+    initialStage: "manage",
+    initialConnections: [
+      AI_REVIEW_CONNECTIONS[1],
+      ...AI_REVIEW_CONNECTIONS.filter(
+        (row) => row.id !== AI_REVIEW_CONNECTIONS[1].id,
+      ),
+    ],
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "Make default" }));
-    await expect(canvas.getByLabelText("AI account settings")).toHaveTextContent("Personal default");
-    await expect(canvas.queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Make default" }),
+    );
+    await expect(
+      canvas.getByLabelText("AI account settings"),
+    ).toHaveTextContent("Personal default");
+    await expect(
+      canvas.queryByRole("button", { name: "Make default" }),
+    ).not.toBeInTheDocument();
   },
 };
 
@@ -422,25 +513,46 @@ export const NewAgentReuse: Story = { args: { host: "new_agent" } };
 export const InlineTaskConnection: Story = {
   render: () => <AiTaskConnectionReview />,
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement); const body = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await canvas.findByRole("button", { name: "Connect" }));
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Connect" }),
+    );
     const dialog = within(await body.findByRole("dialog"));
-    await userEvent.click(await dialog.findByRole("button", { name: /^(Save and continue|Continue)$/ }));
-    await userEvent.click(await dialog.findByRole("button", { name: "Sign in" }));
-    await userEvent.type(dialog.getByLabelText("Authorization code"), "fixture-task-code");
+    await userEvent.click(
+      await dialog.findByRole("button", {
+        name: /^(Save and continue|Continue)$/,
+      }),
+    );
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "Sign in" }),
+    );
+    await userEvent.type(
+      dialog.getByLabelText("Authorization code"),
+      "fixture-task-code",
+    );
     await userEvent.click(dialog.getByRole("button", { name: "Submit code" }));
-    await userEvent.click(dialog.getByRole("button", { name: "Use connection" }));
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Use connection" }),
+    );
     await expect(await canvas.findByText("Claude connected")).toBeVisible();
-    await expect(canvas.getByTestId("connection-intent-focus-target")).toHaveFocus();
+    await expect(
+      canvas.getByTestId("connection-intent-focus-target"),
+    ).toHaveFocus();
   },
 };
 export const InlineTaskReuse: Story = {
   render: () => <AiTaskConnectionReview reuse />,
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement); const body = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await canvas.findByRole("button", { name: "Connect / Use existing" }));
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Connect / Use existing" }),
+    );
     const dialog = within(await body.findByRole("dialog"));
-    await userEvent.click(await dialog.findByRole("button", { name: "My Claude subscription" }));
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "My Claude subscription" }),
+    );
     await expect(await canvas.findByText("Claude connected")).toBeVisible();
   },
 };
@@ -487,9 +599,19 @@ export const Management: Story = {
   args: { host: "connections", initialStage: "manage" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole("heading", { name: "Which humans can use this credential?" })).toBeVisible();
-    await expect(canvas.getByRole("heading", { name: "Which agents can use this connection?" })).toBeVisible();
-    await expect(canvas.queryByText("Authorized use for other users’ tasks")).not.toBeInTheDocument();
+    await expect(
+      await canvas.findByRole("heading", {
+        name: "Which humans can use this credential?",
+      }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", {
+        name: "Which agents can use this connection?",
+      }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText("Authorized use for other users’ tasks"),
+    ).not.toBeInTheDocument();
   },
 };
 export const ManagementReadOnly: Story = {
@@ -507,24 +629,46 @@ export const ReconnectExisting: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "Reconnect" }));
-    await userEvent.click(await canvas.findByRole("button", { name: "Sign in" }));
-    await userEvent.type(await canvas.findByLabelText("Authorization code"), "fixture-reconnect");
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Reconnect" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Sign in" }),
+    );
+    await userEvent.type(
+      await canvas.findByLabelText("Authorization code"),
+      "fixture-reconnect",
+    );
     await userEvent.click(canvas.getByRole("button", { name: "Submit code" }));
-    await userEvent.click(canvas.getByRole("button", { name: "Use connection" }));
-    await expect(await canvas.findByRole("heading", { name: "My Claude subscription" })).toBeVisible();
-    await expect(canvas.getByLabelText("AI account settings")).toHaveTextContent("Personal default");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Use connection" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "My Claude subscription" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByLabelText("AI account settings"),
+    ).toHaveTextContent("Personal default");
   },
 };
 export const RevokeConnection: Story = {
   args: { host: "connections", initialStage: "manage" },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement); const body = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await canvas.findByRole("button", { name: "Revoke identity" }));
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Revoke identity" }),
+    );
     const dialog = within(await body.findByRole("alertdialog"));
-    await expect(dialog.getByText(/Existing runs may retain credentials/)).toBeVisible();
-    await userEvent.click(dialog.getByRole("button", { name: "Revoke identity" }));
-    await expect(canvas.getByLabelText("AI account settings")).toHaveTextContent("Default unavailable");
+    await expect(
+      dialog.getByText(/Existing runs may retain credentials/),
+    ).toBeVisible();
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Revoke identity" }),
+    );
+    await expect(
+      canvas.getByLabelText("AI account settings"),
+    ).toHaveTextContent("Default unavailable");
   },
 };
 export const LegacyAdoption: Story = {

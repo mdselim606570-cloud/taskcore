@@ -259,11 +259,9 @@ export function connectionIntentBoardRoutes(db: Db, heartbeat: Heartbeat) {
       phase !== "authorizing" &&
       phase !== "needs_retry"
     ) {
-      res
-        .status(422)
-        .json({
-          error: "phase must be requested, authorizing, or needs_retry",
-        });
+      res.status(422).json({
+        error: "phase must be requested, authorizing, or needs_retry",
+      });
       return;
     }
     res.json(

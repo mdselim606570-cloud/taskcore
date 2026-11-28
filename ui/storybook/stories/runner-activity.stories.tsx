@@ -67,7 +67,13 @@ export const LegacyLiveExpanded: Story = {
 };
 export const LegacyLongLabels: Story = {
   name: "Legacy · narrow · long labels",
-  args: { initialStep: 8, autoPlay: false, narrow: true, longLabels: true, legacy: true },
+  args: {
+    initialStep: 8,
+    autoPlay: false,
+    narrow: true,
+    longLabels: true,
+    legacy: true,
+  },
 };
 export const LegacyLight: Story = {
   name: "Legacy · light · animated",

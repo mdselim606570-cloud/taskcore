@@ -8,7 +8,10 @@ import type {
   IssueDocument,
 } from "@taskcore/shared";
 import { DocumentAnnotationPanel } from "@/components/DocumentAnnotationPanel";
-import { DocumentAnnotationLayer, type PendingAnchor } from "@/components/DocumentAnnotationLayer";
+import {
+  DocumentAnnotationLayer,
+  type PendingAnchor,
+} from "@/components/DocumentAnnotationLayer";
 import {
   DocumentAnnotationsCountChip,
   IssueDocumentAnnotations,
@@ -72,7 +75,12 @@ function makeThread(
         prefix: "We should ",
         suffix: " for the first version",
       },
-      position: { normalizedStart: 0, normalizedEnd: 40, markdownStart: 0, markdownEnd: 40 },
+      position: {
+        normalizedStart: 0,
+        normalizedEnd: 40,
+        markdownStart: 0,
+        markdownEnd: 40,
+      },
     },
     createdByAgentId: null,
     createdByUserId: "user-1",
@@ -185,12 +193,14 @@ const baseThreads: DocumentAnnotationThreadWithComments[] = [
   }),
 ];
 
-const integratedAgentMap: ReadonlyMap<string, Pick<Agent, "id" | "name">> = new Map([
+const integratedAgentMap: ReadonlyMap<
+  string,
+  Pick<Agent, "id" | "name">
+> = new Map([
   ["agent-uxdesigner", { id: "agent-uxdesigner", name: "UXDesigner" }],
 ]);
-const integratedUserProfileMap: ReadonlyMap<string, CompanyUserProfile> = new Map([
-  ["user-1", { label: "Dotta", image: null }],
-]);
+const integratedUserProfileMap: ReadonlyMap<string, CompanyUserProfile> =
+  new Map([["user-1", { label: "Dotta", image: null }]]);
 
 function makeClient() {
   return new QueryClient({
@@ -302,15 +312,27 @@ function useIntegratedFetchStub(issueId: string, doc: IssueDocument) {
     const upsertUrlPath = `/api/issues/${issueId}/documents/${doc.key}`;
     const original = window.fetch.bind(window);
     const wrapped: typeof window.fetch = async (input, init) => {
-      const rawUrl = typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-      const method = (init?.method ?? (typeof input === "object" && "method" in input ? (input as Request).method : "GET")).toUpperCase();
+      const rawUrl =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      const method = (
+        init?.method ??
+        (typeof input === "object" && "method" in input
+          ? (input as Request).method
+          : "GET")
+      ).toUpperCase();
       const url = new URL(rawUrl, window.location.origin);
-      if (url.pathname === upsertUrlPath && (method === "PUT" || method === "GET")) {
-        return Response.json({ ...doc, latestRevisionNumber: doc.latestRevisionNumber + 1 });
+      if (
+        url.pathname === upsertUrlPath &&
+        (method === "PUT" || method === "GET")
+      ) {
+        return Response.json({
+          ...doc,
+          latestRevisionNumber: doc.latestRevisionNumber + 1,
+        });
       }
       return original(input, init);
     };
@@ -345,7 +367,9 @@ function IntegratedSurface({
   }, [issue.id]);
 
   const panelKeys = initialPanelOpen ? [integratedDoc.key] : [];
-  const focusedThreadIds = focusedThreadId ? { [integratedDoc.key]: focusedThreadId } : undefined;
+  const focusedThreadIds = focusedThreadId
+    ? { [integratedDoc.key]: focusedThreadId }
+    : undefined;
   const editKey = beginEditOnMount ? integratedDoc.key : null;
 
   return (
@@ -381,7 +405,9 @@ function DirtyDraftWithIntegratedHeader() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [issue.id]);
   const [panelOpen, setPanelOpen] = useState(true);
-  const [draftBody, setDraftBody] = useState(`${sampleMarkdown}\n\nA work-in-progress edit that is unsaved.`);
+  const [draftBody, setDraftBody] = useState(
+    `${sampleMarkdown}\n\nA work-in-progress edit that is unsaved.`,
+  );
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -389,18 +415,26 @@ function DirtyDraftWithIntegratedHeader() {
         <div className="rounded-lg border border-border bg-background p-4">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <h3 className="w-full text-sm font-medium text-muted-foreground shrink-0 sm:w-auto">Documents</h3>
+              <h3 className="w-full text-sm font-medium text-muted-foreground shrink-0 sm:w-auto">
+                Documents
+              </h3>
             </div>
             <div className="rounded-lg border border-border p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground">▾</span>
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground">
+                      ▾
+                    </span>
                     <span className="shrink-0 rounded-full border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
                       plan
                     </span>
-                    <span className="text-[11px] text-muted-foreground">rev 4 ▾</span>
-                    <span className="truncate text-[11px] text-muted-foreground">updated 2h ago</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      rev 4 ▾
+                    </span>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      updated 2h ago
+                    </span>
                     <DocumentAnnotationsCountChip
                       issueId={issue.id}
                       docKey={integratedDoc.key}
@@ -435,7 +469,9 @@ function DirtyDraftWithIntegratedHeader() {
                   />
                 </IssueDocumentAnnotations>
                 <div className="flex min-h-4 items-center justify-end px-1">
-                  <span className="text-[11px] text-amber-300">Autosaving…</span>
+                  <span className="text-[11px] text-amber-300">
+                    Autosaving…
+                  </span>
                 </div>
               </div>
             </div>
@@ -446,10 +482,16 @@ function DirtyDraftWithIntegratedHeader() {
   );
 }
 
-function StatesShowcase({ focusedThreadId = "open-1" }: { focusedThreadId?: string }) {
+function StatesShowcase({
+  focusedThreadId = "open-1",
+}: {
+  focusedThreadId?: string;
+}) {
   const queryClient = useMemo(() => makeClient(), []);
   const bodyRef = useRef<HTMLElement | null>(null);
-  const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
+  const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(
+    null,
+  );
   const [focused, setFocused] = useState<string | null>(focusedThreadId);
 
   return (
@@ -462,7 +504,9 @@ function StatesShowcase({ focusedThreadId = "open-1" }: { focusedThreadId?: stri
             }}
             className="relative"
           >
-            <MarkdownBody className="text-[15px] leading-7">{sampleMarkdown}</MarkdownBody>
+            <MarkdownBody className="text-[15px] leading-7">
+              {sampleMarkdown}
+            </MarkdownBody>
             <DocumentAnnotationLayer
               containerRef={bodyRef}
               markdown={sampleMarkdown}
@@ -532,13 +576,23 @@ export const IntegratedDesktopOpen: Story = {
 
 export const IntegratedDesktopZeroComments: Story = {
   globals: { viewport: { value: "100pct-100pct" } },
-  render: () => <IntegratedSurface threads={[]} initialPanelOpen={false} focusedThreadId={null} />,
+  render: () => (
+    <IntegratedSurface
+      threads={[]}
+      initialPanelOpen={false}
+      focusedThreadId={null}
+    />
+  ),
 };
 
 export const IntegratedDesktopEditMode: Story = {
   globals: { viewport: { value: "100pct-100pct" } },
   render: () => (
-    <IntegratedSurface focusedThreadId="open-1" initialPanelOpen beginEditOnMount />
+    <IntegratedSurface
+      focusedThreadId="open-1"
+      initialPanelOpen
+      beginEditOnMount
+    />
   ),
 };
 

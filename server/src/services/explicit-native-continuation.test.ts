@@ -83,84 +83,70 @@ const support = await getEmbeddedPostgresTestSupport();
       const sourceRunId = randomUUID(),
         successorRunId = randomUUID();
       const commentId: string = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Explicit turn",
-          defaultResponsibleUserId: "board",
-          issuePrefix: `E${companyId.slice(0, 6)}`,
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Native",
-          role: "engineer",
-          adapterType: "taskcore_runner",
-          status: "idle",
-          runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Deploy",
-          status: "blocked",
-          assigneeAgentId: agentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: sourceRunId,
-          companyId,
-          agentId,
-          nativeIssueId: issueId,
-          runtimeMode: "native",
-          status: "failed",
-          processPid: 999999999,
-          contextSnapshot: { issueId },
-          finishedAt: new Date("2026-09-11T10:00:00Z"),
-        });
-      await db
-        .insert(nativeRunFinalizations)
-        .values({
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Explicit turn",
+        defaultResponsibleUserId: "board",
+        issuePrefix: `E${companyId.slice(0, 6)}`,
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Native",
+        role: "engineer",
+        adapterType: "taskcore_runner",
+        status: "idle",
+        runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Deploy",
+        status: "blocked",
+        assigneeAgentId: agentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: sourceRunId,
+        companyId,
+        agentId,
+        nativeIssueId: issueId,
+        runtimeMode: "native",
+        status: "failed",
+        processPid: 999999999,
+        contextSnapshot: { issueId },
+        finishedAt: new Date("2026-09-11T10:00:00Z"),
+      });
+      await db.insert(nativeRunFinalizations).values({
+        runId: sourceRunId,
+        companyId,
+        issueId,
+        phase: "terminal_failure",
+        attempt: 3,
+        failureDetail: { replacementDenied: "uncertain_external_action" },
+      });
+      await db.insert(issueRecoveryActions).values({
+        companyId,
+        sourceIssueId: issueId,
+        kind: "active_run_watchdog",
+        cause: "uncertain_external_action",
+        fingerprint: sourceRunId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Automatic recovery stopped.",
+        evidence: {
           runId: sourceRunId,
-          companyId,
-          issueId,
-          phase: "terminal_failure",
-          attempt: 3,
-          failureDetail: { replacementDenied: "uncertain_external_action" },
-        });
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId,
-          sourceIssueId: issueId,
-          kind: "active_run_watchdog",
-          cause: "uncertain_external_action",
-          fingerprint: sourceRunId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Automatic recovery stopped.",
-          evidence: {
-            runId: sourceRunId,
-            automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
-          },
-        });
-      await db
-        .insert(issueComments)
-        .values({
-          id: commentId,
-          companyId,
-          issueId,
-          authorType: "user",
-          authorUserId: "board",
-          body: "What happened?",
-          createdAt: new Date("2026-09-11T11:00:00Z"),
-        });
+          automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
+        },
+      });
+      await db.insert(issueComments).values({
+        id: commentId,
+        companyId,
+        issueId,
+        authorType: "user",
+        authorUserId: "board",
+        body: "What happened?",
+        createdAt: new Date("2026-09-11T11:00:00Z"),
+      });
       return {
         companyId,
         issueId,
@@ -194,23 +180,19 @@ const support = await getEmbeddedPostgresTestSupport();
         await db
           .delete(nativeRunFinalizations)
           .where(eq(nativeRunFinalizations.runId, f.sourceRunId));
-        await db
-          .insert(agents)
-          .values({
-            id: nextAgentId,
-            companyId: f.companyId,
-            name: "Replacement",
-            role: "engineer",
-            adapterType: "taskcore_runner",
-            runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
-          });
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: nextAgentId,
-            status: "running",
-          });
+        await db.insert(agents).values({
+          id: nextAgentId,
+          companyId: f.companyId,
+          name: "Replacement",
+          role: "engineer",
+          adapterType: "taskcore_runner",
+          runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
+        });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: nextAgentId,
+          status: "running",
+        });
         await db
           .update(issues)
           .set({
@@ -231,48 +213,43 @@ const support = await getEmbeddedPostgresTestSupport();
           })
           .where(eq(heartbeatRuns.id, f.sourceRunId));
         const secondId = randomUUID();
-        await db
-          .insert(issueComments)
-          .values({
-            id: secondId,
-            companyId: f.companyId,
+        await db.insert(issueComments).values({
+          id: secondId,
+          companyId: f.companyId,
+          issueId: f.issueId,
+          authorType: "user",
+          authorUserId: "second-user",
+          body: "Preserve the existing draft.",
+        });
+        await db.insert(agentWakeupRequests).values({
+          id: queueId,
+          companyId: f.companyId,
+          agentId: f.agentId,
+          source: "automation",
+          reason: "issue_execution_deferred",
+          status: "deferred_issue_execution",
+          requestedByActorType: "user",
+          requestedByActorId: "board",
+          idempotencyKey: kind === "chat" ? "chat-inbound:handoff-test" : null,
+          payload: {
             issueId: f.issueId,
-            authorType: "user",
-            authorUserId: "second-user",
-            body: "Preserve the existing draft.",
-          });
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            id: queueId,
-            companyId: f.companyId,
-            agentId: f.agentId,
-            source: "automation",
-            reason: "issue_execution_deferred",
-            status: "deferred_issue_execution",
-            requestedByActorType: "user",
-            requestedByActorId: "board",
-            idempotencyKey:
-              kind === "chat" ? "chat-inbound:handoff-test" : null,
-            payload: {
+            commentId: secondId,
+            _taskcoreWakeContext: {
               issueId: f.issueId,
-              commentId: secondId,
-              _taskcoreWakeContext: {
-                issueId: f.issueId,
-                wakeReason:
-                  kind === "mention"
-                    ? "issue_comment_mentioned"
-                    : "issue_commented",
-                wakeCommentIds: [f.commentId, secondId],
-                ...(kind === "interaction"
-                  ? {
-                      interactionId: randomUUID(),
-                      wakeReason: "connection_intent.resolved",
-                    }
-                  : {}),
-              },
+              wakeReason:
+                kind === "mention"
+                  ? "issue_comment_mentioned"
+                  : "issue_commented",
+              wakeCommentIds: [f.commentId, secondId],
+              ...(kind === "interaction"
+                ? {
+                    interactionId: randomUUID(),
+                    wakeReason: "connection_intent.resolved",
+                  }
+                : {}),
             },
-          });
+          },
+        });
         await heartbeatService(db).wakeup(nextAgentId, {
           source: "assignment",
           triggerDetail: "system",
@@ -377,34 +354,28 @@ const support = await getEmbeddedPostgresTestSupport();
           .where(eq(heartbeatRuns.id, f.sourceRunId))
           .returning();
         // Occupy the agent slot: admission is real, but no provider should launch.
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         if (gate === "pause") {
           const holdId = randomUUID();
-          await db
-            .insert(issueTreeHolds)
-            .values({
-              id: holdId,
-              companyId: f.companyId,
-              rootIssueId: f.issueId,
-              mode: "pause",
-              status: "active",
-            });
-          await db
-            .insert(issueTreeHoldMembers)
-            .values({
-              companyId: f.companyId,
-              holdId,
-              issueId: f.issueId,
-              depth: 0,
-              issueTitle: "Deploy",
-              issueStatus: "in_progress",
-            });
+          await db.insert(issueTreeHolds).values({
+            id: holdId,
+            companyId: f.companyId,
+            rootIssueId: f.issueId,
+            mode: "pause",
+            status: "active",
+          });
+          await db.insert(issueTreeHoldMembers).values({
+            companyId: f.companyId,
+            holdId,
+            issueId: f.issueId,
+            depth: 0,
+            issueTitle: "Deploy",
+            issueStatus: "in_progress",
+          });
         }
         let queuedIds = [f.commentId];
         let expectedIds = queuedIds;
@@ -412,18 +383,15 @@ const support = await getEmbeddedPostgresTestSupport();
           ["first_delivered", "last_delivered", "mixed_authors"].includes(gate)
         ) {
           const secondId = randomUUID();
-          await db
-            .insert(issueComments)
-            .values({
-              id: secondId,
-              companyId: f.companyId,
-              issueId: f.issueId,
-              authorType: "user",
-              authorUserId:
-                gate === "mixed_authors" ? "second-author" : "board",
-              body: "Keep the earlier direction too.",
-              createdAt: new Date("2026-09-11T09:01:00Z"),
-            });
+          await db.insert(issueComments).values({
+            id: secondId,
+            companyId: f.companyId,
+            issueId: f.issueId,
+            authorType: "user",
+            authorUserId: gate === "mixed_authors" ? "second-author" : "board",
+            body: "Keep the earlier direction too.",
+            createdAt: new Date("2026-09-11T09:01:00Z"),
+          });
           queuedIds = [f.commentId, secondId];
           expectedIds =
             gate === "first_delivered"
@@ -474,27 +442,25 @@ const support = await getEmbeddedPostgresTestSupport();
             provider: "daytona",
             providerLeaseId: "owned-sandbox",
           };
-          await db
-            .insert(environmentLeases)
-            .values({
-              ...identity,
-              status: gate === "remote_stopped" ? "released" : "active",
-              leasePolicy: "ephemeral",
-              releasedAt: gate === "remote_stopped" ? new Date() : null,
-              cleanupStatus: gate === "remote_stopped" ? "success" : null,
-              metadata:
-                gate === "remote_stopped"
-                  ? {
-                      remoteExecutionTermination: remoteTerminationReceipt(
-                        identity,
-                        {
-                          providerLeaseId: identity.providerLeaseId,
-                          state: "stopped",
-                        },
-                      ),
-                    }
-                  : {},
-            });
+          await db.insert(environmentLeases).values({
+            ...identity,
+            status: gate === "remote_stopped" ? "released" : "active",
+            leasePolicy: "ephemeral",
+            releasedAt: gate === "remote_stopped" ? new Date() : null,
+            cleanupStatus: gate === "remote_stopped" ? "success" : null,
+            metadata:
+              gate === "remote_stopped"
+                ? {
+                    remoteExecutionTermination: remoteTerminationReceipt(
+                      identity,
+                      {
+                        providerLeaseId: identity.providerLeaseId,
+                        state: "stopped",
+                      },
+                    ),
+                  }
+                : {},
+          });
         }
         const heartbeat = heartbeatService(db);
         await heartbeat.resumeRemoteStopComments(source);
@@ -568,34 +534,30 @@ const support = await getEmbeddedPostgresTestSupport();
           .update(issueRecoveryActions)
           .set({ cause: "legacy_execution_requires_reconciliation" })
           .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const queueId = randomUUID();
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            id: queueId,
-            companyId: f.companyId,
-            agentId: f.agentId,
-            source: "automation",
-            reason: "issue_commented",
-            status: "deferred_issue_execution",
-            requestedByActorType: "system",
-            payload: {
-              issueId: f.issueId,
-              commentId: f.commentId,
-              _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
-              queuedCommentInterrupt: {
-                actorId: "board",
-                requestedAt: new Date().toISOString(),
-              },
+        await db.insert(agentWakeupRequests).values({
+          id: queueId,
+          companyId: f.companyId,
+          agentId: f.agentId,
+          source: "automation",
+          reason: "issue_commented",
+          status: "deferred_issue_execution",
+          requestedByActorType: "system",
+          payload: {
+            issueId: f.issueId,
+            commentId: f.commentId,
+            _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
+            queuedCommentInterrupt: {
+              actorId: "board",
+              requestedAt: new Date().toISOString(),
             },
-          });
+          },
+        });
         const identities = [f, other].map((fixture) => ({
           id: randomUUID(),
           companyId: fixture.companyId,
@@ -604,19 +566,17 @@ const support = await getEmbeddedPostgresTestSupport();
           providerLeaseId: fixture.sourceRunId,
         }));
         for (const identity of identities)
-          await db
-            .insert(environmentLeases)
-            .values({
-              ...identity,
-              status: "pending_cleanup",
-              leasePolicy: "ephemeral",
-              releasedAt: new Date(),
-              cleanupStatus: "failed",
-              metadata: {
-                pendingCleanupRetryAttempts: 5,
-                pendingCleanupRetryCapWarned: true,
-              },
-            });
+          await db.insert(environmentLeases).values({
+            ...identity,
+            status: "pending_cleanup",
+            leasePolicy: "ephemeral",
+            releasedAt: new Date(),
+            cleanupStatus: "failed",
+            metadata: {
+              pendingCleanupRetryAttempts: 5,
+              pendingCleanupRetryCapWarned: true,
+            },
+          });
         if (scenario === "historical" || protectedLease)
           await db
             .update(environmentLeases)
@@ -722,26 +682,24 @@ const support = await getEmbeddedPostgresTestSupport();
         })
         .where(eq(issueComments.id, f.commentId));
       const queueId = randomUUID();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          id: queueId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          source: "on_demand",
-          reason: "issue_commented",
-          status: "deferred_issue_execution",
-          requestedByActorType: "user",
-          requestedByActorId: "original-author",
-          payload: {
-            issueId: f.issueId,
-            _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
-            queuedCommentInterrupt: {
-              actorId: "board",
-              requestedAt: new Date().toISOString(),
-            },
+      await db.insert(agentWakeupRequests).values({
+        id: queueId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        source: "on_demand",
+        reason: "issue_commented",
+        status: "deferred_issue_execution",
+        requestedByActorType: "user",
+        requestedByActorId: "original-author",
+        payload: {
+          issueId: f.issueId,
+          _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
+          queuedCommentInterrupt: {
+            actorId: "board",
+            requestedAt: new Date().toISOString(),
           },
-        });
+        },
+      });
       const attempt = (queue = queueId) =>
         db.transaction(async (tx) => {
           await tx
@@ -798,34 +756,30 @@ const support = await getEmbeddedPostgresTestSupport();
         .where(eq(issueComments.id, f.commentId));
       // Hold adapter startup so the test can exercise the real dispatch envelope
       // deterministically, without invoking a provider.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+      });
       const queueId = randomUUID();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          id: queueId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          source: "automation",
-          reason: "issue_commented",
-          status: "deferred_issue_execution",
-          requestedByActorType: "system",
-          payload: {
-            issueId: f.issueId,
-            commentId: f.commentId,
-            _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
-            queuedCommentInterrupt: {
-              actorId: "board",
-              requestedAt: new Date().toISOString(),
-            },
+      await db.insert(agentWakeupRequests).values({
+        id: queueId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        source: "automation",
+        reason: "issue_commented",
+        status: "deferred_issue_execution",
+        requestedByActorType: "system",
+        payload: {
+          issueId: f.issueId,
+          commentId: f.commentId,
+          _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
+          queuedCommentInterrupt: {
+            actorId: "board",
+            requestedAt: new Date().toISOString(),
           },
-        });
+        },
+      });
       await heartbeatService(db).resumeQueuedCommentInterrupt(
         f.companyId,
         queueId,
@@ -951,14 +905,12 @@ const support = await getEmbeddedPostgresTestSupport();
             createdAt: new Date("2026-09-11T09:00:00Z"),
           })
           .where(eq(issueComments.id, f.commentId));
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-            contextSnapshot: { issueId: randomUUID() },
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+          contextSnapshot: { issueId: randomUUID() },
+        });
         const queueId = randomUUID();
         const payload = {
           issueId: f.issueId,
@@ -968,18 +920,16 @@ const support = await getEmbeddedPostgresTestSupport();
             requestedAt: new Date().toISOString(),
           },
         };
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            id: queueId,
-            companyId: f.companyId,
-            agentId: f.agentId,
-            source: "automation",
-            reason: "issue_commented",
-            status: "deferred_issue_execution",
-            requestedByActorType: "system",
-            payload,
-          });
+        await db.insert(agentWakeupRequests).values({
+          id: queueId,
+          companyId: f.companyId,
+          agentId: f.agentId,
+          source: "automation",
+          reason: "issue_commented",
+          status: "deferred_issue_execution",
+          requestedByActorType: "system",
+          payload,
+        });
         await heartbeatService(db).resumeQueuedCommentInterrupt(
           f.companyId,
           queueId,
@@ -1119,57 +1069,50 @@ const support = await getEmbeddedPostgresTestSupport();
         })
         .where(eq(issueComments.id, f.commentId));
       const queueId = randomUUID();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          id: queueId,
+      await db.insert(agentWakeupRequests).values({
+        id: queueId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        source: "automation",
+        reason: "issue_commented",
+        status: kind === "consumed" ? "coalesced" : "deferred_issue_execution",
+        requestedByActorType: "system",
+        payload: {
+          issueId: kind === "foreign_queue" ? randomUUID() : f.issueId,
+          _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
+        },
+      });
+      if (kind.startsWith("unstarted_cancelled")) {
+        await db.insert(heartbeatRuns).values({
           companyId: f.companyId,
           agentId: f.agentId,
-          source: "automation",
-          reason: "issue_commented",
-          status:
-            kind === "consumed" ? "coalesced" : "deferred_issue_execution",
-          requestedByActorType: "system",
-          payload: {
-            issueId: kind === "foreign_queue" ? randomUUID() : f.issueId,
-            _taskcoreWakeContext: { wakeCommentIds: [f.commentId] },
+          status: "cancelled",
+          runtimeMode: "legacy",
+          errorCode: "agent_paused",
+          finishedAt: new Date(),
+          ...(kind === "unstarted_cancelled_metadata"
+            ? {
+                nativeIssueId: f.issueId,
+                processPid: 999999999,
+                processGroupId: 999999999,
+              }
+            : {}),
+          contextSnapshot: {
+            issueId: f.issueId,
+            wakeCommentIds: [f.commentId],
           },
         });
-      if (kind.startsWith("unstarted_cancelled")) {
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "cancelled",
-            runtimeMode: "legacy",
-            errorCode: "agent_paused",
-            finishedAt: new Date(),
-            ...(kind === "unstarted_cancelled_metadata"
-              ? {
-                  nativeIssueId: f.issueId,
-                  processPid: 999999999,
-                  processGroupId: 999999999,
-                }
-              : {}),
-            contextSnapshot: {
-              issueId: f.issueId,
-              wakeCommentIds: [f.commentId],
-            },
-          });
       }
       if (kind === "earlier_delivered") {
         const earlierId = randomUUID();
-        await db
-          .insert(issueComments)
-          .values({
-            id: earlierId,
-            companyId: f.companyId,
-            issueId: f.issueId,
-            authorType: "user",
-            authorUserId: f.actorId,
-            body: "Already handled",
-          });
+        await db.insert(issueComments).values({
+          id: earlierId,
+          companyId: f.companyId,
+          issueId: f.issueId,
+          authorType: "user",
+          authorUserId: f.actorId,
+          body: "Already handled",
+        });
         await db
           .update(heartbeatRuns)
           .set({
@@ -1230,19 +1173,17 @@ const support = await getEmbeddedPostgresTestSupport();
           db: tx as unknown as typeof db,
         });
         if (result && !dryRun)
-          await tx
-            .insert(heartbeatRuns)
-            .values({
-              id: f.successorRunId,
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "queued",
-              contextSnapshot: {
-                issueId: f.issueId,
-                previousRunId: result.previousRunId,
-                forceFreshSession: true,
-              },
-            });
+          await tx.insert(heartbeatRuns).values({
+            id: f.successorRunId,
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "queued",
+            contextSnapshot: {
+              issueId: f.issueId,
+              previousRunId: result.previousRunId,
+              forceFreshSession: true,
+            },
+          });
         return result;
       });
 
@@ -1620,26 +1561,22 @@ const support = await getEmbeddedPostgresTestSupport();
             )
             .where(eq(issues.id, f.issueId));
         if (kind === "superseded")
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "succeeded",
-              contextSnapshot: { issueId: f.issueId },
-              createdAt: new Date(f.now.getTime() + 1000),
-            });
+          await db.insert(heartbeatRuns).values({
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "succeeded",
+            contextSnapshot: { issueId: f.issueId },
+            createdAt: new Date(f.now.getTime() + 1000),
+          });
         if (kind === "native_superseding")
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "running",
-              runtimeMode: "native",
-              nativeIssueId: f.issueId,
-              contextSnapshot: {},
-            });
+          await db.insert(heartbeatRuns).values({
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "running",
+            runtimeMode: "native",
+            nativeIssueId: f.issueId,
+            contextSnapshot: {},
+          });
         const result = await heartbeatService(db).scheduleBoundedRetry(
           f.parent.id,
           { now: f.now },
@@ -1804,58 +1741,50 @@ const support = await getEmbeddedPostgresTestSupport();
         const applicationId = randomUUID(),
           connectionId = randomUUID(),
           endpointId = randomUUID();
-        await db
-          .insert(toolApplications)
-          .values({
-            id: applicationId,
-            companyId: f.companyId,
-            name: "Slack",
-            type: "chat",
-          });
-        await db
-          .insert(toolConnections)
-          .values({
-            id: connectionId,
-            companyId: f.companyId,
-            applicationId,
-            name: "Slack",
-            uid: connectionId,
-            transport: "chat_sdk",
-            connectionPurpose: "channel",
-            status: "active",
-            enabled: kind !== "disabled",
-          });
-        await db
-          .insert(chatEndpoints)
-          .values({
-            id: endpointId,
-            companyId: f.companyId,
-            connectionId,
-            provider: "slack",
-            publicId: endpointId,
-            assignedAgentId: f.agentId,
-            status:
-              kind === "removed"
-                ? "archived"
-                : kind === "paused"
-                  ? "paused"
-                  : "active",
-          });
-        await db
-          .insert(chatConversations)
-          .values({
-            companyId: f.companyId,
-            endpointId,
-            issueId: f.issueId,
-            externalConversationId: "channel",
-            externalLabel: "#recovery",
-            state:
-              kind === "removed"
-                ? "endpoint_removed"
-                : kind === "unavailable"
-                  ? "unavailable"
-                  : "active",
-          });
+        await db.insert(toolApplications).values({
+          id: applicationId,
+          companyId: f.companyId,
+          name: "Slack",
+          type: "chat",
+        });
+        await db.insert(toolConnections).values({
+          id: connectionId,
+          companyId: f.companyId,
+          applicationId,
+          name: "Slack",
+          uid: connectionId,
+          transport: "chat_sdk",
+          connectionPurpose: "channel",
+          status: "active",
+          enabled: kind !== "disabled",
+        });
+        await db.insert(chatEndpoints).values({
+          id: endpointId,
+          companyId: f.companyId,
+          connectionId,
+          provider: "slack",
+          publicId: endpointId,
+          assignedAgentId: f.agentId,
+          status:
+            kind === "removed"
+              ? "archived"
+              : kind === "paused"
+                ? "paused"
+                : "active",
+        });
+        await db.insert(chatConversations).values({
+          companyId: f.companyId,
+          endpointId,
+          issueId: f.issueId,
+          externalConversationId: "channel",
+          externalLabel: "#recovery",
+          state:
+            kind === "removed"
+              ? "endpoint_removed"
+              : kind === "unavailable"
+                ? "unavailable"
+                : "active",
+        });
         expect(
           await getExecutionBlocker(db, f.companyId, f.issueId),
         ).toMatchObject({
@@ -1878,13 +1807,11 @@ const support = await getEmbeddedPostgresTestSupport();
         .set({ adapterType: "claude_local" })
         .where(eq(agents.id, f.agentId));
       // Hold agent capacity so the test observes durable admission without launching a provider.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+      });
       await db
         .delete(nativeRunFinalizations)
         .where(eq(nativeRunFinalizations.runId, f.sourceRunId));
@@ -1916,30 +1843,28 @@ const support = await getEmbeddedPostgresTestSupport();
         .set({ cause: "legacy_execution_requires_reconciliation" })
         .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
       const queueId = randomUUID();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          id: queueId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          source: "automation",
-          reason: "issue_commented",
-          status: "deferred_issue_execution",
-          requestedByActorType: "user",
-          requestedByActorId: f.actorId,
-          updatedAt: new Date(0),
-          payload: {
+      await db.insert(agentWakeupRequests).values({
+        id: queueId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        source: "automation",
+        reason: "issue_commented",
+        status: "deferred_issue_execution",
+        requestedByActorType: "user",
+        requestedByActorId: f.actorId,
+        updatedAt: new Date(0),
+        payload: {
+          issueId: f.issueId,
+          commentId: f.commentId,
+          executionWait: { reason: "execution_recovery" },
+          _taskcoreWakeContext: {
             issueId: f.issueId,
-            commentId: f.commentId,
-            executionWait: { reason: "execution_recovery" },
-            _taskcoreWakeContext: {
-              issueId: f.issueId,
-              wakeReason: "issue_commented",
-              wakeCommentIds: [f.commentId],
-              wakeCommentId: f.commentId,
-            },
+            wakeReason: "issue_commented",
+            wakeCommentIds: [f.commentId],
+            wakeCommentId: f.commentId,
           },
-        });
+        },
+      });
       expect(
         await getExecutionBlocker(db, f.companyId, f.issueId),
       ).toMatchObject({ savedMessageCount: 1, canContinue: true });
@@ -2233,13 +2158,11 @@ const support = await getEmbeddedPostgresTestSupport();
             await getExecutionBlocker(db, f.companyId, f.issueId),
           ).not.toBeNull();
           // Exercise the real message admission path while keeping the provider slot occupied.
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "running",
-            });
+          await db.insert(heartbeatRuns).values({
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "running",
+          });
           const heartbeat = heartbeatService(db);
           for (let n = 0; n < 2; n++)
             await heartbeat.wakeup(f.agentId, {
@@ -2316,17 +2239,15 @@ const support = await getEmbeddedPostgresTestSupport();
         .update(nativeRunFinalizations)
         .set({ phase: "observed", attempt: 0, failureDetail: null })
         .where(eq(nativeRunFinalizations.runId, f.sourceRunId));
-      await db
-        .insert(environmentLeases)
-        .values({
-          companyId: f.companyId,
-          heartbeatRunId: f.sourceRunId,
-          provider: "local",
-          status: "released",
-          releasedAt: new Date("2026-09-11T10:00:02Z"),
-          cleanupStatus: "succeeded",
-          leasePolicy: "ephemeral",
-        });
+      await db.insert(environmentLeases).values({
+        companyId: f.companyId,
+        heartbeatRunId: f.sourceRunId,
+        provider: "local",
+        status: "released",
+        releasedAt: new Date("2026-09-11T10:00:02Z"),
+        cleanupStatus: "succeeded",
+        leasePolicy: "ephemeral",
+      });
       return f;
     }
 
@@ -2538,13 +2459,11 @@ const support = await getEmbeddedPostgresTestSupport();
         expect(notice?.nextAction).not.toContain(
           "Inspect the run before sending a new message",
         );
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const successor = await heartbeat.wakeup(f.agentId, {
           source: kind === "retry" ? "on_demand" : "automation",
           triggerDetail: "manual",
@@ -2602,24 +2521,20 @@ const support = await getEmbeddedPostgresTestSupport();
             encoding.mockRestore();
           }
         }
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const leaseId = randomUUID();
-        await db
-          .insert(environmentLeases)
-          .values({
-            id: leaseId,
-            companyId: f.companyId,
-            heartbeatRunId: f.sourceRunId,
-            provider: "local",
-            status: "pending_cleanup",
-            cleanupStatus: "failed",
-          });
+        await db.insert(environmentLeases).values({
+          id: leaseId,
+          companyId: f.companyId,
+          heartbeatRunId: f.sourceRunId,
+          provider: "local",
+          status: "pending_cleanup",
+          cleanupStatus: "failed",
+        });
         await heartbeat.wakeup(f.agentId, {
           source: "automation",
           reason: "issue_commented",
@@ -2683,29 +2598,25 @@ const support = await getEmbeddedPostgresTestSupport();
       async (kind) => {
         const f = await seedCancelledReviewWait();
         if (kind === "cleanup")
-          await db
-            .insert(environmentLeases)
-            .values({
-              companyId: f.companyId,
-              heartbeatRunId: f.sourceRunId,
-              provider: "local",
-              status: "pending_cleanup",
-              cleanupStatus: "failed",
-            });
+          await db.insert(environmentLeases).values({
+            companyId: f.companyId,
+            heartbeatRunId: f.sourceRunId,
+            provider: "local",
+            status: "pending_cleanup",
+            cleanupStatus: "failed",
+          });
         else
-          await db
-            .insert(heartbeatRunEvents)
-            .values({
-              companyId: f.companyId,
-              runId: f.sourceRunId,
-              agentId: f.agentId,
-              seq: 1,
-              eventType:
-                kind === "launch" ? PROCESS_START_REQUESTED : "provider.event",
-              stream: "system",
-              level: "info",
-              message: "Contradictory execution evidence",
-            });
+          await db.insert(heartbeatRunEvents).values({
+            companyId: f.companyId,
+            runId: f.sourceRunId,
+            agentId: f.agentId,
+            seq: 1,
+            eventType:
+              kind === "launch" ? PROCESS_START_REQUESTED : "provider.event",
+            stream: "system",
+            level: "info",
+            message: "Contradictory execution evidence",
+          });
         try {
           expect(
             await getExecutionBlocker(db, f.companyId, f.issueId),
@@ -2730,13 +2641,11 @@ const support = await getEmbeddedPostgresTestSupport();
         expect(
           await getExecutionBlocker(db, f.companyId, f.issueId),
         ).toMatchObject({ canRetry: true });
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const successor = await heartbeatService(db).wakeup(f.agentId, {
           source: "on_demand",
           triggerDetail: "manual",
@@ -2791,13 +2700,11 @@ const support = await getEmbeddedPostgresTestSupport();
       "resumes saved input after historical native preparation expires across restart exactly once ($kind, receipt: $receipt)",
       async ({ receipt, kind }) => {
         const f = await seedHistoricalCancelledPreparation(receipt);
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         await db
           .update(heartbeatRuns)
           .set({ controllerLeaseExpiresAt: new Date(Date.now() + 60_000) })
@@ -2817,34 +2724,30 @@ const support = await getEmbeddedPostgresTestSupport();
         expect(waiting.status).toBe("deferred_issue_execution");
         if (kind !== "fresh") {
           const deliveredId = randomUUID();
-          await db
-            .insert(issueComments)
-            .values({
-              id: deliveredId,
-              companyId: f.companyId,
+          await db.insert(issueComments).values({
+            id: deliveredId,
+            companyId: f.companyId,
+            issueId: f.issueId,
+            authorType: "user",
+            authorUserId: "another-author",
+            body: "Already handled",
+            createdAt: new Date(
+              kind === "earlier_delivered"
+                ? "2026-09-11T10:30:00Z"
+                : "2026-09-11T11:30:00Z",
+            ),
+          });
+          await db.insert(heartbeatRuns).values({
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "succeeded",
+            startedAt: new Date("2026-09-11T12:00:00Z"),
+            finishedAt: new Date("2026-09-11T12:01:00Z"),
+            contextSnapshot: {
               issueId: f.issueId,
-              authorType: "user",
-              authorUserId: "another-author",
-              body: "Already handled",
-              createdAt: new Date(
-                kind === "earlier_delivered"
-                  ? "2026-09-11T10:30:00Z"
-                  : "2026-09-11T11:30:00Z",
-              ),
-            });
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "succeeded",
-              startedAt: new Date("2026-09-11T12:00:00Z"),
-              finishedAt: new Date("2026-09-11T12:01:00Z"),
-              contextSnapshot: {
-                issueId: f.issueId,
-                wakeCommentIds: [deliveredId],
-              },
-            });
+              wakeCommentIds: [deliveredId],
+            },
+          });
           await db
             .update(agentWakeupRequests)
             .set({
@@ -2961,44 +2864,38 @@ const support = await getEmbeddedPostgresTestSupport();
             .set(patch)
             .where(eq(heartbeatRuns.id, f.sourceRunId));
         if (kind === "launch" || kind === "invoked")
-          await db
-            .insert(heartbeatRunEvents)
-            .values({
-              companyId: f.companyId,
-              agentId: f.agentId,
-              runId: f.sourceRunId,
-              seq: 1,
-              eventType:
-                kind === "launch" ? PROCESS_START_REQUESTED : "adapter.invoke",
-              payload: { adapterType: "taskcore_runner" },
-            });
+          await db.insert(heartbeatRunEvents).values({
+            companyId: f.companyId,
+            agentId: f.agentId,
+            runId: f.sourceRunId,
+            seq: 1,
+            eventType:
+              kind === "launch" ? PROCESS_START_REQUESTED : "adapter.invoke",
+            payload: { adapterType: "taskcore_runner" },
+          });
         if (kind === "coordinator") {
           await db
             .update(heartbeatRuns)
             .set({ nativeIssueId: f.issueId })
             .where(eq(heartbeatRuns.id, f.sourceRunId));
-          await db
-            .insert(nativeRunFinalizations)
-            .values({
-              companyId: f.companyId,
-              runId: f.sourceRunId,
-              issueId: f.issueId,
-              phase: "observed",
-              attempt: 0,
-            });
+          await db.insert(nativeRunFinalizations).values({
+            companyId: f.companyId,
+            runId: f.sourceRunId,
+            issueId: f.issueId,
+            phase: "observed",
+            attempt: 0,
+          });
         }
         if (kind === "cleanup" || kind === "remote")
-          await db
-            .insert(environmentLeases)
-            .values({
-              companyId: f.companyId,
-              heartbeatRunId: f.sourceRunId,
-              provider: kind === "remote" ? "daytona" : "local",
-              providerLeaseId: kind === "remote" ? "unverified" : null,
-              leasePolicy: "ephemeral",
-              status: "pending_cleanup",
-              cleanupStatus: "failed",
-            });
+          await db.insert(environmentLeases).values({
+            companyId: f.companyId,
+            heartbeatRunId: f.sourceRunId,
+            provider: kind === "remote" ? "daytona" : "local",
+            providerLeaseId: kind === "remote" ? "unverified" : null,
+            leasePolicy: "ephemeral",
+            status: "pending_cleanup",
+            cleanupStatus: "failed",
+          });
         expect(
           await getExecutionBlocker(db, f.companyId, f.issueId),
         ).toMatchObject({ canRetry: false });
@@ -3055,25 +2952,23 @@ const support = await getEmbeddedPostgresTestSupport();
           .set({ processPid: process.pid })
           .where(eq(heartbeatRuns.id, f.sourceRunId));
       if (kind === "launch" || kind === "provider")
-        await db
-          .insert(heartbeatRunEvents)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            runId: f.sourceRunId,
-            seq: 1,
-            eventType:
-              kind === "launch" ? PROCESS_START_REQUESTED : "provider.event",
-            ...(kind === "provider"
-              ? {
-                  sourceEventId: "provider-1",
-                  sourceInstanceId: "provider",
-                  sourceSeq: 1,
-                  protocolSchemaVersion: 1,
-                  canonicalPayloadHash: "hash",
-                }
-              : {}),
-          });
+        await db.insert(heartbeatRunEvents).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          runId: f.sourceRunId,
+          seq: 1,
+          eventType:
+            kind === "launch" ? PROCESS_START_REQUESTED : "provider.event",
+          ...(kind === "provider"
+            ? {
+                sourceEventId: "provider-1",
+                sourceInstanceId: "provider",
+                sourceSeq: 1,
+                protocolSchemaVersion: 1,
+                canonicalPayloadHash: "hash",
+              }
+            : {}),
+        });
       if (kind === "cleanup")
         await db
           .update(environmentLeases)
@@ -3168,16 +3063,14 @@ const support = await getEmbeddedPostgresTestSupport();
             .insert(environments)
             .values({ name: "Remote stop", driver: "sandbox" })
             .returning();
-          await db
-            .insert(environmentLeases)
-            .values({
-              companyId: f.companyId,
-              heartbeatRunId: f.sourceRunId,
-              environmentId: environment.id,
-              provider: "daytona",
-              status: "active",
-              leasePolicy: "ephemeral",
-            });
+          await db.insert(environmentLeases).values({
+            companyId: f.companyId,
+            heartbeatRunId: f.sourceRunId,
+            environmentId: environment.id,
+            provider: "daytona",
+            status: "active",
+            leasePolicy: "ephemeral",
+          });
         }
         if (kind === "live")
           await db
@@ -3189,16 +3082,14 @@ const support = await getEmbeddedPostgresTestSupport();
           .from(heartbeatRuns)
           .where(eq(heartbeatRuns.id, f.sourceRunId));
         if (kind === "provider_event") {
-          await db
-            .insert(heartbeatRunEvents)
-            .values({
-              companyId: f.companyId,
-              runId: source.id,
-              agentId: f.agentId,
-              eventType: "native.local_process_stopped",
-              seq: 1,
-              sourceEventId: randomUUID(),
-            });
+          await db.insert(heartbeatRunEvents).values({
+            companyId: f.companyId,
+            runId: source.id,
+            agentId: f.agentId,
+            eventType: "native.local_process_stopped",
+            seq: 1,
+            sourceEventId: randomUUID(),
+          });
         } else
           expect(await recordNativeLocalProcessStop(db, source)).toBe(false);
         expect(
@@ -3214,13 +3105,11 @@ const support = await getEmbeddedPostgresTestSupport();
           kind === "cancelled_startup"
             ? await seedCancelledStartup()
             : await seed();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         await db
           .update(heartbeatRuns)
           .set({ processPid: process.pid })
@@ -3228,17 +3117,15 @@ const support = await getEmbeddedPostgresTestSupport();
         // A prior cancelled admission is also held, but cannot select the native
         // retry source. The newest blocker must win just as it does on Send.
         const oldAdmissionId = randomUUID();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: oldAdmissionId,
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "cancelled",
-            errorCode: "execution_reconciliation_required",
-            contextSnapshot: { issueId: f.issueId },
-            finishedAt: new Date("2026-09-11T09:00:00Z"),
-          });
+        await db.insert(heartbeatRuns).values({
+          id: oldAdmissionId,
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "cancelled",
+          errorCode: "execution_reconciliation_required",
+          contextSnapshot: { issueId: f.issueId },
+          finishedAt: new Date("2026-09-11T09:00:00Z"),
+        });
         await db
           .update(issueRecoveryActions)
           .set({
@@ -3252,18 +3139,16 @@ const support = await getEmbeddedPostgresTestSupport();
             },
           })
           .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
-        await db
-          .insert(issueRecoveryActions)
-          .values({
-            companyId: f.companyId,
-            sourceIssueId: f.issueId,
-            kind: "active_run_watchdog",
-            cause: "uncertain_external_action",
-            fingerprint: randomUUID(),
-            status: "active",
-            nextAction: "Waiting for the current run.",
-            evidence: { runId: f.sourceRunId },
-          });
+        await db.insert(issueRecoveryActions).values({
+          companyId: f.companyId,
+          sourceIssueId: f.issueId,
+          kind: "active_run_watchdog",
+          cause: "uncertain_external_action",
+          fingerprint: randomUUID(),
+          status: "active",
+          nextAction: "Waiting for the current run.",
+          evidence: { runId: f.sourceRunId },
+        });
         expect(
           await getExecutionBlocker(db, f.companyId, f.issueId),
         ).toMatchObject({ runId: f.sourceRunId });
@@ -3318,25 +3203,21 @@ const support = await getEmbeddedPostgresTestSupport();
             .where(eq(heartbeatRuns.id, stopped.id));
         });
         const holdId = randomUUID();
-        await db
-          .insert(issueTreeHolds)
-          .values({
-            id: holdId,
-            companyId: f.companyId,
-            rootIssueId: f.issueId,
-            mode: "pause",
-            status: "active",
-          });
-        await db
-          .insert(issueTreeHoldMembers)
-          .values({
-            companyId: f.companyId,
-            holdId,
-            issueId: f.issueId,
-            depth: 0,
-            issueTitle: "Deploy",
-            issueStatus: "blocked",
-          });
+        await db.insert(issueTreeHolds).values({
+          id: holdId,
+          companyId: f.companyId,
+          rootIssueId: f.issueId,
+          mode: "pause",
+          status: "active",
+        });
+        await db.insert(issueTreeHoldMembers).values({
+          companyId: f.companyId,
+          holdId,
+          issueId: f.issueId,
+          depth: 0,
+          issueTitle: "Deploy",
+          issueStatus: "blocked",
+        });
         for (let attempt = 0; attempt < 2; attempt++) {
           await makeDue();
           await heartbeatService(db).resumeExecutionWaitComments();
@@ -3507,22 +3388,20 @@ const support = await getEmbeddedPostgresTestSupport();
           provider: "daytona",
           providerLeaseId: "startup-sandbox",
         };
-        await db
-          .insert(environmentLeases)
-          .values({
-            ...identity,
-            environmentId: environment.id,
-            status: "released",
-            leasePolicy: "ephemeral",
-            releasedAt: new Date(),
-            cleanupStatus: "success",
-            metadata: {
-              remoteExecutionTermination: remoteTerminationReceipt(identity, {
-                providerLeaseId: identity.providerLeaseId,
-                state: "destroyed",
-              }),
-            },
-          });
+        await db.insert(environmentLeases).values({
+          ...identity,
+          environmentId: environment.id,
+          status: "released",
+          leasePolicy: "ephemeral",
+          releasedAt: new Date(),
+          cleanupStatus: "success",
+          metadata: {
+            remoteExecutionTermination: remoteTerminationReceipt(identity, {
+              providerLeaseId: identity.providerLeaseId,
+              state: "destroyed",
+            }),
+          },
+        });
         const result = await db.transaction((tx) =>
           admitExplicitNativeContinuation({
             ...f,
@@ -3564,16 +3443,14 @@ const support = await getEmbeddedPostgresTestSupport();
           })
           .where(eq(heartbeatRuns.id, f.sourceRunId));
         if (evidence === "invocation")
-          await db
-            .insert(heartbeatRunEvents)
-            .values({
-              companyId: f.companyId,
-              runId: f.sourceRunId,
-              agentId: f.agentId,
-              seq: 1,
-              eventType: "adapter.invoke",
-              payload: { adapterType: "process" },
-            });
+          await db.insert(heartbeatRunEvents).values({
+            companyId: f.companyId,
+            runId: f.sourceRunId,
+            agentId: f.agentId,
+            seq: 1,
+            eventType: "adapter.invoke",
+            payload: { adapterType: "process" },
+          });
         await db
           .update(issueRecoveryActions)
           .set({ cause: "legacy_execution_requires_reconciliation" })
@@ -3608,19 +3485,17 @@ const support = await getEmbeddedPostgresTestSupport();
         .insert(environments)
         .values({ name: `Cleanup ${f.sourceRunId}`, driver: "sandbox" })
         .returning();
-      await db
-        .insert(environmentLeases)
-        .values({
-          companyId: f.companyId,
-          heartbeatRunId: f.sourceRunId,
-          environmentId: environment.id,
-          provider: "daytona",
-          providerLeaseId: "still-running",
-          status: "pending_cleanup",
-          releasedAt: new Date(),
-          cleanupStatus: "failed",
-          leasePolicy: "ephemeral",
-        });
+      await db.insert(environmentLeases).values({
+        companyId: f.companyId,
+        heartbeatRunId: f.sourceRunId,
+        environmentId: environment.id,
+        provider: "daytona",
+        providerLeaseId: "still-running",
+        status: "pending_cleanup",
+        releasedAt: new Date(),
+        cleanupStatus: "failed",
+        leasePolicy: "ephemeral",
+      });
       expect(
         await getExecutionBlocker(db, f.companyId, f.issueId),
       ).toMatchObject({ cause: "execution_owner_active" });
@@ -3632,13 +3507,11 @@ const support = await getEmbeddedPostgresTestSupport();
     it("retries exhausted cleanup only for the selected failed run and adopts concurrent Retry clicks", async () => {
       const f = await seed(),
         other = await seed();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+      });
       const identities = [f, other].map((fixture) => ({
         id: randomUUID(),
         companyId: fixture.companyId,
@@ -3647,19 +3520,17 @@ const support = await getEmbeddedPostgresTestSupport();
         providerLeaseId: fixture.sourceRunId,
       }));
       for (const identity of identities)
-        await db
-          .insert(environmentLeases)
-          .values({
-            ...identity,
-            status: "pending_cleanup",
-            leasePolicy: "ephemeral",
-            releasedAt: new Date(),
-            cleanupStatus: "failed",
-            metadata: {
-              pendingCleanupRetryAttempts: 5,
-              pendingCleanupRetryCapWarned: true,
-            },
-          });
+        await db.insert(environmentLeases).values({
+          ...identity,
+          status: "pending_cleanup",
+          leasePolicy: "ephemeral",
+          releasedAt: new Date(),
+          cleanupStatus: "failed",
+          metadata: {
+            pendingCleanupRetryAttempts: 5,
+            pendingCleanupRetryCapWarned: true,
+          },
+        });
       const destroyed: string[] = [];
       let readyCount = 0;
       let bothReady!: () => void;
@@ -3729,13 +3600,11 @@ const support = await getEmbeddedPostgresTestSupport();
 
     it("allows a later user cleanup attempt after transient failure without resetting automatic retries", async () => {
       const f = await seed();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+      });
       const identity = {
         id: randomUUID(),
         companyId: f.companyId,
@@ -3743,16 +3612,14 @@ const support = await getEmbeddedPostgresTestSupport();
         provider: "daytona",
         providerLeaseId: f.sourceRunId,
       };
-      await db
-        .insert(environmentLeases)
-        .values({
-          ...identity,
-          status: "pending_cleanup",
-          leasePolicy: "ephemeral",
-          releasedAt: new Date(),
-          cleanupStatus: "failed",
-          metadata: { pendingCleanupRetryAttempts: 5 },
-        });
+      await db.insert(environmentLeases).values({
+        ...identity,
+        status: "pending_cleanup",
+        leasePolicy: "ephemeral",
+        releasedAt: new Date(),
+        cleanupStatus: "failed",
+        metadata: { pendingCleanupRetryAttempts: 5 },
+      });
       let attempts = 0;
       const heartbeat = heartbeatService(db, {
         environmentRuntime: {
@@ -3804,13 +3671,11 @@ const support = await getEmbeddedPostgresTestSupport();
 
     it("queues one exact Retry with fresh history and adopts repeated clicks", async () => {
       const f = await seed();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+      });
       const service = heartbeatService(db);
       const request = {
         source: "on_demand" as const,
@@ -3877,16 +3742,14 @@ const support = await getEmbeddedPostgresTestSupport();
             resultJson: { executionCancellation: { state: "requested" } },
           })
           .where(eq(heartbeatRuns.id, f.sourceRunId));
-        await db
-          .insert(heartbeatRunEvents)
-          .values({
-            companyId: f.companyId,
-            runId: f.sourceRunId,
-            agentId: f.agentId,
-            seq: 1,
-            eventType: "adapter.invoke",
-            payload: { adapterType: "claude_local" },
-          });
+        await db.insert(heartbeatRunEvents).values({
+          companyId: f.companyId,
+          runId: f.sourceRunId,
+          agentId: f.agentId,
+          seq: 1,
+          eventType: "adapter.invoke",
+          payload: { adapterType: "claude_local" },
+        });
         await db
           .update(issueRecoveryActions)
           .set({ cause: "legacy_execution_requires_reconciliation" })
@@ -3902,27 +3765,22 @@ const support = await getEmbeddedPostgresTestSupport();
           provider: "daytona",
           providerLeaseId: "sandbox-legacy",
         };
-        await db
-          .insert(environmentLeases)
-          .values({
-            ...identity,
-            environmentId: environment.id,
-            status: "expired",
-            leasePolicy: "ephemeral",
-            releasedAt: new Date(),
-            cleanupStatus: "success",
-            metadata: confirmed
-              ? {
-                  remoteExecutionTermination: remoteTerminationReceipt(
-                    identity,
-                    {
-                      providerLeaseId: identity.providerLeaseId,
-                      state: "destroyed",
-                    },
-                  ),
-                }
-              : {},
-          });
+        await db.insert(environmentLeases).values({
+          ...identity,
+          environmentId: environment.id,
+          status: "expired",
+          leasePolicy: "ephemeral",
+          releasedAt: new Date(),
+          cleanupStatus: "success",
+          metadata: confirmed
+            ? {
+                remoteExecutionTermination: remoteTerminationReceipt(identity, {
+                  providerLeaseId: identity.providerLeaseId,
+                  state: "destroyed",
+                }),
+              }
+            : {},
+        });
         await heartbeatService(db).releaseEnvironmentLeasesForRun({
           runId: f.sourceRunId,
           companyId: f.companyId,
@@ -3979,26 +3837,24 @@ const support = await getEmbeddedPostgresTestSupport();
           providerLeaseId: "sandbox-1",
           state: kind === "destroyed" ? "destroyed" : "stopped",
         });
-        await db
-          .insert(environmentLeases)
-          .values({
-            ...identity,
-            environmentId: environment.id,
-            issueId: f.issueId,
-            status: kind === "active" ? "active" : "released",
-            leasePolicy: "ephemeral",
-            releasedAt: kind === "active" ? null : new Date(),
-            cleanupStatus: kind === "cleanup_failed" ? "failed" : "success",
-            metadata:
-              kind === "missing"
-                ? {}
-                : {
-                    remoteExecutionTermination:
-                      kind === "wrong_lease"
-                        ? { ...proof, providerLeaseId: "other-sandbox" }
-                        : proof,
-                  },
-          });
+        await db.insert(environmentLeases).values({
+          ...identity,
+          environmentId: environment.id,
+          issueId: f.issueId,
+          status: kind === "active" ? "active" : "released",
+          leasePolicy: "ephemeral",
+          releasedAt: kind === "active" ? null : new Date(),
+          cleanupStatus: kind === "cleanup_failed" ? "failed" : "success",
+          metadata:
+            kind === "missing"
+              ? {}
+              : {
+                  remoteExecutionTermination:
+                    kind === "wrong_lease"
+                      ? { ...proof, providerLeaseId: "other-sandbox" }
+                      : proof,
+                },
+        });
         const result = await admit(f);
         if (["stopped", "destroyed"].includes(kind))
           expect(result).toMatchObject({ previousRunId: f.sourceRunId });
@@ -4041,29 +3897,25 @@ const support = await getEmbeddedPostgresTestSupport();
               })
               .where(eq(heartbeatRuns.id, f.sourceRunId));
           } else
-            await db
-              .insert(heartbeatRunEvents)
-              .values({
-                companyId: f.companyId,
-                runId: f.sourceRunId,
-                agentId: f.agentId,
-                seq: 1,
-                eventType: "adapter.invoke",
-                payload: { adapterType: "claude_local" },
-              });
+            await db.insert(heartbeatRunEvents).values({
+              companyId: f.companyId,
+              runId: f.sourceRunId,
+              agentId: f.agentId,
+              seq: 1,
+              eventType: "adapter.invoke",
+              payload: { adapterType: "claude_local" },
+            });
           await db
             .update(issueRecoveryActions)
             .set({ cause: "legacy_execution_requires_reconciliation" })
             .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
         }
         // Keep the successor queued so this test never starts an actual provider.
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const [environment] = await db
           .insert(environments)
           .values({ name: `pending-${f.sourceRunId}`, driver: "sandbox" })
@@ -4075,14 +3927,12 @@ const support = await getEmbeddedPostgresTestSupport();
           provider: "daytona",
           providerLeaseId: "pending-sandbox",
         };
-        await db
-          .insert(environmentLeases)
-          .values({
-            ...identity,
-            environmentId: environment.id,
-            status: "active",
-            leasePolicy: "ephemeral",
-          });
+        await db.insert(environmentLeases).values({
+          ...identity,
+          environmentId: environment.id,
+          status: "active",
+          leasePolicy: "ephemeral",
+        });
         const heartbeat = heartbeatService(
           db,
           retry
@@ -4182,13 +4032,11 @@ const support = await getEmbeddedPostgresTestSupport();
     it("queues the actual user wake with a fresh session and retained source context", async () => {
       const f = await seed();
       // Occupy this agent's only slot so this admission test never starts a provider.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+      });
       const wake = await heartbeatService(db).wakeup(f.agentId, {
         source: "automation",
         triggerDetail: "system",
@@ -4235,52 +4083,42 @@ const support = await getEmbeddedPostgresTestSupport();
       "keeps the existing %s gate on the actual user wake",
       async (gate) => {
         const f = await seed();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         if (gate === "pause") {
           const holdId = randomUUID();
-          await db
-            .insert(issueTreeHolds)
-            .values({
-              id: holdId,
-              companyId: f.companyId,
-              rootIssueId: f.issueId,
-              mode: "pause",
-              status: "active",
-            });
-          await db
-            .insert(issueTreeHoldMembers)
-            .values({
-              companyId: f.companyId,
-              holdId,
-              issueId: f.issueId,
-              depth: 0,
-              issueTitle: "Deploy",
-              issueStatus: "blocked",
-            });
+          await db.insert(issueTreeHolds).values({
+            id: holdId,
+            companyId: f.companyId,
+            rootIssueId: f.issueId,
+            mode: "pause",
+            status: "active",
+          });
+          await db.insert(issueTreeHoldMembers).values({
+            companyId: f.companyId,
+            holdId,
+            issueId: f.issueId,
+            depth: 0,
+            issueTitle: "Deploy",
+            issueStatus: "blocked",
+          });
         } else if (gate === "dependency") {
           const blockerId = randomUUID();
-          await db
-            .insert(issues)
-            .values({
-              id: blockerId,
-              companyId: f.companyId,
-              title: "Required approval",
-              status: "todo",
-            });
-          await db
-            .insert(issueRelations)
-            .values({
-              companyId: f.companyId,
-              issueId: blockerId,
-              relatedIssueId: f.issueId,
-              type: "blocks",
-            });
+          await db.insert(issues).values({
+            id: blockerId,
+            companyId: f.companyId,
+            title: "Required approval",
+            status: "todo",
+          });
+          await db.insert(issueRelations).values({
+            companyId: f.companyId,
+            issueId: blockerId,
+            relatedIssueId: f.issueId,
+            type: "blocks",
+          });
         }
         const wake = await heartbeatService(db).wakeup(f.agentId, {
           source: "automation",
@@ -4427,28 +4265,24 @@ const support = await getEmbeddedPostgresTestSupport();
           .update(issueComments)
           .set({ createdAt: new Date("2026-09-11T09:59:00Z") })
           .where(eq(issueComments.id, f.commentId));
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         let queuedIds = [f.commentId];
         let expectedIds = queuedIds;
         if (["mixed_authors", "last_delivered"].includes(gate)) {
           const secondId = randomUUID();
-          await db
-            .insert(issueComments)
-            .values({
-              id: secondId,
-              companyId: f.companyId,
-              issueId: f.issueId,
-              authorType: "user",
-              authorUserId: "second-author",
-              body: "Also preserve the existing work.",
-              createdAt: new Date("2026-09-11T09:59:01Z"),
-            });
+          await db.insert(issueComments).values({
+            id: secondId,
+            companyId: f.companyId,
+            issueId: f.issueId,
+            authorType: "user",
+            authorUserId: "second-author",
+            body: "Also preserve the existing work.",
+            createdAt: new Date("2026-09-11T09:59:01Z"),
+          });
           queuedIds = [f.commentId, secondId];
           expectedIds = gate === "last_delivered" ? [f.commentId] : queuedIds;
           if (gate === "last_delivered")
@@ -4484,51 +4318,45 @@ const support = await getEmbeddedPostgresTestSupport();
             .where(eq(heartbeatRuns.id, f.sourceRunId));
         if (gate === "pause") {
           const holdId = randomUUID();
-          await db
-            .insert(issueTreeHolds)
-            .values({
-              id: holdId,
-              companyId: f.companyId,
-              rootIssueId: f.issueId,
-              mode: "pause",
-              status: "active",
-            });
-          await db
-            .insert(issueTreeHoldMembers)
-            .values({
-              companyId: f.companyId,
-              holdId,
-              issueId: f.issueId,
-              depth: 0,
-              issueTitle: "Deploy",
-              issueStatus: "blocked",
-            });
+          await db.insert(issueTreeHolds).values({
+            id: holdId,
+            companyId: f.companyId,
+            rootIssueId: f.issueId,
+            mode: "pause",
+            status: "active",
+          });
+          await db.insert(issueTreeHoldMembers).values({
+            companyId: f.companyId,
+            holdId,
+            issueId: f.issueId,
+            depth: 0,
+            issueTitle: "Deploy",
+            issueStatus: "blocked",
+          });
         }
         const queueId = randomUUID();
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            id: queueId,
-            companyId: f.companyId,
-            agentId: f.agentId,
-            source: "automation",
-            status: "deferred_issue_execution",
-            reason: "issue_commented",
-            requestedByActorType: "user",
-            requestedByActorId: "board",
-            updatedAt: new Date(0),
-            payload: {
+        await db.insert(agentWakeupRequests).values({
+          id: queueId,
+          companyId: f.companyId,
+          agentId: f.agentId,
+          source: "automation",
+          status: "deferred_issue_execution",
+          reason: "issue_commented",
+          requestedByActorType: "user",
+          requestedByActorId: "board",
+          updatedAt: new Date(0),
+          payload: {
+            issueId: f.issueId,
+            commentId: queuedIds.at(-1),
+            executionWait: { reason: "execution_recovery" },
+            _taskcoreWakeContext: {
               issueId: f.issueId,
-              commentId: queuedIds.at(-1),
-              executionWait: { reason: "execution_recovery" },
-              _taskcoreWakeContext: {
-                issueId: f.issueId,
-                wakeReason: "issue_commented",
-                wakeCommentIds: queuedIds,
-                wakeCommentId: queuedIds.at(-1),
-              },
+              wakeReason: "issue_commented",
+              wakeCommentIds: queuedIds,
+              wakeCommentId: queuedIds.at(-1),
             },
-          });
+          },
+        });
         const service = heartbeatService(db);
         await service.resumeExecutionWaitComments();
         await service.resumeExecutionWaitComments();
@@ -4603,13 +4431,11 @@ const support = await getEmbeddedPostgresTestSupport();
         }
         const blocker = await getExecutionBlocker(db, f.companyId, f.issueId);
         expect(blocker).toMatchObject({ runId: f.sourceRunId, canRetry: true });
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const service = heartbeatService(db);
         const successor = await service.wakeup(f.agentId, {
           source: "on_demand",
@@ -4643,23 +4469,21 @@ const support = await getEmbeddedPostgresTestSupport();
         const f = await seed(),
           contractId = randomUUID(),
           resultId = randomUUID();
-        await db
-          .insert(completionContracts)
-          .values({
-            id: contractId,
-            companyId: f.companyId,
-            issueId: f.issueId,
-            revision: 1,
-            schemaVersion: "taskcore.completion-contract.v1",
-            policyVersion: "test",
-            risk: "standard",
-            completionAuthority: "server_arbiter",
-            incompleteCriteriaPolicy: "preserve_non_terminal",
-            contractJson: {},
-            canonicalSha256: contractId,
-            createdByActorType: "system",
-            createdByActorId: "test",
-          });
+        await db.insert(completionContracts).values({
+          id: contractId,
+          companyId: f.companyId,
+          issueId: f.issueId,
+          revision: 1,
+          schemaVersion: "taskcore.completion-contract.v1",
+          policyVersion: "test",
+          risk: "standard",
+          completionAuthority: "server_arbiter",
+          incompleteCriteriaPolicy: "preserve_non_terminal",
+          contractJson: {},
+          canonicalSha256: contractId,
+          createdByActorType: "system",
+          createdByActorId: "test",
+        });
         await db
           .update(heartbeatRuns)
           .set({
@@ -4667,25 +4491,23 @@ const support = await getEmbeddedPostgresTestSupport();
             ...(scenario === "live_process" ? { processPid: process.pid } : {}),
           })
           .where(eq(heartbeatRuns.id, f.sourceRunId));
-        await db
-          .insert(nativeRunResults)
-          .values({
-            id: resultId,
-            companyId: f.companyId,
-            issueId: f.issueId,
-            runId: f.sourceRunId,
-            completionContractId: contractId,
-            serverFingerprint: resultId,
-            schemaStatus:
-              scenario === "rejected_result" ? "rejected" : "accepted",
-            canonicalSha256: resultId,
-            resultJson: {
-              terminal: {
-                runTerminalState:
-                  scenario === "succeeded_result" ? "succeeded" : "failed",
-              },
+        await db.insert(nativeRunResults).values({
+          id: resultId,
+          companyId: f.companyId,
+          issueId: f.issueId,
+          runId: f.sourceRunId,
+          completionContractId: contractId,
+          serverFingerprint: resultId,
+          schemaStatus:
+            scenario === "rejected_result" ? "rejected" : "accepted",
+          canonicalSha256: resultId,
+          resultJson: {
+            terminal: {
+              runTerminalState:
+                scenario === "succeeded_result" ? "succeeded" : "failed",
             },
-          });
+          },
+        });
         await db
           .update(nativeRunFinalizations)
           .set({
@@ -4724,23 +4546,21 @@ const support = await getEmbeddedPostgresTestSupport();
     async function seedResultBeforeTerminalFailure(f: Fixture) {
       const contractId = randomUUID(),
         resultId = randomUUID();
-      await db
-        .insert(completionContracts)
-        .values({
-          id: contractId,
-          companyId: f.companyId,
-          issueId: f.issueId,
-          revision: 1,
-          schemaVersion: "taskcore.completion-contract.v1",
-          policyVersion: "test",
-          risk: "standard",
-          completionAuthority: "server_arbiter",
-          incompleteCriteriaPolicy: "preserve_non_terminal",
-          contractJson: {},
-          canonicalSha256: contractId,
-          createdByActorType: "system",
-          createdByActorId: "test",
-        });
+      await db.insert(completionContracts).values({
+        id: contractId,
+        companyId: f.companyId,
+        issueId: f.issueId,
+        revision: 1,
+        schemaVersion: "taskcore.completion-contract.v1",
+        policyVersion: "test",
+        risk: "standard",
+        completionAuthority: "server_arbiter",
+        incompleteCriteriaPolicy: "preserve_non_terminal",
+        contractJson: {},
+        canonicalSha256: contractId,
+        createdByActorType: "system",
+        createdByActorId: "test",
+      });
       await db
         .update(heartbeatRuns)
         .set({
@@ -4750,24 +4570,22 @@ const support = await getEmbeddedPostgresTestSupport();
         .where(eq(heartbeatRuns.id, f.sourceRunId));
       // Dickens returned a result before checkpoint/suspension failed. Accepting
       // that result did not commit its disposition or make the failed run live.
-      await db
-        .insert(nativeRunResults)
-        .values({
-          id: resultId,
-          companyId: f.companyId,
-          issueId: f.issueId,
-          runId: f.sourceRunId,
-          completionContractId: contractId,
-          serverFingerprint: resultId,
-          schemaStatus: "accepted",
-          canonicalSha256: resultId,
-          resultJson: {
-            terminal: {
-              runTerminalState: "succeeded",
-              reportedWorkDisposition: "blocked",
-            },
+      await db.insert(nativeRunResults).values({
+        id: resultId,
+        companyId: f.companyId,
+        issueId: f.issueId,
+        runId: f.sourceRunId,
+        completionContractId: contractId,
+        serverFingerprint: resultId,
+        schemaStatus: "accepted",
+        canonicalSha256: resultId,
+        resultJson: {
+          terminal: {
+            runTerminalState: "succeeded",
+            reportedWorkDisposition: "blocked",
           },
-        });
+        },
+      });
       await db
         .update(nativeRunFinalizations)
         .set({ resultId, failureCode: "native_session_retry_exhausted" })
@@ -4880,13 +4698,11 @@ const support = await getEmbeddedPostgresTestSupport();
               })
               .where(eq(issues.id, f.issueId));
           // Occupy the agent slot so admission is real without launching a provider.
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "running",
-            });
+          await db.insert(heartbeatRuns).values({
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "running",
+          });
           const lease = {
             id: randomUUID(),
             companyId: f.companyId,
@@ -4926,16 +4742,14 @@ const support = await getEmbeddedPostgresTestSupport();
           if (kind === "chat_with_next_message") {
             nextCommentId = randomUUID();
             nextWakeId = randomUUID();
-            await db
-              .insert(issueComments)
-              .values({
-                id: nextCommentId,
-                companyId: f.companyId,
-                issueId: f.issueId,
-                authorType: "user",
-                authorUserId: "board",
-                body: "A separate follow-up.",
-              });
+            await db.insert(issueComments).values({
+              id: nextCommentId,
+              companyId: f.companyId,
+              issueId: f.issueId,
+              authorType: "user",
+              authorUserId: "board",
+              body: "A separate follow-up.",
+            });
             await db.insert(agentWakeupRequests).values({
               id: nextWakeId,
               companyId: f.companyId,
@@ -5265,13 +5079,11 @@ const support = await getEmbeddedPostgresTestSupport();
       async (scenario) => {
         const f = await seed();
         // Keep execution queued so this tests real admission without launching a provider.
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "running",
+        });
         const authorize = vi.fn(async () => {
           if (scenario === "revoked")
             throw new Error("chat_authorization_revoked");
@@ -5351,19 +5163,17 @@ const support = await getEmbeddedPostgresTestSupport();
     ])("keeps the hold for %s", async (kind) => {
       const f = await seed();
       if (kind === "legacy_owner")
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            status: "failed",
-            runtimeMode: "legacy",
-            processPid: process.pid,
-            contextSnapshot: { issueId: f.issueId },
-            resultJson: {
-              conversationContinuation: "continue_conversation_v1",
-            },
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          status: "failed",
+          runtimeMode: "legacy",
+          processPid: process.pid,
+          contextSnapshot: { issueId: f.issueId },
+          resultJson: {
+            conversationContinuation: "continue_conversation_v1",
+          },
+        });
       if (kind === "live_process")
         await db
           .update(heartbeatRuns)
@@ -5390,17 +5200,15 @@ const support = await getEmbeddedPostgresTestSupport();
           .from(environments)
           .where(eq(environments.driver, "local"));
         const environmentId = environment.id;
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId: f.companyId,
-            environmentId,
-            heartbeatRunId: f.sourceRunId,
-            issueId: f.issueId,
-            status: "active",
-            leasePolicy: "ephemeral",
-            provider: "local",
-          });
+        await db.insert(environmentLeases).values({
+          companyId: f.companyId,
+          environmentId,
+          heartbeatRunId: f.sourceRunId,
+          issueId: f.issueId,
+          status: "active",
+          leasePolicy: "ephemeral",
+          provider: "local",
+        });
       }
       if (kind === "question")
         await db.insert(issueThreadInteractions).values({
@@ -5412,15 +5220,13 @@ const support = await getEmbeddedPostgresTestSupport();
         });
       if (kind === "approval") {
         const approvalId = randomUUID();
-        await db
-          .insert(approvals)
-          .values({
-            id: approvalId,
-            companyId: f.companyId,
-            type: "hire_agent",
-            status: "pending",
-            payload: {},
-          });
+        await db.insert(approvals).values({
+          id: approvalId,
+          companyId: f.companyId,
+          type: "hire_agent",
+          status: "pending",
+          payload: {},
+        });
         await db
           .insert(issueApprovals)
           .values({ companyId: f.companyId, issueId: f.issueId, approvalId });
@@ -5501,33 +5307,29 @@ const support = await getEmbeddedPostgresTestSupport();
     it("retains the source incident through prior rejected message admissions", async () => {
       const f = await seed(),
         rejectedRunId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: rejectedRunId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "cancelled",
-          errorCode: "execution_reconciliation_required",
-          contextSnapshot: { issueId: f.issueId },
-          finishedAt: new Date("2026-09-11T10:30:00Z"),
-        });
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId: f.companyId,
-          sourceIssueId: f.issueId,
-          kind: "active_run_watchdog",
-          cause: "legacy_execution_requires_reconciliation",
-          fingerprint: rejectedRunId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Could not start",
-          evidence: {
-            runId: rejectedRunId,
-            automaticRecovery: { replay: "blocked" },
-          },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: rejectedRunId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "cancelled",
+        errorCode: "execution_reconciliation_required",
+        contextSnapshot: { issueId: f.issueId },
+        finishedAt: new Date("2026-09-11T10:30:00Z"),
+      });
+      await db.insert(issueRecoveryActions).values({
+        companyId: f.companyId,
+        sourceIssueId: f.issueId,
+        kind: "active_run_watchdog",
+        cause: "legacy_execution_requires_reconciliation",
+        fingerprint: rejectedRunId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Could not start",
+        evidence: {
+          runId: rejectedRunId,
+          automaticRecovery: { replay: "blocked" },
+        },
+      });
       expect(await admit(f)).toMatchObject({ previousRunId: f.sourceRunId });
       expect(await getExecutionBlocker(db, f.companyId, f.issueId)).toBeNull();
     });

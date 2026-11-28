@@ -46,7 +46,10 @@ export const TRANSPORT_LABEL: Record<string, string> = {
 
 /** Mono URL (remote) or command-template (stdio) subtitle for a connection row. */
 export function connectionEndpoint(conn: ToolConnection): string | null {
-  const config = { ...(conn.transportConfig ?? {}), ...(conn.config ?? {}) } as Record<string, unknown>;
+  const config = {
+    ...(conn.transportConfig ?? {}),
+    ...(conn.config ?? {}),
+  } as Record<string, unknown>;
   const url = config.url ?? config.endpoint ?? config.endpointUrl;
   if (typeof url === "string" && url.trim()) return redactUrlSecrets(url);
   const template = config.templateId ?? config.template ?? config.command;
@@ -62,13 +65,23 @@ export function connectionEndpoint(conn: ToolConnection): string | null {
  * operator can confirm *which* vault entry resolves at gateway time. Free-text
  * secrets are never accepted; only references to the secret vault.
  */
-function vaultRef(secret: CompanySecret | undefined, version: number | "latest" = "latest"): string {
+function vaultRef(
+  secret: CompanySecret | undefined,
+  version: number | "latest" = "latest",
+): string {
   if (!secret) return "vault://…";
-  const v = version === "latest" || version === undefined ? "latest" : `v${version}`;
+  const v =
+    version === "latest" || version === undefined ? "latest" : `v${version}`;
   return `vault://${secret.provider}/${secret.key}@${v}`;
 }
 
-export function CatalogDialog({ connection, onClose }: { connection: ToolConnection; onClose: () => void }) {
+export function CatalogDialog({
+  connection,
+  onClose,
+}: {
+  connection: ToolConnection;
+  onClose: () => void;
+}) {
   const catalog = useQuery({
     queryKey: queryKeys.tools.catalog(connection.id),
     queryFn: () => toolsApi.listCatalog(connection.id),
@@ -85,13 +98,19 @@ export function CatalogDialog({ connection, onClose }: { connection: ToolConnect
           <ErrorState error={catalog.error} onRetry={() => catalog.refetch()} />
         ) : (catalog.data?.catalog ?? []).length === 0 ? (
           <p className="py-6 text-sm text-muted-foreground">
-            No tools discovered yet. Use “Refresh catalog” to discover tools from this connection.
+            No tools discovered yet. Use “Refresh catalog” to discover tools
+            from this connection.
           </p>
         ) : (
           <ul className="max-h-(--sz-60vh) divide-y divide-border overflow-y-auto">
             {(catalog.data?.catalog ?? []).map((entry) => (
-              <li key={entry.id} className="flex flex-wrap items-center gap-2 py-2.5">
-                <span className="font-mono text-sm text-foreground">{entry.toolName}</span>
+              <li
+                key={entry.id}
+                className="flex flex-wrap items-center gap-2 py-2.5"
+              >
+                <span className="font-mono text-sm text-foreground">
+                  {entry.toolName}
+                </span>
                 <RiskBadge risk={entry.riskLevel} />
                 <CapabilityBadges
                   isReadOnly={entry.isReadOnly}
@@ -100,7 +119,9 @@ export function CatalogDialog({ connection, onClose }: { connection: ToolConnect
                 />
                 {entry.status === "quarantined" ? <QuarantineBadge /> : null}
                 {entry.description ? (
-                  <p className="w-full truncate text-xs text-muted-foreground">{entry.description}</p>
+                  <p className="w-full truncate text-xs text-muted-foreground">
+                    {entry.description}
+                  </p>
                 ) : null}
               </li>
             ))}
@@ -155,10 +176,14 @@ export function AddConnectionDialog({
   const [applicationMode, setApplicationMode] = useState<"existing" | "new">(
     "existing",
   );
-  const [applicationId, setApplicationId] = useState(defaultApplicationId ?? "");
+  const [applicationId, setApplicationId] = useState(
+    defaultApplicationId ?? "",
+  );
   const [applicationName, setApplicationName] = useState("");
   const [name, setName] = useState("");
-  const [transport, setTransport] = useState<"mcp_remote" | "local_stdio">("mcp_remote");
+  const [transport, setTransport] = useState<"mcp_remote" | "local_stdio">(
+    "mcp_remote",
+  );
   const [endpointUrl, setEndpointUrl] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [creds, setCreds] = useState<CredentialDraft[]>([]);
@@ -201,16 +226,25 @@ export function AddConnectionDialog({
     } catch {
       // Health may be fine while discovery is not yet possible (e.g. auth pending) —
       // keep the health result and report tools as unknown rather than failing the probe.
-      return { connection: health.connection, toolCount: null, quarantinedCount: 0, latencyMs };
+      return {
+        connection: health.connection,
+        toolCount: null,
+        quarantinedCount: 0,
+        latencyMs,
+      };
     }
   };
 
   const create = useMutation({
     mutationFn: () => {
       const config: Record<string, unknown> =
-        transport === "mcp_remote" ? { url: endpointUrl.trim() } : { templateId };
+        transport === "mcp_remote"
+          ? { url: endpointUrl.trim() }
+          : { templateId };
       const input: CreateToolConnectionInput = {
-        ...(applicationMode === "existing" ? { applicationId } : { applicationName: applicationName.trim() }),
+        ...(applicationMode === "existing"
+          ? { applicationId }
+          : { applicationName: applicationName.trim() }),
         name: name.trim(),
         transport,
         status: "draft",
@@ -247,10 +281,15 @@ export function AddConnectionDialog({
   });
 
   const activate = useMutation({
-    mutationFn: (id: string) => toolsApi.updateConnection(id, { status: "active", enabled: true }),
+    mutationFn: (id: string) =>
+      toolsApi.updateConnection(id, { status: "active", enabled: true }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.tools.connections(companyId) });
-      qc.invalidateQueries({ queryKey: queryKeys.tools.applications(companyId) });
+      qc.invalidateQueries({
+        queryKey: queryKeys.tools.connections(companyId),
+      });
+      qc.invalidateQueries({
+        queryKey: queryKeys.tools.applications(companyId),
+      });
       pushToast({ title: "Connection activated", tone: "success" });
       onClose();
     },
@@ -264,14 +303,26 @@ export function AddConnectionDialog({
 
   const addCred = () => {
     if (!pendingSecretId || !pendingHeader.trim()) return;
-    setCreds((c) => [...c, { secretId: pendingSecretId, headerName: pendingHeader.trim() }]);
+    setCreds((c) => [
+      ...c,
+      { secretId: pendingSecretId, headerName: pendingHeader.trim() },
+    ]);
     setPendingSecretId("");
   };
 
   const transportConfigValid =
-    transport === "mcp_remote" ? endpointUrl.trim().length > 0 : templateId.length > 0;
-  const appChoiceValid = applicationMode === "existing" ? !!applicationId : applicationName.trim().length > 0;
-  const canCreate = appChoiceValid && name.trim().length > 0 && transportConfigValid && !create.isPending;
+    transport === "mcp_remote"
+      ? endpointUrl.trim().length > 0
+      : templateId.length > 0;
+  const appChoiceValid =
+    applicationMode === "existing"
+      ? !!applicationId
+      : applicationName.trim().length > 0;
+  const canCreate =
+    appChoiceValid &&
+    name.trim().length > 0 &&
+    transportConfigValid &&
+    !create.isPending;
   const locked = !!draft;
   const inferredType = transport === "mcp_remote" ? "MCP HTTP" : "MCP stdio";
 
@@ -281,28 +332,40 @@ export function AddConnectionDialog({
         <DialogHeader>
           <DialogTitle>Add application</DialogTitle>
           <DialogDescription>
-            Choose an existing application or create one as part of the same connection flow. Credentials stay as
-            vault references and the connection is probed before activation.
+            Choose an existing application or create one as part of the same
+            connection flow. Credentials stay as vault references and the
+            connection is probed before activation.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className={step === 1 ? "font-medium text-foreground" : ""}>1 Application</span>
+            <span className={step === 1 ? "font-medium text-foreground" : ""}>
+              1 Application
+            </span>
             <span>/</span>
-            <span className={step === 2 ? "font-medium text-foreground" : ""}>2 Connection</span>
+            <span className={step === 2 ? "font-medium text-foreground" : ""}>
+              2 Connection
+            </span>
           </div>
 
           {step === 1 && !locked ? (
             <>
               <div className="space-y-1.5">
                 <Label>Application</Label>
-                <Select value={applicationMode} onValueChange={(v) => setApplicationMode(v as "existing" | "new")}>
+                <Select
+                  value={applicationMode}
+                  onValueChange={(v) =>
+                    setApplicationMode(v as "existing" | "new")
+                  }
+                >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="existing">Use existing application</SelectItem>
+                    <SelectItem value="existing">
+                      Use existing application
+                    </SelectItem>
                     <SelectItem value="new">Create new application</SelectItem>
                   </SelectContent>
                 </Select>
@@ -311,7 +374,10 @@ export function AddConnectionDialog({
               {applicationMode === "existing" ? (
                 <div className="space-y-1.5">
                   <Label>Existing application</Label>
-                  <Select value={applicationId} onValueChange={setApplicationId}>
+                  <Select
+                    value={applicationId}
+                    onValueChange={setApplicationId}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder="Select an application" />
                     </SelectTrigger>
@@ -334,7 +400,8 @@ export function AddConnectionDialog({
                     placeholder="e.g. GitHub Triage"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Application type is inferred from the transport you choose next.
+                    Application type is inferred from the transport you choose
+                    next.
                   </p>
                 </div>
               )}
@@ -345,8 +412,10 @@ export function AddConnectionDialog({
             <>
               {applicationMode === "new" ? (
                 <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">{applicationName.trim()}</span> will be created as{" "}
-                  {inferredType}.
+                  <span className="font-medium text-foreground">
+                    {applicationName.trim()}
+                  </span>{" "}
+                  will be created as {inferredType}.
                 </div>
               ) : null}
 
@@ -365,15 +434,21 @@ export function AddConnectionDialog({
                 <Label>Transport</Label>
                 <Select
                   value={transport}
-                  onValueChange={(v) => setTransport(v as "mcp_remote" | "local_stdio")}
+                  onValueChange={(v) =>
+                    setTransport(v as "mcp_remote" | "local_stdio")
+                  }
                   disabled={locked}
                 >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="mcp_remote">Remote HTTP (no local process)</SelectItem>
-                    <SelectItem value="local_stdio">Local stdio (approved template)</SelectItem>
+                    <SelectItem value="mcp_remote">
+                      Remote HTTP (no local process)
+                    </SelectItem>
+                    <SelectItem value="local_stdio">
+                      Local stdio (approved template)
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -392,7 +467,11 @@ export function AddConnectionDialog({
               ) : (
                 <div className="space-y-1.5">
                   <Label>Command template</Label>
-                  <Select value={templateId} onValueChange={setTemplateId} disabled={locked}>
+                  <Select
+                    value={templateId}
+                    onValueChange={setTemplateId}
+                    disabled={locked}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder="Select an approved template" />
                     </SelectTrigger>
@@ -405,7 +484,8 @@ export function AddConnectionDialog({
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">
-                    Only board-approved command templates can run. Arbitrary commands are never accepted.
+                    Only board-approved command templates can run. Arbitrary
+                    commands are never accepted.
                   </p>
                 </div>
               )}
@@ -421,15 +501,22 @@ export function AddConnectionDialog({
                         className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-sm"
                       >
                         <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <span className="font-mono text-xs">{c.headerName}</span>
-                        <span className="truncate font-mono text-xs text-primary" title={vaultRef(secretById(c.secretId))}>
+                        <span className="font-mono text-xs">
+                          {c.headerName}
+                        </span>
+                        <span
+                          className="truncate font-mono text-xs text-primary"
+                          title={vaultRef(secretById(c.secretId))}
+                        >
                           → {vaultRef(secretById(c.secretId))}
                         </span>
                         {!locked ? (
                           <button
                             type="button"
                             className="ml-auto text-muted-foreground hover:text-destructive"
-                            onClick={() => setCreds((cs) => cs.filter((_, idx) => idx !== i))}
+                            onClick={() =>
+                              setCreds((cs) => cs.filter((_, idx) => idx !== i))
+                            }
                             aria-label={`Remove credential reference for ${secretName(c.secretId)}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -443,7 +530,10 @@ export function AddConnectionDialog({
                   <>
                     <div className="flex items-end gap-2">
                       <div className="flex-1 space-y-1">
-                        <Select value={pendingSecretId} onValueChange={setPendingSecretId}>
+                        <Select
+                          value={pendingSecretId}
+                          onValueChange={setPendingSecretId}
+                        >
                           <SelectTrigger>
                             <SelectValue placeholder="Select a vault secret" />
                           </SelectTrigger>
@@ -463,7 +553,13 @@ export function AddConnectionDialog({
                         className="w-32"
                         aria-label="Header name"
                       />
-                      <Button type="button" size="sm" variant="outline" onClick={addCred} disabled={!pendingSecretId}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={addCred}
+                        disabled={!pendingSecretId}
+                      >
                         Add
                       </Button>
                     </div>
@@ -474,8 +570,10 @@ export function AddConnectionDialog({
                       </p>
                     ) : null}
                     <p className="text-xs text-muted-foreground">
-                      Free-text secrets are not accepted — pick a vault entry; Taskcore stores only the
-                      <span className="font-mono"> vault://</span> reference and resolves it at gateway use time.
+                      Free-text secrets are not accepted — pick a vault entry;
+                      Taskcore stores only the
+                      <span className="font-mono"> vault://</span> reference and
+                      resolves it at gateway use time.
                     </p>
                   </>
                 ) : null}
@@ -490,11 +588,16 @@ export function AddConnectionDialog({
                 <LoadingState label="Probing connection…" />
               </div>
             ) : probe.isError ? (
-              <ErrorState error={probe.error} onRetry={() => draft && probe.mutate(draft.id)} />
+              <ErrorState
+                error={probe.error}
+                onRetry={() => draft && probe.mutate(draft.id)}
+              />
             ) : probeResult ? (
               <div className="rounded-md border border-border bg-muted/40 p-3">
                 <div className="flex items-center gap-2 text-sm">
-                  <span className="font-medium text-foreground">Probe result</span>
+                  <span className="font-medium text-foreground">
+                    Probe result
+                  </span>
                   <HealthBadge status={probeResult.connection.healthStatus} />
                 </div>
                 <div className="mt-2 grid grid-cols-3 gap-2">
@@ -502,13 +605,19 @@ export function AddConnectionDialog({
                     <p className="text-lg font-semibold tabular-nums text-foreground">
                       {probeResult.toolCount ?? "—"}
                     </p>
-                    <p className="text-xs text-muted-foreground">tools discovered</p>
+                    <p className="text-xs text-muted-foreground">
+                      tools discovered
+                    </p>
                   </div>
                   <div>
                     <p className="text-lg font-semibold tabular-nums text-foreground">
-                      {probeResult.latencyMs != null ? `${probeResult.latencyMs}ms` : "—"}
+                      {probeResult.latencyMs != null
+                        ? `${probeResult.latencyMs}ms`
+                        : "—"}
                     </p>
-                    <p className="text-xs text-muted-foreground">probe latency</p>
+                    <p className="text-xs text-muted-foreground">
+                      probe latency
+                    </p>
                   </div>
                   <div>
                     <p className="text-lg font-semibold tabular-nums text-foreground">
@@ -518,14 +627,19 @@ export function AddConnectionDialog({
                   </div>
                 </div>
                 {probeResult.connection.healthMessage ? (
-                  <p className="mt-2 text-xs text-muted-foreground">{probeResult.connection.healthMessage}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {probeResult.connection.healthMessage}
+                  </p>
                 ) : null}
                 {probeResult.connection.lastError ? (
-                  <p className="mt-1 text-xs text-destructive">{probeResult.connection.lastError}</p>
+                  <p className="mt-1 text-xs text-destructive">
+                    {probeResult.connection.lastError}
+                  </p>
                 ) : null}
                 <p className="mt-2 text-(length:--text-micro) text-muted-foreground">
-                  Probe latency is a single round-trip sample. Aggregate p95 latency across traffic is tracked on
-                  the Runtime tab once the connection is live.
+                  Probe latency is a single round-trip sample. Aggregate p95
+                  latency across traffic is tracked on the Runtime tab once the
+                  connection is live.
                 </p>
               </div>
             ) : null
@@ -551,11 +665,18 @@ export function AddConnectionDialog({
             </>
           ) : (
             <>
-              <Button variant="outline" disabled={probe.isPending} onClick={() => draft && probe.mutate(draft.id)}>
+              <Button
+                variant="outline"
+                disabled={probe.isPending}
+                onClick={() => draft && probe.mutate(draft.id)}
+              >
                 <Stethoscope className="mr-1 h-3.5 w-3.5" />
                 {probe.isPending ? "Probing…" : "Re-probe"}
               </Button>
-              <Button disabled={activate.isPending || probe.isPending} onClick={() => draft && activate.mutate(draft.id)}>
+              <Button
+                disabled={activate.isPending || probe.isPending}
+                onClick={() => draft && activate.mutate(draft.id)}
+              >
                 {activate.isPending ? "Activating…" : "Activate"}
               </Button>
             </>

@@ -1495,25 +1495,21 @@ describe("AgentMail durable email pipeline", () => {
       const actor = { userId: "email-board" };
       await f.service.control(f.endpointId, "remove", actor);
       const selectedAgentId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: selectedAgentId,
-          companyId: f.companyId,
-          name: "Final email agent",
-          role: "engineer",
-          status: "idle",
-          adapterType: "process",
-          permissions: {},
-        });
-      await db
-        .insert(principalPermissionGrants)
-        .values({
-          companyId: f.companyId,
-          principalType: "user",
-          principalId: actor.userId,
-          permissionKey: "tools:manage_connections",
-        });
+      await db.insert(agents).values({
+        id: selectedAgentId,
+        companyId: f.companyId,
+        name: "Final email agent",
+        role: "engineer",
+        status: "idle",
+        adapterType: "process",
+        permissions: {},
+      });
+      await db.insert(principalPermissionGrants).values({
+        companyId: f.companyId,
+        principalType: "user",
+        principalId: actor.userId,
+        permissionKey: "tools:manage_connections",
+      });
       expect(
         await accessService(db).hasPermission(
           f.companyId,
@@ -1624,19 +1620,17 @@ describe("AgentMail durable email pipeline", () => {
       await f.service.control(f.endpointId, "remove", actor);
       const selectedAgentId = randomUUID(),
         otherAgentId = randomUUID();
-      await db
-        .insert(agents)
-        .values(
-          [selectedAgentId, otherAgentId].map((id) => ({
-            id,
-            companyId: f.companyId,
-            name: "Email agent",
-            role: "engineer",
-            status: "idle",
-            adapterType: "process",
-            permissions: {},
-          })),
-        );
+      await db.insert(agents).values(
+        [selectedAgentId, otherAgentId].map((id) => ({
+          id,
+          companyId: f.companyId,
+          name: "Email agent",
+          role: "engineer",
+          status: "idle",
+          adapterType: "process",
+          permissions: {},
+        })),
+      );
       const requestId = randomUUID();
       const connection = await emailConnectionService(db, f.fetcher).connect(
         f.companyId,
@@ -1872,16 +1866,14 @@ describe("AgentMail durable email pipeline", () => {
         status: "in_progress",
       });
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-          responsibleUserId: "email-board",
-          contextSnapshot: { issueId: issue.id },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+        responsibleUserId: "email-board",
+        contextSnapshot: { issueId: issue.id },
+      });
       const claims = {
         sub: f.agentId,
         company_id: f.companyId,
@@ -1954,19 +1946,17 @@ describe("AgentMail durable email pipeline", () => {
         intents.complete(id, inbox.connectionId, "email-board"),
       ).rejects.toThrow(/connection-management/);
       const otherAgentId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: otherAgentId,
-          companyId: f.companyId,
-          name: "Other agent",
-          role: "engineer",
-          status: "idle",
-          adapterType: "process",
-          adapterConfig: {},
-          runtimeConfig: {},
-          permissions: {},
-        });
+      await db.insert(agents).values({
+        id: otherAgentId,
+        companyId: f.companyId,
+        name: "Other agent",
+        role: "engineer",
+        status: "idle",
+        adapterType: "process",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      });
       await db
         .update(chatEndpoints)
         .set({ assignedAgentId: otherAgentId })

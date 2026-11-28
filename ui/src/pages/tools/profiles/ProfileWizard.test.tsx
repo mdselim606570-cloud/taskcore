@@ -3,7 +3,10 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ToolCatalogEntry, ToolProfileWithDetails } from "@taskcore/shared";
+import type {
+  ToolCatalogEntry,
+  ToolProfileWithDetails,
+} from "@taskcore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -13,19 +16,28 @@ const api = vi.hoisted(() => ({
   bindProfile: vi.fn(),
   unbindProfile: vi.fn(),
 }));
-const profilesData = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const profilesData = vi.hoisted(() => ({
+  current: {} as Record<string, unknown>,
+}));
 
 vi.mock("@/lib/router", () => ({
   useNavigate: () => navigate,
-  Link: ({ to, children }: { to: string; children: unknown }) => createElement("a", { href: to }, children as never),
+  Link: ({ to, children }: { to: string; children: unknown }) =>
+    createElement("a", { href: to }, children as never),
 }));
-vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ pushToast: vi.fn() }) }));
+vi.mock("@/context/ToastContext", () => ({
+  useToast: () => ({ pushToast: vi.fn() }),
+}));
 vi.mock("@/api/tools", () => ({ toolsApi: api }));
-vi.mock("./useProfilesData", () => ({ useProfilesData: () => profilesData.current }));
+vi.mock("./useProfilesData", () => ({
+  useProfilesData: () => profilesData.current,
+}));
 
 import { ProfileWizard } from "./ProfileWizard";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 function tool(id: string, toolName: string): ToolCatalogEntry {
   return {
@@ -60,8 +72,14 @@ function setData(profiles: ToolProfileWithDetails[] = []) {
   };
 }
 
-function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+function setNativeValue(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   setter?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -75,8 +93,16 @@ describe("ProfileWizard", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    api.createProfile.mockResolvedValue({ id: "new-1", metadata: null, bindings: [] });
-    api.updateProfile.mockResolvedValue({ id: "new-1", metadata: null, bindings: [] });
+    api.createProfile.mockResolvedValue({
+      id: "new-1",
+      metadata: null,
+      bindings: [],
+    });
+    api.updateProfile.mockResolvedValue({
+      id: "new-1",
+      metadata: null,
+      bindings: [],
+    });
   });
 
   afterEach(() => {
@@ -85,8 +111,13 @@ describe("ProfileWizard", () => {
     vi.clearAllMocks();
   });
 
-  async function render(props: { profileId?: string; initialTemplate?: "everyday" }) {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  async function render(props: {
+    profileId?: string;
+    initialTemplate?: "everyday";
+  }) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -101,13 +132,17 @@ describe("ProfileWizard", () => {
     setData([]);
     await render({ initialTemplate: "everyday" });
 
-    const nameInput = container.querySelector("#profile-name") as HTMLInputElement;
+    const nameInput = container.querySelector(
+      "#profile-name",
+    ) as HTMLInputElement;
     await act(async () => {
       setNativeValue(nameInput, "Everyday work");
       await Promise.resolve();
     });
 
-    const continueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Continue");
+    const continueBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Continue",
+    );
     await act(async () => {
       continueBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await Promise.resolve();

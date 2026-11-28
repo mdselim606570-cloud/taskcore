@@ -34,7 +34,10 @@ function makeSecret(status: CompanySecret["status"]): CompanySecret {
   };
 }
 
-const definition = { id: "def-1", key: "PERSONAL_GH_TOKEN" } as UserSecretDefinition;
+const definition = {
+  id: "def-1",
+  key: "PERSONAL_GH_TOKEN",
+} as UserSecretDefinition;
 
 describe("coverageSummaryLabel", () => {
   it("shows counts only, never values", () => {

@@ -70,49 +70,41 @@ describe("historical task questions", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Question history",
-        issuePrefix: `Q${companyId.slice(0, 8)}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Worker",
-        adapterType: "taskcore_runner",
-        status: "active",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Verify configuration",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        ...(conversationMode
-          ? {
-              conversationAgentId: agentId,
-              conversationUserId: "board-user",
-              conversationState: "active" as const,
-            }
-          : {}),
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        nativeIssueId: issueId,
-        status: "running",
-        runtimeMode: "native",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Question history",
+      issuePrefix: `Q${companyId.slice(0, 8)}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Worker",
+      adapterType: "taskcore_runner",
+      status: "active",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Verify configuration",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      ...(conversationMode
+        ? {
+            conversationAgentId: agentId,
+            conversationUserId: "board-user",
+            conversationState: "active" as const,
+          }
+        : {}),
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      nativeIssueId: issueId,
+      status: "running",
+      runtimeMode: "native",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -260,29 +252,25 @@ describe("historical task questions", () => {
         sessionId = randomUUID(),
         runnerId = randomUUID();
       const contractSha256 = "historical-question-contract";
-      await db
-        .insert(completionContracts)
-        .values({
-          id: contractId,
-          companyId: f.companyId,
-          issueId: f.issueId,
-          revision: 1,
-          schemaVersion: "taskcore.completion-contract.v1",
-          policyVersion: "test",
-          risk: "standard",
-          completionAuthority: "server_arbiter",
-          incompleteCriteriaPolicy: "preserve_non_terminal",
-          contractJson: {
-            revision: "standalone-v1",
-            objective: "Verify configuration",
-            criteria: [
-              { id: "objective", requirement: "Verify configuration" },
-            ],
-          },
-          canonicalSha256: contractSha256,
-          createdByActorType: "system",
-          createdByActorId: "test",
-        });
+      await db.insert(completionContracts).values({
+        id: contractId,
+        companyId: f.companyId,
+        issueId: f.issueId,
+        revision: 1,
+        schemaVersion: "taskcore.completion-contract.v1",
+        policyVersion: "test",
+        risk: "standard",
+        completionAuthority: "server_arbiter",
+        incompleteCriteriaPolicy: "preserve_non_terminal",
+        contractJson: {
+          revision: "standalone-v1",
+          objective: "Verify configuration",
+          criteria: [{ id: "objective", requirement: "Verify configuration" }],
+        },
+        canonicalSha256: contractSha256,
+        createdByActorType: "system",
+        createdByActorId: "test",
+      });
       await db
         .update(heartbeatRuns)
         .set({
@@ -548,13 +536,11 @@ describe("historical task questions", () => {
         payload: { title: "Approve action" },
       })
       .returning();
-    await db
-      .insert(issueApprovals)
-      .values({
-        companyId: f.companyId,
-        issueId: f.issueId,
-        approvalId: approval.id,
-      });
+    await db.insert(issueApprovals).values({
+      companyId: f.companyId,
+      issueId: f.issueId,
+      approvalId: approval.id,
+    });
     expect(await gate(f)).toEqual({ kind: "approval", id: approval.id });
     expect(await nativeCompletionFeedback(db, f.runId, done)).toContain(
       "waiting for approval",

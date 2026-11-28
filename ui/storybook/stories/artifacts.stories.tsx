@@ -61,7 +61,11 @@ function makeArtifact(overrides: Partial<CompanyArtifact>): CompanyArtifact {
     contentPath: null,
     openPath: null,
     downloadPath: null,
-    issue: { id: "issue-1", identifier: "PAP-10306", title: "Landing visuals refresh" },
+    issue: {
+      id: "issue-1",
+      identifier: "PAP-10306",
+      title: "Landing visuals refresh",
+    },
     project: { id: "proj-1", name: "Taskcore App" },
     createdByAgent: { id: "agent-1", name: "ClaudeCoder" },
     updatedAt: new Date("2026-06-04T12:00:00Z").toISOString(),
@@ -80,7 +84,11 @@ const ARTIFACTS: CompanyArtifact[] = [
     contentPath: null,
     openPath: "/files/demo.mp4",
     downloadPath: "/files/demo.mp4?download=1",
-    issue: { id: "issue-2", identifier: "PAP-10205", title: "Record the launch walkthrough" },
+    issue: {
+      id: "issue-2",
+      identifier: "PAP-10205",
+      title: "Record the launch walkthrough",
+    },
     href: "/issues/PAP-10205#work-product-wp-video",
   }),
   makeArtifact({
@@ -100,7 +108,11 @@ const ARTIFACTS: CompanyArtifact[] = [
     previewText:
       "Build a company-level Artifacts page at /{companyPrefix}/artifacts, with a sidebar item below Goals and a three-column artifact grid. The page should make agent-produced work easy to find without becoming another attachment dump.",
     contentType: "text/markdown",
-    issue: { id: "issue-3", identifier: "PAP-10341", title: "Draft the rollout plan" },
+    issue: {
+      id: "issue-3",
+      identifier: "PAP-10341",
+      title: "Draft the rollout plan",
+    },
     createdByAgent: { id: "agent-2", name: "CodexCoder" },
     href: "/issues/PAP-10341#document-plan",
   }),
@@ -113,7 +125,11 @@ const ARTIFACTS: CompanyArtifact[] = [
     contentType: "text/plain",
     openPath: "/files/review-notes.txt",
     downloadPath: "/files/review-notes.txt?download=1",
-    issue: { id: "issue-2", identifier: "PAP-10205", title: "Record the launch walkthrough" },
+    issue: {
+      id: "issue-2",
+      identifier: "PAP-10205",
+      title: "Record the launch walkthrough",
+    },
   }),
   makeArtifact({
     id: "file-zip",
@@ -122,7 +138,11 @@ const ARTIFACTS: CompanyArtifact[] = [
     contentType: "application/zip",
     openPath: "/files/design-assets.zip",
     downloadPath: "/files/design-assets.zip?download=1",
-    issue: { id: "issue-1", identifier: "PAP-10306", title: "Landing visuals refresh" },
+    issue: {
+      id: "issue-1",
+      identifier: "PAP-10306",
+      title: "Landing visuals refresh",
+    },
   }),
   makeArtifact({
     id: "img-broken",
@@ -139,7 +159,10 @@ function ArtifactsGrid({ artifacts }: { artifacts: CompanyArtifact[] }) {
   return (
     <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
       {artifacts.map((artifact) => (
-        <ArtifactCard key={`${artifact.source}:${artifact.id}`} artifact={artifact} />
+        <ArtifactCard
+          key={`${artifact.source}:${artifact.id}`}
+          artifact={artifact}
+        />
       ))}
     </div>
   );
@@ -199,7 +222,10 @@ function ArtifactsToolbar({
               type="button"
               variant="outline"
               size="icon"
-              className={cn("h-8 w-8 shrink-0", groupBy !== "none" && "bg-accent")}
+              className={cn(
+                "h-8 w-8 shrink-0",
+                groupBy !== "none" && "bg-accent",
+              )}
               title="Group artifacts"
               aria-label={`Group artifacts (currently ${artifactGroupByLabel(groupBy)})`}
             >
@@ -222,7 +248,11 @@ function ArtifactsToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter artifacts by type">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="tablist"
+          aria-label="Filter artifacts by type"
+        >
           {ARTIFACT_KIND_FILTERS.map((filter) => (
             <button
               key={filter.value}
@@ -374,7 +404,10 @@ const TASK_GROUPS: MockGroup[] = [
     issueIdentifier: "PAP-10412",
     issueTitle: "Investigate paywall regression",
     count: 1,
-    preview: makeArtifact({ mediaKind: "image", contentPath: SAMPLE_IMAGE_AMBER }),
+    preview: makeArtifact({
+      mediaKind: "image",
+      contentPath: SAMPLE_IMAGE_AMBER,
+    }),
     updatedAt: new Date("2026-06-02T11:00:00Z").toISOString(),
     href: "/PAP/artifacts?groupBy=task&groupIssueId=issue-4",
   },
@@ -384,7 +417,10 @@ const TASK_GROUPS: MockGroup[] = [
     issueIdentifier: "PAP-10391",
     issueTitle: "Iterate on nav",
     count: 4,
-    preview: makeArtifact({ mediaKind: "image", contentPath: SAMPLE_IMAGE_TEAL }),
+    preview: makeArtifact({
+      mediaKind: "image",
+      contentPath: SAMPLE_IMAGE_TEAL,
+    }),
     updatedAt: new Date("2026-06-01T16:42:00Z").toISOString(),
     href: "/PAP/artifacts?groupBy=task&groupIssueId=issue-5",
   },
@@ -394,7 +430,10 @@ const TASK_GROUPS: MockGroup[] = [
     issueIdentifier: "PAP-10377",
     issueTitle: "QA: empty states",
     count: 1,
-    preview: makeArtifact({ mediaKind: "text", previewText: "All empty states green except onboarding-step-3." }),
+    preview: makeArtifact({
+      mediaKind: "text",
+      previewText: "All empty states green except onboarding-step-3.",
+    }),
     updatedAt: new Date("2026-05-31T10:00:00Z").toISOString(),
     href: "/PAP/artifacts?groupBy=task&groupIssueId=issue-6",
   },
@@ -417,7 +456,10 @@ const PARENT_TASK_GROUPS: MockGroup[] = [
     issueIdentifier: "PAP-10200",
     issueTitle: "Marketing site rebuild",
     count: 9,
-    preview: makeArtifact({ mediaKind: "image", contentPath: SAMPLE_IMAGE_TEAL }),
+    preview: makeArtifact({
+      mediaKind: "image",
+      contentPath: SAMPLE_IMAGE_TEAL,
+    }),
     updatedAt: new Date("2026-06-03T14:25:00Z").toISOString(),
     href: "/PAP/artifacts?groupBy=parent_task&groupIssueId=root-2",
   },
@@ -427,7 +469,10 @@ const PARENT_TASK_GROUPS: MockGroup[] = [
     issueIdentifier: "PAP-10180",
     issueTitle: "Pricing experiment",
     count: 1,
-    preview: makeArtifact({ mediaKind: "document", previewText: "Decision log" }),
+    preview: makeArtifact({
+      mediaKind: "document",
+      previewText: "Decision log",
+    }),
     updatedAt: new Date("2026-05-30T08:11:00Z").toISOString(),
     href: "/PAP/artifacts?groupBy=parent_task&groupIssueId=root-3",
   },
@@ -599,14 +644,18 @@ export const SelectedStack: Story = {
             <span className="text-muted-foreground/40" aria-hidden="true">
               /
             </span>
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">PAP-10306</span>
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+              PAP-10306
+            </span>
             <span className="min-w-0 truncate text-sm font-medium text-foreground/90">
               Landing visuals refresh
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/70">
             <Layers className="h-3 w-3" aria-hidden="true" />
-            <span>{SELECTED_GROUP_ARTIFACTS.length} artifacts in this stack</span>
+            <span>
+              {SELECTED_GROUP_ARTIFACTS.length} artifacts in this stack
+            </span>
           </div>
         </div>
 

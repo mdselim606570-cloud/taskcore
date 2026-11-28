@@ -320,28 +320,26 @@ const support = externalDatabaseUrl
           .set({ status: "blocked" })
           .where(eq(issues.id, source.issueId))
           .returning();
-        await db
-          .insert(issueRecoveryActions)
-          .values({
-            companyId: source.companyId,
-            sourceIssueId: source.issueId,
-            kind: "active_run_watchdog",
-            cause: "native_session_cleanup_quarantined",
-            fingerprint: source.runId,
-            ownerType: "board",
-            returnOwnerAgentId: source.agentId,
-            status: "resolved",
-            outcome: "blocked",
-            evidence: {
+        await db.insert(issueRecoveryActions).values({
+          companyId: source.companyId,
+          sourceIssueId: source.issueId,
+          kind: "active_run_watchdog",
+          cause: "native_session_cleanup_quarantined",
+          fingerprint: source.runId,
+          ownerType: "board",
+          returnOwnerAgentId: source.agentId,
+          status: "resolved",
+          outcome: "blocked",
+          evidence: {
+            runId: source.runId,
+            nativeFailureBlock: {
               runId: source.runId,
-              nativeFailureBlock: {
-                runId: source.runId,
-                statusVersion: projected!.statusVersion,
-              },
-              automaticRecovery: { replay: "blocked" },
+              statusVersion: projected!.statusVersion,
             },
-            nextAction: "Automatic recovery stopped.",
-          });
+            automaticRecovery: { replay: "blocked" },
+          },
+          nextAction: "Automatic recovery stopped.",
+        });
         const retire = vi.fn(() => mode === "verified");
         const verifyStoppedSession = vi.fn(
           async (run: typeof heartbeatRuns.$inferSelect) =>
@@ -463,14 +461,12 @@ const support = externalDatabaseUrl
           });
         if (mode === "dependency_edit") {
           const blockerId = randomUUID();
-          await db
-            .insert(issues)
-            .values({
-              id: blockerId,
-              companyId: source.companyId,
-              title: "Human dependency",
-              status: "todo",
-            });
+          await db.insert(issues).values({
+            id: blockerId,
+            companyId: source.companyId,
+            title: "Human dependency",
+            status: "todo",
+          });
           await issueService(db).update(source.issueId, {
             blockedByIssueIds: [blockerId],
             actorUserId: "operator",
@@ -587,19 +583,17 @@ const support = externalDatabaseUrl
       for (let index = 0; index < 26; index += 1) {
         const source = await seed();
         sources.push(source);
-        await db
-          .insert(issueRecoveryActions)
-          .values({
-            companyId: source.companyId,
-            sourceIssueId: source.issueId,
-            kind: "active_run_watchdog",
-            ownerType: "board",
-            returnOwnerAgentId: source.agentId,
-            cause: "native_provider_terminal_failed",
-            fingerprint: source.runId,
-            evidence: { runId: source.runId },
-            nextAction: "Checking recovery",
-          });
+        await db.insert(issueRecoveryActions).values({
+          companyId: source.companyId,
+          sourceIssueId: source.issueId,
+          kind: "active_run_watchdog",
+          ownerType: "board",
+          returnOwnerAgentId: source.agentId,
+          cause: "native_provider_terminal_failed",
+          fingerprint: source.runId,
+          evidence: { runId: source.runId },
+          nextAction: "Checking recovery",
+        });
         if (index === 25) {
           await db
             .update(nativeRunFinalizations)
@@ -673,19 +667,17 @@ const support = externalDatabaseUrl
     });
     it("does not let the automatic fallback preempt a safe replacement", async () => {
       const source = await seed();
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId: source.companyId,
-          sourceIssueId: source.issueId,
-          kind: "active_run_watchdog",
-          ownerType: "board",
-          returnOwnerAgentId: source.agentId,
-          cause: "native_provider_terminal_failed",
-          fingerprint: source.runId,
-          evidence: { runId: source.runId },
-          nextAction: "Checking recovery",
-        });
+      await db.insert(issueRecoveryActions).values({
+        companyId: source.companyId,
+        sourceIssueId: source.issueId,
+        kind: "active_run_watchdog",
+        ownerType: "board",
+        returnOwnerAgentId: source.agentId,
+        cause: "native_provider_terminal_failed",
+        fingerprint: source.runId,
+        evidence: { runId: source.runId },
+        nextAction: "Checking recovery",
+      });
       await settleUnrecoverableExecutions(db);
       const [task] = await db
         .select()
@@ -705,14 +697,12 @@ const support = externalDatabaseUrl
         await reconcileSafeNativeReplacements(db);
         const nextRun = randomUUID();
         if (change === "new_execution")
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              id: nextRun,
-              companyId: source.companyId,
-              agentId: source.agentId,
-              status: "running",
-            });
+          await db.insert(heartbeatRuns).values({
+            id: nextRun,
+            companyId: source.companyId,
+            agentId: source.agentId,
+            status: "running",
+          });
         const patch =
           change === "closed"
             ? { status: "done" }
@@ -872,42 +862,34 @@ const support = externalDatabaseUrl
         const documentId = randomUUID(),
           revisionId = randomUUID(),
           interactionId = randomUUID();
-        await db
-          .insert(documents)
-          .values({
-            id: documentId,
-            companyId: source.companyId,
-            title: "Plan",
-            latestBody: "Only the two approved changes.",
-            latestRevisionId: revisionId,
-          });
-        await db
-          .insert(documentRevisions)
-          .values({
-            id: revisionId,
-            companyId: source.companyId,
-            documentId,
-            revisionNumber: 1,
-            body: "Only the two approved changes.",
-            createdByRunId: source.runId,
-          });
-        await db
-          .insert(issueDocuments)
-          .values({
-            companyId: source.companyId,
-            issueId: source.issueId,
-            documentId,
-            key: "plan",
-          });
-        await db
-          .insert(issueComments)
-          .values({
-            companyId: source.companyId,
-            issueId: source.issueId,
-            authorAgentId: source.agentId,
-            createdByRunId: source.runId,
-            body: "The plan is saved.",
-          });
+        await db.insert(documents).values({
+          id: documentId,
+          companyId: source.companyId,
+          title: "Plan",
+          latestBody: "Only the two approved changes.",
+          latestRevisionId: revisionId,
+        });
+        await db.insert(documentRevisions).values({
+          id: revisionId,
+          companyId: source.companyId,
+          documentId,
+          revisionNumber: 1,
+          body: "Only the two approved changes.",
+          createdByRunId: source.runId,
+        });
+        await db.insert(issueDocuments).values({
+          companyId: source.companyId,
+          issueId: source.issueId,
+          documentId,
+          key: "plan",
+        });
+        await db.insert(issueComments).values({
+          companyId: source.companyId,
+          issueId: source.issueId,
+          authorAgentId: source.agentId,
+          createdByRunId: source.runId,
+          body: "The plan is saved.",
+        });
         await db.insert(issueThreadInteractions).values({
           id: interactionId,
           companyId: source.companyId,
@@ -1065,13 +1047,11 @@ const support = externalDatabaseUrl
           .update(issues)
           .set({ responsibleUserId: "board-user" })
           .where(eq(issues.id, source.issueId));
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: source.companyId,
-            agentId: source.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: source.companyId,
+          agentId: source.agentId,
+          status: "running",
+        });
         const heartbeat = heartbeatService(db);
         const wake = vi.fn(heartbeat.wakeup);
         await deliverReconciledExecutions(
@@ -1205,15 +1185,13 @@ const support = externalDatabaseUrl
     it("surfaces a failed current reviewer without transferring the original assignment", async () => {
       const source = await seed();
       const reviewerId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: reviewerId,
-          companyId: source.companyId,
-          name: "Reviewer",
-          role: "engineer",
-          adapterType: "process",
-        });
+      await db.insert(agents).values({
+        id: reviewerId,
+        companyId: source.companyId,
+        name: "Reviewer",
+        role: "engineer",
+        adapterType: "process",
+      });
       await db
         .update(issues)
         .set({
@@ -1344,26 +1322,22 @@ const support = externalDatabaseUrl
         const source = await seed();
         const previousRunId = randomUUID(),
           commentId = randomUUID();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: previousRunId,
-            companyId: source.companyId,
-            agentId: source.agentId,
-            runtimeMode: "native",
-            status: "failed",
-            contextSnapshot: { issueId: source.issueId },
-          });
-        await db
-          .insert(issueComments)
-          .values({
-            id: commentId,
-            companyId: source.companyId,
-            issueId: source.issueId,
-            authorType: "user",
-            authorUserId: "board",
-            body: "Continue",
-          });
+        await db.insert(heartbeatRuns).values({
+          id: previousRunId,
+          companyId: source.companyId,
+          agentId: source.agentId,
+          runtimeMode: "native",
+          status: "failed",
+          contextSnapshot: { issueId: source.issueId },
+        });
+        await db.insert(issueComments).values({
+          id: commentId,
+          companyId: source.companyId,
+          issueId: source.issueId,
+          authorType: "user",
+          authorUserId: "board",
+          body: "Continue",
+        });
         await db.insert(issueRecoveryActions).values({
           companyId: source.companyId,
           sourceIssueId: source.issueId,
@@ -1856,15 +1830,13 @@ const support = externalDatabaseUrl
     it("surfaces a reviewer's abandoned control transition for the operator", async () => {
       const source = await seed();
       const reviewerId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: reviewerId,
-          companyId: source.companyId,
-          name: "Reviewer",
-          role: "engineer",
-          adapterType: "process",
-        });
+      await db.insert(agents).values({
+        id: reviewerId,
+        companyId: source.companyId,
+        name: "Reviewer",
+        role: "engineer",
+        adapterType: "process",
+      });
       await db
         .update(issues)
         .set({

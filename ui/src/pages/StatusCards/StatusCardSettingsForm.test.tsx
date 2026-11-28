@@ -5,9 +5,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { StatusCardSettingsForm, defaultSettingsValue, type StatusCardSettingsValue } from "./StatusCardSettingsForm";
+import {
+  StatusCardSettingsForm,
+  defaultSettingsValue,
+  type StatusCardSettingsValue,
+} from "./StatusCardSettingsForm";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLDivElement;
 let root: Root;
@@ -46,7 +52,11 @@ describe("StatusCardSettingsForm cost preview", () => {
   it("shows the bare cost for an interval policy", () => {
     render({
       ...defaultSettingsValue(),
-      refreshPolicy: { mode: "interval", intervalMinutes: 30, triggers: defaultSettingsValue().refreshPolicy.triggers },
+      refreshPolicy: {
+        mode: "interval",
+        intervalMinutes: 30,
+        triggers: defaultSettingsValue().refreshPolicy.triggers,
+      },
     });
     // "updates/day" / "every 30 min" now live in the tooltip; only the cost shows inline.
     expect(container.textContent).toContain("Estimated cost");
@@ -65,7 +75,11 @@ describe("StatusCardSettingsForm advanced group", () => {
   it("reveals the collapsed Advanced group when auto-updating", () => {
     render({
       ...defaultSettingsValue(),
-      refreshPolicy: { mode: "interval", intervalMinutes: 30, triggers: defaultSettingsValue().refreshPolicy.triggers },
+      refreshPolicy: {
+        mode: "interval",
+        intervalMinutes: 30,
+        triggers: defaultSettingsValue().refreshPolicy.triggers,
+      },
     });
     // The disclosure trigger is present; its contents stay collapsed until opened.
     expect(container.textContent).toContain("Advanced");

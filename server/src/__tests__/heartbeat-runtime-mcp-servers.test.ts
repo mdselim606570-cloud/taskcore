@@ -684,17 +684,15 @@ describeEmbeddedPostgres("heartbeat runtime MCP servers", () => {
       agent: owner!.agent,
       runId: owner!.run.id,
     });
-    await db
-      .update(toolMcpGateways)
-      .set({
-        agentId: null,
-        metadata: {
-          nativeRuntimeAssignmentDigest: server!.connectionId.slice(
-            "assignment:".length,
-          ),
-          agentId: other!.agent.id,
-        },
-      });
+    await db.update(toolMcpGateways).set({
+      agentId: null,
+      metadata: {
+        nativeRuntimeAssignmentDigest: server!.connectionId.slice(
+          "assignment:".length,
+        ),
+        agentId: other!.agent.id,
+      },
+    });
     await expect(
       buildTaskcoreRuntimeMcpServers({
         db,

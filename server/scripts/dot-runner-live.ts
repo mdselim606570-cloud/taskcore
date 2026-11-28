@@ -91,29 +91,25 @@ try {
     enablePublicMcp: true,
   });
   const userId = randomUUID();
-  await db
-    .insert(authUsers)
-    .values({
-      id: userId,
-      name: "Dot lab operator",
-      email: `${userId}@example.test`,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+  await db.insert(authUsers).values({
+    id: userId,
+    name: "Dot lab operator",
+    email: `${userId}@example.test`,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
   const [company] = await db
     .insert(companies)
     .values({ name: "Disposable Dot integration lab", issuePrefix: "DOT" })
     .returning();
   assert(company);
-  await db
-    .insert(companyMemberships)
-    .values({
-      companyId: company.id,
-      principalType: "user",
-      principalId: userId,
-      membershipRole: "owner",
-      status: "active",
-    });
+  await db.insert(companyMemberships).values({
+    companyId: company.id,
+    principalType: "user",
+    principalId: userId,
+    membershipRole: "owner",
+    status: "active",
+  });
   const [task] = await db
     .insert(issues)
     .values({
@@ -310,17 +306,15 @@ try {
         return { saved: true, reportNumber: reports.length };
       },
       publish: async (assignment) => {
-        await db
-          .insert(activityLog)
-          .values({
-            companyId: company.id,
-            actorType: "agent",
-            actorId: identity.agentId,
-            action: "dot.work_available",
-            entityType: "issue",
-            entityId: task.id,
-            details: { ...assignment },
-          });
+        await db.insert(activityLog).values({
+          companyId: company.id,
+          actorType: "agent",
+          actorId: identity.agentId,
+          action: "dot.work_available",
+          entityType: "issue",
+          entityId: task.id,
+          details: { ...assignment },
+        });
         record("assignment_published", { ...assignment });
       },
     });

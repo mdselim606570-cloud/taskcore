@@ -35,13 +35,16 @@ vi.mock("@/context/CompanyContext", () => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   Navigate: () => null,
   useParams: () => mockParams,
 }));
 
 vi.mock("@/plugins/slots", async () => {
-  const actual = await vi.importActual<typeof import("@/plugins/slots")>("@/plugins/slots");
+  const actual =
+    await vi.importActual<typeof import("@/plugins/slots")>("@/plugins/slots");
   return {
     resolveRouteSidebarSlot: actual.resolveRouteSidebarSlot,
     PluginSlotMount: ({ slot }: { slot: { displayName: string } }) => (
@@ -170,7 +173,9 @@ describe("PluginPage", () => {
     expect(container.textContent).not.toContain("Back");
     expect(container.querySelector('a[href="/PAP/dashboard"]')).toBeNull();
     // Page slot itself still renders.
-    expect(container.querySelector('[data-testid="plugin-slot-mount"]')?.textContent).toBe("Wiki");
+    expect(
+      container.querySelector('[data-testid="plugin-slot-mount"]')?.textContent,
+    ).toBe("Wiki");
 
     await act(async () => {
       root.unmount();

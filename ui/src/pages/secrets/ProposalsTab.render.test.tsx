@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { CompanySecretProviderConfig, SecretProposalView } from "@taskcore/shared";
+import type {
+  CompanySecretProviderConfig,
+  SecretProposalView,
+} from "@taskcore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProposalsTab } from "./ProposalsTab";
 
@@ -38,7 +41,9 @@ const providerConfigs = [
   },
 ] satisfies Partial<CompanySecretProviderConfig>[];
 
-function makeSecretProposal(overrides: Partial<SecretProposalView> = {}): SecretProposalView {
+function makeSecretProposal(
+  overrides: Partial<SecretProposalView> = {},
+): SecretProposalView {
   return {
     id: "prop-secret-1",
     companyId: "company-1",
@@ -58,7 +63,11 @@ function makeSecretProposal(overrides: Partial<SecretProposalView> = {}): Secret
     target: null,
     configPath: null,
     proposedBy: { id: "agent-coder", name: "ClaudeCoder", icon: "code" },
-    originIssue: { id: "issue-1", key: "PAP-14743", title: "UI review surface" },
+    originIssue: {
+      id: "issue-1",
+      key: "PAP-14743",
+      title: "UI review surface",
+    },
     originRunId: "run-1",
     expiresAt: new Date(Date.now() + 12 * 24 * 3600_000).toISOString(),
     createdAt: "2026-07-20T00:00:00.000Z",
@@ -73,7 +82,9 @@ function makeSecretProposal(overrides: Partial<SecretProposalView> = {}): Secret
   };
 }
 
-function makeBindingProposal(overrides: Partial<SecretProposalView> = {}): SecretProposalView {
+function makeBindingProposal(
+  overrides: Partial<SecretProposalView> = {},
+): SecretProposalView {
   return {
     ...makeSecretProposal(),
     id: "prop-binding-1",
@@ -117,7 +128,10 @@ async function waitForReact(predicate: () => boolean, attempts = 20) {
   throw new Error("Timed out waiting for React state to settle");
 }
 
-function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+function setInputValue(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
   const proto =
     input instanceof HTMLTextAreaElement
       ? window.HTMLTextAreaElement.prototype
@@ -144,15 +158,14 @@ async function renderTab(
   const root = createRoot(container);
   activeRoot = root;
   activeContainer = container;
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   await act(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <ProposalsTab
-            companyId={companyId}
-            providerConfigs={configs}
-          />
+          <ProposalsTab companyId={companyId} providerConfigs={configs} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -174,14 +187,20 @@ describe("ProposalsTab", () => {
   });
 
   beforeEach(() => {
-    mockSecretsApi.approveProposal.mockResolvedValue(makeSecretProposal({ status: "approved" }));
-    mockSecretsApi.rejectProposal.mockResolvedValue(makeSecretProposal({ status: "rejected" }));
+    mockSecretsApi.approveProposal.mockResolvedValue(
+      makeSecretProposal({ status: "approved" }),
+    );
+    mockSecretsApi.rejectProposal.mockResolvedValue(
+      makeSecretProposal({ status: "rejected" }),
+    );
   });
 
   it("shows a fingerprint and provenance but never the value", async () => {
     mockSecretsApi.listProposals.mockResolvedValue([makeSecretProposal()]);
     await renderTab();
-    await waitForReact(() => document.body.textContent?.includes("dev/github/token") ?? false);
+    await waitForReact(
+      () => document.body.textContent?.includes("dev/github/token") ?? false,
+    );
 
     const text = document.body.textContent ?? "";
     expect(text).toContain("token"); // folder-styled leaf
@@ -217,8 +236,12 @@ describe("ProposalsTab", () => {
     await act(async () => findButton("Approve")?.click());
     await flushReact();
 
-    const nameInput = document.getElementById("approve-name") as HTMLInputElement | null;
-    const folderInput = document.getElementById("approve-folder") as HTMLInputElement | null;
+    const nameInput = document.getElementById(
+      "approve-name",
+    ) as HTMLInputElement | null;
+    const folderInput = document.getElementById(
+      "approve-folder",
+    ) as HTMLInputElement | null;
     expect(nameInput?.value).toBe("token");
     expect(folderInput?.value).toBe("dev/github");
     // Dialog restates the fingerprint, never a value.
@@ -230,21 +253,31 @@ describe("ProposalsTab", () => {
     await flushReact();
 
     await act(async () => findButton("Approve & create")?.click());
-    await waitForReact(() => mockSecretsApi.approveProposal.mock.calls.length > 0);
+    await waitForReact(
+      () => mockSecretsApi.approveProposal.mock.calls.length > 0,
+    );
 
-    expect(mockSecretsApi.approveProposal).toHaveBeenCalledWith("company-1", "prop-secret-1", {
-      overrides: {
-        name: "dev/github/client-secret",
-        description: null,
-        providerConfigId: "vault-local",
+    expect(mockSecretsApi.approveProposal).toHaveBeenCalledWith(
+      "company-1",
+      "prop-secret-1",
+      {
+        overrides: {
+          name: "dev/github/client-secret",
+          description: null,
+          providerConfigId: "vault-local",
+        },
       },
-    });
+    );
   });
 
   it("does not preselect a non-local default vault for secret approval", async () => {
     mockSecretsApi.listProposals.mockResolvedValue([makeSecretProposal()]);
     await renderTab("company-1", [
-      { ...providerConfigs[0], id: "vault-aws", provider: "aws_secrets_manager" },
+      {
+        ...providerConfigs[0],
+        id: "vault-aws",
+        provider: "aws_secrets_manager",
+      },
       { ...providerConfigs[0], isDefault: false },
     ] as CompanySecretProviderConfig[]);
     await waitForReact(() => Boolean(findButton("Approve")));
@@ -252,15 +285,21 @@ describe("ProposalsTab", () => {
     await act(async () => findButton("Approve")?.click());
     await flushReact();
     await act(async () => findButton("Approve & create")?.click());
-    await waitForReact(() => mockSecretsApi.approveProposal.mock.calls.length > 0);
+    await waitForReact(
+      () => mockSecretsApi.approveProposal.mock.calls.length > 0,
+    );
 
-    expect(mockSecretsApi.approveProposal).toHaveBeenCalledWith("company-1", "prop-secret-1", {
-      overrides: {
-        name: "dev/github/token",
-        description: null,
-        providerConfigId: null,
+    expect(mockSecretsApi.approveProposal).toHaveBeenCalledWith(
+      "company-1",
+      "prop-secret-1",
+      {
+        overrides: {
+          name: "dev/github/token",
+          description: null,
+          providerConfigId: null,
+        },
       },
-    });
+    );
   });
 
   it("surfaces the cascade pairing and approves the binding with cascade", async () => {
@@ -279,11 +318,17 @@ describe("ProposalsTab", () => {
     await flushReact();
     // Cascade is pre-checked because the secret is still a pending proposal.
     await act(async () => findButton("Approve secret & bind")?.click());
-    await waitForReact(() => mockSecretsApi.approveProposal.mock.calls.length > 0);
+    await waitForReact(
+      () => mockSecretsApi.approveProposal.mock.calls.length > 0,
+    );
 
-    expect(mockSecretsApi.approveProposal).toHaveBeenCalledWith("company-1", "prop-binding-1", {
-      cascade: true,
-    });
+    expect(mockSecretsApi.approveProposal).toHaveBeenCalledWith(
+      "company-1",
+      "prop-binding-1",
+      {
+        cascade: true,
+      },
+    );
   });
 
   it("requires a reason to reject", async () => {
@@ -302,7 +347,9 @@ describe("ProposalsTab", () => {
       ) as HTMLButtonElement | undefined;
 
     // The dialog's confirm button is disabled until a reason is typed.
-    const reason = dialog?.querySelector("#reject-reason") as HTMLTextAreaElement | null;
+    const reason = dialog?.querySelector(
+      "#reject-reason",
+    ) as HTMLTextAreaElement | null;
     expect(reason).not.toBeNull();
     expect(dialogReject()?.disabled).toBe(true);
 
@@ -313,10 +360,16 @@ describe("ProposalsTab", () => {
 
     expect(dialogReject()?.disabled).toBe(false);
     await act(async () => dialogReject()?.click());
-    await waitForReact(() => mockSecretsApi.rejectProposal.mock.calls.length > 0);
+    await waitForReact(
+      () => mockSecretsApi.rejectProposal.mock.calls.length > 0,
+    );
 
-    expect(mockSecretsApi.rejectProposal).toHaveBeenCalledWith("company-1", "prop-secret-1", {
-      reason: "Not needed for this task.",
-    });
+    expect(mockSecretsApi.rejectProposal).toHaveBeenCalledWith(
+      "company-1",
+      "prop-secret-1",
+      {
+        reason: "Not needed for this task.",
+      },
+    );
   });
 });

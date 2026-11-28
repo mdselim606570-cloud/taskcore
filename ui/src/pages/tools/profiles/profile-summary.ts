@@ -1,4 +1,8 @@
-import type { ToolProfileStatus, ToolProfileSummary, ToolProfileWithDetails } from "@taskcore/shared";
+import type {
+  ToolProfileStatus,
+  ToolProfileSummary,
+  ToolProfileWithDetails,
+} from "@taskcore/shared";
 
 /**
  * Prosumer copy for the access-profile index (PAP-10997, AP1). Reads the
@@ -33,12 +37,19 @@ export interface AssignedLabel {
 
 /** "Organization default" / "2 agents" / "Not assigned yet". */
 export function assignedLabel(summary: ToolProfileSummary): AssignedLabel {
-  if (summary.isCompanyDefault) return { text: "Organization default", unassigned: false };
+  if (summary.isCompanyDefault)
+    return { text: "Organization default", unassigned: false };
   if (summary.appliesToAgentCount > 0) {
-    return { text: plural(summary.appliesToAgentCount, "agent"), unassigned: false };
+    return {
+      text: plural(summary.appliesToAgentCount, "agent"),
+      unassigned: false,
+    };
   }
   if (summary.assignmentCount > 0) {
-    return { text: plural(summary.assignmentCount, "assignment"), unassigned: false };
+    return {
+      text: plural(summary.assignmentCount, "assignment"),
+      unassigned: false,
+    };
   }
   return { text: "Not assigned yet", unassigned: true };
 }
@@ -50,6 +61,8 @@ export const STATUS_LABEL: Record<ToolProfileStatus, string> = {
   archived: "Archived",
 };
 
-export function isDraft(profile: Pick<ToolProfileWithDetails, "status">): boolean {
+export function isDraft(
+  profile: Pick<ToolProfileWithDetails, "status">,
+): boolean {
   return profile.status === "draft";
 }

@@ -22,15 +22,31 @@ import { queryKeys } from "../lib/queryKeys";
 import { MetricCard } from "../components/MetricCard";
 import { EmptyState } from "../components/EmptyState";
 import { StatusIcon } from "../components/StatusIcon";
-import { usePublishSharedQueryData, useSharedPollingQuery } from "../hooks/useSharedPolling";
+import {
+  usePublishSharedQueryData,
+  useSharedPollingQuery,
+} from "../hooks/useSharedPolling";
 
 import { ActivityRow } from "../components/ActivityRow";
 import { timeAgo } from "../lib/timeAgo";
 import { cn, formatCents } from "../lib/utils";
 import { SHOW_TASK_PRIORITY_UI } from "../lib/ui-flags";
-import { Bot, CircleDot, DollarSign, ShieldCheck, LayoutDashboard, PauseCircle } from "lucide-react";
+import {
+  Bot,
+  CircleDot,
+  DollarSign,
+  ShieldCheck,
+  LayoutDashboard,
+  PauseCircle,
+} from "lucide-react";
 import { ActiveAgentsPanel } from "../components/ActiveAgentsPanel";
-import { ChartCard, RunActivityChart, PriorityChart, IssueStatusChart, SuccessRateChart } from "../components/ActivityCharts";
+import {
+  ChartCard,
+  RunActivityChart,
+  PriorityChart,
+  IssueStatusChart,
+  SuccessRateChart,
+} from "../components/ActivityCharts";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,8 +58,9 @@ import { SmokeLabDashboardCard } from "../components/SmokeLabDashboardCard";
 const DASHBOARD_ACTIVITY_LIMIT = 10;
 
 function getRecentIssues(issues: Issue[]): Issue[] {
-  return [...issues]
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  return [...issues].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  );
 }
 
 export type PausedAgentBanner =
@@ -58,15 +75,21 @@ export type PausedAgentBanner =
  * whose agents are ALL paused gets a generic explanation, because from the
  * outside it is indistinguishable from a broken company.
  */
-export function derivePausedAgentBanner(agents: Agent[] | undefined): PausedAgentBanner {
+export function derivePausedAgentBanner(
+  agents: Agent[] | undefined,
+): PausedAgentBanner {
   if (!agents || agents.length === 0) return null;
   const importedPaused = agents.filter(
     (agent) => agent.status === "paused" && agent.pauseReason === "import",
   );
   if (importedPaused.length > 0) {
-    return { kind: "imported", pausedImportedAgentIds: importedPaused.map((agent) => agent.id) };
+    return {
+      kind: "imported",
+      pausedImportedAgentIds: importedPaused.map((agent) => agent.id),
+    };
   }
-  if (agents.every((agent) => agent.status === "paused")) return { kind: "all-paused" };
+  if (agents.every((agent) => agent.status === "paused"))
+    return { kind: "all-paused" };
   return null;
 }
 
@@ -75,7 +98,9 @@ export function Dashboard() {
   const { openOnboarding } = useDialogActions();
   const location = useLocation();
   const { setBreadcrumbs } = useBreadcrumbs();
-  const [animatedActivityIds, setAnimatedActivityIds] = useState<Set<string>>(new Set());
+  const [animatedActivityIds, setAnimatedActivityIds] = useState<Set<string>>(
+    new Set(),
+  );
   const seenActivityIdsRef = useRef<Set<string>>(new Set());
   const hydratedActivityRef = useRef(false);
   const activityAnimationTimersRef = useRef<number[]>([]);
@@ -108,8 +133,12 @@ export function Dashboard() {
     },
     onSettled: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId!) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(selectedCompanyId!) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.agents.list(selectedCompanyId!),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.dashboard(selectedCompanyId!),
+        }),
       ]);
     },
   });
@@ -165,14 +194,22 @@ export function Dashboard() {
     queryKey: dashboardQueryKey,
     enabled: !!selectedCompanyId,
   });
-  const { data, isLoading, error, dataUpdatedAt: dashboardUpdatedAt } = useQuery({
+  const {
+    data,
+    isLoading,
+    error,
+    dataUpdatedAt: dashboardUpdatedAt,
+  } = useQuery({
     queryKey: dashboardQueryKey,
     queryFn: () => dashboardApi.summary(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
   usePublishSharedQueryData(sharedDashboard, data, dashboardUpdatedAt);
 
-  const activityQueryKey = [...queryKeys.activity(selectedCompanyId!), { limit: DASHBOARD_ACTIVITY_LIMIT }] as const;
+  const activityQueryKey = [
+    ...queryKeys.activity(selectedCompanyId!),
+    { limit: DASHBOARD_ACTIVITY_LIMIT },
+  ] as const;
   const sharedActivity = useSharedPollingQuery({
     companyId: selectedCompanyId,
     resourceKey: `activity:limit:${DASHBOARD_ACTIVITY_LIMIT}`,
@@ -181,7 +218,8 @@ export function Dashboard() {
   });
   const { data: activity, dataUpdatedAt: activityUpdatedAt } = useQuery({
     queryKey: activityQueryKey,
-    queryFn: () => activityApi.list(selectedCompanyId!, { limit: DASHBOARD_ACTIVITY_LIMIT }),
+    queryFn: () =>
+      activityApi.list(selectedCompanyId!, { limit: DASHBOARD_ACTIVITY_LIMIT }),
     enabled: !!selectedCompanyId,
   });
   usePublishSharedQueryData(sharedActivity, activity, activityUpdatedAt);
@@ -193,8 +231,11 @@ export function Dashboard() {
   });
 
   const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!, { includeArchived: true }),
-    queryFn: () => projectsApi.list(selectedCompanyId!, { includeArchived: true }),
+    queryKey: queryKeys.projects.list(selectedCompanyId!, {
+      includeArchived: true,
+    }),
+    queryFn: () =>
+      projectsApi.list(selectedCompanyId!, { includeArchived: true }),
     enabled: !!selectedCompanyId,
   });
 
@@ -210,7 +251,10 @@ export function Dashboard() {
   );
 
   const recentIssues = issues ? getRecentIssues(issues) : [];
-  const recentActivity = useMemo(() => (activity ?? []).slice(0, 10), [activity]);
+  const recentActivity = useMemo(
+    () => (activity ?? []).slice(0, 10),
+    [activity],
+  );
 
   useEffect(() => {
     for (const timer of activityAnimationTimersRef.current) {
@@ -254,7 +298,8 @@ export function Dashboard() {
         for (const id of newIds) next.delete(id);
         return next;
       });
-      activityAnimationTimersRef.current = activityAnimationTimersRef.current.filter((t) => t !== timer);
+      activityAnimationTimersRef.current =
+        activityAnimationTimersRef.current.filter((t) => t !== timer);
     }, 980);
     activityAnimationTimersRef.current.push(timer);
   }, [recentActivity]);
@@ -275,7 +320,8 @@ export function Dashboard() {
 
   const entityNameMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const i of issues ?? []) map.set(`issue:${i.id}`, i.identifier ?? i.id.slice(0, 8));
+    for (const i of issues ?? [])
+      map.set(`issue:${i.id}`, i.identifier ?? i.id.slice(0, 8));
     for (const a of agents ?? []) map.set(`agent:${a.id}`, a.name);
     for (const p of projects ?? []) map.set(`project:${p.id}`, p.name);
     return map;
@@ -304,7 +350,10 @@ export function Dashboard() {
       );
     }
     return (
-      <EmptyState icon={LayoutDashboard} message="Create or select an organization to view the dashboard." />
+      <EmptyState
+        icon={LayoutDashboard}
+        message="Create or select an organization to view the dashboard."
+      />
     );
   }
 
@@ -315,10 +364,13 @@ export function Dashboard() {
   // Same rule as the auto-offer above: a list still being refreshed may be the
   // empty one cached before the first hire, and the banner's "Create one here"
   // opens the same agent step the offer does.
-  const hasNoAgents = agents !== undefined && !agentsRefreshing && agents.length === 0;
+  const hasNoAgents =
+    agents !== undefined && !agentsRefreshing && agents.length === 0;
   const pausedBanner = derivePausedAgentBanner(agents);
   const pausedImportedCount =
-    pausedBanner?.kind === "imported" ? pausedBanner.pausedImportedAgentIds.length : 0;
+    pausedBanner?.kind === "imported"
+      ? pausedBanner.pausedImportedAgentIds.length
+      : 0;
 
   return (
     <div className="space-y-6">
@@ -340,7 +392,8 @@ export function Dashboard() {
             </Button>
           }
         >
-          Agents from an organization import arrive paused as a safety default. Resume them so assigned tasks can start.
+          Agents from an organization import arrive paused as a safety default.
+          Resume them so assigned tasks can start.
         </InlineBanner>
       ) : pausedBanner?.kind === "all-paused" ? (
         <InlineBanner
@@ -366,7 +419,9 @@ export function Dashboard() {
             </p>
           </div>
           <button
-            onClick={() => openOnboarding({ initialStep: 3, companyId: selectedCompanyId! })}
+            onClick={() =>
+              openOnboarding({ initialStep: 3, companyId: selectedCompanyId! })
+            }
             className="text-sm font-medium text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100 underline underline-offset-2 shrink-0"
           >
             Create one here
@@ -384,14 +439,20 @@ export function Dashboard() {
                 <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700 dark:text-red-300" />
                 <div>
                   <p className="text-sm font-medium text-red-950 dark:text-red-50">
-                    {data.budgets.activeIncidents} active budget incident{data.budgets.activeIncidents === 1 ? "" : "s"}
+                    {data.budgets.activeIncidents} active budget incident
+                    {data.budgets.activeIncidents === 1 ? "" : "s"}
                   </p>
                   <p className="text-xs text-red-900/70 dark:text-red-100/70">
-                    {data.budgets.pausedAgents} agents paused · {data.budgets.pausedProjects} projects paused · {data.budgets.pendingApprovals} pending budget approvals
+                    {data.budgets.pausedAgents} agents paused ·{" "}
+                    {data.budgets.pausedProjects} projects paused ·{" "}
+                    {data.budgets.pendingApprovals} pending budget approvals
                   </p>
                 </div>
               </div>
-              <Link to="/costs" className="text-sm underline underline-offset-2 text-red-900 dark:text-red-100">
+              <Link
+                to="/costs"
+                className="text-sm underline underline-offset-2 text-red-900 dark:text-red-100"
+              >
                 Open budgets
               </Link>
             </div>
@@ -400,7 +461,12 @@ export function Dashboard() {
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-1 sm:gap-2">
             <MetricCard
               icon={Bot}
-              value={data.agents.active + data.agents.running + data.agents.paused + data.agents.error}
+              value={
+                data.agents.active +
+                data.agents.running +
+                data.agents.paused +
+                data.agents.error
+              }
               label="Agents Enabled"
               to="/agents"
               description={
@@ -453,7 +519,12 @@ export function Dashboard() {
 
           <SmokeLabDashboardCard companyId={selectedCompanyId!} />
 
-          <div className={cn("grid grid-cols-2 gap-4", SHOW_TASK_PRIORITY_UI ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
+          <div
+            className={cn(
+              "grid grid-cols-2 gap-4",
+              SHOW_TASK_PRIORITY_UI ? "lg:grid-cols-4" : "lg:grid-cols-3",
+            )}
+          >
             <ChartCard title="Run Activity" subtitle="Last 14 days">
               <RunActivityChart activity={data.runActivity} />
             </ChartCard>
@@ -495,7 +566,11 @@ export function Dashboard() {
                       userProfileMap={userProfileMap}
                       entityNameMap={entityNameMap}
                       entityTitleMap={entityTitleMap}
-                      className={animatedActivityIds.has(event.id) ? "activity-row-enter" : undefined}
+                      className={
+                        animatedActivityIds.has(event.id)
+                          ? "activity-row-enter"
+                          : undefined
+                      }
                     />
                   ))}
                 </Card>
@@ -521,11 +596,20 @@ export function Dashboard() {
                     >
                       <div className="flex items-start gap-2 @xl:grid @xl:grid-cols-(--dashboard-task-list-columns) @xl:items-baseline">
                         <span className="flex size-6 shrink-0 items-center justify-end @xl:self-center">
-                          <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} />
+                          <StatusIcon
+                            status={issue.status}
+                            externalConversationState={
+                              issue.externalConversationState
+                            }
+                            blockerAttention={issue.blockerAttention}
+                          />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col gap-1 @xl:contents">
                           <span className="flex min-w-0 items-baseline gap-2 @xl:contents">
-                            <span className="min-w-0 flex-1 truncate text-sm leading-6" title={issue.title}>
+                            <span
+                              className="min-w-0 flex-1 truncate text-sm leading-6"
+                              title={issue.title}
+                            >
                               {issue.title}
                             </span>
                             <span className="ml-auto shrink-0 truncate text-right font-mono text-(length:--text-micro) text-muted-foreground @xl:col-start-4 @xl:row-start-1 @xl:w-(--dashboard-list-id-width)">
@@ -534,12 +618,26 @@ export function Dashboard() {
                           </span>
                           <span className="flex min-h-6 min-w-0 items-center gap-2 @xl:contents">
                             <span className="flex min-w-0 flex-1 items-center @xl:col-start-3 @xl:row-start-1 @xl:self-center">
-                              {issue.assigneeAgentId && (() => {
-                                const name = agentName(issue.assigneeAgentId);
-                                return name
-                                  ? <AgentIdentity agent={agents?.find(agent => agent.id === issue.assigneeAgentId) ?? { id: issue.assigneeAgentId ?? undefined, name }} size="sm" className="max-w-32" />
-                                  : null;
-                              })()}
+                              {issue.assigneeAgentId &&
+                                (() => {
+                                  const name = agentName(issue.assigneeAgentId);
+                                  return name ? (
+                                    <AgentIdentity
+                                      agent={
+                                        agents?.find(
+                                          (agent) =>
+                                            agent.id === issue.assigneeAgentId,
+                                        ) ?? {
+                                          id:
+                                            issue.assigneeAgentId ?? undefined,
+                                          name,
+                                        }
+                                      }
+                                      size="sm"
+                                      className="max-w-32"
+                                    />
+                                  ) : null;
+                                })()}
                             </span>
                             <span className="ml-auto w-(--dashboard-list-time-width) shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground">
                               {timeAgo(issue.updatedAt)}
@@ -553,7 +651,6 @@ export function Dashboard() {
               )}
             </div>
           </div>
-
         </>
       )}
     </div>

@@ -21,7 +21,15 @@ import {
   usePluginStream,
   usePluginToast,
 } from "./bridge.js";
-import { Component, createElement, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import {
+  Component,
+  createElement,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import * as ReactJsxRuntimeModule from "react/jsx-runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { User } from "lucide-react";
@@ -30,7 +38,10 @@ import {
   type FileTreeProps as HostFileTreeProps,
 } from "@/components/FileTree";
 import { AgentIcon } from "@/components/AgentIconPicker";
-import { InlineEntitySelector, type InlineEntityOption } from "@/components/InlineEntitySelector";
+import {
+  InlineEntitySelector,
+  type InlineEntityOption,
+} from "@/components/InlineEntitySelector";
 import { IssuesList as HostIssuesList } from "@/components/IssuesList";
 import { ManagedRoutinesList as HostManagedRoutinesList } from "@/components/ManagedRoutinesList";
 import { MarkdownBody } from "@/components/MarkdownBody";
@@ -40,12 +51,13 @@ import { authApi } from "@/api/auth";
 import { heartbeatsApi } from "@/api/heartbeats";
 import { issuesApi } from "@/api/issues";
 import { projectsApi } from "@/api/projects";
-import {
-  buildCompanyUserInlineOptions,
-} from "@/lib/company-members";
+import { buildCompanyUserInlineOptions } from "@/lib/company-members";
 import { collectLiveIssueIds } from "@/lib/liveIssueIds";
 import { useProjectOrder } from "@/hooks/useProjectOrder";
-import { usePublishSharedQueryData, useSharedPollingQuery } from "@/hooks/useSharedPolling";
+import {
+  usePublishSharedQueryData,
+  useSharedPollingQuery,
+} from "@/hooks/useSharedPolling";
 import {
   assigneeValueFromSelection,
   currentUserAssigneeOption,
@@ -140,7 +152,10 @@ type PluginMarkdownBlockProps = {
   className?: string;
   enableWikiLinks?: boolean;
   wikiLinkRoot?: string;
-  resolveWikiLinkHref?: (target: string, label: string) => string | null | undefined;
+  resolveWikiLinkHref?: (
+    target: string,
+    label: string,
+  ) => string | null | undefined;
 };
 
 type PluginMarkdownEditorProps = {
@@ -215,12 +230,17 @@ type PluginProjectPickerProps = {
 };
 
 function PluginSdkMarkdownEditor(props: PluginMarkdownEditorProps) {
-  const [Editor, setEditor] = useState<ComponentType<PluginMarkdownEditorProps> | null>(null);
+  const [Editor, setEditor] =
+    useState<ComponentType<PluginMarkdownEditorProps> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     import("@/components/MarkdownEditor").then((module) => {
-      if (!cancelled) setEditor(() => module.MarkdownEditor as ComponentType<PluginMarkdownEditorProps>);
+      if (!cancelled)
+        setEditor(
+          () =>
+            module.MarkdownEditor as ComponentType<PluginMarkdownEditorProps>,
+        );
     });
     return () => {
       cancelled = true;
@@ -235,14 +255,21 @@ function PluginSdkMarkdownEditor(props: PluginMarkdownEditorProps) {
     placeholder: props.placeholder,
     readOnly: props.readOnly,
     onBlur: props.onBlur,
-    onChange: (event) => props.onChange((event.currentTarget as HTMLTextAreaElement).value),
+    onChange: (event) =>
+      props.onChange((event.currentTarget as HTMLTextAreaElement).value),
   });
 }
 
-function compactIssueFilters(filters: PluginIssuesListFilters): PluginIssuesListFilters {
+function compactIssueFilters(
+  filters: PluginIssuesListFilters,
+): PluginIssuesListFilters {
   return Object.fromEntries(
-    Object.entries(filters).filter(([, value]) =>
-      value !== undefined && value !== null && value !== "" && value !== false,
+    Object.entries(filters).filter(
+      ([, value]) =>
+        value !== undefined &&
+        value !== null &&
+        value !== "" &&
+        value !== false,
     ),
   ) as PluginIssuesListFilters;
 }
@@ -258,16 +285,24 @@ function PluginSdkIssuesList({
 }: PluginIssuesListProps) {
   const queryClient = useQueryClient();
   const issueFilters = useMemo(
-    () => compactIssueFilters({
-      ...(filters ?? {}),
-      projectId: filters?.projectId ?? projectId ?? undefined,
-    }),
+    () =>
+      compactIssueFilters({
+        ...(filters ?? {}),
+        projectId: filters?.projectId ?? projectId ?? undefined,
+      }),
     [filters, projectId],
   );
   const originKindPrefix = issueFilters.originKindPrefix ?? null;
   const resolvedProjectId = issueFilters.projectId ?? projectId ?? null;
   const issuesQueryKey = useMemo(
-    () => ["plugins", "sdk-ui", "issues-list", companyId ?? "__no-company__", issueFilters] as const,
+    () =>
+      [
+        "plugins",
+        "sdk-ui",
+        "issues-list",
+        companyId ?? "__no-company__",
+        issueFilters,
+      ] as const,
     [companyId, issueFilters],
   );
 
@@ -277,7 +312,9 @@ function PluginSdkIssuesList({
     enabled: !!companyId,
   });
   const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(companyId ?? "__no-company__", { includeArchived: true }),
+    queryKey: queryKeys.projects.list(companyId ?? "__no-company__", {
+      includeArchived: true,
+    }),
     queryFn: () => projectsApi.list(companyId!, { includeArchived: true }),
     enabled: !!companyId,
   });
@@ -298,25 +335,45 @@ function PluginSdkIssuesList({
     refetchInterval: sharedLiveRuns.refetchInterval,
   });
   usePublishSharedQueryData(sharedLiveRuns, liveRuns, liveRunsUpdatedAt);
-  const { data: issues, isLoading, error } = useQuery({
+  const {
+    data: issues,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: issuesQueryKey,
     queryFn: () => issuesApi.list(companyId!, issueFilters),
     enabled: !!companyId,
   });
-  const liveIssueIds = useMemo(() => collectLiveIssueIds(liveRuns, issues), [issues, liveRuns]);
+  const liveIssueIds = useMemo(
+    () => collectLiveIssueIds(liveRuns, issues),
+    [issues, liveRuns],
+  );
 
   const updateIssue = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
       issuesApi.update(id, data),
     onSuccess: () => {
       if (!companyId) return;
-      queryClient.invalidateQueries({ queryKey: ["plugins", "sdk-ui", "issues-list", companyId] });
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(companyId) });
+      queryClient.invalidateQueries({
+        queryKey: ["plugins", "sdk-ui", "issues-list", companyId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.list(companyId),
+      });
       if (resolvedProjectId) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.listByProject(companyId, resolvedProjectId) });
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.issues.listByProject(
+            companyId,
+            resolvedProjectId,
+          ),
+        });
         if (originKindPrefix) {
           queryClient.invalidateQueries({
-            queryKey: queryKeys.issues.listPluginOperationsByProject(companyId, resolvedProjectId, originKindPrefix),
+            queryKey: queryKeys.issues.listPluginOperationsByProject(
+              companyId,
+              resolvedProjectId,
+              originKindPrefix,
+            ),
           });
         }
       }
@@ -324,7 +381,11 @@ function PluginSdkIssuesList({
   });
 
   if (!companyId) {
-    return createElement("div", { className: "text-sm text-muted-foreground" }, "Select an organization to view tasks.");
+    return createElement(
+      "div",
+      { className: "text-sm text-muted-foreground" },
+      "Select an organization to view tasks.",
+    );
   }
 
   return createElement(HostIssuesList, {
@@ -339,7 +400,8 @@ function PluginSdkIssuesList({
     initialSearch,
     createIssueLabel,
     searchWithinLoadedIssues,
-    onUpdateIssue: (id: string, data: Record<string, unknown>) => updateIssue.mutate({ id, data }),
+    onUpdateIssue: (id: string, data: Record<string, unknown>) =>
+      updateIssue.mutate({ id, data }),
   });
 }
 
@@ -370,29 +432,42 @@ function PluginSdkAssigneePicker({
     enabled: !!resolvedCompanyId,
   });
   const { data: companyMembers } = useQuery({
-    queryKey: queryKeys.access.companyUserDirectory(resolvedCompanyId ?? "__no-company__"),
+    queryKey: queryKeys.access.companyUserDirectory(
+      resolvedCompanyId ?? "__no-company__",
+    ),
     queryFn: () => accessApi.listUserDirectory(resolvedCompanyId!),
     enabled: !!resolvedCompanyId && includeUsers,
   });
-  const recentAssigneeSelectionIds = useMemo(() => getRecentAssigneeSelectionIds(), []);
+  const recentAssigneeSelectionIds = useMemo(
+    () => getRecentAssigneeSelectionIds(),
+    [],
+  );
   const recentAssigneeIds = useMemo(
-    () => recentAssigneeSelectionIds
-      .map((id) => id.startsWith("agent:") ? id.slice("agent:".length) : null)
-      .filter((id): id is string => Boolean(id)),
+    () =>
+      recentAssigneeSelectionIds
+        .map((id) =>
+          id.startsWith("agent:") ? id.slice("agent:".length) : null,
+        )
+        .filter((id): id is string => Boolean(id)),
     [recentAssigneeSelectionIds],
   );
   const sortedAgents = useMemo(
-    () => sortAgentsByRecency(
-      (agents ?? []).filter((agent) => includeTerminatedAgents || agent.status !== "terminated"),
-      recentAssigneeIds,
-    ),
+    () =>
+      sortAgentsByRecency(
+        (agents ?? []).filter(
+          (agent) => includeTerminatedAgents || agent.status !== "terminated",
+        ),
+        recentAssigneeIds,
+      ),
     [agents, includeTerminatedAgents, recentAssigneeIds],
   );
   const options = useMemo<InlineEntityOption[]>(
     () => [
       ...(includeUsers ? currentUserAssigneeOption(currentUserId) : []),
       ...(includeUsers
-        ? buildCompanyUserInlineOptions(companyMembers?.users, { excludeUserIds: [currentUserId] })
+        ? buildCompanyUserInlineOptions(companyMembers?.users, {
+            excludeUserIds: [currentUserId],
+          })
         : []),
       ...sortedAgents.map((agent) => ({
         id: assigneeValueFromSelection({ assigneeAgentId: agent.id }),
@@ -404,7 +479,9 @@ function PluginSdkAssigneePicker({
   );
   const selectedAssignee = parseAssigneeValue(value);
   const selectedAgent = selectedAssignee.assigneeAgentId
-    ? sortedAgents.find((agent) => agent.id === selectedAssignee.assigneeAgentId)
+    ? sortedAgents.find(
+        (agent) => agent.id === selectedAssignee.assigneeAgentId,
+      )
     : null;
 
   return createElement(InlineEntitySelector, {
@@ -419,24 +496,35 @@ function PluginSdkAssigneePicker({
     onConfirm,
     onChange: (nextValue: string) => {
       const selection = parseAssigneeValue(nextValue);
-      if (selection.assigneeAgentId) trackRecentAssignee(selection.assigneeAgentId);
-      if (selection.assigneeUserId) trackRecentAssigneeUser(selection.assigneeUserId);
+      if (selection.assigneeAgentId)
+        trackRecentAssignee(selection.assigneeAgentId);
+      if (selection.assigneeUserId)
+        trackRecentAssigneeUser(selection.assigneeUserId);
       onChange(nextValue, selection);
     },
     renderTriggerValue: (option: InlineEntityOption | null) => {
-      if (!option) return createElement("span", { className: "text-muted-foreground" }, placeholder);
+      if (!option)
+        return createElement(
+          "span",
+          { className: "text-muted-foreground" },
+          placeholder,
+        );
       if (selectedAgent) {
         return createElement(
           FragmentSafe,
           null,
-          createElement(AgentIcon, { icon: selectedAgent.icon, className: "h-3.5 w-3.5 shrink-0 text-muted-foreground" }),
+          createElement(AgentIcon, {
+            icon: selectedAgent.icon,
+            className: "h-3.5 w-3.5 shrink-0 text-muted-foreground",
+          }),
           createElement("span", { className: "truncate" }, option.label),
         );
       }
       return createElement("span", { className: "truncate" }, option.label);
     },
     renderOption: (option: InlineEntityOption) => {
-      if (!option.id) return createElement("span", { className: "truncate" }, option.label);
+      if (!option.id)
+        return createElement("span", { className: "truncate" }, option.label);
       const selection = parseAssigneeValue(option.id);
       const agent = selection.assigneeAgentId
         ? sortedAgents.find((entry) => entry.id === selection.assigneeAgentId)
@@ -445,8 +533,13 @@ function PluginSdkAssigneePicker({
         FragmentSafe,
         null,
         agent
-          ? createElement(AgentIcon, { icon: agent.icon, className: "h-3.5 w-3.5 shrink-0 text-muted-foreground" })
-          : createElement(User, { className: "h-3.5 w-3.5 shrink-0 text-muted-foreground" }),
+          ? createElement(AgentIcon, {
+              icon: agent.icon,
+              className: "h-3.5 w-3.5 shrink-0 text-muted-foreground",
+            })
+          : createElement(User, {
+              className: "h-3.5 w-3.5 shrink-0 text-muted-foreground",
+            }),
         createElement("span", { className: "truncate" }, option.label),
       );
     },
@@ -473,12 +566,17 @@ function PluginSdkProjectPicker({
   });
   const currentUserId = session?.user?.id ?? session?.session?.userId ?? null;
   const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(resolvedCompanyId ?? "__no-company__", { includeArchived }),
+    queryKey: queryKeys.projects.list(resolvedCompanyId ?? "__no-company__", {
+      includeArchived,
+    }),
     queryFn: () => projectsApi.list(resolvedCompanyId!, { includeArchived }),
     enabled: !!resolvedCompanyId,
   });
   const visibleProjects = useMemo(
-    () => (projects ?? []).filter((project) => includeArchived || !project.archivedAt),
+    () =>
+      (projects ?? []).filter(
+        (project) => includeArchived || !project.archivedAt,
+      ),
     [includeArchived, projects],
   );
   const { orderedProjects } = useProjectOrder({
@@ -488,14 +586,16 @@ function PluginSdkProjectPicker({
   });
   const recentProjectIds = useMemo(() => getRecentProjectIds(), []);
   const options = useMemo<InlineEntityOption[]>(
-    () => orderedProjects.map((project) => ({
-      id: project.id,
-      label: project.name,
-      searchText: project.description ?? "",
-    })),
+    () =>
+      orderedProjects.map((project) => ({
+        id: project.id,
+        label: project.name,
+        searchText: project.description ?? "",
+      })),
     [orderedProjects],
   );
-  const selectedProject = orderedProjects.find((project) => project.id === value) ?? null;
+  const selectedProject =
+    orderedProjects.find((project) => project.id === value) ?? null;
 
   return createElement(InlineEntitySelector, {
     value,
@@ -513,7 +613,11 @@ function PluginSdkProjectPicker({
     },
     renderTriggerValue: (option: InlineEntityOption | null) => {
       if (!option || !selectedProject) {
-        return createElement("span", { className: "text-muted-foreground" }, placeholder);
+        return createElement(
+          "span",
+          { className: "text-muted-foreground" },
+          placeholder,
+        );
       }
       return createElement(
         FragmentSafe,
@@ -526,7 +630,8 @@ function PluginSdkProjectPicker({
       );
     },
     renderOption: (option: InlineEntityOption) => {
-      if (!option.id) return createElement("span", { className: "truncate" }, option.label);
+      if (!option.id)
+        return createElement("span", { className: "truncate" }, option.label);
       const project = orderedProjects.find((entry) => entry.id === option.id);
       return createElement(
         FragmentSafe,
@@ -560,7 +665,9 @@ function PluginSdkStatusBadge({ label, status }: PluginStatusBadgeProps) {
   }[status];
   return createElement(
     "span",
-    { className: `inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-xs font-medium ${className}` },
+    {
+      className: `inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-xs font-medium ${className}`,
+    },
     label,
   );
 }
@@ -579,38 +686,72 @@ type PluginDataTableProps = {
   emptyMessage?: string;
 };
 
-function PluginSdkDataTable({ columns, rows, loading, emptyMessage = "No rows." }: PluginDataTableProps) {
-  if (loading) return createElement("div", { className: "text-sm text-muted-foreground" }, "Loading...");
-  if (!rows.length) return createElement("div", { className: "text-sm text-muted-foreground" }, emptyMessage);
-  const gridColumns = columns.map((column) => column.width ?? "minmax(0, 1fr)").join(" ");
+function PluginSdkDataTable({
+  columns,
+  rows,
+  loading,
+  emptyMessage = "No rows.",
+}: PluginDataTableProps) {
+  if (loading)
+    return createElement(
+      "div",
+      { className: "text-sm text-muted-foreground" },
+      "Loading...",
+    );
+  if (!rows.length)
+    return createElement(
+      "div",
+      { className: "text-sm text-muted-foreground" },
+      emptyMessage,
+    );
+  const gridColumns = columns
+    .map((column) => column.width ?? "minmax(0, 1fr)")
+    .join(" ");
   return createElement(
     "div",
     { className: "overflow-hidden rounded-md border" },
     createElement(
       "div",
       {
-        className: "hidden border-b bg-muted/35 px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground md:grid md:[grid-template-columns:var(--plugin-grid-cols)]",
+        className:
+          "hidden border-b bg-muted/35 px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground md:grid md:[grid-template-columns:var(--plugin-grid-cols)]",
         style: { "--plugin-grid-cols": gridColumns },
       },
-      columns.map((column) => createElement("div", { key: column.key }, column.header)),
+      columns.map((column) =>
+        createElement("div", { key: column.key }, column.header),
+      ),
     ),
     createElement(
       "div",
       { className: "divide-y" },
-      rows.map((row, index) => createElement(
-        "div",
-        {
-          key: String(row.id ?? index),
-          className: "grid gap-2 px-3 py-3 md:items-center md:[grid-template-columns:var(--plugin-grid-cols)]",
-          style: { "--plugin-grid-cols": gridColumns },
-        },
-        columns.map((column) => createElement(
+      rows.map((row, index) =>
+        createElement(
           "div",
-          { key: column.key, className: "min-w-0 text-sm" },
-          createElement("div", { className: "mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground md:hidden" }, column.header),
-          column.render ? column.render(row[column.key], row) : String(row[column.key] ?? ""),
-        )),
-      )),
+          {
+            key: String(row.id ?? index),
+            className:
+              "grid gap-2 px-3 py-3 md:items-center md:[grid-template-columns:var(--plugin-grid-cols)]",
+            style: { "--plugin-grid-cols": gridColumns },
+          },
+          columns.map((column) =>
+            createElement(
+              "div",
+              { key: column.key, className: "min-w-0 text-sm" },
+              createElement(
+                "div",
+                {
+                  className:
+                    "mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground md:hidden",
+                },
+                column.header,
+              ),
+              column.render
+                ? column.render(row[column.key], row)
+                : String(row[column.key] ?? ""),
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -622,36 +763,82 @@ type PluginKeyValueListProps = {
 function PluginSdkKeyValueList({ pairs }: PluginKeyValueListProps) {
   return createElement(
     "dl",
-    { className: "grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]" },
+    {
+      className:
+        "grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]",
+    },
     pairs.flatMap((pair) => [
-      createElement("dt", { key: `${pair.label}:label`, className: "text-muted-foreground" }, pair.label),
-      createElement("dd", { key: `${pair.label}:value`, className: "min-w-0" }, pair.value),
+      createElement(
+        "dt",
+        { key: `${pair.label}:label`, className: "text-muted-foreground" },
+        pair.label,
+      ),
+      createElement(
+        "dd",
+        { key: `${pair.label}:value`, className: "min-w-0" },
+        pair.value,
+      ),
     ]),
   );
 }
 
-function PluginSdkMetricCard({ label, value, unit }: { label: string; value: string | number; unit?: string }) {
+function PluginSdkMetricCard({
+  label,
+  value,
+  unit,
+}: {
+  label: string;
+  value: string | number;
+  unit?: string;
+}) {
   return createElement(
     "div",
     { className: "rounded-md border bg-card p-3" },
-    createElement("div", { className: "text-xs font-medium uppercase tracking-wide text-muted-foreground" }, label),
-    createElement("div", { className: "mt-1 text-lg font-semibold" }, `${value}${unit ?? ""}`),
+    createElement(
+      "div",
+      {
+        className:
+          "text-xs font-medium uppercase tracking-wide text-muted-foreground",
+      },
+      label,
+    ),
+    createElement(
+      "div",
+      { className: "mt-1 text-lg font-semibold" },
+      `${value}${unit ?? ""}`,
+    ),
   );
 }
 
 function PluginSdkJsonTree({ data }: { data: unknown }) {
-  return createElement("pre", { className: "max-h-80 overflow-auto rounded-md border bg-muted/30 p-2 text-xs" }, JSON.stringify(data, null, 2));
+  return createElement(
+    "pre",
+    {
+      className:
+        "max-h-80 overflow-auto rounded-md border bg-muted/30 p-2 text-xs",
+    },
+    JSON.stringify(data, null, 2),
+  );
 }
 
-function PluginSdkSpinner({ label = "Loading" }: { size?: "sm" | "md" | "lg"; label?: string }) {
+function PluginSdkSpinner({
+  label = "Loading",
+}: {
+  size?: "sm" | "md" | "lg";
+  label?: string;
+}) {
   return createElement("span", {
-    className: "inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground align-middle",
+    className:
+      "inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground align-middle",
     role: "status",
     "aria-label": label,
   });
 }
 
-class PluginSdkErrorBoundary extends Component<{ children: ReactNode; fallback?: ReactNode }, { hasError: boolean }> {
+class PluginSdkErrorBoundary extends Component<
+  { children: ReactNode; fallback?: ReactNode },
+  { hasError: boolean }
+> {
   override state = { hasError: false };
 
   static getDerivedStateFromError() {
@@ -660,7 +847,17 @@ class PluginSdkErrorBoundary extends Component<{ children: ReactNode; fallback?:
 
   override render() {
     if (this.state.hasError) {
-      return this.props.fallback ?? createElement("div", { className: "rounded-md border border-destructive/30 p-3 text-sm text-destructive" }, "Plugin UI failed to render.");
+      return (
+        this.props.fallback ??
+        createElement(
+          "div",
+          {
+            className:
+              "rounded-md border border-destructive/30 p-3 text-sm text-destructive",
+          },
+          "Plugin UI failed to render.",
+        )
+      );
     }
     return this.props.children;
   }

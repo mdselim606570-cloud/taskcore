@@ -19,15 +19,18 @@ function installStorageMock(target: Record<string, unknown>) {
 }
 
 if (
-  typeof globalThis.localStorage?.getItem !== "function"
-  || typeof globalThis.localStorage?.setItem !== "function"
-  || typeof globalThis.localStorage?.removeItem !== "function"
-  || typeof globalThis.localStorage?.clear !== "function"
+  typeof globalThis.localStorage?.getItem !== "function" ||
+  typeof globalThis.localStorage?.setItem !== "function" ||
+  typeof globalThis.localStorage?.removeItem !== "function" ||
+  typeof globalThis.localStorage?.clear !== "function"
 ) {
   installStorageMock(globalThis);
 }
 
-if (typeof window !== "undefined" && window.localStorage !== globalThis.localStorage) {
+if (
+  typeof window !== "undefined" &&
+  window.localStorage !== globalThis.localStorage
+) {
   installStorageMock(window as unknown as Record<string, unknown>);
 }
 
@@ -35,6 +38,9 @@ if (typeof window !== "undefined" && window.localStorage !== globalThis.localSto
 // (e.g. IssueChatThread's auto-scroll-to-latest) call it during normal render,
 // so provide a no-op default. Tests that assert on scroll behaviour override
 // this on the prototype themselves and restore it afterwards.
-if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !== "function") {
+if (
+  typeof Element !== "undefined" &&
+  typeof Element.prototype.scrollIntoView !== "function"
+) {
   Element.prototype.scrollIntoView = function scrollIntoView() {};
 }

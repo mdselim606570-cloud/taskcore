@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Agent, AgentSkillSnapshot, CompanySkillListItem } from "@taskcore/shared";
+import type {
+  Agent,
+  AgentSkillSnapshot,
+  CompanySkillListItem,
+} from "@taskcore/shared";
 import { AgentSkillsTab } from "@/pages/agent-skills/AgentSkillsTab";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +34,11 @@ const defaultStoreSkillFields = {
   currentVersionId: null,
 };
 
-function libSkill(key: string, name: string, description: string): CompanySkillListItem {
+function libSkill(
+  key: string,
+  name: string,
+  description: string,
+): CompanySkillListItem {
   return {
     id: `skill-${key}`,
     companyId: COMPANY_ID,
@@ -61,8 +69,16 @@ function libSkill(key: string, name: string, description: string): CompanySkillL
 }
 
 const library: CompanySkillListItem[] = [
-  libSkill("taskcore", "Taskcore", "Coordination skill: heartbeats, checkout, comments, and routine API patterns."),
-  libSkill("design-guide", "Design guide", "Taskcore UI design system reference: tokens, typography, status colors."),
+  libSkill(
+    "taskcore",
+    "Taskcore",
+    "Coordination skill: heartbeats, checkout, comments, and routine API patterns.",
+  ),
+  libSkill(
+    "design-guide",
+    "Design guide",
+    "Taskcore UI design system reference: tokens, typography, status colors.",
+  ),
 ];
 
 function buildAgent(agentId: string, desiredSkills: string[]): Agent {
@@ -158,17 +174,29 @@ function detectedSnapshot(): AgentSkillSnapshot {
         readOnly: true,
         sourcePath: null,
         targetPath: null,
-        detail: "Detected in the adapter's skills directory; managed outside Taskcore.",
+        detail:
+          "Detected in the adapter's skills directory; managed outside Taskcore.",
       },
     ] as AgentSkillSnapshot["entries"],
   };
 }
 
-function StoryFrame({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+function StoryFrame({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  children: ReactNode;
+}) {
   return (
     <div className="mx-auto max-w-3xl space-y-5 p-6">
       <header className="space-y-2">
-        <Badge variant="outline" className="rounded-full px-3 py-1 text-xs uppercase tracking-wide">
+        <Badge
+          variant="outline"
+          className="rounded-full px-3 py-1 text-xs uppercase tracking-wide"
+        >
           QA edge state
         </Badge>
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
@@ -176,7 +204,9 @@ function StoryFrame({ title, subtitle, children }: { title: string; subtitle: st
       </header>
       <Card className="shadow-none border-border">
         <CardHeader>
-          <CardTitle className="text-base font-semibold">Agent detail - Skills tab</CardTitle>
+          <CardTitle className="text-base font-semibold">
+            Agent detail - Skills tab
+          </CardTitle>
         </CardHeader>
         <CardContent>{children}</CardContent>
       </Card>
@@ -184,7 +214,13 @@ function StoryFrame({ title, subtitle, children }: { title: string; subtitle: st
   );
 }
 
-function EdgeState({ agent, snapshot }: { agent: Agent; snapshot: AgentSkillSnapshot }) {
+function EdgeState({
+  agent,
+  snapshot,
+}: {
+  agent: Agent;
+  snapshot: AgentSkillSnapshot;
+}) {
   const queryClient = useQueryClient();
   queryClient.setQueryData(queryKeys.companySkills.list(COMPANY_ID), library);
   queryClient.setQueryData(queryKeys.agents.skills(agent.id), snapshot);
@@ -204,7 +240,10 @@ export const StaleWarning: StoryObj = {
       title="Stale desired-skill warning"
       subtitle="An enabled skill key that no longer exists in the company library renders as a compact, removable warning row."
     >
-      <EdgeState agent={buildAgent("agent-stale", ["taskcore", "legacy-retired-skill"])} snapshot={staleSnapshot()} />
+      <EdgeState
+        agent={buildAgent("agent-stale", ["taskcore", "legacy-retired-skill"])}
+        snapshot={staleSnapshot()}
+      />
     </StoryFrame>
   ),
 };
@@ -216,7 +255,10 @@ export const DetectedAdapter: StoryObj = {
       title="Detected on adapter (read-only)"
       subtitle="A user-installed skill outside Taskcore's management shows in a collapsed, read-only section with a lock icon."
     >
-      <EdgeState agent={buildAgent("agent-detected", ["taskcore"])} snapshot={detectedSnapshot()} />
+      <EdgeState
+        agent={buildAgent("agent-detected", ["taskcore"])}
+        snapshot={detectedSnapshot()}
+      />
     </StoryFrame>
   ),
 };

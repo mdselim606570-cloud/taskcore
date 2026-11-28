@@ -23,7 +23,9 @@ const mockSetBreadcrumbs = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/router", () => ({
   Link: ({ children, to, ...props }: { children?: ReactNode; to: string }) => (
-    <a href={to} {...props}>{children}</a>
+    <a href={to} {...props}>
+      {children}
+    </a>
   ),
 }));
 
@@ -47,7 +49,9 @@ vi.mock("../api/resourceMemberships", () => ({
   resourceMembershipsApi: mockResourceMembershipsApi,
 }));
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 if (!globalThis.PointerEvent) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,7 +123,10 @@ describe("Projects", () => {
     document.body.appendChild(container);
     root = null;
     queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     });
     mockProjectsApi.list.mockResolvedValue([
       makeProject({
@@ -186,19 +193,24 @@ describe("Projects", () => {
   }
 
   async function openSortMenu() {
-    const trigger = container.querySelector<HTMLButtonElement>('button[title="Sort"]');
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[title="Sort"]',
+    );
     expect(trigger).not.toBeNull();
 
     await act(async () => {
-      trigger?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      trigger?.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
       trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await flushReact();
   }
 
   async function chooseSortField(label: string) {
-    const item = Array.from(document.body.querySelectorAll("button"))
-      .find((element) => element.textContent?.includes(label));
+    const item = Array.from(document.body.querySelectorAll("button")).find(
+      (element) => element.textContent?.includes(label),
+    );
     expect(item).toBeTruthy();
 
     await act(async () => {
@@ -211,11 +223,19 @@ describe("Projects", () => {
     await renderProjects();
 
     const content = container.textContent ?? "";
-    expect(container.querySelector('button[title="Sort"]')?.textContent).toContain("Sort: Name");
-    expect(content.indexOf("My Projects")).toBeLessThan(content.indexOf("Alpha"));
+    expect(
+      container.querySelector('button[title="Sort"]')?.textContent,
+    ).toContain("Sort: Name");
+    expect(content.indexOf("My Projects")).toBeLessThan(
+      content.indexOf("Alpha"),
+    );
     expect(content.indexOf("Alpha")).toBeLessThan(content.indexOf("Charlie"));
-    expect(content.indexOf("Charlie")).toBeLessThan(content.indexOf("Other Projects"));
-    expect(content.indexOf("Other Projects")).toBeLessThan(content.indexOf("Bravo"));
+    expect(content.indexOf("Charlie")).toBeLessThan(
+      content.indexOf("Other Projects"),
+    );
+    expect(content.indexOf("Other Projects")).toBeLessThan(
+      content.indexOf("Bravo"),
+    );
     expect(content).toContain("in progress");
   });
 
@@ -225,18 +245,24 @@ describe("Projects", () => {
     await chooseSortField("Updated");
 
     const content = container.textContent ?? "";
-    expect(content.indexOf("My Projects")).toBeLessThan(content.indexOf("Charlie"));
+    expect(content.indexOf("My Projects")).toBeLessThan(
+      content.indexOf("Charlie"),
+    );
     expect(content.indexOf("Charlie")).toBeLessThan(content.indexOf("Alpha"));
-    expect(content.indexOf("Alpha")).toBeLessThan(content.indexOf("Other Projects"));
+    expect(content.indexOf("Alpha")).toBeLessThan(
+      content.indexOf("Other Projects"),
+    );
   });
 
   it("reserves description line height for projects without descriptions", async () => {
     await renderProjects();
 
-    const bravoLink = Array.from(container.querySelectorAll<HTMLAnchorElement>("a")).find((link) =>
-      link.textContent?.includes("Bravo"),
+    const bravoLink = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>("a"),
+    ).find((link) => link.textContent?.includes("Bravo"));
+    const hiddenDescriptionLine = bravoLink?.querySelector(
+      "p[aria-hidden='true']",
     );
-    const hiddenDescriptionLine = bravoLink?.querySelector("p[aria-hidden='true']");
 
     expect(hiddenDescriptionLine).not.toBeNull();
     expect(hiddenDescriptionLine?.className).toContain("min-h-4");

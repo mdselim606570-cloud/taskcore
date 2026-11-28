@@ -38,15 +38,13 @@ describe("runner update_skill through the real skill API", () => {
 
   async function fixture(options: Parameters<typeof server.fixture>[0] = {}) {
     const result = await server.fixture(options);
-    await server.db
-      .insert(companyMemberships)
-      .values({
-        companyId: result.companyId,
-        principalType: "agent",
-        principalId: result.agentId,
-        status: "active",
-        membershipRole: "member",
-      });
+    await server.db.insert(companyMemberships).values({
+      companyId: result.companyId,
+      principalType: "agent",
+      principalId: result.agentId,
+      status: "active",
+      membershipRole: "member",
+    });
     const skill = await companySkillService(server.db).createLocalSkill(
       result.companyId,
       {
@@ -93,19 +91,17 @@ describe("runner update_skill through the real skill API", () => {
       .update(heartbeatRuns)
       .set({ status: "failed" })
       .where(eq(heartbeatRuns.id, testFixture.runId));
-    await server.db
-      .insert(heartbeatRuns)
-      .values({
-        id: replacementRunId,
-        companyId,
-        agentId: testFixture.agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        invocationSource: "assignment",
-        triggerDetail: "system",
-        contextSnapshot: { issueId },
-      });
+    await server.db.insert(heartbeatRuns).values({
+      id: replacementRunId,
+      companyId,
+      agentId: testFixture.agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      contextSnapshot: { issueId },
+    });
     await server.db
       .update(issues)
       .set({ executionRunId: replacementRunId })

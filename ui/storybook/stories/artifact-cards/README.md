@@ -17,16 +17,16 @@ It keeps run grouping, agent attribution, upload deduplication, document deep
 links, the document editor/annotation surface, and the shared issue gallery.
 Chat work-product rows and branch/runtime cards keep their existing rendering.
 
-| Card | Source |
-| --- | --- |
-| Pull request | Work-product title, summary, status, and GitHub metadata (`repo`, `number`, `baseRef`, `headRef`, `additions`, `deletions`, `changedFiles`, `state`) |
-| Commit | Work-product title, summary, `repo`, `sha`, `branch`, and diff counts |
-| Document | Issue document body/revision, or the existing materialized Markdown attachment review document |
-| Data | User-requested authenticated attachment CSV content, parsed locally with a 1 MiB limit, at most 200 preview rows and 50 columns; downloads retain the original file |
-| Image | Attachment content path, filename, optional `alt`, `width`, and `height` metadata |
-| Video | Attachment content path, filename, optional `posterUrl` and `durationLabel` metadata; native playback controls |
-| Link preview | Preview work-product URL, title, summary, optional `imageUrl` and `imageAlt` metadata |
-| File | Filename, MIME type, recorded byte size, original browser-open and download paths |
+| Card         | Source                                                                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pull request | Work-product title, summary, status, and GitHub metadata (`repo`, `number`, `baseRef`, `headRef`, `additions`, `deletions`, `changedFiles`, `state`)                |
+| Commit       | Work-product title, summary, `repo`, `sha`, `branch`, and diff counts                                                                                               |
+| Document     | Issue document body/revision, or the existing materialized Markdown attachment review document                                                                      |
+| Data         | User-requested authenticated attachment CSV content, parsed locally with a 1 MiB limit, at most 200 preview rows and 50 columns; downloads retain the original file |
+| Image        | Attachment content path, filename, optional `alt`, `width`, and `height` metadata                                                                                   |
+| Video        | Attachment content path, filename, optional `posterUrl` and `durationLabel` metadata; native playback controls                                                      |
+| Link preview | Preview work-product URL, title, summary, optional `imageUrl` and `imageAlt` metadata                                                                               |
+| File         | Filename, MIME type, recorded byte size, original browser-open and download paths                                                                                   |
 
 External file URLs (including signed query strings) are preserved unchanged.
 File cards retain a separate browser-open action for inline formats such as PDF.

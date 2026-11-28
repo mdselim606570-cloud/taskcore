@@ -1752,16 +1752,14 @@ export function pipelineRoutes(
           })
           .where(eq(documents.id, document!.id));
         if (!existing) {
-          await tx
-            .insert(pipelineDocuments)
-            .values({
-              companyId,
-              pipelineId,
-              documentId: document!.id,
-              key,
-              createdAt: now,
-              updatedAt: now,
-            });
+          await tx.insert(pipelineDocuments).values({
+            companyId,
+            pipelineId,
+            documentId: document!.id,
+            key,
+            createdAt: now,
+            updatedAt: now,
+          });
         } else {
           await tx
             .update(pipelineDocuments)
@@ -2251,16 +2249,14 @@ export function pipelineRoutes(
           })
           .where(eq(documents.id, document!.id));
         if (!existing) {
-          await tx
-            .insert(pipelineCaseDocuments)
-            .values({
-              companyId,
-              caseId,
-              documentId: document!.id,
-              key,
-              createdAt: now,
-              updatedAt: now,
-            });
+          await tx.insert(pipelineCaseDocuments).values({
+            companyId,
+            caseId,
+            documentId: document!.id,
+            key,
+            createdAt: now,
+            updatedAt: now,
+          });
         } else {
           await tx
             .update(pipelineCaseDocuments)

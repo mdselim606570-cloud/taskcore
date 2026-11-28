@@ -61,11 +61,9 @@ export function agentAvatarRoutes(
       )
     ) {
       res.setHeader("Cache-Control", "no-store");
-      res
-        .status(400)
-        .json({
-          error: "Unsupported avatar version, palette, pose, size, or scale",
-        });
+      res.status(400).json({
+        error: "Unsupported avatar version, palette, pose, size, or scale",
+      });
       return;
     }
     const { palette, pose, size, scale, background } = parsed.data;

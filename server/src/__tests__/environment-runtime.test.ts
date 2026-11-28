@@ -527,15 +527,13 @@ describeEmbeddedPostgres("environmentRuntimeService", () => {
       config: environment.config,
     });
     const issueId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId: seeded.companyId,
-        title: "Lifecycle switch",
-        status: "in_progress",
-        assigneeAgentId: seeded.agentId,
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId: seeded.companyId,
+      title: "Lifecycle switch",
+      status: "in_progress",
+      assigneeAgentId: seeded.agentId,
+    });
     let acquisitions = 0;
     let warmProviderLeaseId = "";
     const call = vi.fn(
@@ -600,14 +598,12 @@ describeEmbeddedPostgres("environmentRuntimeService", () => {
       { lifecycleMode: "warm" },
     );
     const warmRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: warmRunId,
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        status: "running",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: warmRunId,
+      companyId: seeded.companyId,
+      agentId: seeded.agentId,
+      status: "running",
+    });
     const warm = await runtime.acquireRunLease({
       ...input,
       environment: warmEnvironment,
@@ -631,14 +627,12 @@ describeEmbeddedPostgres("environmentRuntimeService", () => {
       "stop_and_retain",
     );
     const nextRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: nextRunId,
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        status: "running",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: nextRunId,
+      companyId: seeded.companyId,
+      agentId: seeded.agentId,
+      status: "running",
+    });
     const next = await runtime.acquireRunLease({
       ...input,
       environment: warmEnvironment,
@@ -6413,16 +6407,14 @@ describeEmbeddedPostgres("environmentRuntimeService", () => {
           .select()
           .from(plugins)
           .where(eq(plugins.id, seeded.pluginId));
-        await db
-          .insert(plugins)
-          .values({
-            ...owner,
-            id: randomUUID(),
-            pluginKey: "other.same-driver",
-            packageName: "@other/same-driver",
-            installOrder: -1,
-            manifestJson: { ...owner.manifestJson, id: "other.same-driver" },
-          });
+        await db.insert(plugins).values({
+          ...owner,
+          id: randomUUID(),
+          pluginKey: "other.same-driver",
+          packageName: "@other/same-driver",
+          installOrder: -1,
+          manifestJson: { ...owner.manifestJson, id: "other.same-driver" },
+        });
         if (outcome === "owner_driver_changed")
           await db
             .update(plugins)
@@ -6472,15 +6464,13 @@ describeEmbeddedPostgres("environmentRuntimeService", () => {
         })
         .where(eq(environmentLeases.id, lease.id));
       if (["competing_owner", "retained_owner"].includes(outcome))
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId: seeded.companyId,
-            environmentId: seeded.environment.id,
-            status: outcome === "retained_owner" ? "retained" : "active",
-            provider: lease.provider,
-            providerLeaseId: lease.providerLeaseId,
-          });
+        await db.insert(environmentLeases).values({
+          companyId: seeded.companyId,
+          environmentId: seeded.environment.id,
+          status: outcome === "retained_owner" ? "retained" : "active",
+          provider: lease.provider,
+          providerLeaseId: lease.providerLeaseId,
+        });
       const call = vi.fn(async (_id: string, method: string) => {
         if (method !== "environmentStopLease")
           throw new Error("Saved workspace must never be destroyed");

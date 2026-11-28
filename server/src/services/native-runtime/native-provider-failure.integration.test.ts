@@ -73,32 +73,26 @@ describe("native completed failure diagnostics", () => {
       "native-model-failure-",
     );
     db = createDb(temporary.connectionString);
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Native failure regression",
-        issuePrefix: "NMF",
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Native failure agent",
-        status: "active",
-        adapterType: "taskcore_runner",
-        adapterConfig: { provider: "codex", model },
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: workerId,
-        companyId,
-        name: "Review source worker",
-        status: "active",
-        adapterType: "taskcore_runner",
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Native failure regression",
+      issuePrefix: "NMF",
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Native failure agent",
+      status: "active",
+      adapterType: "taskcore_runner",
+      adapterConfig: { provider: "codex", model },
+    });
+    await db.insert(agents).values({
+      id: workerId,
+      companyId,
+      name: "Review source worker",
+      status: "active",
+      adapterType: "taskcore_runner",
+    });
   });
   afterAll(async () => {
     await temporary?.cleanup();
@@ -217,99 +211,89 @@ describe("native completed failure diagnostics", () => {
           assessmentId = randomUUID();
         const decisionId = randomUUID(),
           interactionId = randomUUID();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: sourceRunId,
-            companyId,
-            agentId: workerId,
-            nativeIssueId: issueId,
-            runtimeMode: "native",
-            status: "succeeded",
-            completionContractId: contract.id,
-            completionContractSha256: contract.canonicalSha256,
-          });
-        await db
-          .insert(nativeRunResults)
-          .values({
-            id: sourceResultId,
-            companyId,
-            issueId,
-            runId: sourceRunId,
-            completionContractId: contract.id,
-            serverFingerprint: sourceResultId,
-            schemaStatus: "accepted",
-            resultJson: {},
-            canonicalSha256: sourceResultId,
-          });
-        await db
-          .insert(workAssessments)
-          .values({
-            id: assessmentId,
-            companyId,
-            issueId,
-            runId: sourceRunId,
-            contractId: contract.id,
-            resultId: sourceResultId,
-            triggerKind: "native_result",
-            triggerActorCompanyId: companyId,
-            priorIssueStatus: "in_progress",
-            priorStatusVersion: 0,
-            policyVersion: "fixture",
-            assessmentJson: {},
-            inputDigest: assessmentId,
-          });
+        await db.insert(heartbeatRuns).values({
+          id: sourceRunId,
+          companyId,
+          agentId: workerId,
+          nativeIssueId: issueId,
+          runtimeMode: "native",
+          status: "succeeded",
+          completionContractId: contract.id,
+          completionContractSha256: contract.canonicalSha256,
+        });
+        await db.insert(nativeRunResults).values({
+          id: sourceResultId,
+          companyId,
+          issueId,
+          runId: sourceRunId,
+          completionContractId: contract.id,
+          serverFingerprint: sourceResultId,
+          schemaStatus: "accepted",
+          resultJson: {},
+          canonicalSha256: sourceResultId,
+        });
+        await db.insert(workAssessments).values({
+          id: assessmentId,
+          companyId,
+          issueId,
+          runId: sourceRunId,
+          contractId: contract.id,
+          resultId: sourceResultId,
+          triggerKind: "native_result",
+          triggerActorCompanyId: companyId,
+          priorIssueStatus: "in_progress",
+          priorStatusVersion: 0,
+          policyVersion: "fixture",
+          assessmentJson: {},
+          inputDigest: assessmentId,
+        });
         const [reviewIssue] = await db
           .update(issues)
           .set({ status: "in_review", assigneeAgentId: workerId })
           .where(eq(issues.id, issueId))
           .returning();
-        await db
-          .insert(statusDecisions)
-          .values({
-            id: decisionId,
-            companyId,
-            issueId,
-            runId: sourceRunId,
-            assessmentId,
-            decisionVersion: 1,
-            policyVersion: "fixture",
-            fromStatus: "in_progress",
-            toStatus: "in_review",
-            reasonCode: "explicit_review",
-            decisionJson: { projectedStatusVersion: reviewIssue.statusVersion },
-            decisionDigest: decisionId,
-            applicationState: "applied",
-          });
+        await db.insert(statusDecisions).values({
+          id: decisionId,
+          companyId,
+          issueId,
+          runId: sourceRunId,
+          assessmentId,
+          decisionVersion: 1,
+          policyVersion: "fixture",
+          fromStatus: "in_progress",
+          toStatus: "in_review",
+          reasonCode: "explicit_review",
+          decisionJson: { projectedStatusVersion: reviewIssue.statusVersion },
+          decisionDigest: decisionId,
+          applicationState: "applied",
+        });
         await db
           .update(issues)
           .set({ lastStatusDecisionId: decisionId })
           .where(eq(issues.id, issueId));
-        await db
-          .insert(issueThreadInteractions)
-          .values({
-            id: interactionId,
-            companyId,
-            issueId,
-            kind: "request_confirmation",
-            sourceRunId,
-            addresseeAgentId: agentId,
-            createdByAgentId: workerId,
-            continuationPolicy: "wake_assignee",
-            status: scenario === "resolved-review" ? "accepted" : "pending",
-            ...(scenario === "resolved-review"
-              ? { resolvedByRunId: runId, resolvedByAgentId: agentId }
-              : {}),
-            payload: {
-              version: 1,
-              prompt: "Review the completed work.",
-              target: {
-                type: "custom",
-                key: "native_completion_review",
-                revisionId: decisionId,
-              },
+        await db.insert(issueThreadInteractions).values({
+          id: interactionId,
+          companyId,
+          issueId,
+          kind: "request_confirmation",
+          sourceRunId,
+          addresseeAgentId: agentId,
+          createdByAgentId: workerId,
+          continuationPolicy: "wake_assignee",
+          status: scenario === "resolved-review" ? "accepted" : "pending",
+          ...(scenario === "resolved-review"
+            ? { resolvedByRunId: runId, resolvedByAgentId: agentId }
+            : {}),
+          payload: {
+            version: 1,
+            prompt: "Review the completed work.",
+            target: {
+              type: "custom",
+              key: "native_completion_review",
+              revisionId: decisionId,
             },
-          });
+          },
+        });
         const contextSnapshot = {
           issueId,
           wakeReason: "native_completion_review",
@@ -653,15 +637,13 @@ describe("native completed failure diagnostics", () => {
             .where(eq(issues.id, issueId));
           const newerRunId = randomUUID(),
             raceAssessmentId = randomUUID();
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              id: newerRunId,
-              companyId,
-              agentId,
-              status: "running",
-              nativeIssueId: issueId,
-            });
+          await db.insert(heartbeatRuns).values({
+            id: newerRunId,
+            companyId,
+            agentId,
+            status: "running",
+            nativeIssueId: issueId,
+          });
           await db
             .update(issues)
             .set({ executionRunId: newerRunId })
@@ -671,23 +653,21 @@ describe("native completed failure diagnostics", () => {
             .from(issues)
             .where(eq(issues.id, issueId));
           expect(changed.statusVersion).toBe(snapshot.statusVersion);
-          await db
-            .insert(workAssessments)
-            .values({
-              id: raceAssessmentId,
-              companyId,
-              issueId,
-              runId,
-              contractId: contract.id,
-              resultId: acceptedBefore[0].id,
-              triggerKind: "native_result",
-              triggerActorCompanyId: companyId,
-              priorIssueStatus: snapshot.status,
-              priorStatusVersion: snapshot.statusVersion,
-              policyVersion: NATIVE_STATUS_ARBITER_POLICY_VERSION,
-              assessmentJson: {},
-              inputDigest: raceAssessmentId,
-            });
+          await db.insert(workAssessments).values({
+            id: raceAssessmentId,
+            companyId,
+            issueId,
+            runId,
+            contractId: contract.id,
+            resultId: acceptedBefore[0].id,
+            triggerKind: "native_result",
+            triggerActorCompanyId: companyId,
+            priorIssueStatus: snapshot.status,
+            priorStatusVersion: snapshot.statusVersion,
+            policyVersion: NATIVE_STATUS_ARBITER_POLICY_VERSION,
+            assessmentJson: {},
+            inputDigest: raceAssessmentId,
+          });
           await expect(
             commitNativeStatusDecision({
               db,
@@ -870,15 +850,13 @@ describe("native completed failure diagnostics", () => {
           // Occupy the execution slot to exercise real wake admission without
           // starting a provider. The normal atomic review claim follows below.
           const occupiedRunId = randomUUID();
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              id: occupiedRunId,
-              companyId,
-              agentId,
-              status: "running",
-              startedAt: new Date(),
-            });
+          await db.insert(heartbeatRuns).values({
+            id: occupiedRunId,
+            companyId,
+            agentId,
+            status: "running",
+            startedAt: new Date(),
+          });
           const retryRun = await heartbeatService(db, {
             runtimeEnv: {},
           }).wakeup(agentId, {

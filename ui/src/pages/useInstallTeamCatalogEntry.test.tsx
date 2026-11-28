@@ -56,7 +56,9 @@ async function renderHook(simplified: boolean) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   await act(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
@@ -75,7 +77,11 @@ describe("useInstallTeamCatalogEntry", () => {
   beforeEach(() => {
     captured = null;
     mockTeamCatalogApi.preview.mockResolvedValue({});
-    mockTeamCatalogApi.install.mockResolvedValue({ portabilityImport: {}, skillPreparations: [], warnings: [] });
+    mockTeamCatalogApi.install.mockResolvedValue({
+      portabilityImport: {},
+      skillPreparations: [],
+      warnings: [],
+    });
   });
 
   afterEach(() => {
@@ -121,7 +127,9 @@ describe("useInstallTeamCatalogEntry", () => {
     const preview = captured!.buildPreviewOptions(form);
     expect(preview.targetManagerAgentId).toBe("agent-7");
     const install = captured!.buildInstallOptions(form);
-    expect(install.adapterOverrides).toEqual({ ceo: { adapterType: "codex_local" } });
+    expect(install.adapterOverrides).toEqual({
+      ceo: { adapterType: "codex_local" },
+    });
     cleanup();
   });
 

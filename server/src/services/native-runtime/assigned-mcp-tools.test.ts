@@ -31,12 +31,10 @@ function descriptor(
 
 function fixture(tools: ToolGatewayDescriptor[]) {
   const listToolsForNamedGateway = vi.fn().mockResolvedValue(tools);
-  const executeTool = vi
-    .fn()
-    .mockResolvedValue({
-      status: "completed",
-      result: { content: [{ type: "text", text: "memory found" }] },
-    });
+  const executeTool = vi.fn().mockResolvedValue({
+    status: "completed",
+    result: { content: [{ type: "text", text: "memory found" }] },
+  });
   const gateway = {
     listToolsForNamedGateway,
     executeTool,

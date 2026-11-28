@@ -62,29 +62,47 @@ export function CreateStatusCardDialog({
     onMutate: () => setError(null),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.statusCards.list(companyId, false) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.statusCards.list(companyId, true) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.statusCards.list(companyId, false),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.statusCards.list(companyId, true),
+        }),
       ]);
       close();
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "Could not create the card."),
+    onError: (err) =>
+      setError(
+        err instanceof Error ? err.message : "Could not create the card.",
+      ),
   });
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+    >
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>New card</DialogTitle>
           <DialogDescription>
-            One message sets up the whole card: say what you want to watch and what each update
-            should tell you. The agent builds the query from it and writes every update against it.
+            One message sets up the whole card: say what you want to watch and
+            what each update should tell you. The agent builds the query from it
+            and writes every update against it.
           </DialogDescription>
         </DialogHeader>
 
-        {error ? <InlineBanner tone="danger" title="Create failed">{error}</InlineBanner> : null}
+        {error ? (
+          <InlineBanner tone="danger" title="Create failed">
+            {error}
+          </InlineBanner>
+        ) : null}
 
         <div className="space-y-3">
-          <label htmlFor="status-card-prompt" className="block pb-1 text-sm font-semibold">
+          <label
+            htmlFor="status-card-prompt"
+            className="block pb-1 text-sm font-semibold"
+          >
             What do you want to keep an eye on?
           </label>
           <Textarea
@@ -97,7 +115,9 @@ export function CreateStatusCardDialog({
             className="text-sm"
           />
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Examples</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              Examples
+            </span>
             {EXAMPLES.map((example) => (
               <button
                 key={example}
@@ -113,22 +133,34 @@ export function CreateStatusCardDialog({
 
         <div className="space-y-2">
           <label className="block text-sm font-semibold">Agent</label>
-          <SummarizerAgentSelect companyId={companyId} value={agentId} onChange={setAgentId} enabled={open} />
+          <SummarizerAgentSelect
+            companyId={companyId}
+            value={agentId}
+            onChange={setAgentId}
+            enabled={open}
+          />
           <p className="text-xs text-muted-foreground">
-            Runs this card's setup and updates. Leave on the default unless another agent should own it.
+            Runs this card's setup and updates. Leave on the default unless
+            another agent should own it.
           </p>
         </div>
 
         <DialogFooter>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={close} disabled={createMutation.isPending}>
+            <Button
+              variant="outline"
+              onClick={close}
+              disabled={createMutation.isPending}
+            >
               Cancel
             </Button>
             <Button
               onClick={() => createMutation.mutate()}
               disabled={prompt.trim().length === 0 || createMutation.isPending}
             >
-              {createMutation.isPending ? <Loader2 className="animate-spin" /> : null}
+              {createMutation.isPending ? (
+                <Loader2 className="animate-spin" />
+              ) : null}
               Create card
             </Button>
           </div>

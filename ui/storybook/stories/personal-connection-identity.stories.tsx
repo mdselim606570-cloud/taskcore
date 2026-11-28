@@ -87,7 +87,9 @@ function audienceMembers(userIds: string[]) {
   }));
 }
 
-function personalGrant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
+function personalGrant(
+  overrides: Partial<ConnectionGrant> = {},
+): ConnectionGrant {
   return grant({
     id: "grant-carol",
     kind: "user",
@@ -117,7 +119,9 @@ function IdentitiesHarness({
   audienceGrantId?: string | null;
   audienceError?: string | null;
 }) {
-  const [openAudience, setOpenAudience] = useState<string | null>(audienceGrantId);
+  const [openAudience, setOpenAudience] = useState<string | null>(
+    audienceGrantId,
+  );
   const response: ConnectionGrantsResponse = {
     connection: { id: "conn-1", uid: "conn-1" },
     grants,
@@ -164,7 +168,9 @@ export const SetupPersonalConnectedOrganizationHidden: Story = {
   name: "3 · Setup — your identity connected, organization hidden",
   render: () => (
     <IdentitiesHarness
-      grants={[personalGrant({ providerTenant: { name: "carol@example.com" } })]}
+      grants={[
+        personalGrant({ providerTenant: { name: "carol@example.com" } }),
+      ]}
     />
   ),
 };
@@ -242,7 +248,10 @@ export const SetupAfterRevoke: Story = {
     <IdentitiesHarness
       grants={[
         grant({ providerTenant: { name: "Shared Gmail account" } }),
-        personalGrant({ status: "revoked", providerTenant: { name: "carol@example.com" } }),
+        personalGrant({
+          status: "revoked",
+          providerTenant: { name: "carol@example.com" },
+        }),
       ]}
     />
   ),

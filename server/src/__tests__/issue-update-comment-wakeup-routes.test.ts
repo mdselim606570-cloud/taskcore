@@ -329,13 +329,11 @@ describe("issue update comment wakeups", () => {
           ? await request(app)
               .post(`/api/issues/${existing.id}/comments`)
               .send({ body: "go", reopen: true, interrupt: true })
-          : await request(app)
-              .patch(`/api/issues/${existing.id}`)
-              .send({
-                comment: "go",
-                assigneeAgentId: ASSIGNEE_AGENT_ID,
-                status: "todo",
-              });
+          : await request(app).patch(`/api/issues/${existing.id}`).send({
+              comment: "go",
+              assigneeAgentId: ASSIGNEE_AGENT_ID,
+              status: "todo",
+            });
       expect(res.status).toBe(409);
       expect(res.body.error).toBe(
         "Task is paused. Resume it before sending a message.",

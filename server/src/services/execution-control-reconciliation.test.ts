@@ -191,13 +191,11 @@ describeEmbeddedPostgres(
         const decisionId = randomUUID();
         const interactionId = randomUUID();
         const now = new Date();
-        await db
-          .insert(companies)
-          .values({
-            id: companyId,
-            name: "Reviewer recovery",
-            issuePrefix: admitted ? "RRA" : "RRN",
-          });
+        await db.insert(companies).values({
+          id: companyId,
+          name: "Reviewer recovery",
+          issuePrefix: admitted ? "RRA" : "RRN",
+        });
         await db.insert(agents).values([
           {
             id: workerId,
@@ -232,16 +230,14 @@ describeEmbeddedPostgres(
               : {}),
           },
         });
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: sourceRunId,
-            companyId,
-            agentId: workerId,
-            status: "succeeded",
-            runtimeMode: "native",
-            nativeIssueId: issueId,
-          });
+        await db.insert(heartbeatRuns).values({
+          id: sourceRunId,
+          companyId,
+          agentId: workerId,
+          status: "succeeded",
+          runtimeMode: "native",
+          nativeIssueId: issueId,
+        });
         await db.insert(issues).values({
           id: issueId,
           companyId,
@@ -256,57 +252,51 @@ describeEmbeddedPostgres(
         const contractId = randomUUID();
         const resultId = randomUUID();
         const assessmentId = randomUUID();
-        await db
-          .insert(completionContracts)
-          .values({
-            id: contractId,
-            companyId,
-            issueId,
-            revision: 1,
-            schemaVersion: "1",
-            policyVersion: "test",
-            risk: "low",
-            completionAuthority: "agent_claim_policy",
-            incompleteCriteriaPolicy: "block",
-            contractJson: {},
-            canonicalSha256: randomUUID(),
-            createdByActorType: "agent",
-            createdByActorId: workerId,
-          });
+        await db.insert(completionContracts).values({
+          id: contractId,
+          companyId,
+          issueId,
+          revision: 1,
+          schemaVersion: "1",
+          policyVersion: "test",
+          risk: "low",
+          completionAuthority: "agent_claim_policy",
+          incompleteCriteriaPolicy: "block",
+          contractJson: {},
+          canonicalSha256: randomUUID(),
+          createdByActorType: "agent",
+          createdByActorId: workerId,
+        });
         await db
           .update(heartbeatRuns)
           .set({ completionContractId: contractId })
           .where(eq(heartbeatRuns.id, sourceRunId));
-        await db
-          .insert(nativeRunResults)
-          .values({
-            id: resultId,
-            companyId,
-            issueId,
-            runId: sourceRunId,
-            completionContractId: contractId,
-            serverFingerprint: randomUUID(),
-            schemaStatus: "valid",
-            resultJson: {},
-            canonicalSha256: randomUUID(),
-          });
-        await db
-          .insert(workAssessments)
-          .values({
-            id: assessmentId,
-            companyId,
-            issueId,
-            runId: sourceRunId,
-            contractId,
-            resultId,
-            triggerKind: "test",
-            triggerActorCompanyId: companyId,
-            priorIssueStatus: "in_progress",
-            priorStatusVersion: 0,
-            policyVersion: "test",
-            assessmentJson: {},
-            inputDigest: randomUUID(),
-          });
+        await db.insert(nativeRunResults).values({
+          id: resultId,
+          companyId,
+          issueId,
+          runId: sourceRunId,
+          completionContractId: contractId,
+          serverFingerprint: randomUUID(),
+          schemaStatus: "valid",
+          resultJson: {},
+          canonicalSha256: randomUUID(),
+        });
+        await db.insert(workAssessments).values({
+          id: assessmentId,
+          companyId,
+          issueId,
+          runId: sourceRunId,
+          contractId,
+          resultId,
+          triggerKind: "test",
+          triggerActorCompanyId: companyId,
+          priorIssueStatus: "in_progress",
+          priorStatusVersion: 0,
+          policyVersion: "test",
+          assessmentJson: {},
+          inputDigest: randomUUID(),
+        });
         await db.insert(statusDecisions).values({
           id: decisionId,
           companyId,

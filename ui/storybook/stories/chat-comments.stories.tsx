@@ -9,7 +9,13 @@ import { RunChatSurface } from "@/components/RunChatSurface";
 import type { InlineEntityOption } from "@/components/InlineEntitySelector";
 import type { MentionOption } from "@/components/MarkdownEditor";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import type {
   IssueChatComment,
   IssueChatLinkedRun,
@@ -32,9 +38,15 @@ type StoryComment = IssueComment & {
   queueTargetRunId?: string | null;
 };
 
-const codexAgent = storybookAgents.find((agent) => agent.id === "agent-codex") ?? storybookAgents[0]!;
-const qaAgent = storybookAgents.find((agent) => agent.id === "agent-qa") ?? storybookAgents[1]!;
-const ctoAgent = storybookAgents.find((agent) => agent.id === "agent-cto") ?? storybookAgents[2]!;
+const codexAgent =
+  storybookAgents.find((agent) => agent.id === "agent-codex") ??
+  storybookAgents[0]!;
+const qaAgent =
+  storybookAgents.find((agent) => agent.id === "agent-qa") ??
+  storybookAgents[1]!;
+const ctoAgent =
+  storybookAgents.find((agent) => agent.id === "agent-cto") ??
+  storybookAgents[2]!;
 
 const boardUserLabels = new Map<string, string>([
   ["user-board", "Riley Board"],
@@ -102,7 +114,9 @@ function createComment(overrides: Partial<StoryComment>): StoryComment {
   };
 }
 
-function createSystemEvent(overrides: Partial<IssueTimelineEvent>): IssueTimelineEvent {
+function createSystemEvent(
+  overrides: Partial<IssueTimelineEvent>,
+): IssueTimelineEvent {
   return {
     id: "event-default",
     createdAt: new Date("2026-04-20T14:00:00.000Z"),
@@ -214,7 +228,7 @@ const markdownComments = [
       "- Include a link to [the issue guide](/issues/PAP-1676)",
       "",
       "```ts",
-      "const success = stories.some((story) => story.includes(\"IssueChatThread\"));",
+      'const success = stories.some((story) => story.includes("IssueChatThread"));',
       "```",
     ].join("\n"),
     createdAt: new Date("2026-04-20T13:28:00.000Z"),
@@ -341,7 +355,8 @@ const liveRunTranscript: TranscriptEntry[] = [
     kind: "tool_result",
     ts: "2026-04-20T13:40:20.000Z",
     toolUseId: "tool-live-rg",
-    content: "ui/src/components/IssueChatThread.tsx\nui/src/components/RunChatSurface.tsx",
+    content:
+      "ui/src/components/IssueChatThread.tsx\nui/src/components/RunChatSurface.tsx",
     isError: false,
   },
   {
@@ -369,7 +384,8 @@ const liveRunTranscript: TranscriptEntry[] = [
     kind: "tool_result",
     ts: "2026-04-20T13:40:49.000Z",
     toolUseId: "tool-live-patch",
-    content: "Added Storybook scenarios for comment thread, run chat, and issue chat.",
+    content:
+      "Added Storybook scenarios for comment thread, run chat, and issue chat.",
     isError: false,
   },
 ];
@@ -410,16 +426,36 @@ const issueChatComments: IssueChatComment[] = [
         {
           title: "Required action",
           rows: [
-            { type: "issue_link", label: "Source issue", issueId: issueId, identifier: "PAP-3440", title: "Successful run handoff" },
-            { type: "agent_link", label: "Assignee", agentId: codexAgent.id, name: codexAgent.name },
+            {
+              type: "issue_link",
+              label: "Source issue",
+              issueId: issueId,
+              identifier: "PAP-3440",
+              title: "Successful run handoff",
+            },
+            {
+              type: "agent_link",
+              label: "Assignee",
+              agentId: codexAgent.id,
+              name: codexAgent.name,
+            },
             { type: "key_value", label: "Status before", value: "in_progress" },
           ],
         },
         {
           title: "Run evidence",
           rows: [
-            { type: "run_link", label: "Successful run", runId: "run-issue-chat-01", title: "succeeded" },
-            { type: "key_value", label: "Normalized cause", value: "Run completed without disposition" },
+            {
+              type: "run_link",
+              label: "Successful run",
+              runId: "run-issue-chat-01",
+              title: "succeeded",
+            },
+            {
+              type: "key_value",
+              label: "Normalized cause",
+              value: "Run completed without disposition",
+            },
           ],
         },
       ],
@@ -488,16 +524,40 @@ const issueThreadNoticeReviewComments: IssueChatComment[] = [
         {
           title: "Required action",
           rows: [
-            { type: "issue_link", label: "Source issue", issueId, identifier: "PAP-3660", title: "Show issue-thread notices" },
-            { type: "agent_link", label: "Assignee", agentId: codexAgent.id, name: codexAgent.name },
-            { type: "key_value", label: "Missing disposition", value: "clear_next_step" },
+            {
+              type: "issue_link",
+              label: "Source issue",
+              issueId,
+              identifier: "PAP-3660",
+              title: "Show issue-thread notices",
+            },
+            {
+              type: "agent_link",
+              label: "Assignee",
+              agentId: codexAgent.id,
+              name: codexAgent.name,
+            },
+            {
+              type: "key_value",
+              label: "Missing disposition",
+              value: "clear_next_step",
+            },
           ],
         },
         {
           title: "Run evidence",
           rows: [
-            { type: "run_link", label: "Completed run", runId: "run-notice-source", title: "succeeded" },
-            { type: "key_value", label: "Normalized cause", value: "successful_run_missing_state" },
+            {
+              type: "run_link",
+              label: "Completed run",
+              runId: "run-notice-source",
+              title: "succeeded",
+            },
+            {
+              type: "key_value",
+              label: "Normalized cause",
+              value: "successful_run_missing_state",
+            },
           ],
         },
       ],
@@ -542,7 +602,10 @@ const issueLinkedRuns: IssueChatLinkedRun[] = [
   },
 ];
 
-const issueTranscriptsByRunId = new Map<string, readonly IssueChatTranscriptEntry[]>([
+const issueTranscriptsByRunId = new Map<
+  string,
+  readonly IssueChatTranscriptEntry[]
+>([
   [
     "run-issue-chat-01",
     [
@@ -564,7 +627,8 @@ const issueTranscriptsByRunId = new Map<string, readonly IssueChatTranscriptEntr
         kind: "tool_result",
         ts: "2026-04-20T13:46:19.000Z",
         toolUseId: "tool-issue-read",
-        content: "The coverage map already lists Chat & comments as a planned section.",
+        content:
+          "The coverage map already lists Chat & comments as a planned section.",
         isError: false,
       },
       {
@@ -691,19 +755,40 @@ const externalReferences: MarkdownExternalReferenceMap = {
 
 function CommentThreadMatrix() {
   return (
-    <Section eyebrow="CommentThread" title="Timeline comments across empty, single, long, markdown, and queued states">
+    <Section
+      eyebrow="CommentThread"
+      title="Timeline comments across empty, single, long, markdown, and queued states"
+    >
       <div className="grid gap-5 xl:grid-cols-2">
-        <ScenarioCard title="Empty thread" description="No timeline entries yet, with the composer ready for the first comment.">
+        <ScenarioCard
+          title="Empty thread"
+          description="No timeline entries yet, with the composer ready for the first comment."
+        >
           <ThreadProps comments={[]} />
         </ScenarioCard>
-        <ScenarioCard title="Single board comment" description="A minimal operator request with timestamp and composer controls.">
+        <ScenarioCard
+          title="Single board comment"
+          description="A minimal operator request with timestamp and composer controls."
+        >
           <ThreadProps comments={singleComment} />
         </ScenarioCard>
-        <ScenarioCard title="Long mixed-author thread" description="Board, product, agent, linked run, and system timeline entries in one stack.">
-          <ThreadProps comments={longThreadComments} timelineEvents={commentTimelineEvents} />
+        <ScenarioCard
+          title="Long mixed-author thread"
+          description="Board, product, agent, linked run, and system timeline entries in one stack."
+        >
+          <ThreadProps
+            comments={longThreadComments}
+            timelineEvents={commentTimelineEvents}
+          />
         </ScenarioCard>
-        <ScenarioCard title="Markdown, code, mentions, and links" description="Markdown rendering with code fences, @mentions, links, and a queued reply.">
-          <ThreadProps comments={markdownComments} queuedComments={[queuedComment]} />
+        <ScenarioCard
+          title="Markdown, code, mentions, and links"
+          description="Markdown rendering with code fences, @mentions, links, and a queued reply."
+        >
+          <ThreadProps
+            comments={markdownComments}
+            queuedComments={[queuedComment]}
+          />
         </ScenarioCard>
         <ScenarioCard
           title="External object decoration"
@@ -721,7 +806,10 @@ function CommentThreadMatrix() {
 
 function RunChatMatrix() {
   return (
-    <Section eyebrow="RunChatSurface" title="Live run chat with streaming output, tools, and code blocks">
+    <Section
+      eyebrow="RunChatSurface"
+      title="Live run chat with streaming output, tools, and code blocks"
+    >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="rounded-lg border border-border bg-background/70 p-4">
           <RunChatSurface
@@ -734,7 +822,10 @@ function RunChatMatrix() {
         <Card className="shadow-none">
           <CardHeader>
             <CardTitle>Run fixture shape</CardTitle>
-            <CardDescription>Streaming transcript entries mixed into the same chat renderer used by issue chat.</CardDescription>
+            <CardDescription>
+              Streaming transcript entries mixed into the same chat renderer
+              used by issue chat.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <div className="flex items-center justify-between gap-3">
@@ -747,7 +838,9 @@ function RunChatMatrix() {
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground">Transcript entries</span>
-              <span className="font-mono text-xs">{liveRunTranscript.length}</span>
+              <span className="font-mono text-xs">
+                {liveRunTranscript.length}
+              </span>
             </div>
           </CardContent>
         </Card>
@@ -758,7 +851,10 @@ function RunChatMatrix() {
 
 function IssueChatMatrix() {
   return (
-    <Section eyebrow="IssueChatThread" title="Issue-specific chat with timeline events, linked runs, and live output">
+    <Section
+      eyebrow="IssueChatThread"
+      title="Issue-specific chat with timeline events, linked runs, and live output"
+    >
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="rounded-lg border border-border bg-background/70 p-4">
           <IssueChatThread
@@ -792,7 +888,10 @@ function IssueChatMatrix() {
           />
         </div>
         <div className="space-y-5">
-          <ScenarioCard title="Empty issue chat" description="The standalone empty state before an operator or agent posts.">
+          <ScenarioCard
+            title="Empty issue chat"
+            description="The standalone empty state before an operator or agent posts."
+          >
             <IssueChatThread
               comments={[]}
               timelineEvents={[]}
@@ -807,7 +906,10 @@ function IssueChatMatrix() {
               emptyMessage="No chat yet. The first operator note will start the issue conversation."
             />
           </ScenarioCard>
-          <ScenarioCard title="Disabled composer" description="Review state where the conversation remains readable but input is paused.">
+          <ScenarioCard
+            title="Disabled composer"
+            description="Review state where the conversation remains readable but input is paused."
+          >
             <IssueChatThread
               comments={singleComment}
               timelineEvents={[]}
@@ -853,7 +955,10 @@ function IssueThreadNoticeReview() {
   return (
     <div className="taskcore-story">
       <main className="taskcore-story__inner max-w-4xl">
-        <Section eyebrow="IssueChatThread" title="Workspace changes and stale disposition notices">
+        <Section
+          eyebrow="IssueChatThread"
+          title="Workspace changes and stale disposition notices"
+        >
           <div className="rounded-lg border border-border bg-background/70 p-4">
             <IssueChatThread
               comments={issueThreadNoticeReviewComments}
@@ -870,7 +975,8 @@ function IssueThreadNoticeReview() {
                 sourceRunId: "run-notice-source",
                 correctiveRunId: "run-notice-corrective",
                 assigneeAgentId: codexAgent.id,
-                detectedProgressSummary: "Captured screenshots for the issue thread notice states.",
+                detectedProgressSummary:
+                  "Captured screenshots for the issue thread notice states.",
                 createdAt: new Date("2026-04-20T13:49:00.000Z"),
               }}
               agentMap={storybookAgentMap}
@@ -914,8 +1020,18 @@ function compactRecoveryComments(expanded: boolean): IssueChatComment[] {
           {
             title: "Escalation",
             rows: [
-              { type: "agent_link", label: "Owner", agentId: codexAgent.id, name: codexAgent.name },
-              { type: "run_link", label: "Last run", runId: "run-recovery-source", title: "process_lost" },
+              {
+                type: "agent_link",
+                label: "Owner",
+                agentId: codexAgent.id,
+                name: codexAgent.name,
+              },
+              {
+                type: "run_link",
+                label: "Last run",
+                runId: "run-recovery-source",
+                title: "process_lost",
+              },
               { type: "key_value", label: "Stalled attempts", value: "3" },
             ],
           },
@@ -947,7 +1063,10 @@ function CompactRecoveryNoticeReview() {
   return (
     <div className="taskcore-story">
       <main className="taskcore-story__inner max-w-4xl space-y-6">
-        <Section eyebrow="IssueChatThread" title="Compact recovery notices — collapsed">
+        <Section
+          eyebrow="IssueChatThread"
+          title="Compact recovery notices — collapsed"
+        >
           <div className="rounded-lg border border-border bg-background/70 p-4">
             <IssueChatThread
               comments={compactRecoveryComments(false)}
@@ -966,7 +1085,10 @@ function CompactRecoveryNoticeReview() {
             />
           </div>
         </Section>
-        <Section eyebrow="IssueChatThread" title="Compact recovery notices — expanded">
+        <Section
+          eyebrow="IssueChatThread"
+          title="Compact recovery notices — expanded"
+        >
           <div className="rounded-lg border border-border bg-background/70 p-4">
             <IssueChatThread
               comments={compactRecoveryComments(true)}
@@ -996,11 +1118,15 @@ function ChatCommentsStories() {
       <main className="taskcore-story__inner space-y-6">
         <section className="taskcore-story__frame p-6">
           <div className="taskcore-story__label">Chat & Comments</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Threaded work conversations</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+            Threaded work conversations
+          </h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-            Fixture-backed coverage for classic issue comments, embedded run chat, and the assistant-style issue chat
-            surface. The scenarios use Taskcore operational content with mixed authors, system timeline events,
-            markdown, code blocks, @mentions, links, queued comments, tool calls, and streaming run output.
+            Fixture-backed coverage for classic issue comments, embedded run
+            chat, and the assistant-style issue chat surface. The scenarios use
+            Taskcore operational content with mixed authors, system timeline
+            events, markdown, code blocks, @mentions, links, queued comments,
+            tool calls, and streaming run output.
           </p>
         </section>
 

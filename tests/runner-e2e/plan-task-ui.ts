@@ -19,11 +19,9 @@ export async function createTaskFromPromptThroughUi(input: {
     .getByRole("button", { name: "New Task", exact: true })
     .first()
     .click();
-  const dialog = page
-    .getByRole("dialog")
-    .filter({
-      has: page.getByRole("heading", { name: "New task", exact: true }),
-    });
+  const dialog = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "New task", exact: true }),
+  });
   await dialog
     .getByRole("textbox", { name: "editable markdown", exact: true })
     .fill(input.prompt);

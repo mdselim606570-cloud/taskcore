@@ -7,7 +7,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, Clock3, Coins, GanttChartSquare, Minus, Plus, RotateCcw, type LucideIcon } from "lucide-react";
+import {
+  Bot,
+  Clock3,
+  Coins,
+  GanttChartSquare,
+  Minus,
+  Plus,
+  RotateCcw,
+  type LucideIcon,
+} from "lucide-react";
 import type { WorkTimelineResult } from "@taskcore/shared";
 import { workTimelineApi, type WorkTimelineParams } from "@/api/workTimeline";
 import { queryKeys } from "@/lib/queryKeys";
@@ -64,11 +73,15 @@ export async function loadTimelineWindow(
   let capped = false;
 
   while (true) {
-    const page = await workTimelineApi.get(companyId, {
-      ...params,
-      limit: TIMELINE_PAGE_LIMIT,
-      offset,
-    }, { signal });
+    const page = await workTimelineApi.get(
+      companyId,
+      {
+        ...params,
+        limit: TIMELINE_PAGE_LIMIT,
+        offset,
+      },
+      { signal },
+    );
     firstPage ??= page;
     totalIssues = Math.max(totalIssues, page.pagination.totalIssues);
     capped ||= page.window.capped;
@@ -80,7 +93,8 @@ export async function loadTimelineWindow(
 
     if (!page.pagination.hasMore) break;
     const nextOffset = page.pagination.offset + page.pagination.limit;
-    if (nextOffset <= offset) throw new Error("Timeline pagination did not advance");
+    if (nextOffset <= offset)
+      throw new Error("Timeline pagination did not advance");
     offset = nextOffset;
   }
 
@@ -110,7 +124,10 @@ function dateInputValue(date: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function presetRange(preset: Exclude<RangePreset, "custom">, now = new Date()): DateRangeState {
+function presetRange(
+  preset: Exclude<RangePreset, "custom">,
+  now = new Date(),
+): DateRangeState {
   const from = new Date(now);
   const to = new Date(now);
   if (preset === "today") {
@@ -121,11 +138,14 @@ function presetRange(preset: Exclude<RangePreset, "custom">, now = new Date()): 
   return { fromDate: dateInputValue(from), toDate: dateInputValue(to) };
 }
 
-function rangeWindow(range: DateRangeState): Pick<WorkTimelineParams, "from" | "to"> | null {
+function rangeWindow(
+  range: DateRangeState,
+): Pick<WorkTimelineParams, "from" | "to"> | null {
   if (!range.fromDate || !range.toDate) return null;
   const from = new Date(`${range.fromDate}T00:00:00`);
   const to = new Date(`${range.toDate}T23:59:59.999`);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) return null;
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to)
+    return null;
   return { from: from.toISOString(), to: to.toISOString() };
 }
 
@@ -150,7 +170,10 @@ function spanStartMs(span: WorkTimelineResult["spans"][number]) {
   return new Date(span.start).getTime();
 }
 
-function spanEndMs(span: WorkTimelineResult["spans"][number], fallbackEndMs: number) {
+function spanEndMs(
+  span: WorkTimelineResult["spans"][number],
+  fallbackEndMs: number,
+) {
   return span.end ? new Date(span.end).getTime() : fallbackEndMs;
 }
 
@@ -170,7 +193,11 @@ function spanWindowOverlap(
   };
 }
 
-function spanWindowTokens(span: WorkTimelineResult["spans"][number], rawMs: number, clippedMs: number) {
+function spanWindowTokens(
+  span: WorkTimelineResult["spans"][number],
+  rawMs: number,
+  clippedMs: number,
+) {
   const totalTokens = span.usage?.totalTokens ?? 0;
   if (totalTokens <= 0 || clippedMs <= 0) return 0;
   if (rawMs <= 0 || clippedMs >= rawMs) return totalTokens;
@@ -184,21 +211,36 @@ function dataWindow(data: WorkTimelineResult): VisibleTimelineWindow {
   };
 }
 
-export function timelineSummary(data: WorkTimelineResult, visibleWindow: VisibleTimelineWindow = dataWindow(data)) {
+export function timelineSummary(
+  data: WorkTimelineResult,
+  visibleWindow: VisibleTimelineWindow = dataWindow(data),
+) {
   const actorById = new Map(data.actors.map((actor) => [actor.id, actor]));
   const activeAgentIds = new Set<string>();
   const fullWindow = dataWindow(data);
-  const windowFromMs = Math.max(fullWindow.fromMs, Math.min(fullWindow.toMs, visibleWindow.fromMs));
-  const windowToMs = Math.max(windowFromMs, Math.min(fullWindow.toMs, visibleWindow.toMs));
+  const windowFromMs = Math.max(
+    fullWindow.fromMs,
+    Math.min(fullWindow.toMs, visibleWindow.fromMs),
+  );
+  const windowToMs = Math.max(
+    windowFromMs,
+    Math.min(fullWindow.toMs, visibleWindow.toMs),
+  );
   let activeMs = 0;
   let totalTokens = 0;
   let runs = 0;
 
   for (const span of data.spans) {
-    const overlap = spanWindowOverlap(span, fullWindow.toMs, windowFromMs, windowToMs);
+    const overlap = spanWindowOverlap(
+      span,
+      fullWindow.toMs,
+      windowFromMs,
+      windowToMs,
+    );
     if (overlap.clippedMs <= 0) continue;
     runs += 1;
-    if (actorById.get(span.actorId)?.type === "agent") activeAgentIds.add(span.actorId);
+    if (actorById.get(span.actorId)?.type === "agent")
+      activeAgentIds.add(span.actorId);
     activeMs += overlap.clippedMs;
     totalTokens += spanWindowTokens(span, overlap.rawMs, overlap.clippedMs);
   }
@@ -248,11 +290,17 @@ function TimelineLegend() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-3.5 py-2 text-xs text-muted-foreground">
       <span className="flex items-center gap-1.5">
-        <span className="h-2.5 w-4 rounded-sm" style={{ backgroundColor: TIMELINE_COLORS.delegated }} />
+        <span
+          className="h-2.5 w-4 rounded-sm"
+          style={{ backgroundColor: TIMELINE_COLORS.delegated }}
+        />
         Delegated
       </span>
       <span className="flex items-center gap-1.5">
-        <span className="h-2.5 w-4 rounded-sm" style={{ backgroundColor: TIMELINE_COLORS.automation }} />
+        <span
+          className="h-2.5 w-4 rounded-sm"
+          style={{ backgroundColor: TIMELINE_COLORS.automation }}
+        />
         Automation
       </span>
       <span className="flex items-center gap-1.5">
@@ -263,7 +311,10 @@ function TimelineLegend() {
         Cancelled
       </span>
       <span className="flex items-center gap-1.5">
-        <span className="h-3.5 w-0.5" style={{ backgroundColor: TIMELINE_COLORS.now }} />
+        <span
+          className="h-3.5 w-0.5"
+          style={{ backgroundColor: TIMELINE_COLORS.now }}
+        />
         Now
       </span>
     </div>
@@ -276,12 +327,23 @@ function TimelineSummaryStats({
   summary: ReturnType<typeof timelineSummary>;
 }) {
   const stats: { label: string; value: string; icon: LucideIcon }[] = [
-    { label: "Runs", value: formatInteger(summary.runs), icon: GanttChartSquare },
+    {
+      label: "Runs",
+      value: formatInteger(summary.runs),
+      icon: GanttChartSquare,
+    },
     { label: "Agents", value: formatInteger(summary.agents), icon: Bot },
-    { label: "Run time", value: formatDuration(0, summary.activeMs), icon: Clock3 },
+    {
+      label: "Run time",
+      value: formatDuration(0, summary.activeMs),
+      icon: Clock3,
+    },
     {
       label: "Tokens used",
-      value: summary.totalTokens > 0 ? formatCompactInteger(summary.totalTokens) : "Not tracked",
+      value:
+        summary.totalTokens > 0
+          ? formatCompactInteger(summary.totalTokens)
+          : "Not tracked",
       icon: Coins,
     },
   ];
@@ -296,7 +358,9 @@ function TimelineSummaryStats({
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{stat.label}</span>
             </dt>
-            <dd className="mt-1 truncate text-lg font-semibold tabular-nums text-foreground">{stat.value}</dd>
+            <dd className="mt-1 truncate text-lg font-semibold tabular-nums text-foreground">
+              {stat.value}
+            </dd>
           </div>
         );
       })}
@@ -310,19 +374,27 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
   const location = useLocation();
   const { enabled: streamlinedUiEnabled } = useStreamlinedUiEnabled();
   const scopedProjectId = useMemo(
-    () => streamlinedUiEnabled ? new URLSearchParams(location.search).get("projectId") || undefined : undefined,
+    () =>
+      streamlinedUiEnabled
+        ? new URLSearchParams(location.search).get("projectId") || undefined
+        : undefined,
     [location.search, streamlinedUiEnabled],
   );
   const [zoom, setZoom] = useState<ZoomLevel>("day");
   const [zoomScale, setZoomScale] = useState<number | undefined>(undefined);
   const zoomTouched = useRef(false);
   const [rangePreset, setRangePreset] = useState<RangePreset>("7d");
-  const [dateRange, setDateRange] = useState<DateRangeState>(() => presetRange("7d"));
-  const [visibleWindow, setVisibleWindow] = useState<VisibleTimelineWindow | null>(null);
+  const [dateRange, setDateRange] = useState<DateRangeState>(() =>
+    presetRange("7d"),
+  );
+  const [visibleWindow, setVisibleWindow] =
+    useState<VisibleTimelineWindow | null>(null);
 
   useEffect(() => {
     if (!embedded) {
-      setBreadcrumbs([{ label: scopedProjectId ? "Project Timeline" : "Timeline" }]);
+      setBreadcrumbs([
+        { label: scopedProjectId ? "Project Timeline" : "Timeline" },
+      ]);
     }
   }, [embedded, scopedProjectId, setBreadcrumbs]);
 
@@ -334,14 +406,23 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
   }, [dateRange, scopedProjectId]);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: [...queryKeys.workTimeline(selectedCompanyId ?? ""), dateRange.fromDate, dateRange.toDate, scopedProjectId ?? null],
-    queryFn: ({ signal }) => loadTimelineWindow(selectedCompanyId!, params!, signal),
+    queryKey: [
+      ...queryKeys.workTimeline(selectedCompanyId ?? ""),
+      dateRange.fromDate,
+      dateRange.toDate,
+      scopedProjectId ?? null,
+    ],
+    queryFn: ({ signal }) =>
+      loadTimelineWindow(selectedCompanyId!, params!, signal),
     enabled: !!selectedCompanyId && !!params,
   });
 
   useEffect(() => {
     if (!data || zoomTouched.current) return;
-    const defaultZoom = defaultZoomForWindow(new Date(data.window.from).getTime(), new Date(data.window.to).getTime());
+    const defaultZoom = defaultZoomForWindow(
+      new Date(data.window.from).getTime(),
+      new Date(data.window.to).getTime(),
+    );
     setZoom(defaultZoom);
     setZoomScale(undefined);
   }, [data]);
@@ -350,19 +431,26 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
     setVisibleWindow(null);
   }, [data?.window.from, data?.window.to]);
 
-  const handleVisibleWindowChange = useCallback((nextWindow: VisibleTimelineWindow) => {
-    setVisibleWindow((current) => (
-      current?.fromMs === nextWindow.fromMs && current.toMs === nextWindow.toMs
-        ? current
-        : nextWindow
-    ));
-  }, []);
+  const handleVisibleWindowChange = useCallback(
+    (nextWindow: VisibleTimelineWindow) => {
+      setVisibleWindow((current) =>
+        current?.fromMs === nextWindow.fromMs &&
+        current.toMs === nextWindow.toMs
+          ? current
+          : nextWindow,
+      );
+    },
+    [],
+  );
 
   if (!selectedCompanyId) {
     return (
       <>
         {!embedded && <RequestCollapsedSidebar />}
-        <EmptyState icon={GanttChartSquare} message="Select an organization to view its work timeline." />
+        <EmptyState
+          icon={GanttChartSquare}
+          message="Select an organization to view its work timeline."
+        />
       </>
     );
   }
@@ -378,7 +466,9 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
 
   const adjustZoom = (factor: number) => {
     zoomTouched.current = true;
-    const nextScale = clampZoomScale((zoomScale ?? zoomScaleForLevel(zoom)) * factor);
+    const nextScale = clampZoomScale(
+      (zoomScale ?? zoomScaleForLevel(zoom)) * factor,
+    );
     setZoomScale(nextScale);
     setZoom(nearestZoomForScale(nextScale));
   };
@@ -386,14 +476,21 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
   const resetZoom = () => {
     zoomTouched.current = true;
     if (data) {
-      setZoom(defaultZoomForWindow(new Date(data.window.from).getTime(), new Date(data.window.to).getTime()));
+      setZoom(
+        defaultZoomForWindow(
+          new Date(data.window.from).getTime(),
+          new Date(data.window.to).getTime(),
+        ),
+      );
     } else {
       setZoom("day");
     }
     setZoomScale(undefined);
   };
 
-  const summary = data ? timelineSummary(data, visibleWindow ?? dataWindow(data)) : null;
+  const summary = data
+    ? timelineSummary(data, visibleWindow ?? dataWindow(data))
+    : null;
 
   const rangeControls = (
     <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -438,7 +535,10 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
   const toolbar = (
     <div className="flex flex-wrap items-start gap-3">
       {summary && <TimelineSummaryStats summary={summary} />}
-      <div className="ml-auto flex items-center gap-1 pt-3" aria-label="Timeline zoom controls">
+      <div
+        className="ml-auto flex items-center gap-1 pt-3"
+        aria-label="Timeline zoom controls"
+      >
         <Button
           type="button"
           variant="outline"
@@ -483,10 +583,7 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
 
       {dateRangeError && (
         <div className="space-y-3">
-          <EmptyState
-            icon={GanttChartSquare}
-            message={dateRangeError}
-          />
+          <EmptyState icon={GanttChartSquare} message={dateRangeError} />
           <div className="flex flex-wrap items-center justify-end gap-3">
             {rangeControls}
           </div>
@@ -500,12 +597,18 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
         />
       )}
 
-      {data && !isLoading && !dateRangeError && (
-        data.spans.length === 0 ? (
+      {data &&
+        !isLoading &&
+        !dateRangeError &&
+        (data.spans.length === 0 ? (
           <div className="space-y-3">
             <EmptyState
               icon={GanttChartSquare}
-              message={scopedProjectId ? "No project activity in this window." : "No activity in this window."}
+              message={
+                scopedProjectId
+                  ? "No project activity in this window."
+                  : "No activity in this window."
+              }
             />
             <div className="flex flex-wrap items-center justify-end gap-3">
               {rangeControls}
@@ -520,7 +623,10 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
                 zoom={zoom}
                 zoomScale={zoomScale}
                 onVisibleWindowChange={handleVisibleWindowChange}
-                onZoomScaleChange={(nextScale, nextZoom = nearestZoomForScale(nextScale)) => {
+                onZoomScaleChange={(
+                  nextScale,
+                  nextZoom = nearestZoomForScale(nextScale),
+                ) => {
                   zoomTouched.current = true;
                   setZoomScale(nextScale);
                   setZoom(nextZoom);
@@ -530,14 +636,14 @@ export function Timeline({ embedded = false }: { embedded?: boolean } = {}) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 {data.spans.length} run{data.spans.length === 1 ? "" : "s"} ·{" "}
-                {new Date(data.window.from).toLocaleString()} to {new Date(data.window.to).toLocaleString()}
+                {new Date(data.window.from).toLocaleString()} to{" "}
+                {new Date(data.window.to).toLocaleString()}
                 {data.window.capped ? " · window capped" : ""}
               </p>
               {rangeControls}
             </div>
           </div>
-        )
-      )}
+        ))}
     </div>
   );
 }

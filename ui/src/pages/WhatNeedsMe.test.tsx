@@ -1,6 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DecisionBundleHeader, decisionHistoryCount, decisionHistoryQueryEnabled } from "./WhatNeedsMe";
+import {
+  DecisionBundleHeader,
+  decisionHistoryCount,
+  decisionHistoryQueryEnabled,
+} from "./WhatNeedsMe";
 
 describe("WhatNeedsMe decision history", () => {
   it("defers terminal-history queries until their curtain opens", () => {
@@ -18,10 +22,20 @@ describe("WhatNeedsMe decision history", () => {
 
   it("labels general bundles as decisions instead of cleanups", () => {
     const single = renderToStaticMarkup(
-      <DecisionBundleHeader agentName="Planner" title="Choose a route" originIssue={null} count={1} />,
+      <DecisionBundleHeader
+        agentName="Planner"
+        title="Choose a route"
+        originIssue={null}
+        count={1}
+      />,
     );
     const multiple = renderToStaticMarkup(
-      <DecisionBundleHeader agentName="Planner" title="Choose routes" originIssue={null} count={2} />,
+      <DecisionBundleHeader
+        agentName="Planner"
+        title="Choose routes"
+        originIssue={null}
+        count={2}
+      />,
     );
 
     expect(single).toContain("Planner proposed 1 decision");

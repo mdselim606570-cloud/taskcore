@@ -104,23 +104,19 @@ if (!support.supported)
       async (variant) => {
         const companyId = randomUUID(),
           agentId = randomUUID();
-        await db
-          .insert(companies)
-          .values({
-            id: companyId,
-            name: "Planning calibration",
-            issuePrefix: `P${companyId.slice(0, 6)}`,
-          });
-        await db
-          .insert(agents)
-          .values({
-            id: agentId,
-            companyId,
-            name: "Fixture Lead",
-            role: "general",
-            adapterType: "taskcore_runner",
-            adapterConfig: {},
-          });
+        await db.insert(companies).values({
+          id: companyId,
+          name: "Planning calibration",
+          issuePrefix: `P${companyId.slice(0, 6)}`,
+        });
+        await db.insert(agents).values({
+          id: agentId,
+          companyId,
+          name: "Fixture Lead",
+          role: "general",
+          adapterType: "taskcore_runner",
+          adapterConfig: {},
+        });
         const before = await api.get<any[]>(
           `/api/companies/${companyId}/skills`,
         );

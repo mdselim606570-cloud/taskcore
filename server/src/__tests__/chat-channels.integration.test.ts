@@ -1719,16 +1719,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
           externalId: "UBOARD",
         })
         .returning();
-      await db
-        .insert(chatIdentityLinks)
-        .values({
-          companyId: fixture.companyId,
-          endpointId: endpoint.id,
-          principalId: principal.id,
-          taskcoreUserId: "owner-user",
-          status: "linked",
-          confirmedAt: new Date(),
-        });
+      await db.insert(chatIdentityLinks).values({
+        companyId: fixture.companyId,
+        endpointId: endpoint.id,
+        principalId: principal.id,
+        taskcoreUserId: "owner-user",
+        status: "linked",
+        confirmedAt: new Date(),
+      });
     }
     await recordSlackUrlVerification(context.service, endpoint.publicId);
     await context.service.configure(
@@ -6493,16 +6491,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         externalId: "UBOARD",
       })
       .returning();
-    await db
-      .insert(chatIdentityLinks)
-      .values({
-        companyId: fixture.companyId,
-        endpointId: endpoint.id,
-        principalId: boardPrincipal.id,
-        taskcoreUserId: "owner-user",
-        status: "linked",
-        confirmedAt: new Date(),
-      });
+    await db.insert(chatIdentityLinks).values({
+      companyId: fixture.companyId,
+      endpointId: endpoint.id,
+      principalId: boardPrincipal.id,
+      taskcoreUserId: "owner-user",
+      status: "linked",
+      confirmedAt: new Date(),
+    });
     const clientRequestId = randomUUID();
     const comment = await issueService(db).addComment(
       conversation.issueId,
@@ -6768,20 +6764,18 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         { authorType: "user", mirrorToSlack: true },
       );
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: fixture.companyId,
-          agentId: fixture.assignedAgentId,
-          status: "running",
-          responsibleUserId: "owner-user",
-          contextSnapshot: {
-            issueId: conversation.issueId,
-            source: "issue.comment",
-            wakeCommentId: comment.id,
-          },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: fixture.companyId,
+        agentId: fixture.assignedAgentId,
+        status: "running",
+        responsibleUserId: "owner-user",
+        contextSnapshot: {
+          issueId: conversation.issueId,
+          source: "issue.comment",
+          wakeCommentId: comment.id,
+        },
+      });
       await initializeRunIdentity(db, {
         companyId: fixture.companyId,
         runId,
@@ -6839,16 +6833,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
               externalId: "UOTHER",
             })
             .returning();
-          await db
-            .insert(chatIdentityLinks)
-            .values({
-              companyId: fixture.companyId,
-              endpointId: endpoint.id,
-              principalId: other.id,
-              taskcoreUserId: "owner-user",
-              status: "linked",
-              confirmedAt: new Date(),
-            });
+          await db.insert(chatIdentityLinks).values({
+            companyId: fixture.companyId,
+            endpointId: endpoint.id,
+            principalId: other.id,
+            taskcoreUserId: "owner-user",
+            status: "linked",
+            confirmedAt: new Date(),
+          });
         }
         const { slackBoardReplyBindings } =
           await import("../services/slack-board-messages.js");
@@ -6922,16 +6914,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
           externalId: "UBOARD",
         })
         .returning();
-      await db
-        .insert(chatIdentityLinks)
-        .values({
-          companyId: fixture.companyId,
-          endpointId: endpoint.id,
-          principalId: principal.id,
-          taskcoreUserId: "owner-user",
-          status: "linked",
-          confirmedAt: new Date(),
-        });
+      await db.insert(chatIdentityLinks).values({
+        companyId: fixture.companyId,
+        endpointId: endpoint.id,
+        principalId: principal.id,
+        taskcoreUserId: "owner-user",
+        status: "linked",
+        confirmedAt: new Date(),
+      });
       runtime.endpoints.get(endpoint.id)!.posts.length = 0;
       wakeup.mockClear();
       wakeup.mockRejectedValueOnce(new Error("scheduler unavailable"));
@@ -6950,14 +6940,12 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
           .set({ status: "cancelled" })
           .where(eq(issues.id, conversation.issueId));
       if (guard === "paused")
-        await db
-          .insert(issueTreeHolds)
-          .values({
-            companyId: fixture.companyId,
-            rootIssueId: conversation.issueId,
-            mode: "pause",
-            status: "active",
-          });
+        await db.insert(issueTreeHolds).values({
+          companyId: fixture.companyId,
+          rootIssueId: conversation.issueId,
+          mode: "pause",
+          status: "active",
+        });
       if (guard === "blocked") {
         const [blocker] = await db
           .insert(issues)
@@ -6967,14 +6955,12 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
             status: "todo",
           })
           .returning();
-        await db
-          .insert(issueRelations)
-          .values({
-            companyId: fixture.companyId,
-            issueId: blocker.id,
-            relatedIssueId: conversation.issueId,
-            type: "blocks",
-          });
+        await db.insert(issueRelations).values({
+          companyId: fixture.companyId,
+          issueId: blocker.id,
+          relatedIssueId: conversation.issueId,
+          type: "blocks",
+        });
       }
       if (guard === "closed-workspace") {
         const [project] = await db
@@ -7280,16 +7266,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         externalId: "UROUTINE",
       })
       .returning();
-    await db
-      .insert(chatIdentityLinks)
-      .values({
-        companyId: fixture.companyId,
-        endpointId: endpoint.id,
-        principalId: principal.id,
-        taskcoreUserId: "owner-user",
-        status: "linked",
-        confirmedAt: new Date(),
-      });
+    await db.insert(chatIdentityLinks).values({
+      companyId: fixture.companyId,
+      endpointId: endpoint.id,
+      principalId: principal.id,
+      taskcoreUserId: "owner-user",
+      status: "linked",
+      confirmedAt: new Date(),
+    });
     const [issue] = await db
       .insert(issues)
       .values({
@@ -7301,16 +7285,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       })
       .returning();
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId: fixture.companyId,
-        agentId: fixture.assignedAgentId,
-        status: "running",
-        responsibleUserId: "owner-user",
-        contextSnapshot: { issueId: issue.id, source: "routine" },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: fixture.companyId,
+      agentId: fixture.assignedAgentId,
+      status: "running",
+      responsibleUserId: "owner-user",
+      contextSnapshot: { issueId: issue.id, source: "routine" },
+    });
     await initializeRunIdentity(db, {
       companyId: fixture.companyId,
       runId,
@@ -7441,17 +7423,15 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         { endpointId: endpoint.id, idempotencyKey: randomUUID() },
       ),
     ).resolves.toMatchObject({ status: "completed" });
-    await db
-      .insert(chatEndpointResources)
-      .values({
-        companyId: fixture.companyId,
-        endpointId: endpoint.id,
-        type: "channel",
-        providerResourceId: "CPUBLIC",
-        label: "Public",
-        enabled: true,
-        availability: "available",
-      });
+    await db.insert(chatEndpointResources).values({
+      companyId: fixture.companyId,
+      endpointId: endpoint.id,
+      type: "channel",
+      providerResourceId: "CPUBLIC",
+      label: "Public",
+      enabled: true,
+      availability: "available",
+    });
     await expect(
       executeConnectorTool(db, binding, "slack_history", {
         channel: "CPRIVATE",
@@ -7525,16 +7505,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         externalId: "UTOOLS",
       })
       .returning();
-    await db
-      .insert(chatIdentityLinks)
-      .values({
-        companyId: fixture.companyId,
-        endpointId: endpoint.id,
-        principalId: principal.id,
-        taskcoreUserId: "owner-user",
-        status: "linked",
-        confirmedAt: new Date(),
-      });
+    await db.insert(chatIdentityLinks).values({
+      companyId: fixture.companyId,
+      endpointId: endpoint.id,
+      principalId: principal.id,
+      taskcoreUserId: "owner-user",
+      status: "linked",
+      confirmedAt: new Date(),
+    });
     const thread = makeThread({
       channelId: "slack:CTOOLS",
       id: "slack:CTOOLS:7100.1",
@@ -7568,17 +7546,15 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       );
     expect(action.payload.requestedByActorId).toBe("owner-user");
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId: fixture.companyId,
-        agentId: fixture.assignedAgentId,
-        status: "running",
-        invocationSource: "assignment",
-        responsibleUserId: "owner-user",
-        contextSnapshot: { issueId: conversation.issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: fixture.companyId,
+      agentId: fixture.assignedAgentId,
+      status: "running",
+      invocationSource: "assignment",
+      responsibleUserId: "owner-user",
+      contextSnapshot: { issueId: conversation.issueId },
+    });
     const origin = await initializeRunIdentity(db, {
       companyId: fixture.companyId,
       runId,
@@ -8211,17 +8187,15 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       .update(heartbeatRuns)
       .set({ status: "succeeded" })
       .where(eq(heartbeatRuns.id, runId));
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: recoveredRun,
-        companyId: fixture.companyId,
-        agentId: fixture.assignedAgentId,
-        status: "running",
-        invocationSource: "assignment",
-        responsibleUserId: "owner-user",
-        contextSnapshot: { issueId: conversation.issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: recoveredRun,
+      companyId: fixture.companyId,
+      agentId: fixture.assignedAgentId,
+      status: "running",
+      invocationSource: "assignment",
+      responsibleUserId: "owner-user",
+      contextSnapshot: { issueId: conversation.issueId },
+    });
     await initializeRunIdentity(db, {
       companyId: fixture.companyId,
       runId: recoveredRun,
@@ -18787,15 +18761,13 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         })),
       )
       .returning();
-    await db
-      .insert(chatActions)
-      .values({
-        companyId: fixture.companyId,
-        endpointId: other.id,
-        kind: "slash_task_start",
-        providerActionId: "other-endpoint",
-        createdAt,
-      });
+    await db.insert(chatActions).values({
+      companyId: fixture.companyId,
+      endpointId: other.id,
+      kind: "slash_task_start",
+      providerActionId: "other-endpoint",
+      createdAt,
+    });
     const expected = [...deliveries, ...actions]
       .map((row) => row.id)
       .sort((a, b) => b.localeCompare(a));
@@ -18809,15 +18781,13 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       cursor = result.nextCursor ?? undefined;
       if (page === 0) {
         // New arrivals must not shift the older pages.
-        await db
-          .insert(chatActions)
-          .values({
-            companyId: fixture.companyId,
-            endpointId: endpoint.id,
-            kind: "slash_task_start",
-            providerActionId: "new-arrival",
-            createdAt: new Date("2026-01-02T00:00:00Z"),
-          });
+        await db.insert(chatActions).values({
+          companyId: fixture.companyId,
+          endpointId: endpoint.id,
+          kind: "slash_task_start",
+          providerActionId: "new-arrival",
+          createdAt: new Date("2026-01-02T00:00:00Z"),
+        });
       }
     }
     expect(found).toEqual(expected);
@@ -52898,16 +52868,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     ).rejects.toMatchObject({ status: 403 });
     const outsiderId = `outsider-${fixture.companyId}`;
     const now = new Date();
-    await db
-      .insert(authUsers)
-      .values({
-        id: outsiderId,
-        name: "Outside Person",
-        email: `${outsiderId}@example.test`,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      });
+    await db.insert(authUsers).values({
+      id: outsiderId,
+      name: "Outside Person",
+      email: `${outsiderId}@example.test`,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
     const outsideApp = routesApp(db, randomUUID(), service, outsiderId);
     expect(
       (
@@ -53049,44 +53017,38 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         new URL(fresh.confirmationUrl).searchParams.get("token")!,
         "owner-user",
       );
-      await db
-        .insert(chatActions)
-        .values({
-          companyId: fixture.companyId,
-          endpointId: endpoint.id,
-          principalId: principal.id,
-          kind: "slash_task_start",
-          providerActionId: "old-test-message",
-          createdAt: new Date(now.getTime() - 60_000),
-          status: "processed",
-        });
+      await db.insert(chatActions).values({
+        companyId: fixture.companyId,
+        endpointId: endpoint.id,
+        principalId: principal.id,
+        kind: "slash_task_start",
+        providerActionId: "old-test-message",
+        createdAt: new Date(now.getTime() - 60_000),
+        status: "processed",
+      });
       expect(await service.setupTestStatus(endpoint.id, "owner-user")).toEqual({
         messageReceivedAt: null,
       });
       if (kind === "slash") {
-        await db
-          .insert(chatActions)
-          .values({
-            companyId: fixture.companyId,
-            endpointId: endpoint.id,
-            principalId: principal.id,
-            kind: "slash_task_start",
-            providerActionId: "current-test-message",
-            status: "processed",
-          });
+        await db.insert(chatActions).values({
+          companyId: fixture.companyId,
+          endpointId: endpoint.id,
+          principalId: principal.id,
+          kind: "slash_task_start",
+          providerActionId: "current-test-message",
+          status: "processed",
+        });
       } else {
-        await db
-          .insert(chatDeliveries)
-          .values({
-            companyId: fixture.companyId,
-            endpointId: endpoint.id,
-            principalId: principal.id,
-            providerEventId: "current-test-message",
-            deduplicationKey: "current-test-message",
-            eventKind: kind,
-            normalizedEvent: {},
-            state: "processed",
-          });
+        await db.insert(chatDeliveries).values({
+          companyId: fixture.companyId,
+          endpointId: endpoint.id,
+          principalId: principal.id,
+          providerEventId: "current-test-message",
+          deduplicationKey: "current-test-message",
+          eventKind: kind,
+          normalizedEvent: {},
+          state: "processed",
+        });
       }
       expect(
         await service.setupTestStatus(endpoint.id, "owner-user"),
@@ -75194,16 +75156,14 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
               externalId: "UBOARD",
             })
             .returning();
-          await db
-            .insert(chatIdentityLinks)
-            .values({
-              companyId: fixture.companyId,
-              endpointId: context.endpoint.id,
-              principalId: principal.id,
-              taskcoreUserId: "owner-user",
-              status: "linked",
-              confirmedAt: new Date(),
-            });
+          await db.insert(chatIdentityLinks).values({
+            companyId: fixture.companyId,
+            endpointId: context.endpoint.id,
+            principalId: principal.id,
+            taskcoreUserId: "owner-user",
+            status: "linked",
+            confirmedAt: new Date(),
+          });
         }
         const teamsChannel = `teams:${Buffer.from("19:long-publication@thread.tacv2").toString("base64url")}:${Buffer.from("https://smba.trafficmanager.net/amer/").toString("base64url")}`;
         if (provider === "microsoft-teams") {

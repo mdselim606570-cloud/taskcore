@@ -22,12 +22,14 @@ const codexCapability: RunnerGoalCapability = {
   usageReporting: true,
 };
 
-function projection(input: {
-  status?: RunnerGoalStatus;
-  pendingAction?: RunnerGoalPendingAction | null;
-  capability?: RunnerGoalCapability;
-  workingNow?: boolean;
-} = {}): RunnerGoalProjection {
+function projection(
+  input: {
+    status?: RunnerGoalStatus;
+    pendingAction?: RunnerGoalPendingAction | null;
+    capability?: RunnerGoalCapability;
+    workingNow?: boolean;
+  } = {},
+): RunnerGoalProjection {
   const status = input.status;
   return {
     issueId: "issue-story-goal",
@@ -37,16 +39,21 @@ function projection(input: {
     capability: input.capability ?? codexCapability,
     goal: status
       ? {
-          objective: "Ship end-to-end session goals with durable recovery and capability-aware controls.",
+          objective:
+            "Ship end-to-end session goals with durable recovery and capability-aware controls.",
           status,
           tokenBudget: 32_000,
           tokensUsed: 8_420,
           elapsedSeconds: 754,
           iterations: 4,
-          lastReason: status === "blocked" ? "Waiting for a required user decision." : null,
+          lastReason:
+            status === "blocked"
+              ? "Waiting for a required user decision."
+              : null,
           createdAt: "2026-08-28T12:00:00.000Z",
           updatedAt: "2026-08-28T12:12:34.000Z",
-          completedAt: status === "complete" ? "2026-08-28T12:12:34.000Z" : null,
+          completedAt:
+            status === "complete" ? "2026-08-28T12:12:34.000Z" : null,
           workingNow: input.workingNow ?? status === "active",
         }
       : null,
@@ -58,7 +65,10 @@ function projection(input: {
   };
 }
 
-function Preview({ value, initialDialog = null }: {
+function Preview({
+  value,
+  initialDialog = null,
+}: {
   value: RunnerGoalProjection;
   initialDialog?: RunnerGoalControl["dialog"];
 }) {
@@ -70,7 +80,12 @@ function Preview({ value, initialDialog = null }: {
     dialog,
     setDialog,
     submitDialog: async () => setDialog(null),
-    edit: async () => setDialog({ action: "edit", objective: value.goal?.objective ?? "", revision: value.revision }),
+    edit: async () =>
+      setDialog({
+        action: "edit",
+        objective: value.goal?.objective ?? "",
+        revision: value.revision,
+      }),
     executeAction: async () => undefined,
   } as unknown as RunnerGoalControl;
   return <RunnerGoalWidget control={control} />;
@@ -121,12 +136,22 @@ function SessionGoalStates() {
     <main className="min-h-screen bg-background p-6 text-foreground">
       <div className="mx-auto max-w-6xl space-y-8">
         <section>
-          <h1 className="mb-3 text-lg font-semibold">Goal statuses and negotiated actions</h1>
+          <h1 className="mb-3 text-lg font-semibold">
+            Goal statuses and negotiated actions
+          </h1>
           <div className="grid gap-3 lg:grid-cols-2">
             {statuses.map((status) => (
-              <Preview key={status} value={projection({ status, workingNow: status === "active" })} />
+              <Preview
+                key={status}
+                value={projection({ status, workingNow: status === "active" })}
+              />
             ))}
-            <Preview value={projection({ status: "active", capability: claudeCapability })} />
+            <Preview
+              value={projection({
+                status: "active",
+                capability: claudeCapability,
+              })}
+            />
           </div>
         </section>
 
@@ -147,9 +172,13 @@ function SessionGoalStates() {
         </section>
 
         <section>
-          <h2 className="mb-3 text-lg font-semibold">Unavailable capabilities</h2>
+          <h2 className="mb-3 text-lg font-semibold">
+            Unavailable capabilities
+          </h2>
           <div className="grid gap-3 lg:grid-cols-2">
-            <Preview value={projection({ capability: unsupportedCapability })} />
+            <Preview
+              value={projection({ capability: unsupportedCapability })}
+            />
             <Preview value={projection({ capability: policyCapability })} />
           </div>
         </section>
@@ -175,12 +204,26 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const AllStates: Story = {};
 export const EditGoal: Story = {
-  render: () => <Preview value={projection({ status: "paused" })} initialDialog={{
-    action: "edit", objective: "Ship end-to-end session goals with durable recovery.", revision: 7,
-  }} />,
+  render: () => (
+    <Preview
+      value={projection({ status: "paused" })}
+      initialDialog={{
+        action: "edit",
+        objective: "Ship end-to-end session goals with durable recovery.",
+        revision: 7,
+      }}
+    />
+  ),
 };
 export const ReplaceGoal: Story = {
-  render: () => <Preview value={projection({ status: "active" })} initialDialog={{
-    action: "replace", objective: "Pursue the revised acceptance criteria.", revision: 7,
-  }} />,
+  render: () => (
+    <Preview
+      value={projection({ status: "active" })}
+      initialDialog={{
+        action: "replace",
+        objective: "Pursue the revised acceptance criteria.",
+        revision: 7,
+      }}
+    />
+  ),
 };

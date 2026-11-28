@@ -212,15 +212,13 @@ describe.skipIf(!support.supported)(
 
     async function fixture(role = "member", write = true, configure = false) {
       const userId = randomUUID();
-      await db
-        .insert(authUsers)
-        .values({
-          id: userId,
-          name: "Human",
-          email: userId + "@example.com",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
+      await db.insert(authUsers).values({
+        id: userId,
+        name: "Human",
+        email: userId + "@example.com",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
       const [company] = await db
         .insert(companies)
         .values({
@@ -521,14 +519,12 @@ describe.skipIf(!support.supported)(
           .where(eq(mcpOauthClients.id, input.client_id)),
       ).toHaveLength(0);
       const old = prefix + "old.json";
-      await db
-        .insert(mcpOauthClients)
-        .values({
-          id: old,
-          name: "Expired",
-          redirectUris: [redirectUri],
-          createdAt: new Date(Date.now() - 70 * 60_000),
-        });
+      await db.insert(mcpOauthClients).values({
+        id: old,
+        name: "Expired",
+        redirectUris: [redirectUri],
+        createdAt: new Date(Date.now() - 70 * 60_000),
+      });
       const ids = Array.from({ length: 7 }, (_, i) => prefix + i + ".json");
       try {
         for (const client_id of ids.slice(0, 6))
@@ -978,15 +974,13 @@ describe.skipIf(!support.supported)(
           issuePrefix: "M" + randomBytes(4).toString("hex"),
         })
         .returning();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: other!.id,
-          principalType: "user",
-          principalId: f.actor.userId!,
-          membershipRole: "member",
-          status: "active",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: other!.id,
+        principalType: "user",
+        principalId: f.actor.userId!,
+        membershipRole: "member",
+        status: "active",
+      });
       const input = {
         client_id: f.client.client_id,
         redirect_uri: redirectUri,
@@ -1217,12 +1211,10 @@ describe.skipIf(!support.supported)(
         );
         expect(
           (
-            await request(app)
-              .post("/mcp/oauth/revoke")
-              .send({
-                token: revocable.tokens.access_token,
-                client_id: revocable.client.client_id,
-              })
+            await request(app).post("/mcp/oauth/revoke").send({
+              token: revocable.tokens.access_token,
+              client_id: revocable.client.client_id,
+            })
           ).status,
         ).toBe(200);
       } finally {
@@ -1815,16 +1807,14 @@ describe.skipIf(!support.supported)(
     async function expandedFixture(configure = false) {
       const f = await fixture(configure ? "owner" : "member", true, configure);
       if (configure)
-        await db
-          .insert(principalPermissionGrants)
-          .values(
-            ["agents:configure", "skills:create"].map((permissionKey) => ({
-              companyId: f.company.id,
-              principalType: "user",
-              principalId: f.actor.userId!,
-              permissionKey,
-            })),
-          );
+        await db.insert(principalPermissionGrants).values(
+          ["agents:configure", "skills:create"].map((permissionKey) => ({
+            companyId: f.company.id,
+            principalType: "user",
+            principalId: f.actor.userId!,
+            permissionKey,
+          })),
+        );
       const storageDir = await mkdtemp(join(tmpdir(), "mcp-files-"));
       const storage = createStorageService(
         createLocalDiskStorageProvider(storageDir),
@@ -1858,24 +1848,20 @@ describe.skipIf(!support.supported)(
 
     async function makePrivate(f: Awaited<ReturnType<typeof expandedFixture>>) {
       const owner = randomUUID();
-      await db
-        .insert(authUsers)
-        .values({
-          id: owner,
-          name: "Private owner",
-          email: owner + "@example.com",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: f.company.id,
-          principalType: "user",
-          principalId: owner,
-          membershipRole: "member",
-          status: "active",
-        });
+      await db.insert(authUsers).values({
+        id: owner,
+        name: "Private owner",
+        email: owner + "@example.com",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await db.insert(companyMemberships).values({
+        companyId: f.company.id,
+        principalType: "user",
+        principalId: owner,
+        membershipRole: "member",
+        status: "active",
+      });
       await db
         .update(issues)
         .set({
@@ -2878,15 +2864,13 @@ describe.skipIf(!support.supported)(
 
     it("exposes discovery and individually named protocol tools, with CSRF-protected management", async () => {
       const f = await fixture();
-      const dispatch = vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: randomUUID(),
-            name: "Engineer",
-            adapterConfig: { secret: "hidden" },
-          },
-        ]);
+      const dispatch = vi.fn().mockResolvedValue([
+        {
+          id: randomUUID(),
+          name: "Engineer",
+          adapterConfig: { secret: "hidden" },
+        },
+      ]);
       const app = express();
       app.use(express.json());
       app.use(
@@ -3018,14 +3002,12 @@ describe.skipIf(!support.supported)(
       const f = await fixture();
       const stale = "stale-" + randomUUID();
       const old = new Date(Date.now() - 2 * 86_400_000);
-      await db
-        .insert(mcpOauthClients)
-        .values({
-          id: stale,
-          name: "Never connected",
-          redirectUris: [redirectUri],
-          createdAt: old,
-        });
+      await db.insert(mcpOauthClients).values({
+        id: stale,
+        name: "Never connected",
+        redirectUris: [redirectUri],
+        createdAt: old,
+      });
       await db.update(mcpOauthClients).set({ createdAt: old });
       const replica = createPublicMcpOAuth(db, config);
       const registrations = await Promise.allSettled(
@@ -4119,19 +4101,17 @@ describe.skipIf(!support.supported)(
       });
       const lateId = randomUUID();
       const transaction = db.transaction(async (tx) => {
-        await tx
-          .insert(activityLog)
-          .values({
-            id: lateId,
-            companyId: f.company.id,
-            actorType: "user",
-            actorId: f.actor.userId!,
-            action: "issue.updated",
-            entityType: "issue",
-            entityId: f.task.id,
-            details: { status: "done" },
-            createdAt: new Date(f.now() + 1),
-          });
+        await tx.insert(activityLog).values({
+          id: lateId,
+          companyId: f.company.id,
+          actorType: "user",
+          actorId: f.actor.userId!,
+          action: "issue.updated",
+          entityType: "issue",
+          entityId: f.task.id,
+          details: { status: "done" },
+          createdAt: new Date(f.now() + 1),
+        });
         inserted();
         await gate;
       });

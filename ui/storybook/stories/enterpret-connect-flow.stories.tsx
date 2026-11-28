@@ -156,7 +156,12 @@ function tokenConnection(
     },
     // A value-free pointer. The token itself lives in the instance vault.
     credentialRefs: [
-      { name: "Authorization", placement: "header", key: "Authorization", prefix: "Bearer " },
+      {
+        name: "Authorization",
+        placement: "header",
+        key: "Authorization",
+        prefix: "Bearer ",
+      },
     ],
     ...overrides,
   } as Partial<ToolConnection>);

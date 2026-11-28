@@ -1185,28 +1185,24 @@ describeEmbeddedPostgres("heartbeat workspace branch containment", () => {
     await instanceSettingsService(db).updateExperimental({
       enableIsolatedWorkspaces: true,
     });
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Retained source",
-        issuePrefix,
-        status: "active",
-        defaultResponsibleUserId: "responsible-user",
-      });
-    await db
-      .insert(projects)
-      .values({
-        id: projectId,
-        companyId,
-        name: "Repository replacement",
-        status: "active",
-        executionWorkspacePolicy: {
-          enabled: true,
-          defaultMode: "isolated_workspace",
-          workspaceStrategy: { type: "git_worktree", baseRef: "HEAD" },
-        },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Retained source",
+      issuePrefix,
+      status: "active",
+      defaultResponsibleUserId: "responsible-user",
+    });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Repository replacement",
+      status: "active",
+      executionWorkspacePolicy: {
+        enabled: true,
+        defaultMode: "isolated_workspace",
+        workspaceStrategy: { type: "git_worktree", baseRef: "HEAD" },
+      },
+    });
     await db.insert(projectWorkspaces).values([
       {
         id: oldWorkspaceId,
@@ -1227,92 +1223,82 @@ describeEmbeddedPostgres("heartbeat workspace branch containment", () => {
         isPrimary: false,
       },
     ]);
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Source tester",
-        role: "engineer",
-        status: "idle",
-        adapterType: "codex_local",
-        adapterConfig: {},
-        runtimeConfig: {
-          heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
-        },
-        permissions: {},
-      });
-    await db
-      .insert(executionWorkspaces)
-      .values({
-        id: executionWorkspaceId,
-        companyId,
-        projectId,
-        projectWorkspaceId: oldWorkspaceId,
-        mode: "isolated_workspace",
-        strategyType: "git_worktree",
-        name: branch,
-        status: "active",
-        cwd: worktree,
-        providerRef: worktree,
-        providerType: "git_worktree",
-        branchName: branch,
-        repoUrl: kind === "unproven" ? null : repoUrl,
-        baseRef: "HEAD",
-        metadata,
-      });
-    await db
-      .insert(agentWakeupRequests)
-      .values({
-        id: wakeupId,
-        companyId,
-        agentId,
-        source: "assignment",
-        triggerDetail: "system",
-        reason: "issue_assigned",
-        payload: { issueId },
-        status: "queued",
-        runId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "assignment",
-        triggerDetail: "system",
-        status: "queued",
-        wakeupRequestId: wakeupId,
-        responsibleUserId: "responsible-user",
-        contextSnapshot: {
-          issueId,
-          taskId: issueId,
-          wakeReason: "issue_assigned",
-        },
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        projectId,
-        projectWorkspaceId: oldWorkspaceId,
-        title: "Continue retained work",
-        status: "in_progress",
-        workMode: "standard",
-        assigneeAgentId: agentId,
-        responsibleUserId: "responsible-user",
-        issueNumber: 1,
-        identifier: `${issuePrefix}-1`,
-        executionWorkspaceId,
-        executionWorkspacePreference: "reuse_existing",
-        executionWorkspaceSettings: { mode: "isolated_workspace" },
-        checkoutRunId: runId,
-        executionRunId: runId,
-        executionAgentNameKey: "source-tester",
-        executionLockedAt: new Date(),
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Source tester",
+      role: "engineer",
+      status: "idle",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {
+        heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
+      },
+      permissions: {},
+    });
+    await db.insert(executionWorkspaces).values({
+      id: executionWorkspaceId,
+      companyId,
+      projectId,
+      projectWorkspaceId: oldWorkspaceId,
+      mode: "isolated_workspace",
+      strategyType: "git_worktree",
+      name: branch,
+      status: "active",
+      cwd: worktree,
+      providerRef: worktree,
+      providerType: "git_worktree",
+      branchName: branch,
+      repoUrl: kind === "unproven" ? null : repoUrl,
+      baseRef: "HEAD",
+      metadata,
+    });
+    await db.insert(agentWakeupRequests).values({
+      id: wakeupId,
+      companyId,
+      agentId,
+      source: "assignment",
+      triggerDetail: "system",
+      reason: "issue_assigned",
+      payload: { issueId },
+      status: "queued",
+      runId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      status: "queued",
+      wakeupRequestId: wakeupId,
+      responsibleUserId: "responsible-user",
+      contextSnapshot: {
+        issueId,
+        taskId: issueId,
+        wakeReason: "issue_assigned",
+      },
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      projectId,
+      projectWorkspaceId: oldWorkspaceId,
+      title: "Continue retained work",
+      status: "in_progress",
+      workMode: "standard",
+      assigneeAgentId: agentId,
+      responsibleUserId: "responsible-user",
+      issueNumber: 1,
+      identifier: `${issuePrefix}-1`,
+      executionWorkspaceId,
+      executionWorkspacePreference: "reuse_existing",
+      executionWorkspaceSettings: { mode: "isolated_workspace" },
+      checkoutRunId: runId,
+      executionRunId: runId,
+      executionAgentNameKey: "source-tester",
+      executionLockedAt: new Date(),
+    });
     await db
       .update(executionWorkspaces)
       .set({ sourceIssueId: issueId })
@@ -1334,22 +1320,18 @@ describeEmbeddedPostgres("heartbeat workspace branch containment", () => {
       const foreignCompanyId =
         kind === "foreign_company" ? randomUUID() : companyId;
       if (foreignCompanyId !== companyId)
-        await db
-          .insert(companies)
-          .values({
-            id: foreignCompanyId,
-            name: "Other company",
-            issuePrefix: `F${foreignCompanyId.slice(0, 7)}`,
-          });
-      const foreignProjectId = randomUUID();
-      await db
-        .insert(projects)
-        .values({
-          id: foreignProjectId,
-          companyId: foreignCompanyId,
-          name: "Other project",
-          status: "active",
+        await db.insert(companies).values({
+          id: foreignCompanyId,
+          name: "Other company",
+          issuePrefix: `F${foreignCompanyId.slice(0, 7)}`,
         });
+      const foreignProjectId = randomUUID();
+      await db.insert(projects).values({
+        id: foreignProjectId,
+        companyId: foreignCompanyId,
+        name: "Other project",
+        status: "active",
+      });
       await db
         .update(executionWorkspaces)
         .set({ companyId: foreignCompanyId, projectId: foreignProjectId })

@@ -26,11 +26,16 @@ vi.mock("@/api/workTimeline", () => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  useLocation: () => ({ pathname: "/PAP/timeline", search: mockLocation.search }),
+  useLocation: () => ({
+    pathname: "/PAP/timeline",
+    search: mockLocation.search,
+  }),
 }));
 
 vi.mock("@/components/RequestCollapsedSidebar", () => ({
-  RequestCollapsedSidebar: () => <div data-testid="request-collapsed-sidebar" />,
+  RequestCollapsedSidebar: () => (
+    <div data-testid="request-collapsed-sidebar" />
+  ),
 }));
 
 const emptyTimeline: WorkTimelineResult = {
@@ -55,7 +60,12 @@ const populatedTimeline: WorkTimelineResult = {
   actors: [
     { id: "agent:codex", type: "agent", name: "CodexCoder", avatar: "code" },
     { id: "agent:qa", type: "agent", name: "QA", avatar: "shield" },
-    { id: "user:board", type: "user", name: "Board Operator", avatar: "/avatar.png" },
+    {
+      id: "user:board",
+      type: "user",
+      name: "Board Operator",
+      avatar: "/avatar.png",
+    },
   ],
   spans: [
     {
@@ -155,7 +165,9 @@ describe("Timeline", () => {
     });
     await flushReact();
 
-    expect(container.querySelector('[data-testid="request-collapsed-sidebar"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="request-collapsed-sidebar"]'),
+    ).not.toBeNull();
   });
 
   it("applies project scope from the project Timeline control", async () => {
@@ -174,7 +186,9 @@ describe("Timeline", () => {
     expect(container.textContent).toContain("Project Timeline");
     expect(mockWorkTimelineApi.get).toHaveBeenCalledWith(
       "company-1",
-      expect.objectContaining({ projectId: "11111111-1111-4111-8111-111111111111" }),
+      expect.objectContaining({
+        projectId: "11111111-1111-4111-8111-111111111111",
+      }),
       expect.anything(),
     );
   });
@@ -220,8 +234,10 @@ describe("Timeline", () => {
     expect(container.textContent).toContain("45m");
     expect(container.textContent).toContain("3K");
 
-    const footer = Array.from(container.querySelectorAll("div")).find((element) =>
-      element.textContent?.includes("2 runs") && element.textContent.includes("Range"),
+    const footer = Array.from(container.querySelectorAll("div")).find(
+      (element) =>
+        element.textContent?.includes("2 runs") &&
+        element.textContent.includes("Range"),
     );
     expect(footer).not.toBeUndefined();
   });
@@ -252,20 +268,37 @@ describe("Timeline", () => {
       });
 
     const controller = new AbortController();
-    const result = await loadTimelineWindow("company-1", {
-      from: populatedTimeline.window.from,
-      to: populatedTimeline.window.to,
-    }, controller.signal);
+    const result = await loadTimelineWindow(
+      "company-1",
+      {
+        from: populatedTimeline.window.from,
+        to: populatedTimeline.window.to,
+      },
+      controller.signal,
+    );
 
-    expect(mockWorkTimelineApi.get).toHaveBeenNthCalledWith(1, "company-1", expect.objectContaining({
-      limit: 500,
-      offset: 0,
-    }), { signal: controller.signal });
-    expect(mockWorkTimelineApi.get).toHaveBeenNthCalledWith(2, "company-1", expect.objectContaining({
-      limit: 500,
-      offset: 500,
-    }), { signal: controller.signal });
-    expect(result.actors.map((actor) => actor.id)).toEqual(["agent:codex", "agent:qa"]);
+    expect(mockWorkTimelineApi.get).toHaveBeenNthCalledWith(
+      1,
+      "company-1",
+      expect.objectContaining({
+        limit: 500,
+        offset: 0,
+      }),
+      { signal: controller.signal },
+    );
+    expect(mockWorkTimelineApi.get).toHaveBeenNthCalledWith(
+      2,
+      "company-1",
+      expect.objectContaining({
+        limit: 500,
+        offset: 500,
+      }),
+      { signal: controller.signal },
+    );
+    expect(result.actors.map((actor) => actor.id)).toEqual([
+      "agent:codex",
+      "agent:qa",
+    ]);
     expect(result.spans.map((span) => span.runId)).toEqual(["run-1", "run-2"]);
     expect(result.pagination).toEqual({
       limit: 500,
@@ -378,6 +411,8 @@ describe("Timeline", () => {
       }),
       { signal: expect.any(AbortSignal) },
     );
-    expect(mockWorkTimelineApi.get.mock.calls[0]?.[1]).not.toHaveProperty("userId");
+    expect(mockWorkTimelineApi.get.mock.calls[0]?.[1]).not.toHaveProperty(
+      "userId",
+    );
   });
 });

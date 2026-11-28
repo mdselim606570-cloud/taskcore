@@ -140,7 +140,11 @@ async function advance(to: string) {
     { timeout: STEP_TIMEOUT_MS },
   );
   await userEvent.click(screen.getByRole("button", { name: PRIMARY }));
-  await screen.findByRole("heading", { name: to }, { timeout: STEP_TIMEOUT_MS });
+  await screen.findByRole(
+    "heading",
+    { name: to },
+    { timeout: STEP_TIMEOUT_MS },
+  );
 }
 
 /** Naming advances with Next; the selected model source advances with Connect. */
@@ -155,7 +159,11 @@ const PRIMARY = /^(Next|Connect)$/;
  * adapters the fixture registry happens to offer.
  */
 async function pickFirstSource() {
-  const tiles = await screen.findAllByRole("radio", {}, { timeout: STEP_TIMEOUT_MS });
+  const tiles = await screen.findAllByRole(
+    "radio",
+    {},
+    { timeout: STEP_TIMEOUT_MS },
+  );
   await userEvent.click(tiles[0]!);
 }
 
@@ -209,7 +217,11 @@ function ArrivalStage() {
   const [mounted, setMounted] = useState(false);
   if (mounted) return <WizardArc />;
   return (
-    <button type="button" className="rounded-full border px-4 py-2 text-sm" onClick={() => setMounted(true)}>
+    <button
+      type="button"
+      className="rounded-full border px-4 py-2 text-sm"
+      onClick={() => setMounted(true)}
+    >
       Arrive at the agent step
     </button>
   );
@@ -233,12 +245,20 @@ export const ConnectAModel: StoryObj = {
   },
   render: () => <WizardArc />,
   play: async () => {
-    const name = await screen.findByRole("textbox", { name: "Agent name" }, { timeout: STEP_TIMEOUT_MS });
+    const name = await screen.findByRole(
+      "textbox",
+      { name: "Agent name" },
+      { timeout: STEP_TIMEOUT_MS },
+    );
     await userEvent.clear(name);
     await userEvent.type(name, " {Enter}");
     await expect(screen.getByRole("button", { name: PRIMARY })).toBeDisabled();
     await userEvent.type(name, "Chief of staff{Enter}");
-    await screen.findByRole("heading", { name: "Connect a model" }, { timeout: STEP_TIMEOUT_MS });
+    await screen.findByRole(
+      "heading",
+      { name: "Connect a model" },
+      { timeout: STEP_TIMEOUT_MS },
+    );
   },
 };
 
@@ -366,21 +386,52 @@ export const PillMorph: StoryObj = {
 // a source opens its actual login panel against the Storybook API fixtures.
 function signedOutConnectionFixture() {
   clearOnboardingDraft();
-  setOnboardingFixtureState({ environments: "managed-sandbox", authSignal: "absent" });
-  return () => { clearOnboardingDraft(); resetOnboardingFixtureState(); };
+  setOnboardingFixtureState({
+    environments: "managed-sandbox",
+    authSignal: "absent",
+  });
+  return () => {
+    clearOnboardingDraft();
+    resetOnboardingFixtureState();
+  };
 }
 
-async function openProviderConnection(provider: "Claude" | "OpenAI", mode: "subscription" | "api") {
+async function openProviderConnection(
+  provider: "Claude" | "OpenAI",
+  mode: "subscription" | "api",
+) {
   await advance("Connect a model");
-  await userEvent.click(await screen.findByRole("button", { name: "Use API key instead" }, { timeout: STEP_TIMEOUT_MS }));
+  await userEvent.click(
+    await screen.findByRole(
+      "button",
+      { name: "Use API key instead" },
+      { timeout: STEP_TIMEOUT_MS },
+    ),
+  );
   if (mode === "subscription") {
-    await userEvent.click(await screen.findByRole("button", { name: "Use subscription instead" }, { timeout: STEP_TIMEOUT_MS }));
+    await userEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "Use subscription instead" },
+        { timeout: STEP_TIMEOUT_MS },
+      ),
+    );
   }
-  await userEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${provider} `) }, { timeout: STEP_TIMEOUT_MS }));
+  await userEvent.click(
+    await screen.findByRole(
+      "radio",
+      { name: new RegExp(`^${provider} `) },
+      { timeout: STEP_TIMEOUT_MS },
+    ),
+  );
   if (mode === "api") {
     await screen.findByLabelText("API key", {}, { timeout: STEP_TIMEOUT_MS });
   } else if (provider === "Claude") {
-    await screen.findByLabelText("Authorization code", {}, { timeout: STEP_TIMEOUT_MS });
+    await screen.findByLabelText(
+      "Authorization code",
+      {},
+      { timeout: STEP_TIMEOUT_MS },
+    );
   } else {
     await screen.findByText("STORY-BOOK", {}, { timeout: STEP_TIMEOUT_MS });
   }
@@ -421,8 +472,14 @@ export const ConnectWithSavedApiKey: StoryObj = {
   play: async () => {
     await advance("Connect a model");
     await pickFirstSource();
-    await screen.findByRole("combobox", { name: "Saved API key" }, { timeout: STEP_TIMEOUT_MS });
-    await expect(screen.getByRole("combobox", { name: "Saved API key" })).toHaveValue("user:ANTHROPIC_API_KEY");
+    await screen.findByRole(
+      "combobox",
+      { name: "Saved API key" },
+      { timeout: STEP_TIMEOUT_MS },
+    );
+    await expect(
+      screen.getByRole("combobox", { name: "Saved API key" }),
+    ).toHaveValue("user:ANTHROPIC_API_KEY");
   },
 };
 
@@ -434,23 +491,39 @@ export const ConnectWithSavedChatGptSubscription: StoryObj = {
   render: () => <WizardArc />,
   play: async () => {
     await advance("Connect a model");
-    await userEvent.click(screen.getByRole("radio", {name: /OpenAI/}));
-    await screen.findByRole("heading", { name: "Let's get started..." }, { timeout: STEP_TIMEOUT_MS });
-    await expect(screen.queryByRole("combobox", { name: "Saved subscription" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: /OpenAI/ }));
+    await screen.findByRole(
+      "heading",
+      { name: "Let's get started..." },
+      { timeout: STEP_TIMEOUT_MS },
+    );
+    await expect(
+      screen.queryByRole("combobox", { name: "Saved subscription" }),
+    ).not.toBeInTheDocument();
   },
 };
 
 export const ConnectWithSavedClaudeSubscription: StoryObj = {
   beforeEach: () => {
-    setOnboardingFixtureState({ savedClaudeLogin: true, savedApiKeys: true, authSignal: "absent" });
+    setOnboardingFixtureState({
+      savedClaudeLogin: true,
+      savedApiKeys: true,
+      authSignal: "absent",
+    });
     return resetOnboardingFixtureState;
   },
   render: () => <WizardArc />,
   play: async () => {
     await advance("Connect a model");
     await pickFirstSource();
-    await screen.findByRole("heading", { name: "Let's get started..." }, { timeout: STEP_TIMEOUT_MS });
-    await expect(screen.queryByRole("combobox", { name: "Saved API key" })).not.toBeInTheDocument();
+    await screen.findByRole(
+      "heading",
+      { name: "Let's get started..." },
+      { timeout: STEP_TIMEOUT_MS },
+    );
+    await expect(
+      screen.queryByRole("combobox", { name: "Saved API key" }),
+    ).not.toBeInTheDocument();
   },
 };
 
@@ -475,14 +548,28 @@ function localSubscriptionStory(
     render: () => <WizardArc />,
     play: async () => {
       await advance("Connect a model");
-      await userEvent.click(screen.getByRole("radio", { name: new RegExp(provider) }));
+      await userEvent.click(
+        screen.getByRole("radio", { name: new RegExp(provider) }),
+      );
       if (state === "detected") {
-        await screen.findByRole("button", { name: "Connecting…" }, { timeout: STEP_TIMEOUT_MS });
-        await expect(screen.getByRole("button", { name: "Connecting…" })).toBeDisabled();
+        await screen.findByRole(
+          "button",
+          { name: "Connecting…" },
+          { timeout: STEP_TIMEOUT_MS },
+        );
+        await expect(
+          screen.getByRole("button", { name: "Connecting…" }),
+        ).toBeDisabled();
       } else {
-        await screen.findByText(/Run this in a terminal/, {}, { timeout: STEP_TIMEOUT_MS });
+        await screen.findByText(
+          /Run this in a terminal/,
+          {},
+          { timeout: STEP_TIMEOUT_MS },
+        );
         if (state === "sign-in") {
-          await expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
+          await expect(
+            screen.getByRole("button", { name: "Connect" }),
+          ).toBeEnabled();
           return;
         }
         // Simulate the terminal finishing; the user's return triggers the real
@@ -490,25 +577,55 @@ function localSubscriptionStory(
         setOnboardingFixtureState({ localLoginStatus: "ready" });
         window.dispatchEvent(new Event("focus"));
         if (state === "testing") {
-          await screen.findByRole("button", { name: "Testing…" }, { timeout: STEP_TIMEOUT_MS });
-          await expect(screen.getByRole("button", { name: "Testing…" })).toBeDisabled();
-          await expect(screen.getByRole("status")).toHaveTextContent("Testing connection…");
+          await screen.findByRole(
+            "button",
+            { name: "Testing…" },
+            { timeout: STEP_TIMEOUT_MS },
+          );
+          await expect(
+            screen.getByRole("button", { name: "Testing…" }),
+          ).toBeDisabled();
+          await expect(screen.getByRole("status")).toHaveTextContent(
+            "Testing connection…",
+          );
         } else if (state === "retry") {
-          await screen.findByText("The provider did not respond. Try connecting again.", {}, { timeout: STEP_TIMEOUT_MS });
-          await expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
+          await screen.findByText(
+            "The provider did not respond. Try connecting again.",
+            {},
+            { timeout: STEP_TIMEOUT_MS },
+          );
+          await expect(
+            screen.getByRole("button", { name: "Connect" }),
+          ).toBeEnabled();
         } else {
-          await screen.findByRole("heading", { name: "Let's get started..." }, { timeout: STEP_TIMEOUT_MS });
+          await screen.findByRole(
+            "heading",
+            { name: "Let's get started..." },
+            { timeout: STEP_TIMEOUT_MS },
+          );
         }
       }
-      await expect(screen.queryByRole("combobox", { name: "Saved subscription" })).not.toBeInTheDocument();
-      await expect(screen.queryByText(/Run this in a terminal/)).not.toBeInTheDocument();
-      await expect(screen.queryByRole("button", { name: "Start sign-in again" })).not.toBeInTheDocument();
+      await expect(
+        screen.queryByRole("combobox", { name: "Saved subscription" }),
+      ).not.toBeInTheDocument();
+      await expect(
+        screen.queryByText(/Run this in a terminal/),
+      ).not.toBeInTheDocument();
+      await expect(
+        screen.queryByRole("button", { name: "Start sign-in again" }),
+      ).not.toBeInTheDocument();
     },
   };
 }
 
-export const LocalClaudeSignInRequired = localSubscriptionStory("Claude", "sign-in");
-export const LocalCodexSignInRequired = localSubscriptionStory("OpenAI", "sign-in");
+export const LocalClaudeSignInRequired = localSubscriptionStory(
+  "Claude",
+  "sign-in",
+);
+export const LocalCodexSignInRequired = localSubscriptionStory(
+  "OpenAI",
+  "sign-in",
+);
 export const LocalClaudeDetected = localSubscriptionStory("Claude", "detected");
 export const LocalCodexDetected = localSubscriptionStory("OpenAI", "detected");
 export const LocalClaudeTesting = localSubscriptionStory("Claude", "testing");

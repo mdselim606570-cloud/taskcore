@@ -313,17 +313,15 @@ export async function terminalizeLegacyExecution(input: {
           .set(values)
           .where(eq(issueRecoveryActions.id, existing.id));
       else
-        await tx
-          .insert(issueRecoveryActions)
-          .values({
-            ...values,
-            companyId: run.companyId,
-            sourceIssueId: task.id,
-            kind: "active_run_watchdog",
-            cause: LEGACY_RECOVERY_CAUSE,
-            fingerprint: `legacy-execution:${run.id}`,
-            attemptCount: 1,
-          });
+        await tx.insert(issueRecoveryActions).values({
+          ...values,
+          companyId: run.companyId,
+          sourceIssueId: task.id,
+          kind: "active_run_watchdog",
+          cause: LEGACY_RECOVERY_CAUSE,
+          fingerprint: `legacy-execution:${run.id}`,
+          attemptCount: 1,
+        });
       return updated;
     }
     const review =

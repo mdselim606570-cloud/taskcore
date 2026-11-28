@@ -66,11 +66,9 @@ function requireExampleOwner(
   createdByUserId: string,
 ) {
   if (userId !== createdByUserId) {
-    res
-      .status(403)
-      .json({
-        error: "Only the example author can change decision training examples",
-      });
+    res.status(403).json({
+      error: "Only the example author can change decision training examples",
+    });
     return false;
   }
   return true;
@@ -176,12 +174,10 @@ export function decisionTrainingRoutes(db: Db) {
       })
       .safeParse(req.query);
     if (!parsed.success) {
-      res
-        .status(400)
-        .json({
-          error: "Invalid decision training query",
-          details: parsed.error.flatten(),
-        });
+      res.status(400).json({
+        error: "Invalid decision training query",
+        details: parsed.error.flatten(),
+      });
       return;
     }
     res.json(

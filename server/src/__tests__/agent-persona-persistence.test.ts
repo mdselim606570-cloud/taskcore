@@ -74,18 +74,16 @@ describe("persisted agent personas", () => {
   });
   it("backfills legacy IDs with exactly the same persisted identity as the runtime fallback", async () => {
     const ids = Array.from({ length: 20 }, () => randomUUID());
-    await db
-      .insert(agents)
-      .values(
-        ids.map((id, i) => ({
-          id,
-          companyId,
-          name: `Legacy ${i}`,
-          role: "engineer",
-          appearance: null,
-          icon: "bot",
-        })),
-      );
+    await db.insert(agents).values(
+      ids.map((id, i) => ({
+        id,
+        companyId,
+        name: `Legacy ${i}`,
+        role: "engineer",
+        appearance: null,
+        icon: "bot",
+      })),
+    );
     const migration = await readFile(
       new URL(
         "../../../packages/db/src/migrations/0280_unique_genesis.sql",

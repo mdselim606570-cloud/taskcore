@@ -159,11 +159,9 @@ export function costRoutes(
       },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error: "Issue costs are outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error: "Issue costs are outside this actor's authorization boundary",
+    });
     return false;
   }
 

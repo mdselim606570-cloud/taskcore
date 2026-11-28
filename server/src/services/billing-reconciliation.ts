@@ -137,17 +137,15 @@ export function billingReconciliationService(
             importedBy: actorId,
           })
           .returning();
-        await tx
-          .insert(billingInvoiceLines)
-          .values(
-            input.lines.map((line) => ({
-              ...line,
-              companyId,
-              invoiceId: invoice.id,
-              occurredAt: new Date(line.occurredAt),
-              pricing: line.pricing ?? {},
-            })),
-          );
+        await tx.insert(billingInvoiceLines).values(
+          input.lines.map((line) => ({
+            ...line,
+            companyId,
+            invoiceId: invoice.id,
+            occurredAt: new Date(line.occurredAt),
+            pricing: line.pricing ?? {},
+          })),
+        );
         const matches = [];
         const matchCounts = new Map<string, number>();
         for (const line of input.lines) {

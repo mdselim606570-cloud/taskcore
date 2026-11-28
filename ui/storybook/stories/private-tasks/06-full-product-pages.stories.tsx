@@ -28,9 +28,15 @@ export function PrivacyPage({
   const [ready, setReady] = useState(false);
   useEffect(() => {
     navigate(
-      projectSettings ? "/PAP/projects/project-private/configuration" : tasks ? "/PAP/issues" : projects ? "/PAP/projects" : guide
-        ? "/PAP/design-guide"
-        : `/PAP/issues/${child ? "PAP-411" : "PAP-410"}`,
+      projectSettings
+        ? "/PAP/projects/project-private/configuration"
+        : tasks
+          ? "/PAP/issues"
+          : projects
+            ? "/PAP/projects"
+            : guide
+              ? "/PAP/design-guide"
+              : `/PAP/issues/${child ? "PAP-411" : "PAP-410"}`,
       { replace: true },
     );
     setReady(true);
@@ -179,69 +185,166 @@ export const ClassicSharedChild: Story = {
   },
 };
 
-export const PrivateProjectsInNavigation: Story = { parameters: { docs: { description: { story: "Route /PAP/projects. Private project locks sit on the right in the list and starred navigation." } } }, render: () => <PrivacyPage projects /> };
-export const ClassicPrivateProjects: Story = { parameters: { privacy: { classic: true } }, render: () => <PrivacyPage projects /> };
-export const MobilePrivateProjects: Story = { globals: mobile, render: () => <PrivacyPage projects /> };
+export const PrivateProjectsInNavigation: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Route /PAP/projects. Private project locks sit on the right in the list and starred navigation.",
+      },
+    },
+  },
+  render: () => <PrivacyPage projects />,
+};
+export const ClassicPrivateProjects: Story = {
+  parameters: { privacy: { classic: true } },
+  render: () => <PrivacyPage projects />,
+};
+export const MobilePrivateProjects: Story = {
+  globals: mobile,
+  render: () => <PrivacyPage projects />,
+};
 
 export const OwnerInheritedTaskMenu: Story = {
   render: () => <PrivacyPage child />,
-  parameters: { docs: { description: { story: "Actual /PAP/issues/PAP-411 page: sharing remains available, while Make public explains the private parent restriction." } } },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Actual /PAP/issues/PAP-411 page: sharing remains available, while Make public explains the private parent restriction.",
+      },
+    },
+  },
   play: async ({ canvasElement }) => {
     const page = await openTaskMenu(canvasElement);
     await expect(page.getByRole("button", { name: "Share…" })).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Make public" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Make public" }),
+    ).toBeDisabled();
   },
 };
-export const MobileInheritedTaskMenu: Story = { ...OwnerInheritedTaskMenu, globals: mobile };
+export const MobileInheritedTaskMenu: Story = {
+  ...OwnerInheritedTaskMenu,
+  globals: mobile,
+};
 
 export const ProjectVisibilityThroughAutosave: Story = {
   render: () => <PrivacyPage projectSettings />,
-  parameters: { docs: { description: { story: "Actual project Configuration page. Open the project through its field-autosave control and review the private-task access consequence before saving." } } },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Actual project Configuration page. Open the project through its field-autosave control and review the private-task access consequence before saving.",
+      },
+    },
+  },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("switch", { name: "Private project" }, { timeout: 15000 }));
-    await expect(await page.findByRole("alertdialog")).toHaveTextContent("will lose access");
+    await userEvent.click(
+      await page.findByRole(
+        "switch",
+        { name: "Private project" },
+        { timeout: 15000 },
+      ),
+    );
+    await expect(await page.findByRole("alertdialog")).toHaveTextContent(
+      "will lose access",
+    );
   },
 };
 export const ProjectVisibilityAutosaveCompletes: Story = {
   ...ProjectVisibilityThroughAutosave,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("switch", { name: "Private project" }, { timeout: 15000 }));
+    await userEvent.click(
+      await page.findByRole(
+        "switch",
+        { name: "Private project" },
+        { timeout: 15000 },
+      ),
+    );
     const dialog = await page.findByRole("alertdialog");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Open to company" }));
-    await expect(await page.findByText(/Everyone in the company can discover this project/)).toBeVisible();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Open to company" }),
+    );
+    await expect(
+      await page.findByText(
+        /Everyone in the company can discover this project/,
+      ),
+    ).toBeVisible();
   },
 };
-export const MobileProjectVisibilityThroughAutosave: Story = { ...ProjectVisibilityThroughAutosave, globals: mobile };
+export const MobileProjectVisibilityThroughAutosave: Story = {
+  ...ProjectVisibilityThroughAutosave,
+  globals: mobile,
+};
 
 export const OwnerMovesOutOfPrivateParent: Story = {
   render: () => <PrivacyPage child />,
-  parameters: { docs: { description: { story: "The owner removes a private parent through the production properties picker, then reviews Make public on the same task. Privacy hints refresh without reloading the page." } } },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "The owner removes a private parent through the production properties picker, then reviews Make public on the same task. Privacy hints refresh without reloading the page.",
+      },
+    },
+  },
   play: async ({ canvasElement }) => {
     const page = await openTaskMenu(canvasElement);
-    await expect(page.getByRole("button", { name: "Make public" })).toBeDisabled();
-    await userEvent.click(page.getByRole("button", { name: "More task actions" }));
-    await userEvent.click(await page.findByRole("button", { name: "Edit parent" }));
-    await userEvent.click(await page.findByRole("button", { name: "No parent" }));
+    await expect(
+      page.getByRole("button", { name: "Make public" }),
+    ).toBeDisabled();
+    await userEvent.click(
+      page.getByRole("button", { name: "More task actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Edit parent" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "No parent" }),
+    );
     await openTaskMenu(canvasElement);
-    await waitFor(() => expect(page.getByRole("button", { name: "Make public" })).toBeEnabled());
+    await waitFor(() =>
+      expect(page.getByRole("button", { name: "Make public" })).toBeEnabled(),
+    );
     await userEvent.click(page.getByRole("button", { name: "Make public" }));
-    await expect(await page.findByRole("alertdialog")).toHaveTextContent("Existing private subtasks keep their privacy");
+    await expect(await page.findByRole("alertdialog")).toHaveTextContent(
+      "Existing private subtasks keep their privacy",
+    );
   },
 };
 export const OwnerMovesOutOfPrivateProject: Story = {
   render: () => <PrivacyPage />,
-  parameters: { privacy: { taskProject: true }, docs: { description: { story: "The owner removes the private project through the production properties picker. The task keeps its private visibility, and Make public becomes available without a page reload." } } },
+  parameters: {
+    privacy: { taskProject: true },
+    docs: {
+      description: {
+        story:
+          "The owner removes the private project through the production properties picker. The task keeps its private visibility, and Make public becomes available without a page reload.",
+      },
+    },
+  },
   play: async ({ canvasElement }) => {
     const page = await openTaskMenu(canvasElement);
-    await expect(page.getByRole("button", { name: "Make public" })).toBeDisabled();
-    await userEvent.click(page.getByRole("button", { name: "More task actions" }));
-    await userEvent.click(await page.findByRole("button", { name: "Executive planning" }));
-    await userEvent.click(await page.findByRole("button", { name: "No project" }));
+    await expect(
+      page.getByRole("button", { name: "Make public" }),
+    ).toBeDisabled();
+    await userEvent.click(
+      page.getByRole("button", { name: "More task actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Executive planning" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "No project" }),
+    );
     await openTaskMenu(canvasElement);
-    await waitFor(() => expect(page.getByRole("button", { name: "Make public" })).toBeEnabled());
+    await waitFor(() =>
+      expect(page.getByRole("button", { name: "Make public" })).toBeEnabled(),
+    );
     await userEvent.click(page.getByRole("button", { name: "Make public" }));
-    await expect(await page.findByRole("alertdialog")).toHaveTextContent("Make this task public?");
+    await expect(await page.findByRole("alertdialog")).toHaveTextContent(
+      "Make this task public?",
+    );
   },
 };

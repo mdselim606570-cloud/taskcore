@@ -250,12 +250,10 @@ describe("first-task attachment evidence", () => {
       contentType: "text/markdown",
     };
     const request = {
-      get: vi
-        .fn()
-        .mockResolvedValue({
-          ok: () => true,
-          body: async () => Buffer.from(body),
-        }),
+      get: vi.fn().mockResolvedValue({
+        ok: () => true,
+        body: async () => Buffer.from(body),
+      }),
     };
     const api = {
       get: vi.fn().mockResolvedValue([attachment]),

@@ -83,12 +83,10 @@ export async function getConversationConfirmationContext(input: {
         resolverPolicy: card.effectiveResolverPolicy,
         addresseeAgentId: card.addresseeAgentId,
         addresseeUserId: card.addresseeUserId,
-        options: options
-          .slice(0, 20)
-          .map((option) => ({
-            id: option.id,
-            label: option.label.slice(0, 256),
-          })),
+        options: options.slice(0, 20).map((option) => ({
+          id: option.id,
+          label: option.label.slice(0, 256),
+        })),
         optionsTruncated: options.length > 20,
       };
     }),

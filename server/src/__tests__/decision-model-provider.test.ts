@@ -109,14 +109,12 @@ describe("decision provider contract", () => {
     },
   );
   it("keeps usage for a charged refusal and never treats it as an answer", async () => {
-    const transport = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        Response.json({
-          ...openaiResponse(),
-          answers: [{ type: "refusal", name: null }],
-        }),
-      );
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        ...openaiResponse(),
+        answers: [{ type: "refusal", name: null }],
+      }),
+    );
     const result = await runDecisionProvider(
       {
         provider: "openai",
@@ -134,16 +132,14 @@ describe("decision provider contract", () => {
   it.each([401, 429, 500])(
     "does not retry HTTP %i or retain its response body",
     async (status) => {
-      const transport = vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          Response.json(
-            {
-              error: { message: "PRIVATE STATE AND KEY", type: "server_error" },
-            },
-            { status },
-          ),
-        );
+      const transport = vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(
+          {
+            error: { message: "PRIVATE STATE AND KEY", type: "server_error" },
+          },
+          { status },
+        ),
+      );
       const result = await runDecisionProvider(
         {
           provider: "openai",

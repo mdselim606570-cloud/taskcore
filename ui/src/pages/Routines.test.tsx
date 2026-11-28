@@ -4,9 +4,18 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { FolderListResult, Issue, RoutineListItem } from "@taskcore/shared";
+import type {
+  FolderListResult,
+  Issue,
+  RoutineListItem,
+} from "@taskcore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Routines, buildRoutineGroups, buildRoutineSections, sortRoutines } from "./Routines";
+import {
+  Routines,
+  buildRoutineGroups,
+  buildRoutineSections,
+  sortRoutines,
+} from "./Routines";
 
 let currentSearch = "";
 
@@ -19,24 +28,50 @@ async function act(callback: () => void | Promise<void>) {
 }
 
 const navigateMock = vi.fn();
-const routinesListMock = vi.fn<(companyId: string) => Promise<RoutineListItem[]>>();
-const foldersListMock = vi.fn<(companyId: string, kind: string) => Promise<FolderListResult>>();
-const issuesListMock = vi.fn<(companyId: string, filters?: Record<string, unknown>) => Promise<Issue[]>>();
-const markdownEditorRenderMock = vi.fn((props: { mentions?: Array<{ id: string; name: string }> }) => props);
+const routinesListMock =
+  vi.fn<(companyId: string) => Promise<RoutineListItem[]>>();
+const foldersListMock =
+  vi.fn<(companyId: string, kind: string) => Promise<FolderListResult>>();
+const issuesListMock =
+  vi.fn<
+    (companyId: string, filters?: Record<string, unknown>) => Promise<Issue[]>
+  >();
+const markdownEditorRenderMock = vi.fn(
+  (props: { mentions?: Array<{ id: string; name: string }> }) => props,
+);
 const issuesListRenderMock = vi.fn(({ issues }: { issues: Issue[] }) => (
-  <div data-testid="issues-list">{issues.map((issue) => issue.title).join(", ")}</div>
+  <div data-testid="issues-list">
+    {issues.map((issue) => issue.title).join(", ")}
+  </div>
 ));
-const inlineEntitySelectorRenderMock = vi.fn((props: { options?: Array<{ id: string }> }) => props);
+const inlineEntitySelectorRenderMock = vi.fn(
+  (props: { options?: Array<{ id: string }> }) => props,
+);
 
 vi.mock("@/lib/router", () => ({
-  Navigate: ({ to }: { to: string }) => <a data-redirect href={to}>Redirect</a>,
-  Link: ({ to, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string; children: ReactNode }) => (
+  Navigate: ({ to }: { to: string }) => (
+    <a data-redirect href={to}>
+      Redirect
+    </a>
+  ),
+  Link: ({
+    to,
+    children,
+    ...props
+  }: AnchorHTMLAttributes<HTMLAnchorElement> & {
+    to: string;
+    children: ReactNode;
+  }) => (
     <a href={to} {...props}>
       {children}
     </a>
   ),
   useNavigate: () => navigateMock,
-  useLocation: () => ({ pathname: "/routines", search: currentSearch ? `?${currentSearch}` : "", hash: "" }),
+  useLocation: () => ({
+    pathname: "/routines",
+    search: currentSearch ? `?${currentSearch}` : "",
+    hash: "",
+  }),
   useSearchParams: () => [new URLSearchParams(currentSearch), vi.fn()],
 }));
 
@@ -73,7 +108,8 @@ vi.mock("../api/folders", () => ({
 
 vi.mock("../api/issues", () => ({
   issuesApi: {
-    list: (companyId: string, filters?: Record<string, unknown>) => issuesListMock(companyId, filters),
+    list: (companyId: string, filters?: Record<string, unknown>) =>
+      issuesListMock(companyId, filters),
     update: vi.fn(),
   },
 }));
@@ -251,11 +287,15 @@ vi.mock("../components/PageTabBar", () => ({
 
 vi.mock("@/components/ui/tabs", () => ({
   Tabs: ({ children }: { children: unknown }) => <div>{children as never}</div>,
-  TabsContent: ({ children }: { children: unknown }) => <div>{children as never}</div>,
+  TabsContent: ({ children }: { children: unknown }) => (
+    <div>{children as never}</div>
+  ),
 }));
 
 vi.mock("../components/MarkdownEditor", () => ({
-  MarkdownEditor: (props: { mentions?: Array<{ id: string; name: string }> }) => {
+  MarkdownEditor: (props: {
+    mentions?: Array<{ id: string; name: string }>;
+  }) => {
     markdownEditorRenderMock(props);
     return <div data-testid="markdown-editor" />;
   },
@@ -408,8 +448,17 @@ describe("Routines page", () => {
   it("groups routines by project using project names for the section labels", () => {
     const groups = buildRoutineGroups(
       [
-        createRoutine({ id: "routine-1", title: "Morning sync", projectId: "project-1" }),
-        createRoutine({ id: "routine-2", title: "Weekly digest", projectId: "project-2", assigneeAgentId: "agent-2" }),
+        createRoutine({
+          id: "routine-1",
+          title: "Morning sync",
+          projectId: "project-1",
+        }),
+        createRoutine({
+          id: "routine-2",
+          title: "Weekly digest",
+          projectId: "project-2",
+          assigneeAgentId: "agent-2",
+        }),
       ],
       "project",
       new Map([
@@ -423,9 +472,16 @@ describe("Routines page", () => {
       new Map(),
     );
 
-    expect(groups.map((group) => group.label)).toEqual(["Project Alpha", "Project Beta"]);
-    expect(groups[0]?.items.map((item) => item.title)).toEqual(["Morning sync"]);
-    expect(groups[1]?.items.map((item) => item.title)).toEqual(["Weekly digest"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "Project Alpha",
+      "Project Beta",
+    ]);
+    expect(groups[0]?.items.map((item) => item.title)).toEqual([
+      "Morning sync",
+    ]);
+    expect(groups[1]?.items.map((item) => item.title)).toEqual([
+      "Weekly digest",
+    ]);
   });
 
   it("keeps built-in routines in their own section after configured groups", () => {
@@ -438,7 +494,11 @@ describe("Routines page", () => {
           originKind: "built_in_agent_bundle",
           originId: "reflection-coach:recent-agent-reflection",
         }),
-        createRoutine({ id: "routine-2", title: "Morning sync", projectId: "project-1" }),
+        createRoutine({
+          id: "routine-2",
+          title: "Morning sync",
+          projectId: "project-1",
+        }),
       ],
       "project",
       new Map([["project-1", { name: "Project Alpha" }]]),
@@ -446,17 +506,36 @@ describe("Routines page", () => {
       new Map(),
     );
 
-    expect(groups.map((group) => group.label)).toEqual(["Project Alpha", "Built-in routines"]);
-    expect(groups[0]?.items.map((item) => item.title)).toEqual(["Morning sync"]);
-    expect(groups[1]?.items.map((item) => item.title)).toEqual(["Reflection review"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "Project Alpha",
+      "Built-in routines",
+    ]);
+    expect(groups[0]?.items.map((item) => item.title)).toEqual([
+      "Morning sync",
+    ]);
+    expect(groups[1]?.items.map((item) => item.title)).toEqual([
+      "Reflection review",
+    ]);
   });
 
   it("groups routines by folder using folder names and Unfiled labels", () => {
     const groups = buildRoutineGroups(
       [
-        createRoutine({ id: "routine-1", title: "RPI review", folderId: "folder-rpi" }),
-        createRoutine({ id: "routine-2", title: "Unfiled sweep", folderId: null }),
-        createRoutine({ id: "routine-3", title: "Test summary", folderId: "folder-test" }),
+        createRoutine({
+          id: "routine-1",
+          title: "RPI review",
+          folderId: "folder-rpi",
+        }),
+        createRoutine({
+          id: "routine-2",
+          title: "Unfiled sweep",
+          folderId: null,
+        }),
+        createRoutine({
+          id: "routine-3",
+          title: "Test summary",
+          folderId: "folder-test",
+        }),
       ],
       "folder",
       new Map(),
@@ -467,18 +546,38 @@ describe("Routines page", () => {
       ]),
     );
 
-    expect(groups.map((group) => group.label)).toEqual(["RPI", "Test", "Unfiled"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "RPI",
+      "Test",
+      "Unfiled",
+    ]);
     expect(groups[0]?.items.map((item) => item.title)).toEqual(["RPI review"]);
-    expect(groups[1]?.items.map((item) => item.title)).toEqual(["Test summary"]);
-    expect(groups[2]?.items.map((item) => item.title)).toEqual(["Unfiled sweep"]);
+    expect(groups[1]?.items.map((item) => item.title)).toEqual([
+      "Test summary",
+    ]);
+    expect(groups[2]?.items.map((item) => item.title)).toEqual([
+      "Unfiled sweep",
+    ]);
   });
 
   it("orders folder groups by folder position before label and keeps Unfiled after folders", () => {
     const groups = buildRoutineGroups(
       [
-        createRoutine({ id: "routine-1", title: "Beta routine", folderId: "folder-beta" }),
-        createRoutine({ id: "routine-2", title: "Loose routine", folderId: null }),
-        createRoutine({ id: "routine-3", title: "Alpha routine", folderId: "folder-alpha" }),
+        createRoutine({
+          id: "routine-1",
+          title: "Beta routine",
+          folderId: "folder-beta",
+        }),
+        createRoutine({
+          id: "routine-2",
+          title: "Loose routine",
+          folderId: null,
+        }),
+        createRoutine({
+          id: "routine-3",
+          title: "Alpha routine",
+          folderId: "folder-alpha",
+        }),
       ],
       "folder",
       new Map(),
@@ -489,14 +588,26 @@ describe("Routines page", () => {
       ]),
     );
 
-    expect(groups.map((group) => group.label)).toEqual(["Beta", "Alpha", "Unfiled"]);
-    expect(groups.map((group) => group.key)).toEqual(["folder-beta", "folder-alpha", "__unfiled"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "Beta",
+      "Alpha",
+      "Unfiled",
+    ]);
+    expect(groups.map((group) => group.key)).toEqual([
+      "folder-beta",
+      "folder-alpha",
+      "__unfiled",
+    ]);
   });
 
   it("keeps built-in routines in their own section after folder groups", () => {
     const groups = buildRoutineSections(
       [
-        createRoutine({ id: "routine-1", title: "RPI review", folderId: "folder-rpi" }),
+        createRoutine({
+          id: "routine-1",
+          title: "RPI review",
+          folderId: "folder-rpi",
+        }),
         createRoutine({
           id: "routine-2",
           title: "Reflection review",
@@ -504,7 +615,11 @@ describe("Routines page", () => {
           originKind: "built_in_agent_bundle",
           originId: "reflection-coach:recent-agent-reflection",
         }),
-        createRoutine({ id: "routine-3", title: "Unfiled sweep", folderId: null }),
+        createRoutine({
+          id: "routine-3",
+          title: "Unfiled sweep",
+          folderId: null,
+        }),
       ],
       "folder",
       new Map(),
@@ -512,10 +627,18 @@ describe("Routines page", () => {
       new Map([["folder-rpi", { name: "RPI" }]]),
     );
 
-    expect(groups.map((group) => group.label)).toEqual(["RPI", "Unfiled", "Built-in routines"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "RPI",
+      "Unfiled",
+      "Built-in routines",
+    ]);
     expect(groups[0]?.items.map((item) => item.title)).toEqual(["RPI review"]);
-    expect(groups[1]?.items.map((item) => item.title)).toEqual(["Unfiled sweep"]);
-    expect(groups[2]?.items.map((item) => item.title)).toEqual(["Reflection review"]);
+    expect(groups[1]?.items.map((item) => item.title)).toEqual([
+      "Unfiled sweep",
+    ]);
+    expect(groups[2]?.items.map((item) => item.title)).toEqual([
+      "Reflection review",
+    ]);
   });
 
   it("sorts routines by selected field and direction without mutating the source list", () => {
@@ -555,19 +678,19 @@ describe("Routines page", () => {
       }),
     ];
 
-    expect(sortRoutines(routines, "title", "asc").map((routine) => routine.title)).toEqual([
-      "Morning sync",
-      "Weekly digest",
-    ]);
-    expect(sortRoutines(routines, "updated", "desc").map((routine) => routine.id)).toEqual([
-      "routine-2",
+    expect(
+      sortRoutines(routines, "title", "asc").map((routine) => routine.title),
+    ).toEqual(["Morning sync", "Weekly digest"]);
+    expect(
+      sortRoutines(routines, "updated", "desc").map((routine) => routine.id),
+    ).toEqual(["routine-2", "routine-1"]);
+    expect(
+      sortRoutines(routines, "lastRun", "desc").map((routine) => routine.id),
+    ).toEqual(["routine-1", "routine-2"]);
+    expect(routines.map((routine) => routine.id)).toEqual([
       "routine-1",
-    ]);
-    expect(sortRoutines(routines, "lastRun", "desc").map((routine) => routine.id)).toEqual([
-      "routine-1",
       "routine-2",
     ]);
-    expect(routines.map((routine) => routine.id)).toEqual(["routine-1", "routine-2"]);
   });
 
   it("renders the routines sort control before the group control", async () => {
@@ -590,19 +713,34 @@ describe("Routines page", () => {
       await flush();
     });
 
-    let sortButton = container.querySelector<HTMLButtonElement>('button[title="Sort"]');
-    let groupButton = container.querySelector<HTMLButtonElement>('button[title="Group"]');
-    for (let attempts = 0; attempts < 5 && (!sortButton || !groupButton); attempts += 1) {
+    let sortButton = container.querySelector<HTMLButtonElement>(
+      'button[title="Sort"]',
+    );
+    let groupButton = container.querySelector<HTMLButtonElement>(
+      'button[title="Group"]',
+    );
+    for (
+      let attempts = 0;
+      attempts < 5 && (!sortButton || !groupButton);
+      attempts += 1
+    ) {
       await act(async () => {
         await flush();
       });
-      sortButton = container.querySelector<HTMLButtonElement>('button[title="Sort"]');
-      groupButton = container.querySelector<HTMLButtonElement>('button[title="Group"]');
+      sortButton = container.querySelector<HTMLButtonElement>(
+        'button[title="Sort"]',
+      );
+      groupButton = container.querySelector<HTMLButtonElement>(
+        'button[title="Group"]',
+      );
     }
 
     expect(sortButton).not.toBeNull();
     expect(groupButton).not.toBeNull();
-    expect(sortButton!.compareDocumentPosition(groupButton!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      sortButton!.compareDocumentPosition(groupButton!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     await act(async () => {
       root.unmount();
@@ -650,9 +788,24 @@ describe("Routines page", () => {
       ],
     });
     routinesListMock.mockResolvedValue([
-      createRoutine({ id: "routine-1", title: "RPI review", folderId: "folder-rpi", projectId: "project-1" }),
-      createRoutine({ id: "routine-2", title: "Unfiled sweep", folderId: null, projectId: "project-1" }),
-      createRoutine({ id: "routine-3", title: "Test summary", folderId: "folder-test", projectId: "project-2" }),
+      createRoutine({
+        id: "routine-1",
+        title: "RPI review",
+        folderId: "folder-rpi",
+        projectId: "project-1",
+      }),
+      createRoutine({
+        id: "routine-2",
+        title: "Unfiled sweep",
+        folderId: null,
+        projectId: "project-1",
+      }),
+      createRoutine({
+        id: "routine-3",
+        title: "Test summary",
+        folderId: "folder-test",
+        projectId: "project-2",
+      }),
     ]);
     issuesListMock.mockResolvedValue([]);
 
@@ -672,19 +825,28 @@ describe("Routines page", () => {
       await flush();
     });
 
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("Unfiled sweep"); attempts += 1) {
+    for (
+      let attempts = 0;
+      attempts < 5 && !container.textContent?.includes("Unfiled sweep");
+      attempts += 1
+    ) {
       await act(async () => {
         await flush();
       });
     }
 
-    const sectionLabels = Array.from(container.querySelectorAll("[data-routine-section-label]"))
-      .map((element) => element.textContent);
+    const sectionLabels = Array.from(
+      container.querySelectorAll("[data-routine-section-label]"),
+    ).map((element) => element.textContent);
     expect(sectionLabels).toEqual(["RPI", "Test", "Unfiled"]);
 
     const text = container.textContent ?? "";
-    expect(text.indexOf("RPI review")).toBeLessThan(text.indexOf("Test summary"));
-    expect(text.indexOf("Test summary")).toBeLessThan(text.indexOf("Unfiled sweep"));
+    expect(text.indexOf("RPI review")).toBeLessThan(
+      text.indexOf("Test summary"),
+    );
+    expect(text.indexOf("Test summary")).toBeLessThan(
+      text.indexOf("Unfiled sweep"),
+    );
 
     await act(async () => {
       root.unmount();
@@ -723,15 +885,23 @@ describe("Routines page", () => {
       await flush();
     });
 
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("Built-in routines"); attempts += 1) {
+    for (
+      let attempts = 0;
+      attempts < 5 && !container.textContent?.includes("Built-in routines");
+      attempts += 1
+    ) {
       await act(async () => {
         await flush();
       });
     }
 
     const text = container.textContent ?? "";
-    expect(text.indexOf("Morning sync")).toBeLessThan(text.indexOf("Built-in routines"));
-    expect(text.indexOf("Built-in routines")).toBeLessThan(text.indexOf("Reflection review"));
+    expect(text.indexOf("Morning sync")).toBeLessThan(
+      text.indexOf("Built-in routines"),
+    );
+    expect(text.indexOf("Built-in routines")).toBeLessThan(
+      text.indexOf("Reflection review"),
+    );
 
     await act(async () => {
       root.unmount();
@@ -779,8 +949,16 @@ describe("Routines page", () => {
       ],
     });
     routinesListMock.mockResolvedValue([
-      createRoutine({ id: "routine-1", title: "Filed digest", folderId: "folder-reporting" }),
-      createRoutine({ id: "routine-2", title: "Loose routine", folderId: null }),
+      createRoutine({
+        id: "routine-1",
+        title: "Filed digest",
+        folderId: "folder-reporting",
+      }),
+      createRoutine({
+        id: "routine-2",
+        title: "Loose routine",
+        folderId: null,
+      }),
     ]);
     issuesListMock.mockResolvedValue([]);
 
@@ -800,7 +978,11 @@ describe("Routines page", () => {
       );
       await flush();
     });
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("Loose routine"); attempts += 1) {
+    for (
+      let attempts = 0;
+      attempts < 5 && !container.textContent?.includes("Loose routine");
+      attempts += 1
+    ) {
       await act(async () => {
         await flush();
       });
@@ -827,7 +1009,11 @@ describe("Routines page", () => {
       );
       await flush();
     });
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("This folder is empty"); attempts += 1) {
+    for (
+      let attempts = 0;
+      attempts < 5 && !container.textContent?.includes("This folder is empty");
+      attempts += 1
+    ) {
       await act(async () => {
         await flush();
       });
@@ -843,8 +1029,16 @@ describe("Routines page", () => {
 
   it("hides archived routines from the routines list", async () => {
     routinesListMock.mockResolvedValue([
-      createRoutine({ id: "routine-1", title: "Morning sync", status: "active" }),
-      createRoutine({ id: "routine-2", title: "Archived cleanup", status: "archived" }),
+      createRoutine({
+        id: "routine-1",
+        title: "Morning sync",
+        status: "active",
+      }),
+      createRoutine({
+        id: "routine-2",
+        title: "Archived cleanup",
+        status: "archived",
+      }),
     ]);
     issuesListMock.mockResolvedValue([]);
 
@@ -864,7 +1058,11 @@ describe("Routines page", () => {
       await flush();
     });
 
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("Morning sync"); attempts += 1) {
+    for (
+      let attempts = 0;
+      attempts < 5 && !container.textContent?.includes("Morning sync");
+      attempts += 1
+    ) {
       await act(async () => {
         await flush();
       });
@@ -881,7 +1079,9 @@ describe("Routines page", () => {
   });
 
   it("shows an outlined row-level run now button on the routines table", async () => {
-    routinesListMock.mockResolvedValue([createRoutine({ id: "routine-1", title: "Morning sync" })]);
+    routinesListMock.mockResolvedValue([
+      createRoutine({ id: "routine-1", title: "Morning sync" }),
+    ]);
     issuesListMock.mockResolvedValue([]);
 
     const root = createRoot(container);
@@ -900,15 +1100,15 @@ describe("Routines page", () => {
       await flush();
     });
 
-    let runNowButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Run now"),
+    let runNowButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("Run now"),
     );
     for (let attempts = 0; attempts < 5 && !runNowButton; attempts += 1) {
       await act(async () => {
         await flush();
       });
-      runNowButton = Array.from(container.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes("Run now"),
+      runNowButton = Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent?.includes("Run now"),
       );
     }
 
@@ -940,15 +1140,15 @@ describe("Routines page", () => {
       await flush();
     });
 
-    let createButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Create routine"),
+    let createButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("Create routine"),
     );
     for (let attempts = 0; attempts < 5 && !createButton; attempts += 1) {
       await act(async () => {
         await flush();
       });
-      createButton = Array.from(container.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes("Create routine"),
+      createButton = Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent?.includes("Create routine"),
       );
     }
 
@@ -957,13 +1157,17 @@ describe("Routines page", () => {
       await flush();
     });
 
-    const projectSelectorCall = inlineEntitySelectorRenderMock.mock.calls.find(([props]) => {
-      const ids = (props.options ?? []).map((option) => option.id);
-      return ids.includes("project-1") && ids.includes("project-2");
-    });
+    const projectSelectorCall = inlineEntitySelectorRenderMock.mock.calls.find(
+      ([props]) => {
+        const ids = (props.options ?? []).map((option) => option.id);
+        return ids.includes("project-1") && ids.includes("project-2");
+      },
+    );
 
     expect(projectSelectorCall).toBeTruthy();
-    expect(projectSelectorCall?.[0].options?.map((option) => option.id)).toEqual(["project-1", "project-2"]);
+    expect(
+      projectSelectorCall?.[0].options?.map((option) => option.id),
+    ).toEqual(["project-1", "project-2"]);
 
     await act(async () => {
       root.unmount();
@@ -990,15 +1194,15 @@ describe("Routines page", () => {
       await flush();
     });
 
-    let createButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Create routine"),
+    let createButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("Create routine"),
     );
     for (let attempts = 0; attempts < 5 && !createButton; attempts += 1) {
       await act(async () => {
         await flush();
       });
-      createButton = Array.from(container.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes("Create routine"),
+      createButton = Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent?.includes("Create routine"),
       );
     }
 
@@ -1010,7 +1214,9 @@ describe("Routines page", () => {
     });
 
     for (let attempts = 0; attempts < 5; attempts += 1) {
-      const hasMentionOptions = markdownEditorRenderMock.mock.calls.some(([props]) => (props.mentions ?? []).length > 0);
+      const hasMentionOptions = markdownEditorRenderMock.mock.calls.some(
+        ([props]) => (props.mentions ?? []).length > 0,
+      );
       if (hasMentionOptions) break;
       await act(async () => {
         await flush();
@@ -1054,8 +1260,9 @@ describe("Routines page", () => {
       await flush();
     });
 
-    expect(container.querySelector('a[data-redirect][href="/activity/runs"]'))
-      .not.toBeNull();
+    expect(
+      container.querySelector('a[data-redirect][href="/activity/runs"]'),
+    ).not.toBeNull();
     expect(issuesListMock).not.toHaveBeenCalled();
 
     await act(async () => {

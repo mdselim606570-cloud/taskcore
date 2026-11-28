@@ -40,7 +40,9 @@ export const SubscriptionSelected: StoryObj = {
 
 /** Node 2933:4592 — the same selection with the API-key toggle on. */
 export const ApiKeysSelected: StoryObj = {
-  render: () => <ConnectModelPreview initialSourceId="claude_local" initialUseApiKeys />,
+  render: () => (
+    <ConnectModelPreview initialSourceId="claude_local" initialUseApiKeys />
+  ),
 };
 
 /**
@@ -54,12 +56,18 @@ export const ApiKeysSelected: StoryObj = {
  * to "which am I on". Worth pressing twice to see whether that holds.
  */
 export const LinkAlternate: StoryObj = {
-  render: () => <ConnectModelPreview control="link" initialSourceId="claude_local" />,
+  render: () => (
+    <ConnectModelPreview control="link" initialSourceId="claude_local" />
+  ),
 };
 
 /** The link alternate already switched over, for the two labels side by side. */
 export const LinkAlternateOnApiKeys: StoryObj = {
   render: () => (
-    <ConnectModelPreview control="link" initialSourceId="claude_local" initialUseApiKeys />
+    <ConnectModelPreview
+      control="link"
+      initialSourceId="claude_local"
+      initialUseApiKeys
+    />
   ),
 };

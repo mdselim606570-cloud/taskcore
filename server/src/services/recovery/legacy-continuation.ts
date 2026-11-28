@@ -107,9 +107,7 @@ export function legacyDispositionFingerprint(
     .update(JSON.stringify([companyId, issueId, agentId, episodeId]))
     .digest("hex")}`;
 }
-export function decideLegacyContinuation(
-  input: LegacyContinuationInput,
-):
+export function decideLegacyContinuation(input: LegacyContinuationInput):
   | { kind: "skip"; reason: string }
   | { kind: "exhausted"; attempt: number; maxAttempts: number }
   | {

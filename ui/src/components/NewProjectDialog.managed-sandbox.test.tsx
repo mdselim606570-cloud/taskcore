@@ -21,13 +21,11 @@ function act(callback: () => void) {
 vi.mock("../api/projects", () => ({
   projectsApi: {
     create: vi.fn(),
-    repositoryOptions: vi
-      .fn()
-      .mockResolvedValue({
-        repositories: [],
-        connectionCount: 0,
-        failedConnectionCount: 0,
-      }),
+    repositoryOptions: vi.fn().mockResolvedValue({
+      repositories: [],
+      connectionCount: 0,
+      failedConnectionCount: 0,
+    }),
   },
 }));
 vi.mock("../api/goals", () => ({

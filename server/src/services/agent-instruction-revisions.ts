@@ -400,35 +400,33 @@ export function agentInstructionRevisionService(db: Db) {
       }
       await materializeInstructionBytes(state.root, state.entryFile, candidate);
       const row = currentRow(input, input.entryFile, candidate, bound);
-      await tx
-        .insert(activityLog)
-        .values({
-          companyId: input.companyId,
-          actorType:
-            bound.type === "plugin"
-              ? "plugin"
-              : bound.type === "board"
-                ? "user"
-                : "agent",
-          actorId: (bound.type === "plugin"
-            ? bound.pluginId
+      await tx.insert(activityLog).values({
+        companyId: input.companyId,
+        actorType:
+          bound.type === "plugin"
+            ? "plugin"
             : bound.type === "board"
-              ? bound.userId
-              : bound.agentId)!,
-          agentId: bound.type === "agent" ? bound.agentId : null,
-          runId: row.sourceRunId,
-          responsibleUserId: row.responsibleUserId,
-          action: "agent.files_updated",
-          entityType: "agent",
-          entityId: input.agentId,
-          details: {
-            path: input.entryFile,
-            contentHash: row.contentHash,
-            source: restored
-              ? "legacy_restore"
-              : (input as InstructionCommitInput).source,
-          },
-        });
+              ? "user"
+              : "agent",
+        actorId: (bound.type === "plugin"
+          ? bound.pluginId
+          : bound.type === "board"
+            ? bound.userId
+            : bound.agentId)!,
+        agentId: bound.type === "agent" ? bound.agentId : null,
+        runId: row.sourceRunId,
+        responsibleUserId: row.responsibleUserId,
+        action: "agent.files_updated",
+        entityType: "agent",
+        entityId: input.agentId,
+        details: {
+          path: input.entryFile,
+          contentHash: row.contentHash,
+          source: restored
+            ? "legacy_restore"
+            : (input as InstructionCommitInput).source,
+        },
+      });
       await bindEntry();
       return { row, changed: true };
     });

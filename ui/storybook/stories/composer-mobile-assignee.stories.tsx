@@ -7,9 +7,19 @@ const meta = {
   component: ComposerRunSettingsLiveStory,
   parameters: {
     layout: "fullscreen",
-    docs: { description: { component: "The same assignee, model, and effort picker shown on desktop, in its responsive mobile dialog. Agent capsule avatars use the shared persona palettes." } },
+    docs: {
+      description: {
+        component:
+          "The same assignee, model, and effort picker shown on desktop, in its responsive mobile dialog. Agent capsule avatars use the shared persona palettes.",
+      },
+    },
   },
-  args: { agentId: "codex", mobile: true, compact: true, initialPanel: "agents" },
+  args: {
+    agentId: "codex",
+    mobile: true,
+    compact: true,
+    initialPanel: "agents",
+  },
 } satisfies Meta<typeof ComposerRunSettingsLiveStory>;
 
 export default meta;
@@ -20,8 +30,14 @@ export const PickerOpen: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.getByTestId("composer-mobile-dialog")).toBeVisible();
-    await expect(page.getByRole("listbox", { name: "Assignees" })).toBeVisible();
-    await expect(page.getByTestId("task-chat-composer-assignee").querySelector('[data-slot="agent-avatar"] img')).toBeVisible();
+    await expect(
+      page.getByRole("listbox", { name: "Assignees" }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByTestId("task-chat-composer-assignee")
+        .querySelector('[data-slot="agent-avatar"] img'),
+    ).toBeVisible();
   },
 };
 

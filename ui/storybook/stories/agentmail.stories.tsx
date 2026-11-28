@@ -301,7 +301,9 @@ function EmailTaskExperience({
             <header className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h1 className="text-xl font-bold">{taskTitle}</h1>
-                <IssueStatusBadge status={blocked ? "blocked" : "in_progress"} />
+                <IssueStatusBadge
+                  status={blocked ? "blocked" : "in_progress"}
+                />
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <AgentIdentity />

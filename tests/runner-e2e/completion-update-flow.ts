@@ -152,12 +152,10 @@ export async function observeCompletionUpdate(input: {
           input.page.getByTestId("task-chat-history-loading"),
         ).toHaveCount(0);
         await expect(
-          input.page
-            .getByTestId("issue-detail-header")
-            .getByRole("heading", {
-              name: String(observation!.worker.title),
-              exact: true,
-            }),
+          input.page.getByTestId("issue-detail-header").getByRole("heading", {
+            name: String(observation!.worker.title),
+            exact: true,
+          }),
         ).toBeVisible();
         const accessibleWorker = await input.api.get<Row>(
           `/api/issues/${encodeURIComponent(observation!.worker.identifier ?? input.workerId)}`,

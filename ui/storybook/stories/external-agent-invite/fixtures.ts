@@ -8,7 +8,8 @@ export const externalInvitePrompt = buildAgentOnboardingPrompt({
 
 export function dotInvitePrompt(generation = 1) {
   const current = buildDotSetupPrompt({
-    companyId: "company-storybook", agentId: "dot-storybook",
+    companyId: "company-storybook",
+    agentId: "dot-storybook",
     resourceUrl: "https://taskcore.example/mcp/runner/dot",
     pairingCode: `STORYBOOK-NOT-A-REAL-CODE-${generation}`,
     expiresAt: "15 minutes after this invitation is created",

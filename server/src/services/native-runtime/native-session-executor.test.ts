@@ -7179,11 +7179,9 @@ describe("native terminal-turn accounting", () => {
     },
   );
   beforeEach(() =>
-    vi
-      .spyOn(issueServiceModule, "issueService")
-      .mockReturnValue({
-        update: vi.fn(async () => ({ status: "blocked", statusVersion: 1 })),
-      } as unknown as ReturnType<typeof issueServiceModule.issueService>),
+    vi.spyOn(issueServiceModule, "issueService").mockReturnValue({
+      update: vi.fn(async () => ({ status: "blocked", statusVersion: 1 })),
+    } as unknown as ReturnType<typeof issueServiceModule.issueService>),
   );
   afterEach(() => vi.restoreAllMocks());
   it.each([

@@ -101,11 +101,9 @@ for (const mobile of [false, true]) {
     }
     const panel = mobile
       ? page.getByTestId("mobile-task-side-panel")
-      : page
-          .locator("aside")
-          .filter({
-            has: page.getByRole("tab", { name: "Artifacts", exact: true }),
-          });
+      : page.locator("aside").filter({
+          has: page.getByRole("tab", { name: "Artifacts", exact: true }),
+        });
     if (mobile)
       await panel
         .getByRole("button", { name: /^Switch tabs, \d+ open$/ })

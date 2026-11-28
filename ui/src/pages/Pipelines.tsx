@@ -1,8 +1,18 @@
 import { interactionReadinessRefetchInterval } from "@/lib/issue-thread-interactions";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { groupWarningsByStage, LOW_TRUST_REVIEW_PRESET } from "@taskcore/shared";
+import {
+  groupWarningsByStage,
+  LOW_TRUST_REVIEW_PRESET,
+} from "@taskcore/shared";
 import type {
   Agent,
   AskUserQuestionsAnswer,
@@ -22,7 +32,36 @@ import type {
   RequestConfirmationInteraction,
   SuggestTasksInteraction,
 } from "@taskcore/shared";
-import { AlertTriangle, ArrowUpDown, ArrowUpRight, BookOpenText, Check, ChevronDown, ChevronRight, ChevronUp, CircleDot, Download, ExternalLink, FileText, GitBranch, Hexagon, Image as ImageIcon, Info, Layers, List, ListTree, Loader2, MessageSquare, MoreHorizontal, Package, Plus, Search, Settings, Trash2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  ArrowUpRight,
+  BookOpenText,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleDot,
+  Download,
+  ExternalLink,
+  FileText,
+  GitBranch,
+  Hexagon,
+  Image as ImageIcon,
+  Info,
+  Layers,
+  List,
+  ListTree,
+  Loader2,
+  MessageSquare,
+  MoreHorizontal,
+  Package,
+  Plus,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
 import { TaskcoreIcon } from "../components/icons/taskcore-icon";
 import {
   DndContext,
@@ -35,7 +74,11 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -55,13 +98,27 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Link, useLocation, useNavigate, useParams } from "@/lib/router";
 import { ApiError } from "../api/client";
 import { activityApi, type RunForIssue } from "../api/activity";
-import { heartbeatsApi, type ActiveRunForIssue, type LiveRunForIssue } from "../api/heartbeats";
+import {
+  heartbeatsApi,
+  type ActiveRunForIssue,
+  type LiveRunForIssue,
+} from "../api/heartbeats";
 import {
   pipelinesApi,
   type PipelineAttentionFeed,
@@ -97,8 +154,17 @@ import { PipelineWorkReferences } from "../components/PipelineWorkReferences";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { useToastActions } from "../context/ToastContext";
-import { assigneeValueFromSelection, parseAssigneeValue, suggestedCommentAssigneeValue } from "../lib/assignees";
-import { buildCompanyUserInlineOptions, buildCompanyUserLabelMap, buildCompanyUserProfileMap, isAgentTaskTarget } from "../lib/company-members";
+import {
+  assigneeValueFromSelection,
+  parseAssigneeValue,
+  suggestedCommentAssigneeValue,
+} from "../lib/assignees";
+import {
+  buildCompanyUserInlineOptions,
+  buildCompanyUserLabelMap,
+  buildCompanyUserProfileMap,
+  isAgentTaskTarget,
+} from "../lib/company-members";
 import { useStandardMarkdownMentionOptions } from "../hooks/useStandardMarkdownMentionOptions";
 import {
   displayPipelineItemFields,
@@ -111,22 +177,46 @@ import {
   pipelineConversationStarterAssigneeValue,
   splitPipelineItemFields,
 } from "../lib/pipeline-item-detail";
-import { extractWorkReferences, referenceFieldKeys } from "../lib/pipeline-references";
+import {
+  extractWorkReferences,
+  referenceFieldKeys,
+} from "../lib/pipeline-references";
 import { pieceNounPlural, readStageBreakdown } from "../lib/pipeline-breakdown";
-import { hasBlockingShortcutDialog, isKeyboardShortcutTextInputTarget } from "../lib/keyboardShortcuts";
-import { formatLearningEvent, groupLearningEventsByDay } from "../lib/pipeline-learnings";
-import { getPipelineStageColumnTone, pipelineStageAutomationSettingsHref } from "../lib/pipeline-stage-presentation";
+import {
+  hasBlockingShortcutDialog,
+  isKeyboardShortcutTextInputTarget,
+} from "../lib/keyboardShortcuts";
+import {
+  formatLearningEvent,
+  groupLearningEventsByDay,
+} from "../lib/pipeline-learnings";
+import {
+  getPipelineStageColumnTone,
+  pipelineStageAutomationSettingsHref,
+} from "../lib/pipeline-stage-presentation";
 import { queryKeys } from "../lib/queryKeys";
 import { keepPreviousDataForSameQueryTail } from "../lib/query-placeholder-data";
 import { useProjectOrder } from "../hooks/useProjectOrder";
-import { shouldDisableRerunForPermission, type LivenessRetryKind } from "../lib/pipeline-liveness";
+import {
+  shouldDisableRerunForPermission,
+  type LivenessRetryKind,
+} from "../lib/pipeline-liveness";
 import { cn, formatNumber, relativeTime } from "../lib/utils";
 import { issueStatusText, issueStatusTextDefault } from "../lib/status-colors";
 import { formatBytes } from "../lib/issue-output";
-import { createIssueDetailPath, withIssueDetailHeaderSeed } from "../lib/issueDetailBreadcrumb";
-import { resolveIssueActiveRun, shouldTrackIssueActiveRun } from "../lib/issueActiveRun";
+import {
+  createIssueDetailPath,
+  withIssueDetailHeaderSeed,
+} from "../lib/issueDetailBreadcrumb";
+import {
+  resolveIssueActiveRun,
+  shouldTrackIssueActiveRun,
+} from "../lib/issueActiveRun";
 import { extractIssueTimelineEvents } from "../lib/issue-timeline-events";
-import { applyLocalQueuedIssueCommentState, isQueuedIssueComment } from "../lib/optimistic-issue-comments";
+import {
+  applyLocalQueuedIssueCommentState,
+  isQueuedIssueComment,
+} from "../lib/optimistic-issue-comments";
 import type { IssueChatComment } from "../lib/issue-chat-messages";
 import { Badge } from "@/components/ui/badge";
 
@@ -135,9 +225,14 @@ type PipelineConversationActionableInteraction =
   | RequestConfirmationInteraction
   | RequestCheckboxConfirmationInteraction;
 
-type PipelineBoardAutomationAgent = Pick<Agent, "id" | "name" | "icon" | "urlKey">;
+type PipelineBoardAutomationAgent = Pick<
+  Agent,
+  "id" | "name" | "icon" | "urlKey"
+>;
 
-export function normalizePipelineConversationComments(value: unknown): IssueChatComment[] {
+export function normalizePipelineConversationComments(
+  value: unknown,
+): IssueChatComment[] {
   return Array.isArray(value) ? value : [];
 }
 
@@ -158,7 +253,7 @@ function resolveRunningPipelineConversationRun(
 ) {
   return activeRun?.status === "running"
     ? activeRun
-    : (liveRuns ?? []).find((run) => run.status === "running") ?? null;
+    : ((liveRuns ?? []).find((run) => run.status === "running") ?? null);
 }
 
 type FieldErrors = Record<string, string>;
@@ -168,14 +263,22 @@ let draftCounter = 0;
 
 function newDraftRow(expanded = true): DraftRow {
   draftCounter += 1;
-  return { id: `draft-${draftCounter}`, expanded, values: {}, serverError: null };
+  return {
+    id: `draft-${draftCounter}`,
+    expanded,
+    values: {},
+    serverError: null,
+  };
 }
 
 function isBlank(value: string | undefined) {
   return !value || value.trim().length === 0;
 }
 
-export function validateDraftRows(rows: DraftRow[], fields: PipelineIntakeField[]): RowErrors {
+export function validateDraftRows(
+  rows: DraftRow[],
+  fields: PipelineIntakeField[],
+): RowErrors {
   const errors: RowErrors = {};
   for (const row of rows) {
     const rowErrors: FieldErrors = {};
@@ -191,7 +294,10 @@ export function validateDraftRows(rows: DraftRow[], fields: PipelineIntakeField[
   return errors;
 }
 
-export function buildBatchPayload(rows: DraftRow[], fields: PipelineIntakeField[]) {
+export function buildBatchPayload(
+  rows: DraftRow[],
+  fields: PipelineIntakeField[],
+) {
   return rows.map((row) => {
     const title = row.values.title?.trim() ?? "";
     const itemFields: Record<string, unknown> = {};
@@ -206,12 +312,17 @@ export function buildBatchPayload(rows: DraftRow[], fields: PipelineIntakeField[
   });
 }
 
-export function plainBatchError(result: Extract<PipelineBatchIngestResult, { ok: false }>) {
+export function plainBatchError(
+  result: Extract<PipelineBatchIngestResult, { ok: false }>,
+) {
   const details = result.error?.details ?? {};
   if (details.code === "required_field" && typeof details.label === "string") {
     return `${details.label} is required.`;
   }
-  if (details.code === "invalid_select_value" && typeof details.label === "string") {
+  if (
+    details.code === "invalid_select_value" &&
+    typeof details.label === "string"
+  ) {
     return `${details.label} needs one of the available choices.`;
   }
   if (details.code === "duplicate_batch_key") {
@@ -220,7 +331,10 @@ export function plainBatchError(result: Extract<PipelineBatchIngestResult, { ok:
   if (details.code === "blocker_cycle") {
     return "This item waits on another row that also waits on it.";
   }
-  if (typeof result.error?.message === "string" && result.error.message.trim()) {
+  if (
+    typeof result.error?.message === "string" &&
+    result.error.message.trim()
+  ) {
     return result.error.message.replace(/^Pipeline\s+/i, "");
   }
   return "This item needs attention before it can be submitted.";
@@ -232,9 +346,12 @@ function itemCountLabel(count: number) {
 
 function currentStageAutomation(stage: PipelineStage) {
   const onEnter = stage.config?.onEnter;
-  if (!onEnter || typeof onEnter !== "object" || Array.isArray(onEnter)) return null;
+  if (!onEnter || typeof onEnter !== "object" || Array.isArray(onEnter))
+    return null;
   const config = onEnter as Record<string, unknown>;
-  return config.type === "run_routine" && typeof config.routineId === "string" && config.routineId.trim()
+  return config.type === "run_routine" &&
+    typeof config.routineId === "string" &&
+    config.routineId.trim()
     ? { routineId: config.routineId }
     : null;
 }
@@ -243,13 +360,22 @@ function readNonEmptyConfigString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-export function readPipelineStageAutomationAssigneeAgentId(stage: Pick<PipelineStage, "config">) {
+export function readPipelineStageAutomationAssigneeAgentId(
+  stage: Pick<PipelineStage, "config">,
+) {
   const config = stage.config;
-  if (!config || typeof config !== "object" || Array.isArray(config)) return null;
+  if (!config || typeof config !== "object" || Array.isArray(config))
+    return null;
 
   const automation = config.automation;
-  if (automation && typeof automation === "object" && !Array.isArray(automation)) {
-    const assigneeAgentId = readNonEmptyConfigString((automation as Record<string, unknown>).assigneeAgentId);
+  if (
+    automation &&
+    typeof automation === "object" &&
+    !Array.isArray(automation)
+  ) {
+    const assigneeAgentId = readNonEmptyConfigString(
+      (automation as Record<string, unknown>).assigneeAgentId,
+    );
     if (assigneeAgentId) return assigneeAgentId;
   }
 
@@ -266,19 +392,22 @@ function RetryMetric({
   tone?: "default" | "warning";
 }) {
   return (
-    <div className={cn(
-      "rounded-sm border px-3 py-2",
-      tone === "warning"
-        ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100"
-        : "border-border bg-background text-foreground",
-    )}>
+    <div
+      className={cn(
+        "rounded-sm border px-3 py-2",
+        tone === "warning"
+          ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100"
+          : "border-border bg-background text-foreground",
+      )}
+    >
       <div className="text-base font-semibold">{formatNumber(value)}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   );
 }
 
-type RetryCleanupId = keyof PipelineAutomationRetryCleanupOptions | "keepAuditHistory";
+type RetryCleanupId =
+  keyof PipelineAutomationRetryCleanupOptions | "keepAuditHistory";
 
 function retryCleanupItems(plan: PipelineAutomationRetryPlan): Array<{
   id: RetryCleanupId;
@@ -292,7 +421,8 @@ function retryCleanupItems(plan: PipelineAutomationRetryPlan): Array<{
     {
       id: "retireDirectChildren",
       label: "Retire direct child items",
-      description: "Hide child outputs from normal pipeline boards and parent rollups.",
+      description:
+        "Hide child outputs from normal pipeline boards and parent rollups.",
       count: plan.effectCounts.directChildren,
       disabled: plan.effectCounts.directChildren === 0,
     },
@@ -306,14 +436,16 @@ function retryCleanupItems(plan: PipelineAutomationRetryPlan): Array<{
     {
       id: "cancelLinkedAutomationIssues",
       label: "Cancel linked automation tasks",
-      description: "Cancel unfinished automation tasks superseded by the fresh retry.",
+      description:
+        "Cancel unfinished automation tasks superseded by the fresh retry.",
       count: plan.effectCounts.linkedAutomationIssues,
       disabled: plan.effectCounts.linkedAutomationIssues === 0,
     },
     {
       id: "keepAuditHistory",
       label: "Keep audit trail visible in item history",
-      description: "Record retry and retired outputs as history instead of deleting records.",
+      description:
+        "Record retry and retired outputs as history instead of deleting records.",
       required: true,
       disabled: true,
     },
@@ -322,13 +454,17 @@ function retryCleanupItems(plan: PipelineAutomationRetryPlan): Array<{
 
 function selectedCleanupIds(plan: PipelineAutomationRetryPlan) {
   const selected = new Set<string>(["keepAuditHistory"]);
-  if (plan.defaultCleanup.retireDirectChildren) selected.add("retireDirectChildren");
+  if (plan.defaultCleanup.retireDirectChildren)
+    selected.add("retireDirectChildren");
   if (plan.defaultCleanup.retireDescendants) selected.add("retireDescendants");
-  if (plan.defaultCleanup.cancelLinkedAutomationIssues) selected.add("cancelLinkedAutomationIssues");
+  if (plan.defaultCleanup.cancelLinkedAutomationIssues)
+    selected.add("cancelLinkedAutomationIssues");
   return selected;
 }
 
-function retryCleanupFromIds(ids: Set<string>): PipelineAutomationRetryCleanupOptions {
+function retryCleanupFromIds(
+  ids: Set<string>,
+): PipelineAutomationRetryCleanupOptions {
   return {
     retireDirectChildren: ids.has("retireDirectChildren"),
     retireDescendants: ids.has("retireDescendants"),
@@ -337,11 +473,18 @@ function retryCleanupFromIds(ids: Set<string>): PipelineAutomationRetryCleanupOp
 }
 
 function retryPrimaryActionLabel(plan: PipelineAutomationRetryPlan) {
-  const retiredOutputCount = plan.effectCounts.directChildren + plan.effectCounts.descendants;
-  if (retiredOutputCount > 0 && (plan.defaultCleanup.retireDirectChildren || plan.defaultCleanup.retireDescendants)) {
+  const retiredOutputCount =
+    plan.effectCounts.directChildren + plan.effectCounts.descendants;
+  if (
+    retiredOutputCount > 0 &&
+    (plan.defaultCleanup.retireDirectChildren ||
+      plan.defaultCleanup.retireDescendants)
+  ) {
     return `Retry and retire ${formatNumber(retiredOutputCount)} ${retiredOutputCount === 1 ? "item" : "items"}`;
   }
-  return plan.scope === "previous_stage" ? "Retry previous step" : "Re-run this step";
+  return plan.scope === "previous_stage"
+    ? "Retry previous step"
+    : "Re-run this step";
 }
 
 export function Pipelines() {
@@ -350,7 +493,8 @@ export function Pipelines() {
   const pipelineId = params.pipelineId ?? null;
   const addMode = Boolean(pipelineId && location.pathname.endsWith("/add"));
 
-  if (pipelineId && addMode) return <PipelineAddItems pipelineId={pipelineId} />;
+  if (pipelineId && addMode)
+    return <PipelineAddItems pipelineId={pipelineId} />;
   if (pipelineId) return <PipelineBoard pipelineId={pipelineId} />;
   return <PipelinesIndex />;
 }
@@ -369,7 +513,9 @@ export interface PipelineTableRow {
   expanded: boolean;
 }
 
-function connectionId(ref: PipelineConnectionRef | null | undefined): string | null {
+function connectionId(
+  ref: PipelineConnectionRef | null | undefined,
+): string | null {
   if (!ref) return null;
   if (typeof ref === "string") return ref;
   return (
@@ -381,12 +527,16 @@ function connectionId(ref: PipelineConnectionRef | null | undefined): string | n
   );
 }
 
-function connectionListIds(refs: PipelineConnectionRef[] | null | undefined): string[] {
+function connectionListIds(
+  refs: PipelineConnectionRef[] | null | undefined,
+): string[] {
   if (!Array.isArray(refs)) return [];
   return refs.map(connectionId).filter((id): id is string => Boolean(id));
 }
 
-function downstreamPipelineIds(connections: PipelineConnections | null | undefined): string[] {
+function downstreamPipelineIds(
+  connections: PipelineConnections | null | undefined,
+): string[] {
   if (!connections) return [];
 
   const ids = [
@@ -416,7 +566,9 @@ function pipelineInMotionCount(pipeline: PipelineListItem) {
   return pipeline.inMotionCount ?? 0;
 }
 
-function descendantActiveWorkCount(value: { descendantActiveWorkCount?: number | null }) {
+function descendantActiveWorkCount(value: {
+  descendantActiveWorkCount?: number | null;
+}) {
   return value.descendantActiveWorkCount ?? 0;
 }
 
@@ -425,13 +577,18 @@ function formatLiveDownstream(count: number) {
 }
 
 function pipelineActivityTime(pipeline: PipelineListItem) {
-  return pipeline.lastActivityAt ?? pipeline.updatedAt ?? pipeline.createdAt ?? null;
+  return (
+    pipeline.lastActivityAt ?? pipeline.updatedAt ?? pipeline.createdAt ?? null
+  );
 }
 
-type PipelineSortField = "name" | "activity" | "review" | "inMotion" | "openItems";
+type PipelineSortField =
+  "name" | "activity" | "review" | "inMotion" | "openItems";
 type PipelineSortDir = "asc" | "desc";
 
-const PIPELINE_SORT_OPTIONS: ReadonlyArray<readonly [PipelineSortField, string]> = [
+const PIPELINE_SORT_OPTIONS: ReadonlyArray<
+  readonly [PipelineSortField, string]
+> = [
   ["name", "Name"],
   ["activity", "Last activity"],
   ["review", "Most to review"],
@@ -439,17 +596,24 @@ const PIPELINE_SORT_OPTIONS: ReadonlyArray<readonly [PipelineSortField, string]>
   ["openItems", "Most open items"],
 ];
 
-function comparePipelinesBySort(field: PipelineSortField, dir: PipelineSortDir) {
+function comparePipelinesBySort(
+  field: PipelineSortField,
+  dir: PipelineSortDir,
+) {
   const factor = dir === "asc" ? 1 : -1;
   return (left: PipelineListItem, right: PipelineListItem) => {
     let cmp = 0;
     switch (field) {
       case "name":
-        cmp = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+        cmp = left.name.localeCompare(right.name, undefined, {
+          sensitivity: "base",
+        });
         break;
       case "activity": {
-        const leftTime = new Date(pipelineActivityTime(left) ?? 0).getTime() || 0;
-        const rightTime = new Date(pipelineActivityTime(right) ?? 0).getTime() || 0;
+        const leftTime =
+          new Date(pipelineActivityTime(left) ?? 0).getTime() || 0;
+        const rightTime =
+          new Date(pipelineActivityTime(right) ?? 0).getTime() || 0;
         cmp = leftTime - rightTime;
         break;
       }
@@ -463,14 +627,18 @@ function comparePipelinesBySort(field: PipelineSortField, dir: PipelineSortDir) 
         cmp = pipelineOpenItemCount(left) - pipelineOpenItemCount(right);
         break;
     }
-    if (cmp === 0) cmp = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+    if (cmp === 0)
+      cmp = left.name.localeCompare(right.name, undefined, {
+        sensitivity: "base",
+      });
     return cmp * factor;
   };
 }
 
 function compareByInputOrder(order: Map<string, number>) {
   return (left: PipelineListItem, right: PipelineListItem) =>
-    (order.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.id) ?? Number.MAX_SAFE_INTEGER);
+    (order.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+    (order.get(right.id) ?? Number.MAX_SAFE_INTEGER);
 }
 
 export function pipelinesHaveConnectionData(pipelines: PipelineListItem[]) {
@@ -494,13 +662,23 @@ export function buildPipelineTableRows(
     }));
   }
 
-  const pipelinesById = new Map(pipelines.map((pipeline) => [pipeline.id, pipeline]));
-  const inputOrder = new Map(pipelines.map((pipeline, index) => [pipeline.id, index]));
+  const pipelinesById = new Map(
+    pipelines.map((pipeline) => [pipeline.id, pipeline]),
+  );
+  const inputOrder = new Map(
+    pipelines.map((pipeline, index) => [pipeline.id, index]),
+  );
   const parentByChild = new Map<string, string>();
 
   for (const pipeline of pipelines) {
-    const downstreamId = downstreamPipelineIds(pipeline.connections).find((id) => pipelinesById.has(id));
-    if (downstreamId && downstreamId !== pipeline.id && !parentByChild.has(downstreamId)) {
+    const downstreamId = downstreamPipelineIds(pipeline.connections).find(
+      (id) => pipelinesById.has(id),
+    );
+    if (
+      downstreamId &&
+      downstreamId !== pipeline.id &&
+      !parentByChild.has(downstreamId)
+    ) {
       parentByChild.set(downstreamId, pipeline.id);
     }
   }
@@ -529,7 +707,11 @@ export function buildPipelineTableRows(
     }
   }
 
-  function visit(pipeline: PipelineListItem, depth: number, stack: Set<string>) {
+  function visit(
+    pipeline: PipelineListItem,
+    depth: number,
+    stack: Set<string>,
+  ) {
     if (visited.has(pipeline.id) || stack.has(pipeline.id)) return;
     visited.add(pipeline.id);
 
@@ -538,7 +720,9 @@ export function buildPipelineTableRows(
     rows.push({
       pipeline,
       depth,
-      parentPipelineName: parentId ? pipelinesById.get(parentId)?.name ?? null : null,
+      parentPipelineName: parentId
+        ? (pipelinesById.get(parentId)?.name ?? null)
+        : null,
       hasChildren: children.length > 0,
       expanded: !collapsed.has(pipeline.id),
     });
@@ -577,19 +761,28 @@ function formatPipelineActivity(value: string | Date | null) {
   const diffMinutes = Math.round(diffSeconds / 60);
   if (diffMinutes < 60) return `${diffMinutes} min ago`;
   const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return diffHours === 1 ? "1 hr ago" : `${diffHours} hr ago`;
+  if (diffHours < 24)
+    return diffHours === 1 ? "1 hr ago" : `${diffHours} hr ago`;
   const diffDays = Math.round(diffHours / 24);
   if (diffDays === 1) return "yesterday";
   if (diffDays < 7) return `${diffDays} days ago`;
   if (diffDays < 14) return "last week";
   if (diffDays < 30) return `${Math.round(diffDays / 7)} weeks ago`;
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return new Date(value).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
 }
 
-function PipelineStatusChip({ archivedAt }: { archivedAt: Date | string | null }) {
+function PipelineStatusChip({
+  archivedAt,
+}: {
+  archivedAt: Date | string | null;
+}) {
   const paused = Boolean(archivedAt);
   return (
-    <Badge variant="outline"
+    <Badge
+      variant="outline"
       className={cn(
         "font-semibold",
         paused
@@ -619,16 +812,21 @@ export function PipelinesIndexTable({
   search,
   onSearchChange,
 }: PipelinesIndexTableProps) {
-  const [collapsedPipelineIds, setCollapsedPipelineIds] = useState<Set<string>>(() => new Set());
+  const [collapsedPipelineIds, setCollapsedPipelineIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [sortField, setSortField] = useState<PipelineSortField>("name");
   const [sortDir, setSortDir] = useState<PipelineSortDir>("asc");
   const filteredPipelines = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return pipelines;
-    return pipelines.filter((pipeline) => pipeline.name.toLowerCase().includes(q));
+    return pipelines.filter((pipeline) =>
+      pipeline.name.toLowerCase().includes(q),
+    );
   }, [pipelines, search]);
   const sortedPipelines = useMemo(
-    () => [...filteredPipelines].sort(comparePipelinesBySort(sortField, sortDir)),
+    () =>
+      [...filteredPipelines].sort(comparePipelinesBySort(sortField, sortDir)),
     [filteredPipelines, sortField, sortDir],
   );
   const effectiveViewMode = connectionsAvailable ? viewMode : "flat";
@@ -705,7 +903,12 @@ export function PipelinesIndexTable({
 
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" title="Sort">
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-8 w-8 shrink-0"
+                title="Sort"
+              >
                 <ArrowUpDown className="h-3.5 w-3.5" />
               </Button>
             </PopoverTrigger>
@@ -717,13 +920,17 @@ export function PipelinesIndexTable({
                     type="button"
                     className={cn(
                       "flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-sm",
-                      sortField === field ? "bg-accent/50 text-foreground" : "text-muted-foreground hover:bg-accent/50",
+                      sortField === field
+                        ? "bg-accent/50 text-foreground"
+                        : "text-muted-foreground hover:bg-accent/50",
                     )}
                     onClick={() => selectSort(field)}
                   >
                     <span>{label}</span>
                     {sortField === field && (
-                      <span className="text-xs text-muted-foreground">{sortDir === "asc" ? "↑" : "↓"}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {sortDir === "asc" ? "↑" : "↓"}
+                      </span>
                     )}
                   </button>
                 ))}
@@ -751,22 +958,41 @@ export function PipelinesIndexTable({
               {rows.map((row) => {
                 const attentionCount = pipelineAttentionCount(row.pipeline);
                 const inMotionCount = pipelineInMotionCount(row.pipeline);
-                const liveDownstreamCount = descendantActiveWorkCount(row.pipeline);
+                const liveDownstreamCount = descendantActiveWorkCount(
+                  row.pipeline,
+                );
                 return (
-                  <tr key={row.pipeline.id} className="h-10 border-b border-border/70">
+                  <tr
+                    key={row.pipeline.id}
+                    className="h-10 border-b border-border/70"
+                  >
                     <td className="pl-3 pr-4">
-                      <div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: row.depth * 28 }}>
+                      <div
+                        className="flex min-w-0 items-center gap-2"
+                        style={{ paddingLeft: row.depth * 28 }}
+                      >
                         {row.hasChildren ? (
                           <button
                             type="button"
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                            aria-label={row.expanded ? `Collapse ${row.pipeline.name}` : `Expand ${row.pipeline.name}`}
+                            aria-label={
+                              row.expanded
+                                ? `Collapse ${row.pipeline.name}`
+                                : `Expand ${row.pipeline.name}`
+                            }
                             onClick={() => togglePipeline(row.pipeline.id)}
                           >
-                            {row.expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                            {row.expanded ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
                           </button>
                         ) : (
-                          <span className="h-6 w-6 shrink-0" aria-hidden="true" />
+                          <span
+                            className="h-6 w-6 shrink-0"
+                            aria-hidden="true"
+                          />
                         )}
                         <div className="min-w-0">
                           <Link
@@ -776,9 +1002,13 @@ export function PipelinesIndexTable({
                             {row.pipeline.name}
                           </Link>
                           {row.parentPipelineName ? (
-                            <span className="ml-2 text-muted-foreground">under {row.parentPipelineName}</span>
+                            <span className="ml-2 text-muted-foreground">
+                              under {row.parentPipelineName}
+                            </span>
                           ) : row.pipeline.description ? (
-                            <span className="ml-2 text-muted-foreground">- {row.pipeline.description}</span>
+                            <span className="ml-2 text-muted-foreground">
+                              - {row.pipeline.description}
+                            </span>
                           ) : null}
                         </div>
                       </div>
@@ -787,7 +1017,10 @@ export function PipelinesIndexTable({
                       <div className="flex items-center gap-3 whitespace-nowrap">
                         {attentionCount > 0 ? (
                           <span className="inline-flex items-center gap-1.5 font-semibold text-red-700 dark:text-red-400">
-                            <span className="h-2 w-2 rounded-full bg-red-600" aria-hidden="true" />
+                            <span
+                              className="h-2 w-2 rounded-full bg-red-600"
+                              aria-hidden="true"
+                            />
                             {formatNumber(attentionCount)} to review
                           </span>
                         ) : null}
@@ -798,22 +1031,36 @@ export function PipelinesIndexTable({
                         ) : null}
                         {liveDownstreamCount > 0 ? (
                           <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                              aria-hidden="true"
+                            />
                             {formatLiveDownstream(liveDownstreamCount)}
                           </span>
                         ) : null}
                       </div>
                     </td>
-                    <td className="px-4 text-muted-foreground">{formatOpenItems(pipelineOpenItemCount(row.pipeline))}</td>
-                    <td className="px-4"><PipelineStatusChip archivedAt={row.pipeline.archivedAt} /></td>
-                    <td className="px-4 text-muted-foreground">{formatPipelineActivity(pipelineActivityTime(row.pipeline))}</td>
+                    <td className="px-4 text-muted-foreground">
+                      {formatOpenItems(pipelineOpenItemCount(row.pipeline))}
+                    </td>
+                    <td className="px-4">
+                      <PipelineStatusChip
+                        archivedAt={row.pipeline.archivedAt}
+                      />
+                    </td>
+                    <td className="px-4 text-muted-foreground">
+                      {formatPipelineActivity(
+                        pipelineActivityTime(row.pipeline),
+                      )}
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
           <p className="mt-4 text-sm text-muted-foreground">
-            Showing {formatNumber(rows.length)} of {formatNumber(filteredPipelines.length)}.
+            Showing {formatNumber(rows.length)} of{" "}
+            {formatNumber(filteredPipelines.length)}.
           </p>
         </div>
       )}
@@ -857,12 +1104,18 @@ function NewPipelineDialog({
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>New pipeline</DialogTitle>
-            <DialogDescription>Name the pipeline and add a short description.</DialogDescription>
+            <DialogDescription>
+              Name the pipeline and add a short description.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <label className="block space-y-1.5 text-sm font-medium">
               <span>Name</span>
-              <Input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
+              <Input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                autoFocus
+              />
             </label>
             <label className="block space-y-1.5 text-sm font-medium">
               <span>Description</span>
@@ -875,7 +1128,12 @@ function NewPipelineDialog({
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={pending}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={pending || !name.trim()}>
@@ -910,7 +1168,9 @@ function PipelinesIndex() {
   useEffect(() => setBreadcrumbs([{ label: "Pipelines" }]), [setBreadcrumbs]);
 
   const pipelinesQuery = useQuery({
-    queryKey: selectedCompanyId ? queryKeys.pipelines.list(selectedCompanyId) : ["pipelines", "missing-company"],
+    queryKey: selectedCompanyId
+      ? queryKeys.pipelines.list(selectedCompanyId)
+      : ["pipelines", "missing-company"],
     queryFn: () => pipelinesApi.list(selectedCompanyId!),
     enabled: Boolean(selectedCompanyId),
   });
@@ -936,14 +1196,20 @@ function PipelinesIndex() {
       }
     },
     onSuccess: async (pipeline) => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(selectedCompanyId!) });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.list(selectedCompanyId!),
+      });
       setNewPipelineOpen(false);
       navigate(`/pipelines/${pipeline.id}/settings`);
     },
   });
 
   if (!selectedCompanyId) {
-    return <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">Select an organization to view pipelines.</div>;
+    return (
+      <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">
+        Select an organization to view pipelines.
+      </div>
+    );
   }
   if (pipelinesQuery.isLoading) return <PageSkeleton />;
 
@@ -954,10 +1220,14 @@ function PipelinesIndex() {
     <div className="w-full max-w-6xl px-6 py-8">
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Work</p>
+          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
+            Work
+          </p>
           <h1 className="text-2xl font-semibold text-foreground">Pipelines</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {formatNumber(pipelines.length)} pipeline{pipelines.length === 1 ? "" : "s"}. Connected ones are grouped from upstream work into downstream work.
+            {formatNumber(pipelines.length)} pipeline
+            {pipelines.length === 1 ? "" : "s"}. Connected ones are grouped from
+            upstream work into downstream work.
           </p>
         </div>
         <Button onClick={() => setNewPipelineOpen(true)}>
@@ -967,7 +1237,9 @@ function PipelinesIndex() {
       </div>
 
       {pipelinesQuery.error ? (
-        <p className="mb-4 text-sm text-destructive">Could not load pipelines.</p>
+        <p className="mb-4 text-sm text-destructive">
+          Could not load pipelines.
+        </p>
       ) : null}
 
       {pipelines.length === 0 && !pipelinesQuery.error ? (
@@ -996,7 +1268,11 @@ function PipelinesIndex() {
         }}
         onSubmit={(data) => createPipeline.mutate(data)}
         pending={createPipeline.isPending}
-        error={createPipeline.error ? "Could not create the pipeline. Try a different name." : null}
+        error={
+          createPipeline.error
+            ? "Could not create the pipeline. Try a different name."
+            : null
+        }
       />
     </div>
   );
@@ -1015,11 +1291,16 @@ type BoardCase = PipelineCase & {
   parentCase?: PipelineCaseParentSummary | null;
 };
 
-type PipelineTransitionEdge = { fromStageId: string; toStageId: string; label?: string | null };
+type PipelineTransitionEdge = {
+  fromStageId: string;
+  toStageId: string;
+  label?: string | null;
+};
 type PipelineBoardGroupBy = "none" | "builtFor";
 
 const PIPELINE_BOARD_UNGROUPED_KEY = "__ungrouped";
-const PIPELINE_BOARD_GROUP_BY_STORAGE_PREFIX = "taskcore.pipelineBoard.groupBy.";
+const PIPELINE_BOARD_GROUP_BY_STORAGE_PREFIX =
+  "taskcore.pipelineBoard.groupBy.";
 
 function asText(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -1032,7 +1313,12 @@ function asBoardBoolean(value: unknown): boolean {
   if (typeof value === "number") return value > 0;
   if (typeof value === "string") {
     const normalized = value.trim().toLowerCase();
-    return normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "on";
+    return (
+      normalized === "true" ||
+      normalized === "1" ||
+      normalized === "yes" ||
+      normalized === "on"
+    );
   }
   return false;
 }
@@ -1071,7 +1357,8 @@ export function getCaseTitle(caseItem: BoardCase) {
 }
 
 export function isWorkingCase(caseItem: BoardCase) {
-  if (caseItem.activeWork && typeof caseItem.activeWork === "object") return true;
+  if (caseItem.activeWork && typeof caseItem.activeWork === "object")
+    return true;
   const fields = caseItem.fields ?? {};
   return (
     asBoardBoolean(fields.activeWork) ||
@@ -1132,7 +1419,10 @@ export function isGuardedTransitionAllowed(
   if (sourceStageId === targetStageId) return true;
 
   for (const transition of transitions) {
-    if (transition.fromStageId === sourceStageId && transition.toStageId === targetStageId) {
+    if (
+      transition.fromStageId === sourceStageId &&
+      transition.toStageId === targetStageId
+    ) {
       return true;
     }
   }
@@ -1148,7 +1438,9 @@ export function resolvePipelineTargetStageId(
   return caseToColumnId.get(overId) ?? null;
 }
 
-export function parsePipelineBoardGroupBy(value: unknown): PipelineBoardGroupBy {
+export function parsePipelineBoardGroupBy(
+  value: unknown,
+): PipelineBoardGroupBy {
   return value === "builtFor" ? "builtFor" : "none";
 }
 
@@ -1167,7 +1459,9 @@ export function readStoredPipelineBoardGroupBy(
 ) {
   if (!storage) return "none";
   try {
-    return parsePipelineBoardGroupBy(storage.getItem(pipelineBoardGroupByStorageKey(pipelineId)));
+    return parsePipelineBoardGroupBy(
+      storage.getItem(pipelineBoardGroupByStorageKey(pipelineId)),
+    );
   } catch {
     return "none";
   }
@@ -1186,20 +1480,27 @@ export function writeStoredPipelineBoardGroupBy(
 }
 
 export function groupCasesByBuiltFor(cases: BoardCase[]) {
-  const groups = new Map<string, {
-    key: string;
-    label: string;
-    href: string | null;
-    cases: BoardCase[];
-  }>();
+  const groups = new Map<
+    string,
+    {
+      key: string;
+      label: string;
+      href: string | null;
+      cases: BoardCase[];
+    }
+  >();
 
   for (const caseItem of cases) {
     const parent = caseItem.parentCase;
     const key = parent?.case.id ?? PIPELINE_BOARD_UNGROUPED_KEY;
     const group = groups.get(key) ?? {
       key,
-      label: parent ? `${parent.pipeline.name}: ${parent.case.title}` : "No built-for item",
-      href: parent ? `/pipelines/${parent.case.pipelineId}/items/${parent.case.id}` : null,
+      label: parent
+        ? `${parent.pipeline.name}: ${parent.case.title}`
+        : "No built-for item",
+      href: parent
+        ? `/pipelines/${parent.case.pipelineId}/items/${parent.case.id}`
+        : null,
       cases: [],
     };
     group.cases.push(caseItem);
@@ -1257,31 +1558,47 @@ function PipelineCaseCard({
         <p className="font-medium leading-snug text-foreground">{title}</p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {isWorking ? (
-            <Badge variant="outline" className="relative border-emerald-400/40 bg-emerald-50 text-(length:--text-nano) text-emerald-700 dark:border-emerald-300/30 dark:bg-emerald-900/30 dark:text-emerald-300">
+            <Badge
+              variant="outline"
+              className="relative border-emerald-400/40 bg-emerald-50 text-(length:--text-nano) text-emerald-700 dark:border-emerald-300/30 dark:bg-emerald-900/30 dark:text-emerald-300"
+            >
               <span className="absolute -left-1 -top-1 h-2 w-2 animate-pulse rounded-full bg-emerald-500"></span>
               Working
             </Badge>
           ) : null}
           {hasNeedsAttention ? (
-            <Badge variant="outline" className="border-amber-400/40 bg-amber-50 text-(length:--text-nano) text-amber-700 dark:border-amber-300/30 dark:bg-amber-900/25 dark:text-amber-300">
+            <Badge
+              variant="outline"
+              className="border-amber-400/40 bg-amber-50 text-(length:--text-nano) text-amber-700 dark:border-amber-300/30 dark:bg-amber-900/25 dark:text-amber-300"
+            >
               Needs attention
             </Badge>
           ) : null}
           {hasChangedNotice ? (
-            <Badge variant="outline" className="border-indigo-400/40 bg-indigo-50 text-(length:--text-nano) text-indigo-700 dark:border-indigo-300/30 dark:bg-indigo-900/25 dark:text-indigo-300">
+            <Badge
+              variant="outline"
+              className="border-indigo-400/40 bg-indigo-50 text-(length:--text-nano) text-indigo-700 dark:border-indigo-300/30 dark:bg-indigo-900/25 dark:text-indigo-300"
+            >
               This changed
             </Badge>
           ) : null}
           {liveDownstreamCount > 0 ? (
-            <Badge variant="outline" className="border-emerald-400/35 bg-emerald-50 text-(length:--text-nano) text-emerald-700 dark:border-emerald-300/30 dark:bg-emerald-900/25 dark:text-emerald-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+            <Badge
+              variant="outline"
+              className="border-emerald-400/35 bg-emerald-50 text-(length:--text-nano) text-emerald-700 dark:border-emerald-300/30 dark:bg-emerald-900/25 dark:text-emerald-300"
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                aria-hidden="true"
+              />
               {formatLiveDownstream(liveDownstreamCount)}
             </Badge>
           ) : null}
         </div>
         {childrenSummary != null ? (
           <p className="mt-1.5 text-xs text-muted-foreground">
-            Built from {formatNumber(childrenSummary)} {childrenSummary === 1 ? "item" : "items"}
+            Built from {formatNumber(childrenSummary)}{" "}
+            {childrenSummary === 1 ? "item" : "items"}
           </p>
         ) : null}
       </Link>
@@ -1318,10 +1635,13 @@ function PipelineBoardColumn({
 
   const tone = getPipelineStageColumnTone(stage.kind);
   const isBlockedDropTarget = !!isDragTargeted && !!isDragBlocked;
-  const caseGroups = groupBy === "builtFor"
-    ? groupCasesByBuiltFor(cases)
-    : [{ key: "all", label: "", href: null, cases }];
-  const sortableCaseIds = caseGroups.flatMap((group) => group.cases.map((entry) => entry.id));
+  const caseGroups =
+    groupBy === "builtFor"
+      ? groupCasesByBuiltFor(cases)
+      : [{ key: "all", label: "", href: null, cases }];
+  const sortableCaseIds = caseGroups.flatMap((group) =>
+    group.cases.map((entry) => entry.id),
+  );
 
   return (
     <div
@@ -1333,7 +1653,12 @@ function PipelineBoardColumn({
         isBlockedDropTarget && "ring-1 ring-red-500/45",
       )}
     >
-      <div className={cn("group/stage-header flex items-center justify-between border-b px-3 py-2 text-sm font-semibold", tone.header)}>
+      <div
+        className={cn(
+          "group/stage-header flex items-center justify-between border-b px-3 py-2 text-sm font-semibold",
+          tone.header,
+        )}
+      >
         <div className="flex min-w-0 items-center gap-1">
           <span className="min-w-0 truncate">{stage.name}</span>
           {settingsHref ? (
@@ -1348,7 +1673,9 @@ function PipelineBoardColumn({
           ) : null}
         </div>
         <span className="ml-2 flex shrink-0 items-center gap-2 text-xs">
-          <span>{cases.length} item{cases.length === 1 ? "" : "s"}</span>
+          <span>
+            {cases.length} item{cases.length === 1 ? "" : "s"}
+          </span>
           {warningCount ? (
             <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
               <AlertTriangle className="h-3.5 w-3.5" />
@@ -1358,14 +1685,23 @@ function PipelineBoardColumn({
         </span>
       </div>
       {breakdownTarget || automationAgent ? (
-        <div className={cn("flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5", tone.meta)}>
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5",
+            tone.meta,
+          )}
+        >
           {automationAgent && automationHref ? (
             <Link
               to={automationHref}
               className="inline-flex max-w-full items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground"
               title={`Edit ${stage.name} automation`}
             >
-              <AgentAvatar agent={automationAgent} size={16} className="h-3.5 w-3.5 shrink-0"/>
+              <AgentAvatar
+                agent={automationAgent}
+                size={16}
+                className="h-3.5 w-3.5 shrink-0"
+              />
               <span className="truncate">{automationAgent.name}</span>
             </Link>
           ) : null}
@@ -1376,7 +1712,9 @@ function PipelineBoardColumn({
               title={`Breaks into ${breakdownTarget.name}`}
             >
               <span className="shrink-0">→</span>
-              <span className="truncate">Breaks into {breakdownTarget.name}</span>
+              <span className="truncate">
+                Breaks into {breakdownTarget.name}
+              </span>
             </Link>
           ) : null}
         </div>
@@ -1385,7 +1723,11 @@ function PipelineBoardColumn({
         ref={setNodeRef}
         className={cn(
           "min-h-(--sz-160px) flex-1 space-y-2 rounded-b-md px-2 py-2 transition-colors",
-          isBlockedDropTarget ? "bg-red-50 dark:bg-red-950/30" : isOver ? tone.bodyOver : tone.body,
+          isBlockedDropTarget
+            ? "bg-red-50 dark:bg-red-950/30"
+            : isOver
+              ? tone.bodyOver
+              : tone.body,
         )}
       >
         {isBlockedDropTarget ? (
@@ -1393,23 +1735,34 @@ function PipelineBoardColumn({
             This move skips the normal flow
           </p>
         ) : null}
-        <SortableContext items={sortableCaseIds} strategy={verticalListSortingStrategy}>
+        <SortableContext
+          items={sortableCaseIds}
+          strategy={verticalListSortingStrategy}
+        >
           {cases.length > 0 ? (
             caseGroups.map((group) => (
               <div key={group.key} className="space-y-2">
                 {groupBy === "builtFor" ? (
                   <div className="flex items-center justify-between gap-2 px-1 pt-1 text-(length:--text-micro) font-medium text-muted-foreground">
                     {group.href ? (
-                      <Link to={group.href} className="min-w-0 truncate hover:text-foreground hover:underline">
+                      <Link
+                        to={group.href}
+                        className="min-w-0 truncate hover:text-foreground hover:underline"
+                      >
                         {group.label}
                       </Link>
                     ) : (
                       <span className="min-w-0 truncate">{group.label}</span>
                     )}
-                    <span className="shrink-0">{group.cases.length} item{group.cases.length === 1 ? "" : "s"}</span>
+                    <span className="shrink-0">
+                      {group.cases.length} item
+                      {group.cases.length === 1 ? "" : "s"}
+                    </span>
                   </div>
                 ) : null}
-                {group.cases.map((item) => <PipelineCaseCard key={item.id} caseItem={item} />)}
+                {group.cases.map((item) => (
+                  <PipelineCaseCard key={item.id} caseItem={item} />
+                ))}
               </div>
             ))
           ) : (
@@ -1431,7 +1784,10 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
   const navigate = useNavigate();
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeOverId, setActiveOverId] = useState<string | null>(null);
-  const [groupByState, setGroupByState] = useState<{ pipelineId: string; value: PipelineBoardGroupBy }>(() => ({
+  const [groupByState, setGroupByState] = useState<{
+    pipelineId: string;
+    value: PipelineBoardGroupBy;
+  }>(() => ({
     pipelineId,
     value: readStoredPipelineBoardGroupBy(pipelineId),
   }));
@@ -1465,38 +1821,48 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
   // The workspace pipeline list lets us resolve "Break into pieces" connector
   // chips by name — which pipeline this board feeds, and which feed into it.
   const allPipelinesQuery = useQuery({
-    queryKey: selectedCompanyId ? queryKeys.pipelines.list(selectedCompanyId) : ["pipelines", "missing-company"],
+    queryKey: selectedCompanyId
+      ? queryKeys.pipelines.list(selectedCompanyId)
+      : ["pipelines", "missing-company"],
     queryFn: () => pipelinesApi.list(selectedCompanyId!),
     enabled: Boolean(selectedCompanyId),
   });
 
   const agentsQuery = useQuery({
-    queryKey: selectedCompanyId ? queryKeys.agents.list(selectedCompanyId) : ["agents", "pipeline-board", "missing-company"],
+    queryKey: selectedCompanyId
+      ? queryKeys.agents.list(selectedCompanyId)
+      : ["agents", "pipeline-board", "missing-company"],
     queryFn: () => agentsApi.list(selectedCompanyId!),
     enabled: Boolean(selectedCompanyId),
   });
 
   const pipeline = pipelineQuery.data;
   const cases = useMemo<BoardCase[]>(
-    () => (casesQuery.data ?? []).map((row) => ({
-      ...row.case,
-      parentCase: row.parentCase ?? null,
-      activeWork: row.activeWork ?? null,
-      descendantActiveWorkCount: row.descendantActiveWorkCount ?? 0,
-    })),
+    () =>
+      (casesQuery.data ?? []).map((row) => ({
+        ...row.case,
+        parentCase: row.parentCase ?? null,
+        activeWork: row.activeWork ?? null,
+        descendantActiveWorkCount: row.descendantActiveWorkCount ?? 0,
+      })),
     [casesQuery.data],
   );
 
   const orderedStages = useMemo(() => {
     if (!pipeline?.stages) return [] as PipelineStage[];
-    return [...pipeline.stages].sort((left, right) => left.position - right.position);
+    return [...pipeline.stages].sort(
+      (left, right) => left.position - right.position,
+    );
   }, [pipeline?.stages]);
   const healthWarningsByStage = useMemo(
     () => groupWarningsByStage(healthQuery.data?.warnings ?? []),
     [healthQuery.data?.warnings],
   );
 
-  const stageIds = useMemo(() => new Set(orderedStages.map((stage) => stage.id)), [orderedStages]);
+  const stageIds = useMemo(
+    () => new Set(orderedStages.map((stage) => stage.id)),
+    [orderedStages],
+  );
 
   const boardColumns = useMemo(() => {
     const byStage = new Map<string, BoardCase[]>();
@@ -1509,7 +1875,10 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
 
     const unassigned: BoardCase[] = [];
     for (const caseItem of cases) {
-      const stageId = caseItem.stageId && stageIds.has(caseItem.stageId) ? caseItem.stageId : UNASSIGNED_STAGE_ID;
+      const stageId =
+        caseItem.stageId && stageIds.has(caseItem.stageId)
+          ? caseItem.stageId
+          : UNASSIGNED_STAGE_ID;
       if (stageId === UNASSIGNED_STAGE_ID) {
         unassigned.push(caseItem);
       } else {
@@ -1533,7 +1902,10 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
     [pipeline?.transitions],
   );
   const guardrailsActive = Boolean(pipeline?.enforceTransitions);
-  const columnsById = useMemo(() => new Set(boardColumns.columns.map((stage) => stage.id)), [boardColumns.columns]);
+  const columnsById = useMemo(
+    () => new Set(boardColumns.columns.map((stage) => stage.id)),
+    [boardColumns.columns],
+  );
 
   const stageNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1552,7 +1924,10 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
   }, [orderedStages]);
 
   const pipelineNameById = useMemo(
-    () => new Map((allPipelinesQuery.data ?? []).map((entry) => [entry.id, entry.name])),
+    () =>
+      new Map(
+        (allPipelinesQuery.data ?? []).map((entry) => [entry.id, entry.name]),
+      ),
     [allPipelinesQuery.data],
   );
 
@@ -1570,7 +1945,9 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
       if (breakdown?.targetPipelineId) {
         map.set(stage.id, {
           pipelineId: breakdown.targetPipelineId,
-          name: pipelineNameById.get(breakdown.targetPipelineId) ?? "another pipeline",
+          name:
+            pipelineNameById.get(breakdown.targetPipelineId) ??
+            "another pipeline",
         });
       }
     }
@@ -1597,16 +1974,23 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
   const moveAllowed = useCallback(
     (sourceStageId: string | null, targetStageId: string) => {
       if (!guardrailsActive) return true;
-      return transitions.length > 0 && isGuardedTransitionAllowed(transitions, sourceStageId, targetStageId);
+      return (
+        transitions.length > 0 &&
+        isGuardedTransitionAllowed(transitions, sourceStageId, targetStageId)
+      );
     },
     [guardrailsActive, transitions],
   );
-  const groupBy = groupByState.pipelineId === pipelineId ? groupByState.value : "none";
-  const handleGroupByChange = useCallback((value: string) => {
-    const next = parsePipelineBoardGroupBy(value);
-    writeStoredPipelineBoardGroupBy(pipelineId, next);
-    setGroupByState({ pipelineId, value: next });
-  }, [pipelineId]);
+  const groupBy =
+    groupByState.pipelineId === pipelineId ? groupByState.value : "none";
+  const handleGroupByChange = useCallback(
+    (value: string) => {
+      const next = parsePipelineBoardGroupBy(value);
+      writeStoredPipelineBoardGroupBy(pipelineId, next);
+      setGroupByState({ pipelineId, value: next });
+    },
+    [pipelineId],
+  );
 
   const transitionCase = useMutation({
     mutationFn: ({
@@ -1621,13 +2005,23 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
       expectedVersion: number;
       reason?: string | null;
       force?: boolean;
-    }) => pipelinesApi.transitionCase(caseId, { toStageKey, expectedVersion, reason, force }),
+    }) =>
+      pipelinesApi.transitionCase(caseId, {
+        toStageKey,
+        expectedVersion,
+        reason,
+        force,
+      }),
     onSuccess: async () => {
       setPendingMove(null);
       setOverrideReason("");
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.detail(pipelineId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.cases(pipelineId) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.pipelines.detail(pipelineId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.pipelines.cases(pipelineId),
+        }),
       ]);
     },
     onError: (error) => {
@@ -1639,12 +2033,18 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
             : "The item could not be moved.",
         tone: "error",
       });
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.detail(pipelineId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.cases(pipelineId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.detail(pipelineId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.cases(pipelineId),
+      });
     },
   });
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
 
   function handleDragStart(event: DragStartEvent) {
     setActiveCaseId(event.active.id as string);
@@ -1665,7 +2065,8 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
     const activeCase = boardColumns.caseById.get(activeCaseIdValue);
     if (!activeCase) return;
 
-    const sourceStageId = boardColumns.caseToColumn.get(activeCaseIdValue) ?? null;
+    const sourceStageId =
+      boardColumns.caseToColumn.get(activeCaseIdValue) ?? null;
     const targetStageId = resolvePipelineTargetStageId(
       over.id as string,
       columnsById,
@@ -1677,8 +2078,10 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
     const targetStageKey = stageKeyById.get(targetStageId);
     if (!targetStageKey) return;
 
-    const sourceName = stageNameById.get(sourceStageId ?? "") ?? UNASSIGNED_STAGE_NAME;
-    const targetName = stageNameById.get(targetStageId) ?? UNASSIGNED_STAGE_NAME;
+    const sourceName =
+      stageNameById.get(sourceStageId ?? "") ?? UNASSIGNED_STAGE_NAME;
+    const targetName =
+      stageNameById.get(targetStageId) ?? UNASSIGNED_STAGE_NAME;
     setPendingMove({
       caseId: activeCase.id,
       caseVersion: activeCase.version ?? 1,
@@ -1699,21 +2102,34 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
   }, [pipeline?.name, setBreadcrumbs]);
 
   useEffect(() => {
-    setGroupByState({ pipelineId, value: readStoredPipelineBoardGroupBy(pipelineId) });
+    setGroupByState({
+      pipelineId,
+      value: readStoredPipelineBoardGroupBy(pipelineId),
+    });
   }, [pipelineId]);
 
   if (pipelineQuery.isLoading || casesQuery.isLoading) return <PageSkeleton />;
   if (!pipeline) {
-    return <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">Pipeline not found.</div>;
+    return (
+      <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">
+        Pipeline not found.
+      </div>
+    );
   }
 
   if (orderedStages.length === 0) {
     return (
       <div className="mx-auto max-w-6xl space-y-4 px-6 py-8">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Pipeline</p>
-          <h1 className="text-2xl font-semibold text-foreground">{pipeline.name}</h1>
-          <p className="text-sm text-muted-foreground">No stages are set up for this pipeline yet.</p>
+          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
+            Pipeline
+          </p>
+          <h1 className="text-2xl font-semibold text-foreground">
+            {pipeline.name}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            No stages are set up for this pipeline yet.
+          </p>
         </div>
         <EmptyState
           icon={Hexagon}
@@ -1725,16 +2141,28 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
     );
   }
 
-  const activeCase = activeCaseId ? boardColumns.caseById.get(activeCaseId) ?? null : null;
+  const activeCase = activeCaseId
+    ? (boardColumns.caseById.get(activeCaseId) ?? null)
+    : null;
 
   return (
     <div className="w-full space-y-4 px-6 py-8">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Pipeline</p>
-          <h1 className="text-2xl font-semibold text-foreground">{pipeline.name}</h1>
-          {pipeline.description ? <p className="mt-1 text-sm text-muted-foreground">{pipeline.description}</p> : null}
-          <p className="mt-1 text-xs text-muted-foreground">{cases.length} total item{cases.length === 1 ? "" : "s"}</p>
+          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
+            Pipeline
+          </p>
+          <h1 className="text-2xl font-semibold text-foreground">
+            {pipeline.name}
+          </h1>
+          {pipeline.description ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {pipeline.description}
+            </p>
+          ) : null}
+          <p className="mt-1 text-xs text-muted-foreground">
+            {cases.length} total item{cases.length === 1 ? "" : "s"}
+          </p>
           {fedByPipelines.length > 0 ? (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {fedByPipelines.map((source) => (
@@ -1753,7 +2181,11 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
           <Select value={groupBy} onValueChange={handleGroupByChange}>
-            <SelectTrigger className="h-9 w-(--sz-148px)" aria-label="Group by" title="Group by">
+            <SelectTrigger
+              className="h-9 w-(--sz-148px)"
+              aria-label="Group by"
+              title="Group by"
+            >
               <Layers className="h-4 w-4 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
@@ -1769,7 +2201,11 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
             </Link>
           </Button>
           <Button variant="outline" size="icon" asChild>
-            <Link to={`/pipelines/${pipelineId}/settings`} aria-label="Pipeline settings" title="Pipeline settings">
+            <Link
+              to={`/pipelines/${pipelineId}/settings`}
+              aria-label="Pipeline settings"
+              title="Pipeline settings"
+            >
               <Settings className="h-4 w-4" />
             </Link>
           </Button>
@@ -1778,7 +2214,9 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
 
       <PipelineHealthBar
         warnings={healthQuery.data?.warnings ?? []}
-        onSelectStage={(stageId) => navigate(`/pipelines/${pipelineId}/settings?stage=${stageId}`)}
+        onSelectStage={(stageId) =>
+          navigate(`/pipelines/${pipelineId}/settings?stage=${stageId}`)
+        }
       />
 
       <DndContext
@@ -1791,22 +2229,31 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
           <div className="flex items-start gap-3 pb-3">
             {boardColumns.columns.map((stage) => {
               const items = boardColumns.byStage.get(stage.id) ?? [];
-              const activeSourceStageId = activeCaseId ? boardColumns.caseToColumn.get(activeCaseId) ?? null : null;
-              const activeTargetStageId = activeOverId
-                ? resolvePipelineTargetStageId(activeOverId, columnsById, boardColumns.caseToColumn)
+              const activeSourceStageId = activeCaseId
+                ? (boardColumns.caseToColumn.get(activeCaseId) ?? null)
                 : null;
-              const automationAssigneeAgentId = readPipelineStageAutomationAssigneeAgentId(stage);
+              const activeTargetStageId = activeOverId
+                ? resolvePipelineTargetStageId(
+                    activeOverId,
+                    columnsById,
+                    boardColumns.caseToColumn,
+                  )
+                : null;
+              const automationAssigneeAgentId =
+                readPipelineStageAutomationAssigneeAgentId(stage);
               const automationAgent = automationAssigneeAgentId
-                ? agentById.get(automationAssigneeAgentId) ?? {
+                ? (agentById.get(automationAssigneeAgentId) ?? {
                     id: automationAssigneeAgentId,
                     name: `Agent ${automationAssigneeAgentId.slice(0, 8)}`,
                     icon: null,
                     urlKey: automationAssigneeAgentId,
-                  }
+                  })
                 : null;
-              const isDragTargeted = activeCaseId != null && activeTargetStageId === stage.id;
+              const isDragTargeted =
+                activeCaseId != null && activeTargetStageId === stage.id;
               const isDragBlocked = isDragTargeted
-                ? stage.id === UNASSIGNED_STAGE_ID || !moveAllowed(activeSourceStageId, stage.id)
+                ? stage.id === UNASSIGNED_STAGE_ID ||
+                  !moveAllowed(activeSourceStageId, stage.id)
                 : false;
               return (
                 <PipelineBoardColumn
@@ -1815,18 +2262,29 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
                   cases={items}
                   groupBy={groupBy}
                   settingsHref={
-                    stage.id === UNASSIGNED_STAGE_ID ? null : `/pipelines/${pipelineId}/settings?stage=${stage.id}`
+                    stage.id === UNASSIGNED_STAGE_ID
+                      ? null
+                      : `/pipelines/${pipelineId}/settings?stage=${stage.id}`
                   }
                   warningCount={healthWarningsByStage[stage.id]?.length ?? 0}
-                  breakdownTarget={breakdownTargetByStageId.get(stage.id) ?? null}
+                  breakdownTarget={
+                    breakdownTargetByStageId.get(stage.id) ?? null
+                  }
                   automationAgent={automationAgent}
                   automationHref={
-                    stage.id === UNASSIGNED_STAGE_ID ? null : pipelineStageAutomationSettingsHref(pipelineId, stage.id)
+                    stage.id === UNASSIGNED_STAGE_ID
+                      ? null
+                      : pipelineStageAutomationSettingsHref(
+                          pipelineId,
+                          stage.id,
+                        )
                   }
                   isDragTargeted={isDragTargeted}
                   isDragBlocked={isDragBlocked}
                   onColumnEmpty={(columnStage) =>
-                    columnStage.id === UNASSIGNED_STAGE_ID ? "Unassigned items" : "Drop items here"
+                    columnStage.id === UNASSIGNED_STAGE_ID
+                      ? "Unassigned items"
+                      : "Drop items here"
                   }
                 />
               );
@@ -1835,7 +2293,9 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
         </div>
 
         <DragOverlay>
-          {activeCase ? <PipelineCaseCard caseItem={activeCase} isOverlay /> : null}
+          {activeCase ? (
+            <PipelineCaseCard caseItem={activeCase} isOverlay />
+          ) : null}
         </DragOverlay>
       </DndContext>
 
@@ -1851,7 +2311,9 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {pendingMove?.allowed ? `Move ${pendingMove.itemTitle}?` : "This skips the normal flow"}
+              {pendingMove?.allowed
+                ? `Move ${pendingMove.itemTitle}?`
+                : "This skips the normal flow"}
             </DialogTitle>
             <DialogDescription>
               {pendingMove?.allowed
@@ -1927,15 +2389,27 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
 export function PipelineItemLegacyRedirect() {
   const params = useParams<{ pipelineId?: string; caseId?: string }>();
   if (!params.pipelineId || !params.caseId) return <NavigateMissingItem />;
-  return <NavigateToItem pipelineId={params.pipelineId} caseId={params.caseId} />;
+  return (
+    <NavigateToItem pipelineId={params.pipelineId} caseId={params.caseId} />
+  );
 }
 
-function NavigateToItem({ pipelineId, caseId }: { pipelineId: string; caseId: string }) {
+function NavigateToItem({
+  pipelineId,
+  caseId,
+}: {
+  pipelineId: string;
+  caseId: string;
+}) {
   return <LinkRedirect to={`/pipelines/${pipelineId}/items/${caseId}`} />;
 }
 
 function NavigateMissingItem() {
-  return <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">Item not found.</div>;
+  return (
+    <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">
+      Item not found.
+    </div>
+  );
 }
 
 function LinkRedirect({ to }: { to: string }) {
@@ -1949,10 +2423,21 @@ function LinkRedirect({ to }: { to: string }) {
 export function PipelineItemDetail() {
   const params = useParams<{ pipelineId?: string; caseId?: string }>();
   if (!params.pipelineId || !params.caseId) return <NavigateMissingItem />;
-  return <PipelineItemDetailView pipelineId={params.pipelineId} caseId={params.caseId} />;
+  return (
+    <PipelineItemDetailView
+      pipelineId={params.pipelineId}
+      caseId={params.caseId}
+    />
+  );
 }
 
-export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: string; caseId: string }) {
+export function PipelineItemDetailView({
+  pipelineId,
+  caseId,
+}: {
+  pipelineId: string;
+  caseId: string;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -1963,10 +2448,17 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   const [moveDialogOpen, setMoveDialogOpen] = useState(false);
   const [moveStageKey, setMoveStageKey] = useState("");
   const [reviewDecisionNote, setReviewDecisionNote] = useState("");
-  const [livenessRetryError, setLivenessRetryError] = useState<string | null>(null);
-  const [retryDialogScope, setRetryDialogScope] = useState<PipelineAutomationRetryScope | null>(null);
-  const [retryTargetStageId, setRetryTargetStageId] = useState<string | null>(null);
-  const [selectedRetryCleanupIds, setSelectedRetryCleanupIds] = useState<Set<string>>(() => new Set());
+  const [livenessRetryError, setLivenessRetryError] = useState<string | null>(
+    null,
+  );
+  const [retryDialogScope, setRetryDialogScope] =
+    useState<PipelineAutomationRetryScope | null>(null);
+  const [retryTargetStageId, setRetryTargetStageId] = useState<string | null>(
+    null,
+  );
+  const [selectedRetryCleanupIds, setSelectedRetryCleanupIds] = useState<
+    Set<string>
+  >(() => new Set());
   const [retryDialogError, setRetryDialogError] = useState<string | null>(null);
 
   const pipeline = useQuery({
@@ -1983,7 +2475,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   });
   const events = useQuery({
     queryKey: queryKeys.pipelines.caseEvents(caseId),
-    queryFn: () => pipelinesApi.getCaseEvents(caseId, { order: "asc", limit: 100 }),
+    queryFn: () =>
+      pipelinesApi.getCaseEvents(caseId, { order: "asc", limit: 100 }),
   });
   const issueLinks = useQuery({
     queryKey: queryKeys.pipelines.caseIssueLinks(caseId),
@@ -1995,7 +2488,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     queryKey: selectedCompanyId
       ? ["pipelines", "review-cases", selectedCompanyId, "pipeline", pipelineId]
       : ["pipelines", "review-cases", "__none__", "pipeline", pipelineId],
-    queryFn: () => pipelinesApi.listReviewCases(selectedCompanyId!, { pipelineId }),
+    queryFn: () =>
+      pipelinesApi.listReviewCases(selectedCompanyId!, { pipelineId }),
     enabled: Boolean(selectedCompanyId && detail?.stage.kind === "review"),
   });
   const stages = pipeline.data?.stages ?? detail?.allowedNextStages ?? [];
@@ -2009,32 +2503,46 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   }, [stages]);
   const conversationLink = useMemo(() => {
     const links = issueLinks.data ?? [];
-    return links.find((link) => link.link.role === "conversation")
-      ?? links.find((link) => link.link.role === "work")
-      ?? null;
+    return (
+      links.find((link) => link.link.role === "conversation") ??
+      links.find((link) => link.link.role === "work") ??
+      null
+    );
   }, [issueLinks.data]);
-  const activeConversationSource = detail?.conversationSource?.isActive === false
-    ? null
-    : detail?.conversationSource ?? null;
-  const conversationIssue = activeConversationSource?.issue
-    ?? (detail?.conversationSource ? null : conversationLink?.issue)
-    ?? null;
+  const activeConversationSource =
+    detail?.conversationSource?.isActive === false
+      ? null
+      : (detail?.conversationSource ?? null);
+  const conversationIssue =
+    activeConversationSource?.issue ??
+    (detail?.conversationSource ? null : conversationLink?.issue) ??
+    null;
   const outputs = useQuery({
     queryKey: queryKeys.pipelines.caseOutputs(caseId),
     queryFn: () => pipelinesApi.getCaseOutputs(caseId),
   });
   const conversationIssueId = conversationIssue?.id ?? null;
   const conversationIssueDetail = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.detail(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-detail"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.detail(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-detail"],
     queryFn: () => issuesApi.get(conversationIssueId!),
     enabled: Boolean(conversationIssueId),
   });
-  const activeConversationIssue = conversationIssueDetail.data ?? conversationIssue;
-  const conversationCompanyId = activeConversationIssue?.companyId ?? selectedCompanyId ?? null;
-  const [locallyQueuedConversationCommentRunIds, setLocallyQueuedConversationCommentRunIds] = useState<Map<string, string>>(() => new Map());
+  const activeConversationIssue =
+    conversationIssueDetail.data ?? conversationIssue;
+  const conversationCompanyId =
+    activeConversationIssue?.companyId ?? selectedCompanyId ?? null;
+  const [
+    locallyQueuedConversationCommentRunIds,
+    setLocallyQueuedConversationCommentRunIds,
+  ] = useState<Map<string, string>>(() => new Map());
   const comments = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.commentsList(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation"],
-    queryFn: () => issuesApi.listComments(conversationIssueId!, { order: "asc", limit: 50 }),
+    queryKey: conversationIssueId
+      ? queryKeys.issues.commentsList(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation"],
+    queryFn: () =>
+      issuesApi.listComments(conversationIssueId!, { order: "asc", limit: 50 }),
     enabled: Boolean(conversationIssueId),
   });
   const conversationComments = useMemo<IssueChatComment[]>(
@@ -2042,7 +2550,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     [comments.data],
   );
   const { data: conversationActivity } = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.activity(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-activity"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.activity(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-activity"],
     queryFn: () => activityApi.forIssue(conversationIssueId!),
     enabled: Boolean(conversationIssueId),
     placeholderData: conversationIssueId
@@ -2050,7 +2560,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       : undefined,
   });
   const { data: conversationLiveRuns } = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.liveRuns(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-live-runs"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.liveRuns(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-live-runs"],
     queryFn: () => heartbeatsApi.liveRunsForIssue(conversationIssueId!),
     enabled: Boolean(conversationIssueId),
     refetchInterval: 3000,
@@ -2061,21 +2573,33 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   const resolvedConversationLiveRuns = conversationLiveRuns ?? [];
   const conversationLiveRunCount = resolvedConversationLiveRuns.length;
   const { data: rawConversationActiveRun = null } = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.activeRun(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-active-run"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.activeRun(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-active-run"],
     queryFn: () => heartbeatsApi.activeRunForIssue(conversationIssueId!),
-    enabled: Boolean(conversationIssueId && activeConversationIssue && shouldTrackIssueActiveRun(activeConversationIssue)),
+    enabled: Boolean(
+      conversationIssueId &&
+      activeConversationIssue &&
+      shouldTrackIssueActiveRun(activeConversationIssue),
+    ),
     refetchInterval: conversationLiveRunCount > 0 ? false : 3000,
     placeholderData: conversationIssueId
-      ? keepPreviousDataForSameQueryTail<ActiveRunForIssue | null>(conversationIssueId)
+      ? keepPreviousDataForSameQueryTail<ActiveRunForIssue | null>(
+          conversationIssueId,
+        )
       : undefined,
   });
   const resolvedConversationActiveRun = useMemo(
-    () => resolveIssueActiveRun(activeConversationIssue, rawConversationActiveRun),
+    () =>
+      resolveIssueActiveRun(activeConversationIssue, rawConversationActiveRun),
     [activeConversationIssue, rawConversationActiveRun],
   );
-  const conversationHasLiveRuns = conversationLiveRunCount > 0 || Boolean(resolvedConversationActiveRun);
+  const conversationHasLiveRuns =
+    conversationLiveRunCount > 0 || Boolean(resolvedConversationActiveRun);
   const { data: conversationLinkedRuns } = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.runs(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-runs"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.runs(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-runs"],
     queryFn: () => activityApi.runsForIssue(conversationIssueId!),
     enabled: Boolean(conversationIssueId),
     refetchInterval: conversationHasLiveRuns ? 5000 : false,
@@ -2084,18 +2608,25 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       : undefined,
   });
   const interactions = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.interactions(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-interactions"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.interactions(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-interactions"],
     queryFn: () => issuesApi.listInteractions(conversationIssueId!),
     enabled: Boolean(conversationIssueId),
-    refetchInterval: (query) => interactionReadinessRefetchInterval(query.state.data),
+    refetchInterval: (query) =>
+      interactionReadinessRefetchInterval(query.state.data),
   });
   const { data: agents } = useQuery({
-    queryKey: conversationCompanyId ? queryKeys.agents.list(conversationCompanyId) : ["agents", "pipeline-item", "none"],
+    queryKey: conversationCompanyId
+      ? queryKeys.agents.list(conversationCompanyId)
+      : ["agents", "pipeline-item", "none"],
     queryFn: () => agentsApi.list(conversationCompanyId!),
     enabled: Boolean(conversationCompanyId),
   });
   const { data: companyMembers } = useQuery({
-    queryKey: conversationCompanyId ? queryKeys.access.companyUserDirectory(conversationCompanyId) : ["access", "pipeline-item", "users", "none"],
+    queryKey: conversationCompanyId
+      ? queryKeys.access.companyUserDirectory(conversationCompanyId)
+      : ["access", "pipeline-item", "users", "none"],
     queryFn: () => accessApi.listUserDirectory(conversationCompanyId!),
     enabled: Boolean(conversationCompanyId),
   });
@@ -2104,12 +2635,16 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     queryFn: () => authApi.getSession(),
   });
   const { data: projects } = useQuery({
-    queryKey: conversationCompanyId ? queryKeys.projects.list(conversationCompanyId) : ["projects", "pipeline-item", "none"],
+    queryKey: conversationCompanyId
+      ? queryKeys.projects.list(conversationCompanyId)
+      : ["projects", "pipeline-item", "none"],
     queryFn: () => projectsApi.list(conversationCompanyId!),
     enabled: Boolean(conversationCompanyId),
   });
   const { data: feedbackVotes } = useQuery({
-    queryKey: conversationIssueId ? queryKeys.issues.feedbackVotes(conversationIssueId) : ["pipeline-item", caseId, "missing-conversation-feedback"],
+    queryKey: conversationIssueId
+      ? queryKeys.issues.feedbackVotes(conversationIssueId)
+      : ["pipeline-item", caseId, "missing-conversation-feedback"],
     queryFn: () => issuesApi.listFeedbackVotes(conversationIssueId!),
     enabled: Boolean(conversationIssueId),
   });
@@ -2120,7 +2655,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     retry: false,
   });
   const currentUserId = session?.user?.id ?? session?.session?.userId ?? null;
-  const feedbackDataSharingPreference = instanceGeneralSettings?.feedbackDataSharingPreference ?? "prompt";
+  const feedbackDataSharingPreference =
+    instanceGeneralSettings?.feedbackDataSharingPreference ?? "prompt";
   const { orderedProjects } = useProjectOrder({
     projects: projects ?? [],
     companyId: conversationCompanyId,
@@ -2146,8 +2682,13 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     members: companyMembers?.users,
   });
   const commentReassignOptions = useMemo(() => {
-    const options: Array<{ id: string; label: string; searchText?: string }> = [];
-    options.push(...buildCompanyUserInlineOptions(companyMembers?.users, { excludeUserIds: [currentUserId] }));
+    const options: Array<{ id: string; label: string; searchText?: string }> =
+      [];
+    options.push(
+      ...buildCompanyUserInlineOptions(companyMembers?.users, {
+        excludeUserIds: [currentUserId],
+      }),
+    );
     const activeAgents = [...(agents ?? [])]
       .filter(isAgentTaskTarget)
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -2175,26 +2716,41 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   const suggestedAssigneeValue = useMemo(
     () =>
       suggestedCommentAssigneeValue(
-        starterAssigneeValue ? parseAssigneeValue(starterAssigneeValue) : activeConversationIssue ?? {},
+        starterAssigneeValue
+          ? parseAssigneeValue(starterAssigneeValue)
+          : (activeConversationIssue ?? {}),
         conversationComments,
         currentUserId,
       ),
-    [activeConversationIssue, conversationComments, currentUserId, starterAssigneeValue],
+    [
+      activeConversationIssue,
+      conversationComments,
+      currentUserId,
+      starterAssigneeValue,
+    ],
   );
   const conversationRunningRun = useMemo(
-    () => resolveRunningPipelineConversationRun(resolvedConversationActiveRun, resolvedConversationLiveRuns),
+    () =>
+      resolveRunningPipelineConversationRun(
+        resolvedConversationActiveRun,
+        resolvedConversationLiveRuns,
+      ),
     [resolvedConversationActiveRun, resolvedConversationLiveRuns],
   );
   const conversationLiveRunIds = useMemo(() => {
     const ids = new Set<string>();
     for (const run of resolvedConversationLiveRuns) ids.add(run.id);
-    if (resolvedConversationActiveRun) ids.add(resolvedConversationActiveRun.id);
+    if (resolvedConversationActiveRun)
+      ids.add(resolvedConversationActiveRun.id);
     return ids;
   }, [resolvedConversationActiveRun, resolvedConversationLiveRuns]);
   const conversationTimelineRuns = useMemo(() => {
-    const historicalRuns = conversationLiveRunIds.size === 0
-      ? conversationLinkedRuns ?? []
-      : (conversationLinkedRuns ?? []).filter((run) => !conversationLiveRunIds.has(run.runId));
+    const historicalRuns =
+      conversationLiveRunIds.size === 0
+        ? (conversationLinkedRuns ?? [])
+        : (conversationLinkedRuns ?? []).filter(
+            (run) => !conversationLiveRunIds.has(run.runId),
+          );
     return historicalRuns.map((run) => ({
       ...run,
       adapterType: run.adapterType,
@@ -2206,8 +2762,18 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     [conversationActivity],
   );
   const conversationThreadComments = useMemo<IssueChatComment[]>(() => {
-    const activeRunStartedAt = conversationRunningRun?.startedAt ?? conversationRunningRun?.createdAt ?? null;
-    const runMetaByCommentId = new Map<string, { runId: string; runAgentId: string | null; interruptedRunId: string | null }>();
+    const activeRunStartedAt =
+      conversationRunningRun?.startedAt ??
+      conversationRunningRun?.createdAt ??
+      null;
+    const runMetaByCommentId = new Map<
+      string,
+      {
+        runId: string;
+        runAgentId: string | null;
+        interruptedRunId: string | null;
+      }
+    >();
     const followUpCommentIds = new Set<string>();
     const agentIdByRunId = new Map<string, string>();
 
@@ -2217,36 +2783,52 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     for (const evt of conversationActivity ?? []) {
       if (evt.action !== "issue.comment_added" || !evt.runId) continue;
       const details = evt.details ?? {};
-      const commentId = typeof details["commentId"] === "string" ? details["commentId"] : null;
+      const commentId =
+        typeof details["commentId"] === "string" ? details["commentId"] : null;
       if (!commentId || runMetaByCommentId.has(commentId)) continue;
       runMetaByCommentId.set(commentId, {
         runId: evt.runId,
         runAgentId: evt.agentId ?? agentIdByRunId.get(evt.runId) ?? null,
-        interruptedRunId: typeof details["interruptedRunId"] === "string" ? details["interruptedRunId"] : null,
+        interruptedRunId:
+          typeof details["interruptedRunId"] === "string"
+            ? details["interruptedRunId"]
+            : null,
       });
     }
     for (const evt of conversationActivity ?? []) {
       if (evt.action !== "issue.comment_added") continue;
       const details = evt.details ?? {};
-      const commentId = typeof details["commentId"] === "string" ? details["commentId"] : null;
+      const commentId =
+        typeof details["commentId"] === "string" ? details["commentId"] : null;
       if (!commentId) continue;
-      if (details["followUpRequested"] === true || details["resumeIntent"] === true) {
+      if (
+        details["followUpRequested"] === true ||
+        details["resumeIntent"] === true
+      ) {
         followUpCommentIds.add(commentId);
       }
     }
 
     return conversationComments.map((comment) => {
       const meta = runMetaByCommentId.get(comment.id);
-      const nextComment: IssueChatComment = meta ? { ...comment, ...meta } : { ...comment };
+      const nextComment: IssueChatComment = meta
+        ? { ...comment, ...meta }
+        : { ...comment };
       if (followUpCommentIds.has(comment.id)) {
         nextComment.followUpRequested = true;
       }
-      const queuedTargetRunId = locallyQueuedConversationCommentRunIds.get(comment.id) ?? null;
-      const locallyQueuedComment = applyLocalQueuedIssueCommentState(nextComment, {
-        queuedTargetRunId,
-        targetRunIsLive: queuedTargetRunId ? conversationLiveRunIds.has(queuedTargetRunId) : false,
-        runningRunId: conversationRunningRun?.id ?? null,
-      });
+      const queuedTargetRunId =
+        locallyQueuedConversationCommentRunIds.get(comment.id) ?? null;
+      const locallyQueuedComment = applyLocalQueuedIssueCommentState(
+        nextComment,
+        {
+          queuedTargetRunId,
+          targetRunIsLive: queuedTargetRunId
+            ? conversationLiveRunIds.has(queuedTargetRunId)
+            : false,
+          runningRunId: conversationRunningRun?.id ?? null,
+        },
+      );
       if (locallyQueuedComment !== nextComment) {
         return locallyQueuedComment;
       }
@@ -2256,15 +2838,18 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
           activeRunStartedAt,
           activeRunAgentId: conversationRunningRun?.agentId ?? null,
           activeRunCommentId: conversationRunningRun?.contextCommentId ?? null,
-          activeRunWakeCommentId: conversationRunningRun?.contextWakeCommentId ?? null,
+          activeRunWakeCommentId:
+            conversationRunningRun?.contextWakeCommentId ?? null,
           runId: meta?.runId ?? nextComment.runId ?? null,
-          interruptedRunId: meta?.interruptedRunId ?? nextComment.interruptedRunId ?? null,
+          interruptedRunId:
+            meta?.interruptedRunId ?? nextComment.interruptedRunId ?? null,
         })
       ) {
         return {
           ...nextComment,
           queueState: "queued",
-          queueTargetRunId: conversationRunningRun?.id ?? nextComment.queueTargetRunId ?? null,
+          queueTargetRunId:
+            conversationRunningRun?.id ?? nextComment.queueTargetRunId ?? null,
           queueReason: "active_run",
         };
       }
@@ -2280,7 +2865,10 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   ]);
 
   useEffect(() => {
-    if (!conversationHasLiveRuns && locallyQueuedConversationCommentRunIds.size > 0) {
+    if (
+      !conversationHasLiveRuns &&
+      locallyQueuedConversationCommentRunIds.size > 0
+    ) {
       setLocallyQueuedConversationCommentRunIds(new Map());
     }
   }, [conversationHasLiveRuns, locallyQueuedConversationCommentRunIds.size]);
@@ -2288,18 +2876,37 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   useEffect(() => {
     setBreadcrumbs([
       { label: "Pipelines", href: "/pipelines" },
-      { label: pipeline.data?.name ?? detail?.pipeline.name ?? "Pipeline", href: `/pipelines/${pipelineId}` },
+      {
+        label: pipeline.data?.name ?? detail?.pipeline.name ?? "Pipeline",
+        href: `/pipelines/${pipelineId}`,
+      },
       { label: detail?.case.title ?? "Item" },
     ]);
-  }, [detail?.case.title, detail?.pipeline.name, pipeline.data?.name, pipelineId, setBreadcrumbs]);
+  }, [
+    detail?.case.title,
+    detail?.pipeline.name,
+    pipeline.data?.name,
+    pipelineId,
+    setBreadcrumbs,
+  ]);
 
   const invalidateItem = useCallback(async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.detail(pipelineId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.cases(pipelineId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.caseDetail(caseId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.caseEvents(caseId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.caseIssueLinks(caseId) }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.detail(pipelineId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.cases(pipelineId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.caseDetail(caseId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.caseEvents(caseId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.caseIssueLinks(caseId),
+      }),
     ]);
   }, [caseId, pipelineId, queryClient]);
 
@@ -2311,14 +2918,17 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       await invalidateItem();
       pushToast({ title: "Conversation started", tone: "success" });
     },
-    onError: () => pushToast({ title: "Could not start the conversation", tone: "error" }),
+    onError: () =>
+      pushToast({ title: "Could not start the conversation", tone: "error" }),
   });
 
   // Body-document selection → "Start conversation & comment": returns the created issue so the
   // body block can mirror the document onto it and re-open the composer with the held anchor.
   const startConversationForBody = useCallback(async () => {
     try {
-      const result = await pipelinesApi.createIssueLink(caseId, { role: "conversation" });
+      const result = await pipelinesApi.createIssueLink(caseId, {
+        role: "conversation",
+      });
       await invalidateItem();
       return ("issue" in result ? result.issue : null) ?? null;
     } catch {
@@ -2330,149 +2940,258 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   const invalidateConversation = useCallback(async () => {
     if (!conversationIssueId) return;
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.detail(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.activity(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.interactions(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.feedbackVotes(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.runs(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.liveRuns(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.issues.activeRun(conversationIssueId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.caseIssueLinks(caseId) }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.detail(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.activity(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.comments(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.interactions(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.feedbackVotes(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.runs(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.liveRuns(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.activeRun(conversationIssueId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.caseIssueLinks(caseId),
+      }),
     ]);
   }, [caseId, conversationIssueId, queryClient]);
 
-  const addConversationComment = useCallback(async (
-    body: string,
-    reopen?: boolean,
-    reassignment?: { assigneeAgentId: string | null; assigneeUserId: string | null },
-  ) => {
-    if (!conversationIssueId) return;
-    if (reassignment) {
-      await issuesApi.update(conversationIssueId, {
-        comment: body,
-        assigneeAgentId: reassignment.assigneeAgentId,
-        assigneeUserId: reassignment.assigneeUserId,
-        ...(reopen ? { status: "todo" } : {}),
-      });
-    } else {
-      const queuedRunId = conversationRunningRun?.id ?? null;
-      const comment = await issuesApi.addComment(conversationIssueId, body, reopen);
-      if (queuedRunId) {
-        setLocallyQueuedConversationCommentRunIds((current) => {
-          const next = new Map(current);
-          next.set(comment.id, queuedRunId);
-          return next;
+  const addConversationComment = useCallback(
+    async (
+      body: string,
+      reopen?: boolean,
+      reassignment?: {
+        assigneeAgentId: string | null;
+        assigneeUserId: string | null;
+      },
+    ) => {
+      if (!conversationIssueId) return;
+      if (reassignment) {
+        await issuesApi.update(conversationIssueId, {
+          comment: body,
+          assigneeAgentId: reassignment.assigneeAgentId,
+          assigneeUserId: reassignment.assigneeUserId,
+          ...(reopen ? { status: "todo" } : {}),
         });
+      } else {
+        const queuedRunId = conversationRunningRun?.id ?? null;
+        const comment = await issuesApi.addComment(
+          conversationIssueId,
+          body,
+          reopen,
+        );
+        if (queuedRunId) {
+          setLocallyQueuedConversationCommentRunIds((current) => {
+            const next = new Map(current);
+            next.set(comment.id, queuedRunId);
+            return next;
+          });
+        }
       }
-    }
-    await invalidateConversation();
-  }, [conversationIssueId, conversationRunningRun?.id, invalidateConversation]);
-
-  const updateConversationWorkMode = useCallback(async (workMode: IssueWorkMode) => {
-    if (!conversationIssueId) return;
-    await issuesApi.update(conversationIssueId, { workMode });
-    await invalidateConversation();
-  }, [conversationIssueId, invalidateConversation]);
-
-  const handleConversationVote = useCallback(async (
-    commentId: string,
-    vote: "up" | "down",
-    options?: { allowSharing?: boolean; reason?: string },
-  ) => {
-    if (!conversationIssueId) return;
-    await issuesApi.upsertFeedbackVote(conversationIssueId, {
-      targetType: "issue_comment",
-      targetId: commentId,
-      vote,
-      reason: options?.reason,
-      allowSharing: options?.allowSharing,
-    });
-    await queryClient.invalidateQueries({ queryKey: queryKeys.issues.feedbackVotes(conversationIssueId) });
-  }, [conversationIssueId, queryClient]);
-
-  const handleConversationImageUpload = useCallback(async (file: File) => {
-    if (!conversationIssueId || !conversationCompanyId) {
-      throw new Error("No active conversation issue is available for image uploads.");
-    }
-    const attachment = await issuesApi.uploadAttachment(conversationCompanyId, conversationIssueId, file);
-    return attachment.contentPath;
-  }, [conversationCompanyId, conversationIssueId]);
-
-  const handleConversationAttachImage = useCallback(async (file: File) => {
-    if (!conversationIssueId || !conversationCompanyId) {
-      throw new Error("No active conversation issue is available for image attachments.");
-    }
-    return issuesApi.uploadAttachment(conversationCompanyId, conversationIssueId, file);
-  }, [conversationCompanyId, conversationIssueId]);
-
-  const handleDeleteConversationComment = useCallback(async (commentId: string) => {
-    if (!conversationIssueId) return;
-    await issuesApi.deleteComment(conversationIssueId, commentId);
-    await queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(conversationIssueId) });
-  }, [conversationIssueId, queryClient]);
-
-  const handleInterruptConversationQueuedRun = useCallback(async (runId: string | null) => {
-    if (!conversationIssueId) return;
-    try {
-      await issuesApi.interruptLatestQueuedComments(conversationIssueId, runId);
-      pushToast({ title: "Interrupt requested", body: "Queued messages will be sent when the previous run has stopped.", tone: "success" });
-    } catch (error) {
-      pushToast({ title: "Interrupt failed", body: error instanceof Error ? error.message : "Unable to send queued messages", tone: "error" });
-    } finally {
       await invalidateConversation();
-    }
-  }, [conversationIssueId, invalidateConversation, pushToast]);
+    },
+    [conversationIssueId, conversationRunningRun?.id, invalidateConversation],
+  );
 
-  const handleCancelConversationQueuedComment = useCallback(async (commentId: string) => {
-    if (!conversationIssueId) return;
-    await issuesApi.cancelComment(conversationIssueId, commentId);
-    setLocallyQueuedConversationCommentRunIds((current) => {
-      if (!current.has(commentId)) return current;
-      const next = new Map(current);
-      next.delete(commentId);
-      return next;
-    });
-    await invalidateConversation();
-  }, [conversationIssueId, invalidateConversation]);
+  const updateConversationWorkMode = useCallback(
+    async (workMode: IssueWorkMode) => {
+      if (!conversationIssueId) return;
+      await issuesApi.update(conversationIssueId, { workMode });
+      await invalidateConversation();
+    },
+    [conversationIssueId, invalidateConversation],
+  );
 
-  const handleAcceptConversationInteraction = useCallback(async (
-    interaction: PipelineConversationActionableInteraction,
-    selectedClientKeys?: string[],
-    selectedOptionIds?: string[],
-    rememberAction?: boolean,
-  ) => {
-    if (!conversationIssueId) return;
-    await issuesApi.acceptInteraction(conversationIssueId, interaction.id, { selectedClientKeys, selectedOptionIds, rememberAction });
-    await invalidateConversation();
-  }, [conversationIssueId, invalidateConversation]);
+  const handleConversationVote = useCallback(
+    async (
+      commentId: string,
+      vote: "up" | "down",
+      options?: { allowSharing?: boolean; reason?: string },
+    ) => {
+      if (!conversationIssueId) return;
+      await issuesApi.upsertFeedbackVote(conversationIssueId, {
+        targetType: "issue_comment",
+        targetId: commentId,
+        vote,
+        reason: options?.reason,
+        allowSharing: options?.allowSharing,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.feedbackVotes(conversationIssueId),
+      });
+    },
+    [conversationIssueId, queryClient],
+  );
 
-  const handleRejectConversationInteraction = useCallback(async (
-    interaction: PipelineConversationActionableInteraction,
-    reason?: string,
-  ) => {
-    if (!conversationIssueId) return;
-    await issuesApi.rejectInteraction(conversationIssueId, interaction.id, reason);
-    await invalidateConversation();
-  }, [conversationIssueId, invalidateConversation]);
+  const handleConversationImageUpload = useCallback(
+    async (file: File) => {
+      if (!conversationIssueId || !conversationCompanyId) {
+        throw new Error(
+          "No active conversation issue is available for image uploads.",
+        );
+      }
+      const attachment = await issuesApi.uploadAttachment(
+        conversationCompanyId,
+        conversationIssueId,
+        file,
+      );
+      return attachment.contentPath;
+    },
+    [conversationCompanyId, conversationIssueId],
+  );
 
-  const handleSubmitConversationInteractionAnswers = useCallback(async (
-    interaction: IssueThreadInteraction,
-    answers: AskUserQuestionsAnswer[],
-  ) => {
-    if (!conversationIssueId) return;
-    await issuesApi.respondToInteraction(conversationIssueId, interaction.id, { answers });
-    await invalidateConversation();
-  }, [conversationIssueId, invalidateConversation]);
+  const handleConversationAttachImage = useCallback(
+    async (file: File) => {
+      if (!conversationIssueId || !conversationCompanyId) {
+        throw new Error(
+          "No active conversation issue is available for image attachments.",
+        );
+      }
+      return issuesApi.uploadAttachment(
+        conversationCompanyId,
+        conversationIssueId,
+        file,
+      );
+    },
+    [conversationCompanyId, conversationIssueId],
+  );
 
-  const handleCancelConversationInteraction = useCallback(async (interaction: AskUserQuestionsInteraction) => {
-    if (!conversationIssueId) return;
-    await issuesApi.cancelInteraction(conversationIssueId, interaction.id);
-    await invalidateConversation();
-  }, [conversationIssueId, invalidateConversation]);
+  const handleDeleteConversationComment = useCallback(
+    async (commentId: string) => {
+      if (!conversationIssueId) return;
+      await issuesApi.deleteComment(conversationIssueId, commentId);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.issues.comments(conversationIssueId),
+      });
+    },
+    [conversationIssueId, queryClient],
+  );
+
+  const handleInterruptConversationQueuedRun = useCallback(
+    async (runId: string | null) => {
+      if (!conversationIssueId) return;
+      try {
+        await issuesApi.interruptLatestQueuedComments(
+          conversationIssueId,
+          runId,
+        );
+        pushToast({
+          title: "Interrupt requested",
+          body: "Queued messages will be sent when the previous run has stopped.",
+          tone: "success",
+        });
+      } catch (error) {
+        pushToast({
+          title: "Interrupt failed",
+          body:
+            error instanceof Error
+              ? error.message
+              : "Unable to send queued messages",
+          tone: "error",
+        });
+      } finally {
+        await invalidateConversation();
+      }
+    },
+    [conversationIssueId, invalidateConversation, pushToast],
+  );
+
+  const handleCancelConversationQueuedComment = useCallback(
+    async (commentId: string) => {
+      if (!conversationIssueId) return;
+      await issuesApi.cancelComment(conversationIssueId, commentId);
+      setLocallyQueuedConversationCommentRunIds((current) => {
+        if (!current.has(commentId)) return current;
+        const next = new Map(current);
+        next.delete(commentId);
+        return next;
+      });
+      await invalidateConversation();
+    },
+    [conversationIssueId, invalidateConversation],
+  );
+
+  const handleAcceptConversationInteraction = useCallback(
+    async (
+      interaction: PipelineConversationActionableInteraction,
+      selectedClientKeys?: string[],
+      selectedOptionIds?: string[],
+      rememberAction?: boolean,
+    ) => {
+      if (!conversationIssueId) return;
+      await issuesApi.acceptInteraction(conversationIssueId, interaction.id, {
+        selectedClientKeys,
+        selectedOptionIds,
+        rememberAction,
+      });
+      await invalidateConversation();
+    },
+    [conversationIssueId, invalidateConversation],
+  );
+
+  const handleRejectConversationInteraction = useCallback(
+    async (
+      interaction: PipelineConversationActionableInteraction,
+      reason?: string,
+    ) => {
+      if (!conversationIssueId) return;
+      await issuesApi.rejectInteraction(
+        conversationIssueId,
+        interaction.id,
+        reason,
+      );
+      await invalidateConversation();
+    },
+    [conversationIssueId, invalidateConversation],
+  );
+
+  const handleSubmitConversationInteractionAnswers = useCallback(
+    async (
+      interaction: IssueThreadInteraction,
+      answers: AskUserQuestionsAnswer[],
+    ) => {
+      if (!conversationIssueId) return;
+      await issuesApi.respondToInteraction(
+        conversationIssueId,
+        interaction.id,
+        { answers },
+      );
+      await invalidateConversation();
+    },
+    [conversationIssueId, invalidateConversation],
+  );
+
+  const handleCancelConversationInteraction = useCallback(
+    async (interaction: AskUserQuestionsInteraction) => {
+      if (!conversationIssueId) return;
+      await issuesApi.cancelInteraction(conversationIssueId, interaction.id);
+      await invalidateConversation();
+    },
+    [conversationIssueId, invalidateConversation],
+  );
 
   const resolveSuggestion = useMutation({
-    mutationFn: ({ resolution, suggestionId }: { resolution: "accept" | "dismiss"; suggestionId: string }) =>
+    mutationFn: ({
+      resolution,
+      suggestionId,
+    }: {
+      resolution: "accept" | "dismiss";
+      suggestionId: string;
+    }) =>
       pipelinesApi.resolveSuggestion(caseId, {
         suggestionId,
         resolution,
@@ -2481,25 +3200,40 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     onSuccess: async (_result, variables) => {
       await invalidateItem();
       pushToast({
-        title: variables.resolution === "accept" ? "Move approved" : "Suggestion dismissed",
+        title:
+          variables.resolution === "accept"
+            ? "Move approved"
+            : "Suggestion dismissed",
         tone: "success",
       });
     },
-    onError: () => pushToast({ title: "Could not resolve the suggestion", tone: "error" }),
+    onError: () =>
+      pushToast({ title: "Could not resolve the suggestion", tone: "error" }),
   });
 
   const acknowledgeChange = useMutation({
-    mutationFn: () => pipelinesApi.acknowledgeDrift(caseId, { expectedVersion: detail?.case.version }),
+    mutationFn: () =>
+      pipelinesApi.acknowledgeDrift(caseId, {
+        expectedVersion: detail?.case.version,
+      }),
     onSuccess: async () => {
       await invalidateItem();
       pushToast({ title: "Change acknowledged", tone: "success" });
     },
-    onError: () => pushToast({ title: "Could not acknowledge the change", tone: "error" }),
+    onError: () =>
+      pushToast({ title: "Could not acknowledge the change", tone: "error" }),
   });
 
   const previousRetryAvailability = useQuery({
-    queryKey: ["pipelines", "item", caseId, "automation-retry-plan", "previous_stage"],
-    queryFn: () => pipelinesApi.getAutomationRetryPlan(caseId, "previous_stage"),
+    queryKey: [
+      "pipelines",
+      "item",
+      caseId,
+      "automation-retry-plan",
+      "previous_stage",
+    ],
+    queryFn: () =>
+      pipelinesApi.getAutomationRetryPlan(caseId, "previous_stage"),
     enabled: Boolean(caseId),
     retry: false,
   });
@@ -2510,7 +3244,14 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   // ignore the target. keepPreviousData keeps the dialog (and its dropdown) mounted
   // and interactive while the new target's plan is in flight.
   const retryPlan = useQuery({
-    queryKey: ["pipelines", "item", caseId, "automation-retry-plan", retryDialogScope, retryTargetStageId],
+    queryKey: [
+      "pipelines",
+      "item",
+      caseId,
+      "automation-retry-plan",
+      retryDialogScope,
+      retryTargetStageId,
+    ],
     queryFn: () =>
       pipelinesApi.getAutomationRetryPlan(
         caseId,
@@ -2524,7 +3265,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       if (!Array.isArray(previousKey)) return undefined;
       // Only carry the plan over when the same dialog stays open and just the
       // target changed (same case + scope) — never across cases or scopes.
-      return previousKey[2] === caseId && previousKey[4] === retryDialogScope ? previousData : undefined;
+      return previousKey[2] === caseId && previousKey[4] === retryDialogScope
+        ? previousData
+        : undefined;
     },
   });
 
@@ -2535,43 +3278,58 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   }, [retryPlan.data]);
 
   const rerunCurrentStageAutomation = useMutation({
-    mutationFn: () => pipelinesApi.retryStageAutomation(caseId, {
-      scope: "current_stage",
-      expectedVersion: retryPlan.data?.caseVersion ?? detail?.case.version ?? 1,
-      cleanup: retryCleanupFromIds(selectedRetryCleanupIds),
-    }),
+    mutationFn: () =>
+      pipelinesApi.retryStageAutomation(caseId, {
+        scope: "current_stage",
+        expectedVersion:
+          retryPlan.data?.caseVersion ?? detail?.case.version ?? 1,
+        cleanup: retryCleanupFromIds(selectedRetryCleanupIds),
+      }),
     onSuccess: async () => {
       setRetryDialogScope(null);
       await invalidateItem();
       pushToast({ title: "Step automation re-run started", tone: "success" });
     },
     onError: (error: unknown) => {
-      const message = error instanceof ApiError && error.message ? error.message : "Could not re-run this step.";
+      const message =
+        error instanceof ApiError && error.message
+          ? error.message
+          : "Could not re-run this step.";
       setRetryDialogError(message);
       pushToast({ title: "Could not re-run this step", tone: "error" });
     },
   });
 
   const retryStageAutomation = useMutation({
-    mutationFn: (plan: PipelineAutomationRetryPlan) => pipelinesApi.retryStageAutomation(caseId, {
-      scope: plan.scope,
-      targetStageId: plan.targetStage?.id ?? null,
-      expectedVersion: plan.caseVersion,
-      cleanup: retryCleanupFromIds(selectedRetryCleanupIds),
-    }),
+    mutationFn: (plan: PipelineAutomationRetryPlan) =>
+      pipelinesApi.retryStageAutomation(caseId, {
+        scope: plan.scope,
+        targetStageId: plan.targetStage?.id ?? null,
+        expectedVersion: plan.caseVersion,
+        cleanup: retryCleanupFromIds(selectedRetryCleanupIds),
+      }),
     onSuccess: async () => {
       setRetryDialogScope(null);
       setRetryDialogError(null);
       await Promise.all([
         invalidateItem(),
-        queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.cases(pipelineId) }),
-        queryClient.invalidateQueries({ queryKey: ["pipelines", "item", caseId, "automation-retry-plan"] }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.caseChildren(caseId) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.pipelines.cases(pipelineId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["pipelines", "item", caseId, "automation-retry-plan"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.pipelines.caseChildren(caseId),
+        }),
       ]);
       pushToast({ title: "Retry started", tone: "success" });
     },
     onError: (error: unknown) => {
-      const message = error instanceof ApiError && error.message ? error.message : "Could not retry this automation.";
+      const message =
+        error instanceof ApiError && error.message
+          ? error.message
+          : "Could not retry this automation.";
       setRetryDialogError(message);
       pushToast({ title: "Could not retry this automation", tone: "error" });
     },
@@ -2583,8 +3341,10 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   // to the plan's resolved target (immediate previous by default).
   const retryPlanData = retryPlan.data ?? null;
   const retryAvailableTargets = retryPlanData?.availableTargetStages ?? [];
-  const retryShowTargetDropdown = retryDialogScope === "previous_stage" && retryAvailableTargets.length > 1;
-  const retrySelectedTargetId = retryTargetStageId ?? retryPlanData?.targetStage?.id ?? "";
+  const retryShowTargetDropdown =
+    retryDialogScope === "previous_stage" && retryAvailableTargets.length > 1;
+  const retrySelectedTargetId =
+    retryTargetStageId ?? retryPlanData?.targetStage?.id ?? "";
   const retryIsNonImmediateTarget =
     retryDialogScope === "previous_stage" &&
     retryAvailableTargets.length > 0 &&
@@ -2613,22 +3373,27 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       pushToast({ title: "Retry started", tone: "success" });
     },
     onError: (error: unknown) => {
-      const message = error instanceof ApiError && error.message
-        ? error.message
-        : "Could not retry. Please try again.";
+      const message =
+        error instanceof ApiError && error.message
+          ? error.message
+          : "Could not retry. Please try again.";
       setLivenessRetryError(message);
       pushToast({ title: "Could not retry the automation", tone: "error" });
     },
   });
 
   const removeStage = useMemo(
-    () => stages.find((stage) => stage.kind === "cancelled") ?? stages.find((stage) => stage.key === "cancelled") ?? null,
+    () =>
+      stages.find((stage) => stage.kind === "cancelled") ??
+      stages.find((stage) => stage.key === "cancelled") ??
+      null,
     [stages],
   );
   const moveStageOptions = useMemo(
-    () => stages
-      .filter((stage) => stage.id !== detail?.stage.id)
-      .sort((left, right) => left.position - right.position),
+    () =>
+      stages
+        .filter((stage) => stage.id !== detail?.stage.id)
+        .sort((left, right) => left.position - right.position),
     [detail?.stage.id, stages],
   );
   const selectedMoveStage = useMemo(
@@ -2637,7 +3402,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   );
   const moveItemToStage = useMutation({
     mutationFn: () => {
-      if (!selectedMoveStage || !detail?.case.version) throw new Error("Missing target stage");
+      if (!selectedMoveStage || !detail?.case.version)
+        throw new Error("Missing target stage");
       return pipelinesApi.transitionCase(caseId, {
         toStageKey: selectedMoveStage.key,
         expectedVersion: detail.case.version,
@@ -2651,11 +3417,13 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       await invalidateItem();
       pushToast({ title: "Item moved", tone: "success" });
     },
-    onError: () => pushToast({ title: "Could not move the item", tone: "error" }),
+    onError: () =>
+      pushToast({ title: "Could not move the item", tone: "error" }),
   });
   const removeItem = useMutation({
     mutationFn: () => {
-      if (!removeStage || !detail?.case.version) throw new Error("Missing removal stage");
+      if (!removeStage || !detail?.case.version)
+        throw new Error("Missing removal stage");
       return pipelinesApi.transitionCase(caseId, {
         toStageKey: removeStage.key,
         expectedVersion: detail.case.version,
@@ -2668,15 +3436,17 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       pushToast({ title: "Item removed", tone: "success" });
       navigate(`/pipelines/${pipelineId}`);
     },
-    onError: () => pushToast({ title: "Could not remove the item", tone: "error" }),
+    onError: () =>
+      pushToast({ title: "Could not remove the item", tone: "error" }),
   });
 
   const reviewConfig = useMemo(
-    () => detail ? reviewDecisionConfig(detail.stage, stages) : null,
+    () => (detail ? reviewDecisionConfig(detail.stage, stages) : null),
     [detail, stages],
   );
   const reviewActions = useMemo(
-    () => reviewConfig ? reviewDecisionActions(reviewConfig, stageLookup) : [],
+    () =>
+      reviewConfig ? reviewDecisionActions(reviewConfig, stageLookup) : [],
     [reviewConfig, stageLookup],
   );
   const nextReviewItem = useMemo(() => {
@@ -2684,7 +3454,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
     if (rows.length === 0) return null;
     const currentIndex = rows.findIndex((row) => row.case.id === caseId);
     if (currentIndex >= 0) {
-      const laterRow = rows.slice(currentIndex + 1).find((row) => row.case.id !== caseId);
+      const laterRow = rows
+        .slice(currentIndex + 1)
+        .find((row) => row.case.id !== caseId);
       if (laterRow) return laterRow;
     }
     return rows.find((row) => row.case.id !== caseId) ?? null;
@@ -2704,8 +3476,12 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
         : null;
       if (!nextHref && selectedCompanyId) {
         try {
-          const latestReviewItems = await pipelinesApi.listReviewCases(selectedCompanyId, { pipelineId });
-          const latestNextItem = latestReviewItems.find((row) => row.case.id !== caseId) ?? null;
+          const latestReviewItems = await pipelinesApi.listReviewCases(
+            selectedCompanyId,
+            { pipelineId },
+          );
+          const latestNextItem =
+            latestReviewItems.find((row) => row.case.id !== caseId) ?? null;
           nextHref = latestNextItem
             ? `/pipelines/${latestNextItem.pipeline.id}/items/${latestNextItem.case.id}`
             : null;
@@ -2717,7 +3493,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       await Promise.all([
         invalidateItem(),
         selectedCompanyId
-          ? queryClient.invalidateQueries({ queryKey: ["pipelines", "review-cases", selectedCompanyId] })
+          ? queryClient.invalidateQueries({
+              queryKey: ["pipelines", "review-cases", selectedCompanyId],
+            })
           : Promise.resolve(),
       ]);
       pushToast({
@@ -2726,31 +3504,45 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       });
       if (nextHref) navigate(nextHref);
     },
-    onError: () => pushToast({ title: "Could not update the review", tone: "error" }),
+    onError: () =>
+      pushToast({ title: "Could not update the review", tone: "error" }),
   });
 
   if (pipeline.isLoading || item.isLoading) return <PageSkeleton />;
   if (!detail || !pipeline.data) {
-    return <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">Item not found.</div>;
+    return (
+      <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">
+        Item not found.
+      </div>
+    );
   }
 
   const workReferences = extractWorkReferences(detail.case);
   const referenceKeys = referenceFieldKeys(detail.case.fields);
-  const { shortFields: itemFields, longFields: mainPaneFields } = splitPipelineItemFields(
-    displayPipelineItemFields(detail.case.fields).filter((field) => !referenceKeys.has(field.key)),
-  );
+  const { shortFields: itemFields, longFields: mainPaneFields } =
+    splitPipelineItemFields(
+      displayPipelineItemFields(detail.case.fields).filter(
+        (field) => !referenceKeys.has(field.key),
+      ),
+    );
   const banner = getPendingTransitionBannerState(detail.case, stageLookup);
-  const statusLabel = humanizePipelineItemStatus(detail.case.terminalKind ?? detail.stage.kind);
+  const statusLabel = humanizePipelineItemStatus(
+    detail.case.terminalKind ?? detail.stage.kind,
+  );
   const stageAutomation = currentStageAutomation(detail.stage);
   const previousRetryPlan = previousRetryAvailability.data;
   // Don't let the operator re-run automation into the same 403 — they must get
   // the grant first. The banner's "Request access" path is the way out.
-  const rerunBlockedByPermission = shouldDisableRerunForPermission(detail.liveness);
+  const rerunBlockedByPermission = shouldDisableRerunForPermission(
+    detail.liveness,
+  );
   const childRows = normalizePipelineChildRows(children.data);
   const eventRows = events.data?.items ?? [];
   const activeWork = detail.activeWork ?? null;
   const conversationIssueForLink = activeConversationIssue ?? conversationIssue;
-  const conversationIssuePath = conversationIssueForLink ? issueDetailPath(conversationIssueForLink) : null;
+  const conversationIssuePath = conversationIssueForLink
+    ? issueDetailPath(conversationIssueForLink)
+    : null;
   const conversationIssueState = conversationIssueForLink
     ? withIssueDetailHeaderSeed(null, conversationIssueForLink)
     : undefined;
@@ -2760,57 +3552,79 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   // string when this case's stage breaks work into another pipeline.
   const breakdown = readStageBreakdown(detail.stage);
   const pieceCountTotal = childRows.length;
-  const pieceCountDone = childRows.filter((row) =>
-    (row.case.terminalKind ?? row.stage.kind)?.trim().toLowerCase() === "done"
+  const pieceCountDone = childRows.filter(
+    (row) =>
+      (row.case.terminalKind ?? row.stage.kind)?.trim().toLowerCase() ===
+      "done",
   ).length;
   const pieceNoun = breakdown?.pieceNoun ?? "piece";
   const pieceNounPluralLabel = pieceNounPlural(pieceNoun);
-  const pieceLabel = (count: number) => (count === 1 ? pieceNoun : pieceNounPluralLabel);
-  const changedNotice = itemHasChangedNotice(detail.case) ?? changedNoticeFromEvents(eventRows);
-  const primaryAction = conversationIssue
-    ? (
-        <Button asChild>
-          <Link to={conversationIssuePath!} state={conversationIssueState} issuePrefetch={conversationIssueDetail.data ?? null}>
-            <MessageSquare className="mr-2 h-4 w-4" />
-            Open conversation
-          </Link>
-        </Button>
-      )
-    : (
-        <Button onClick={() => startConversation.mutate()} disabled={startConversation.isPending}>
-          <MessageSquare className="mr-2 h-4 w-4" />
-          {startConversation.isPending ? "Starting..." : "Start a conversation"}
-        </Button>
-      );
-  const reviewPanel = detail.stage.kind === "review" && reviewConfig ? (
-    <ReviewDecisionPanel
-      actions={reviewActions}
-      note={reviewDecisionNote}
-      requireReason={reviewActions.some((action) => action.requireReason)}
-      pendingDecision={decideReview.variables?.decision ?? null}
-      pending={decideReview.isPending}
-      nextItemTitle={nextReviewItem?.case.title ?? null}
-      onNoteChange={setReviewDecisionNote}
-      onDecide={(decision) => decideReview.mutate({ decision })}
-    />
-  ) : null;
+  const pieceLabel = (count: number) =>
+    count === 1 ? pieceNoun : pieceNounPluralLabel;
+  const changedNotice =
+    itemHasChangedNotice(detail.case) ?? changedNoticeFromEvents(eventRows);
+  const primaryAction = conversationIssue ? (
+    <Button asChild>
+      <Link
+        to={conversationIssuePath!}
+        state={conversationIssueState}
+        issuePrefetch={conversationIssueDetail.data ?? null}
+      >
+        <MessageSquare className="mr-2 h-4 w-4" />
+        Open conversation
+      </Link>
+    </Button>
+  ) : (
+    <Button
+      onClick={() => startConversation.mutate()}
+      disabled={startConversation.isPending}
+    >
+      <MessageSquare className="mr-2 h-4 w-4" />
+      {startConversation.isPending ? "Starting..." : "Start a conversation"}
+    </Button>
+  );
+  const reviewPanel =
+    detail.stage.kind === "review" && reviewConfig ? (
+      <ReviewDecisionPanel
+        actions={reviewActions}
+        note={reviewDecisionNote}
+        requireReason={reviewActions.some((action) => action.requireReason)}
+        pendingDecision={decideReview.variables?.decision ?? null}
+        pending={decideReview.isPending}
+        nextItemTitle={nextReviewItem?.case.title ?? null}
+        onNoteChange={setReviewDecisionNote}
+        onDecide={(decision) => decideReview.mutate({ decision })}
+      />
+    ) : null;
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-8">
       <div className="mb-6 grid gap-5 lg:grid-cols-(--gtc-45) lg:items-start lg:gap-8">
         <div className="min-w-0">
           <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <Link to="/pipelines" className="hover:text-foreground">Pipelines</Link>
+            <Link to="/pipelines" className="hover:text-foreground">
+              Pipelines
+            </Link>
             <ChevronRight className="h-3.5 w-3.5" />
-            <Link to={`/pipelines/${pipelineId}`} className="hover:text-foreground">{pipeline.data.name}</Link>
+            <Link
+              to={`/pipelines/${pipelineId}`}
+              className="hover:text-foreground"
+            >
+              {pipeline.data.name}
+            </Link>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="min-w-0 text-2xl font-semibold text-foreground">{detail.case.title}</h1>
+            <h1 className="min-w-0 text-2xl font-semibold text-foreground">
+              {detail.case.title}
+            </h1>
             <span className="rounded-sm border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground">
               {statusLabel}
             </span>
             <div className="flex items-center gap-1 text-sm text-muted-foreground">
-              Stage: <span className="font-medium text-foreground">{detail.stage.name}</span>
+              Stage:{" "}
+              <span className="font-medium text-foreground">
+                {detail.stage.name}
+              </span>
             </div>
           </div>
           {detail.parentCase ? (
@@ -2820,7 +3634,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                 to={`/pipelines/${detail.parentCase.case.pipelineId}/items/${detail.parentCase.case.id}`}
                 className="font-medium text-foreground hover:underline"
               >
-                {detail.parentCase.pipeline.name}: {detail.parentCase.case.title}
+                {detail.parentCase.pipeline.name}:{" "}
+                {detail.parentCase.case.title}
               </Link>
             </p>
           ) : null}
@@ -2828,17 +3643,21 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
             <p className="mt-1 text-sm text-muted-foreground">
               Built from{" "}
               <Link
-                to={detail.builtFromAutomation.stage
-                  ? pipelineStageAutomationSettingsHref(
-                      detail.builtFromAutomation.pipeline.id,
-                      detail.builtFromAutomation.stage.id,
-                    )
-                  : `/pipelines/${detail.builtFromAutomation.pipeline.id}/settings`}
+                to={
+                  detail.builtFromAutomation.stage
+                    ? pipelineStageAutomationSettingsHref(
+                        detail.builtFromAutomation.pipeline.id,
+                        detail.builtFromAutomation.stage.id,
+                      )
+                    : `/pipelines/${detail.builtFromAutomation.pipeline.id}/settings`
+                }
                 className="font-medium text-foreground hover:underline"
                 title={detail.builtFromAutomation.routine.title}
               >
                 {detail.builtFromAutomation.pipeline.name}
-                {detail.builtFromAutomation.stage ? `: ${detail.builtFromAutomation.stage.name} automation` : " automation"}
+                {detail.builtFromAutomation.stage
+                  ? `: ${detail.builtFromAutomation.stage.name} automation`
+                  : " automation"}
               </Link>
             </p>
           ) : null}
@@ -2854,15 +3673,24 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  disabled={!stageAutomation || rerunCurrentStageAutomation.isPending || rerunBlockedByPermission}
-                  title={rerunBlockedByPermission ? "Permission still missing — request access first" : undefined}
+                  disabled={
+                    !stageAutomation ||
+                    rerunCurrentStageAutomation.isPending ||
+                    rerunBlockedByPermission
+                  }
+                  title={
+                    rerunBlockedByPermission
+                      ? "Permission still missing — request access first"
+                      : undefined
+                  }
                   onSelect={(event) => {
                     event.preventDefault();
                     setRetryTargetStageId(null);
                     setRetryDialogScope("current_stage");
                   }}
                 >
-                  {rerunCurrentStageAutomation.isPending && retryDialogScope === "current_stage" ? (
+                  {rerunCurrentStageAutomation.isPending &&
+                  retryDialogScope === "current_stage" ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <CircleDot className="h-4 w-4" />
@@ -2878,7 +3706,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                       setRetryDialogScope("previous_stage");
                     }}
                   >
-                    {retryStageAutomation.isPending && retryDialogScope === "previous_stage" ? (
+                    {retryStageAutomation.isPending &&
+                    retryDialogScope === "previous_stage" ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <ArrowUpDown className="h-4 w-4" />
@@ -2887,7 +3716,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                   </DropdownMenuItem>
                 ) : null}
                 <DropdownMenuItem
-                  disabled={moveStageOptions.length === 0 || moveItemToStage.isPending}
+                  disabled={
+                    moveStageOptions.length === 0 || moveItemToStage.isPending
+                  }
                   onSelect={(event) => {
                     event.preventDefault();
                     setMoveStageKey(moveStageOptions[0]?.key ?? "");
@@ -2919,8 +3750,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
           <DialogHeader>
             <DialogTitle>Move to stage</DialogTitle>
             <DialogDescription>
-              Manual moves can bypass the normal agent handoff for this item. Let automation move work when possible;
-              use this override only when the board needs to correct the item state.
+              Manual moves can bypass the normal agent handoff for this item.
+              Let automation move work when possible; use this override only
+              when the board needs to correct the item state.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
@@ -2928,8 +3760,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
               <div className="flex gap-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <p>
-                  Moving this item may skip stage automation, review expectations, and configured transition paths.
-                  Taskcore will still enforce blockers and other hard safety checks.
+                  Moving this item may skip stage automation, review
+                  expectations, and configured transition paths. Taskcore will
+                  still enforce blockers and other hard safety checks.
                 </p>
               </div>
             </div>
@@ -2963,23 +3796,33 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
               onClick={() => moveItemToStage.mutate()}
               disabled={!selectedMoveStage || moveItemToStage.isPending}
             >
-              {moveItemToStage.isPending ? "Moving..." : `Move to ${selectedMoveStage?.name ?? "stage"}`}
+              {moveItemToStage.isPending
+                ? "Moving..."
+                : `Move to ${selectedMoveStage?.name ?? "stage"}`}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(retryDialogScope)} onOpenChange={(open) => {
-        if (!open) {
-          setRetryDialogScope(null);
-          setRetryDialogError(null);
-        }
-      }}>
+      <Dialog
+        open={Boolean(retryDialogScope)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRetryDialogScope(null);
+            setRetryDialogError(null);
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{retryDialogScope === "previous_stage" ? "Retry previous step" : "Re-run this step"}</DialogTitle>
+            <DialogTitle>
+              {retryDialogScope === "previous_stage"
+                ? "Retry previous step"
+                : "Re-run this step"}
+            </DialogTitle>
             <DialogDescription>
-              Review the automation preflight before Taskcore dispatches a fresh run.
+              Review the automation preflight before Taskcore dispatches a fresh
+              run.
             </DialogDescription>
           </DialogHeader>
           {retryPlan.isLoading ? (
@@ -2997,17 +3840,29 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
             <div className="space-y-4 py-2">
               <div className="grid gap-3 text-sm sm:grid-cols-2">
                 <div>
-                  <div className="text-xs font-medium uppercase text-muted-foreground">From</div>
-                  <div className="mt-1 font-medium text-foreground">{retryPlan.data.currentStage.name}</div>
+                  <div className="text-xs font-medium uppercase text-muted-foreground">
+                    From
+                  </div>
+                  <div className="mt-1 font-medium text-foreground">
+                    {retryPlan.data.currentStage.name}
+                  </div>
                 </div>
                 <div>
-                  <div id="retry-runs-at-label" className="text-xs font-medium uppercase text-muted-foreground">Runs at</div>
+                  <div
+                    id="retry-runs-at-label"
+                    className="text-xs font-medium uppercase text-muted-foreground"
+                  >
+                    Runs at
+                  </div>
                   {retryShowTargetDropdown ? (
                     <Select
                       value={retrySelectedTargetId}
                       onValueChange={(value) => setRetryTargetStageId(value)}
                     >
-                      <SelectTrigger className="mt-1 w-full" aria-labelledby="retry-runs-at-label">
+                      <SelectTrigger
+                        className="mt-1 w-full"
+                        aria-labelledby="retry-runs-at-label"
+                      >
                         <SelectValue placeholder="Choose a step" />
                       </SelectTrigger>
                       <SelectContent>
@@ -3019,11 +3874,15 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                       </SelectContent>
                     </Select>
                   ) : (
-                    <div className="mt-1 font-medium text-foreground">{retryPlan.data.targetStage?.name ?? "No retryable step"}</div>
+                    <div className="mt-1 font-medium text-foreground">
+                      {retryPlan.data.targetStage?.name ?? "No retryable step"}
+                    </div>
                   )}
                 </div>
                 <div className="sm:col-span-2">
-                  <div className="text-xs font-medium uppercase text-muted-foreground">Automation</div>
+                  <div className="text-xs font-medium uppercase text-muted-foreground">
+                    Automation
+                  </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-1 text-foreground">
                     {retryPlan.data.routine ? (
                       <>
@@ -3033,7 +3892,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                         >
                           {retryPlan.data.routine.title}
                         </Link>
-                        <span className="text-muted-foreground">assigned to</span>
+                        <span className="text-muted-foreground">
+                          assigned to
+                        </span>
                         {retryPlan.data.routine.assigneeAgent ? (
                           <Link
                             to={`/agents/${retryPlan.data.routine.assigneeAgent.id}`}
@@ -3042,7 +3903,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                             {retryPlan.data.routine.assigneeAgent.name}
                           </Link>
                         ) : (
-                          <span className="font-medium text-muted-foreground">No responsible</span>
+                          <span className="font-medium text-muted-foreground">
+                            No responsible
+                          </span>
                         )}
                       </>
                     ) : (
@@ -3052,19 +3915,45 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                 </div>
               </div>
 
-              <div className="relative space-y-4" aria-live="polite" aria-busy={retryPreflightRefreshing}>
+              <div
+                className="relative space-y-4"
+                aria-live="polite"
+                aria-busy={retryPreflightRefreshing}
+              >
                 {retryPreflightRefreshing ? (
                   <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-sm bg-background/70 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Checking retry safety...
                   </div>
                 ) : null}
-                <div className={cn("space-y-4", retryPreflightRefreshing && "opacity-50")}>
+                <div
+                  className={cn(
+                    "space-y-4",
+                    retryPreflightRefreshing && "opacity-50",
+                  )}
+                >
                   <div className="grid gap-2 text-sm sm:grid-cols-4">
-                    <RetryMetric label="children" value={retryPlan.data.effectCounts.directChildren} />
-                    <RetryMetric label="descendants" value={retryPlan.data.effectCounts.descendants} />
-                    <RetryMetric label="linked tasks" value={retryPlan.data.effectCounts.linkedAutomationIssues} />
-                    <RetryMetric label="active work" value={retryPlan.data.effectCounts.activeDescendants} tone={retryPlan.data.effectCounts.activeDescendants > 0 ? "warning" : "default"} />
+                    <RetryMetric
+                      label="children"
+                      value={retryPlan.data.effectCounts.directChildren}
+                    />
+                    <RetryMetric
+                      label="descendants"
+                      value={retryPlan.data.effectCounts.descendants}
+                    />
+                    <RetryMetric
+                      label="linked tasks"
+                      value={retryPlan.data.effectCounts.linkedAutomationIssues}
+                    />
+                    <RetryMetric
+                      label="active work"
+                      value={retryPlan.data.effectCounts.activeDescendants}
+                      tone={
+                        retryPlan.data.effectCounts.activeDescendants > 0
+                          ? "warning"
+                          : "default"
+                      }
+                    />
                   </div>
 
                   {retryPlan.data.blockers.length > 0 ? (
@@ -3086,7 +3975,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
 
                   {retryIsNonImmediateTarget ? (
                     <p className="text-xs text-muted-foreground">
-                      Re-running from an earlier step affects more downstream items.
+                      Re-running from an earlier step affects more downstream
+                      items.
                     </p>
                   ) : null}
 
@@ -3098,7 +3988,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                           key={option.id}
                           className={cn(
                             "grid grid-cols-(--gtc-46) gap-3 py-1.5 text-sm",
-                            option.disabled && !option.required ? "text-muted-foreground" : "text-foreground",
+                            option.disabled && !option.required
+                              ? "text-muted-foreground"
+                              : "text-foreground",
                           )}
                         >
                           <Checkbox
@@ -3115,9 +4007,14 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                           />
                           <span>
                             <span className="block font-medium">
-                              {option.label}{typeof option.count === "number" ? ` (${formatNumber(option.count)})` : ""}
+                              {option.label}
+                              {typeof option.count === "number"
+                                ? ` (${formatNumber(option.count)})`
+                                : ""}
                             </span>
-                            <span className="block text-xs text-muted-foreground">{option.description}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {option.description}
+                            </span>
                           </span>
                         </label>
                       );
@@ -3138,7 +4035,10 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
               type="button"
               variant="outline"
               onClick={() => setRetryDialogScope(null)}
-              disabled={rerunCurrentStageAutomation.isPending || retryStageAutomation.isPending}
+              disabled={
+                rerunCurrentStageAutomation.isPending ||
+                retryStageAutomation.isPending
+              }
             >
               Cancel
             </Button>
@@ -3152,13 +4052,17 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
               onClick={() => {
                 const plan = retryPlan.data;
                 if (!plan) return;
-                if (plan.scope === "current_stage") rerunCurrentStageAutomation.mutate();
+                if (plan.scope === "current_stage")
+                  rerunCurrentStageAutomation.mutate();
                 else retryStageAutomation.mutate(plan);
               }}
             >
-              {(rerunCurrentStageAutomation.isPending || retryStageAutomation.isPending)
+              {rerunCurrentStageAutomation.isPending ||
+              retryStageAutomation.isPending
                 ? "Starting..."
-                : retryPlan.data ? retryPrimaryActionLabel(retryPlan.data) : "Retry"}
+                : retryPlan.data
+                  ? retryPrimaryActionLabel(retryPlan.data)
+                  : "Retry"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3178,14 +4082,25 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
       {banner.visible ? (
         <section className="mb-5 flex flex-col gap-3 border-y border-border bg-muted/20 py-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-foreground">Ready to move to {banner.stageName}?</h2>
-            {banner.rationale ? <p className="mt-1 text-sm text-muted-foreground">{banner.rationale}</p> : null}
+            <h2 className="text-sm font-semibold text-foreground">
+              Ready to move to {banner.stageName}?
+            </h2>
+            {banner.rationale ? (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {banner.rationale}
+              </p>
+            ) : null}
           </div>
           {banner.suggestionId ? (
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
-                onClick={() => resolveSuggestion.mutate({ resolution: "accept", suggestionId: banner.suggestionId! })}
+                onClick={() =>
+                  resolveSuggestion.mutate({
+                    resolution: "accept",
+                    suggestionId: banner.suggestionId!,
+                  })
+                }
                 disabled={resolveSuggestion.isPending}
               >
                 <Check className="mr-2 h-4 w-4" />
@@ -3194,7 +4109,12 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => resolveSuggestion.mutate({ resolution: "dismiss", suggestionId: banner.suggestionId! })}
+                onClick={() =>
+                  resolveSuggestion.mutate({
+                    resolution: "dismiss",
+                    suggestionId: banner.suggestionId!,
+                  })
+                }
                 disabled={resolveSuggestion.isPending}
               >
                 <X className="mr-2 h-4 w-4" />
@@ -3225,8 +4145,12 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
         </section>
       ) : null}
 
-      {(childrenGate || (breakdown?.waitForPieces ?? false)) && waitingChildren.length > 0 ? (
-        <section aria-label="Waiting child items" className="mb-5 border-y border-border px-4 py-4">
+      {(childrenGate || (breakdown?.waitForPieces ?? false)) &&
+      waitingChildren.length > 0 ? (
+        <section
+          aria-label="Waiting child items"
+          className="mb-5 border-y border-border px-4 py-4"
+        >
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <ListTree className="h-4 w-4 text-muted-foreground" />
@@ -3254,7 +4178,9 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
             agentMap={agentMap}
             userProfileMap={userProfileMap}
             mentions={mentionOptions}
-            imageUploadHandler={conversationIssueId ? handleConversationImageUpload : undefined}
+            imageUploadHandler={
+              conversationIssueId ? handleConversationImageUpload : undefined
+            }
             locationHash={location.hash}
             onStartConversation={startConversationForBody}
             onAfterChange={invalidateItem}
@@ -3266,7 +4192,8 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
                 More details
                 <span className="text-(length:--text-micro) font-normal text-muted-foreground">
-                  {mainPaneFields.length} {mainPaneFields.length === 1 ? "field" : "fields"}
+                  {mainPaneFields.length}{" "}
+                  {mainPaneFields.length === 1 ? "field" : "fields"}
                 </span>
               </summary>
               <div className="space-y-5 border-t border-border px-3 py-3">
@@ -3306,10 +4233,18 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                   activeRun={resolvedConversationActiveRun}
                   issueId={activeConversationIssue.id}
                   blockedBy={activeConversationIssue.blockedBy ?? []}
-                  blockerAttention={activeConversationIssue.blockerAttention ?? null}
-                  successfulRunHandoff={activeConversationIssue.successfulRunHandoff ?? null}
-                  scheduledRetry={activeConversationIssue.scheduledRetry ?? null}
-                  recoveryAction={activeConversationIssue.activeRecoveryAction ?? null}
+                  blockerAttention={
+                    activeConversationIssue.blockerAttention ?? null
+                  }
+                  successfulRunHandoff={
+                    activeConversationIssue.successfulRunHandoff ?? null
+                  }
+                  scheduledRetry={
+                    activeConversationIssue.scheduledRetry ?? null
+                  }
+                  recoveryAction={
+                    activeConversationIssue.activeRecoveryAction ?? null
+                  }
                   companyId={activeConversationIssue.companyId}
                   projectId={activeConversationIssue.projectId}
                   issueStatus={activeConversationIssue.status}
@@ -3333,23 +4268,35 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                   onCancelQueued={handleCancelConversationQueuedComment}
                   issueWorkMode={activeConversationIssue.workMode ?? "standard"}
                   onWorkModeChange={(nextMode) => {
-                    const currentMode: IssueWorkMode = activeConversationIssue.workMode ?? "standard";
+                    const currentMode: IssueWorkMode =
+                      activeConversationIssue.workMode ?? "standard";
                     if (currentMode === nextMode) return;
                     return updateConversationWorkMode(nextMode);
                   }}
                   onAcceptInteraction={handleAcceptConversationInteraction}
                   onRejectInteraction={handleRejectConversationInteraction}
-                  onSubmitInteractionAnswers={handleSubmitConversationInteractionAnswers}
+                  onSubmitInteractionAnswers={
+                    handleSubmitConversationInteractionAnswers
+                  }
                   onCancelInteraction={handleCancelConversationInteraction}
-                  assigneeUserId={activeConversationIssue.assigneeUserId ?? null}
+                  assigneeUserId={
+                    activeConversationIssue.assigneeUserId ?? null
+                  }
                 />
               </div>
             ) : (
               <div className="flex flex-col items-start gap-3 py-3 text-sm text-muted-foreground">
                 <p>No active conversation yet.</p>
-                <Button size="sm" variant="outline" onClick={() => startConversation.mutate()} disabled={startConversation.isPending}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => startConversation.mutate()}
+                  disabled={startConversation.isPending}
+                >
                   <MessageSquare className="mr-2 h-4 w-4" />
-                  {startConversation.isPending ? "Starting..." : "Start a conversation"}
+                  {startConversation.isPending
+                    ? "Starting..."
+                    : "Start a conversation"}
                 </Button>
               </div>
             )}
@@ -3374,12 +4321,14 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
           >
             {breakdown && pieceCountTotal > 0 ? (
               <p className="py-2 text-sm text-muted-foreground">
-                {pieceCountDone} of {pieceCountTotal} {pieceLabel(pieceCountTotal)} finished
+                {pieceCountDone} of {pieceCountTotal}{" "}
+                {pieceLabel(pieceCountTotal)} finished
               </p>
             ) : null}
             {breakdown && pieceCountTotal === 0 ? (
               <p className="py-2 text-sm text-muted-foreground">
-                Nothing was worth splitting — this case moved straight ahead without creating any {pieceNounPluralLabel}.
+                Nothing was worth splitting — this case moved straight ahead
+                without creating any {pieceNounPluralLabel}.
               </p>
             ) : (
               <BuiltFromTree rows={childRows} />
@@ -3398,14 +4347,21 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
             {itemFields.length > 0 ? (
               <dl className="divide-y divide-border">
                 {itemFields.map((field) => (
-                  <div key={field.key} className="grid grid-cols-(--gtc-47) gap-3 py-2 text-sm">
+                  <div
+                    key={field.key}
+                    className="grid grid-cols-(--gtc-47) gap-3 py-2 text-sm"
+                  >
                     <dt className="text-muted-foreground">{field.label}</dt>
-                    <dd className="min-w-0 text-foreground [overflow-wrap:anywhere]">{field.value}</dd>
+                    <dd className="min-w-0 text-foreground [overflow-wrap:anywhere]">
+                      {field.value}
+                    </dd>
                   </div>
                 ))}
               </dl>
             ) : (
-              <p className="py-3 text-sm text-muted-foreground">No added details.</p>
+              <p className="py-3 text-sm text-muted-foreground">
+                No added details.
+              </p>
             )}
           </DetailSection>
 
@@ -3415,14 +4371,22 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
                 {eventRows.map((event) => (
                   <li key={event.id} className="py-2 text-sm">
                     <p className="text-foreground">
-                      <PipelineEventText event={event} pipelineId={pipelineId} stages={stageLookup} />
+                      <PipelineEventText
+                        event={event}
+                        pipelineId={pipelineId}
+                        stages={stageLookup}
+                      />
                     </p>
-                    <time className="text-xs text-muted-foreground">{formatShortDate(event.createdAt)}</time>
+                    <time className="text-xs text-muted-foreground">
+                      {formatShortDate(event.createdAt)}
+                    </time>
                   </li>
                 ))}
               </ol>
             ) : (
-              <p className="py-3 text-sm text-muted-foreground">No activity yet.</p>
+              <p className="py-3 text-sm text-muted-foreground">
+                No activity yet.
+              </p>
             )}
           </DetailSection>
         </aside>
@@ -3433,12 +4397,22 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
           <DialogHeader>
             <DialogTitle>Remove item</DialogTitle>
             <DialogDescription>
-              This moves the item out of active work. It stays visible in the pipeline history.
+              This moves the item out of active work. It stays visible in the
+              pipeline history.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRemoveDialogOpen(false)}>Keep item</Button>
-            <Button variant="destructive" onClick={() => removeItem.mutate()} disabled={removeItem.isPending || !removeStage}>
+            <Button
+              variant="outline"
+              onClick={() => setRemoveDialogOpen(false)}
+            >
+              Keep item
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => removeItem.mutate()}
+              disabled={removeItem.isPending || !removeStage}
+            >
               {removeItem.isPending ? "Removing..." : "Remove item"}
             </Button>
           </DialogFooter>
@@ -3448,12 +4422,22 @@ export function PipelineItemDetailView({ pipelineId, caseId }: { pipelineId: str
   );
 }
 
-function ActivePipelineWorkBanner({ activeWork }: { activeWork: PipelineCaseActiveWork }) {
+function ActivePipelineWorkBanner({
+  activeWork,
+}: {
+  activeWork: PipelineCaseActiveWork;
+}) {
   const isAutomation = activeWork.issueRole === "automation";
-  const title = isAutomation ? "Automation is running" : "Linked work is running";
+  const title = isAutomation
+    ? "Automation is running"
+    : "Linked work is running";
   const issueLabel = activeWork.issueIdentifier ?? activeWork.issueTitle;
-  const issuePath = createIssueDetailPath(activeWork.issueIdentifier ?? activeWork.issueId);
-  const startedLabel = activeWork.startedAt ? `Started ${relativeTime(activeWork.startedAt)}` : null;
+  const issuePath = createIssueDetailPath(
+    activeWork.issueIdentifier ?? activeWork.issueId,
+  );
+  const startedLabel = activeWork.startedAt
+    ? `Started ${relativeTime(activeWork.startedAt)}`
+    : null;
 
   return (
     <section
@@ -3464,11 +4448,17 @@ function ActivePipelineWorkBanner({ activeWork }: { activeWork: PipelineCaseActi
         <CircleDot className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" aria-hidden="true" />
+            <span
+              className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500"
+              aria-hidden="true"
+            />
             {title}
           </h2>
           <p className="mt-1 text-sm opacity-85">
-            <Link to={issuePath} className="font-medium underline-offset-2 hover:underline">
+            <Link
+              to={issuePath}
+              className="font-medium underline-offset-2 hover:underline"
+            >
               {issueLabel}
             </Link>{" "}
             is active with {activeWork.agentName}
@@ -3493,15 +4483,24 @@ function ActivePipelineWorkBanner({ activeWork }: { activeWork: PipelineCaseActi
 
 function hasChildrenGate(stage: PipelineStage) {
   const config = stage.config ?? {};
-  return config.requireChildrenTerminal === true ||
-    (typeof config.autoAdvanceOnChildrenTerminal === "string" && config.autoAdvanceOnChildrenTerminal.trim().length > 0);
+  return (
+    config.requireChildrenTerminal === true ||
+    (typeof config.autoAdvanceOnChildrenTerminal === "string" &&
+      config.autoAdvanceOnChildrenTerminal.trim().length > 0)
+  );
 }
 
 function isTerminalChild(row: { case: PipelineCase; stage: PipelineStage }) {
-  return Boolean(row.case.terminalKind) || row.stage.kind === "done" || row.stage.kind === "cancelled";
+  return (
+    Boolean(row.case.terminalKind) ||
+    row.stage.kind === "done" ||
+    row.stage.kind === "cancelled"
+  );
 }
 
-function getWaitingChildren<T extends { case: PipelineCase; stage: PipelineStage }>(rows: T[]) {
+function getWaitingChildren<
+  T extends { case: PipelineCase; stage: PipelineStage },
+>(rows: T[]) {
   return rows.filter((row) => !isTerminalChild(row));
 }
 
@@ -3525,12 +4524,17 @@ function WaitingChildRow({
       >
         <GitBranch className="h-4 w-4 text-muted-foreground" />
         <span className="min-w-0">
-          <span className="block font-medium text-foreground [overflow-wrap:anywhere]">{row.case.title}</span>
+          <span className="block font-medium text-foreground [overflow-wrap:anywhere]">
+            {row.case.title}
+          </span>
           {row.activeWork || liveDownstreamCount > 0 ? (
             <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
               {row.activeWork ? (
                 <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
+                  <span
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"
+                    aria-hidden="true"
+                  />
                   Live with {row.activeWork.agentName}
                 </span>
               ) : null}
@@ -3565,21 +4569,37 @@ interface ReviewDecisionAction {
   variant: "default" | "outline" | "destructive";
 }
 
-function configString(config: Record<string, unknown> | null | undefined, key: string) {
+function configString(
+  config: Record<string, unknown> | null | undefined,
+  key: string,
+) {
   const value = config?.[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
 }
 
 function stageKeyForKind(stages: PipelineStage[], kind: string) {
-  return stages.find((stage) => stage.kind === kind)?.key ?? stages.find((stage) => stage.key === kind)?.key ?? null;
+  return (
+    stages.find((stage) => stage.kind === kind)?.key ??
+    stages.find((stage) => stage.key === kind)?.key ??
+    null
+  );
 }
 
-function reviewDecisionConfig(stage: PipelineStage, stages: PipelineStage[]): ReviewDecisionConfig | null {
+function reviewDecisionConfig(
+  stage: PipelineStage,
+  stages: PipelineStage[],
+): ReviewDecisionConfig | null {
   if (stage.kind !== "review") return null;
   const config = stage.config ?? {};
   return {
-    approveToStageKey: configString(config, "approveToStageKey") ?? stageKeyForKind(stages, "done"),
-    rejectToStageKey: configString(config, "rejectToStageKey") ?? stageKeyForKind(stages, "cancelled"),
+    approveToStageKey:
+      configString(config, "approveToStageKey") ??
+      stageKeyForKind(stages, "done"),
+    rejectToStageKey:
+      configString(config, "rejectToStageKey") ??
+      stageKeyForKind(stages, "cancelled"),
     requestChangesToStageKey: configString(config, "requestChangesToStageKey"),
     requireRejectReason: config.requireRejectReason !== false,
     requireRequestChangesReason: config.requireRequestChangesReason !== false,
@@ -3596,7 +4616,9 @@ function reviewDecisionActions(
       decision: "approve",
       label: "Approve",
       targetStageKey: config.approveToStageKey,
-      targetStageName: stageLookup.get(config.approveToStageKey) ?? humanizePipelineItemStatus(config.approveToStageKey),
+      targetStageName:
+        stageLookup.get(config.approveToStageKey) ??
+        humanizePipelineItemStatus(config.approveToStageKey),
       requireReason: false,
       variant: "default",
     });
@@ -3606,7 +4628,9 @@ function reviewDecisionActions(
       decision: "request_changes",
       label: "Request changes",
       targetStageKey: config.requestChangesToStageKey,
-      targetStageName: stageLookup.get(config.requestChangesToStageKey) ?? humanizePipelineItemStatus(config.requestChangesToStageKey),
+      targetStageName:
+        stageLookup.get(config.requestChangesToStageKey) ??
+        humanizePipelineItemStatus(config.requestChangesToStageKey),
       requireReason: config.requireRequestChangesReason,
       variant: "outline",
     });
@@ -3616,7 +4640,9 @@ function reviewDecisionActions(
       decision: "reject",
       label: "Reject",
       targetStageKey: config.rejectToStageKey,
-      targetStageName: stageLookup.get(config.rejectToStageKey) ?? humanizePipelineItemStatus(config.rejectToStageKey),
+      targetStageName:
+        stageLookup.get(config.rejectToStageKey) ??
+        humanizePipelineItemStatus(config.rejectToStageKey),
       requireReason: config.requireRejectReason,
       variant: "destructive",
     });
@@ -3624,12 +4650,16 @@ function reviewDecisionActions(
   return actions;
 }
 
-function reviewDecisionToastTitle(decision: PipelineReviewDecision, movedToNextItem: boolean) {
-  const prefix = decision === "approve"
-    ? "Item approved"
-    : decision === "request_changes"
-      ? "Changes requested"
-      : "Item rejected";
+function reviewDecisionToastTitle(
+  decision: PipelineReviewDecision,
+  movedToNextItem: boolean,
+) {
+  const prefix =
+    decision === "approve"
+      ? "Item approved"
+      : decision === "request_changes"
+        ? "Changes requested"
+        : "Item rejected";
   return movedToNextItem ? `${prefix}; moved to the next review` : prefix;
 }
 
@@ -3656,7 +4686,9 @@ function ReviewDecisionPanel({
 
   return (
     <section>
-      <h2 className="mb-3 text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Review</h2>
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
+        Review
+      </h2>
       <div className="border-y border-amber-300 bg-amber-50/70 p-5 text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100 sm:p-6">
         <div className="space-y-5">
           <div className="flex items-start gap-3">
@@ -3675,15 +4707,21 @@ function ReviewDecisionPanel({
               value={note}
               onChange={(event) => onNoteChange(event.target.value)}
               rows={4}
-              placeholder={requireReason ? "Required for changes or rejection." : "Optional note."}
+              placeholder={
+                requireReason
+                  ? "Required for changes or rejection."
+                  : "Optional note."
+              }
               className="bg-background/90 text-foreground"
             />
           </label>
 
           <div className="space-y-2">
             {actions.map((action) => {
-              const reasonMissing = action.requireReason && trimmedNote.length === 0;
-              const isPendingAction = pending && pendingDecision === action.decision;
+              const reasonMissing =
+                action.requireReason && trimmedNote.length === 0;
+              const isPendingAction =
+                pending && pendingDecision === action.decision;
               return (
                 <Button
                   key={action.decision}
@@ -3714,10 +4752,13 @@ function ReviewDecisionPanel({
 
           {nextItemTitle ? (
             <p className="text-xs opacity-75">
-              Next in this review queue: <span className="font-medium">{nextItemTitle}</span>
+              Next in this review queue:{" "}
+              <span className="font-medium">{nextItemTitle}</span>
             </p>
           ) : (
-            <p className="text-xs opacity-75">No other item is waiting in this pipeline review queue.</p>
+            <p className="text-xs opacity-75">
+              No other item is waiting in this pipeline review queue.
+            </p>
           )}
         </div>
       </div>
@@ -3734,13 +4775,16 @@ function PipelineEventText({
   pipelineId: string;
   stages: Map<string, string>;
 }) {
-  const kind = event.type.startsWith("case.") ? event.type.slice("case.".length) : event.type;
+  const kind = event.type.startsWith("case.")
+    ? event.type.slice("case.".length)
+    : event.type;
   if (kind === "automation_executed" && event.automation) {
     const routineName = event.automation.routine?.title ?? "the automation";
     const issue = event.automation.issue;
     return (
       <>
-        Automation completed — ran <span className="font-medium">{routineName}</span>
+        Automation completed — ran{" "}
+        <span className="font-medium">{routineName}</span>
         {issue ? (
           <>
             {" -> "}
@@ -3764,7 +4808,10 @@ function PipelineEventText({
         {stageId ? (
           <>
             {" "}
-            <Link to={pipelineStageAutomationSettingsHref(pipelineId, stageId)} className="font-medium text-foreground hover:underline">
+            <Link
+              to={pipelineStageAutomationSettingsHref(pipelineId, stageId)}
+              className="font-medium text-foreground hover:underline"
+            >
               Fix stage settings
             </Link>
           </>
@@ -3811,7 +4858,9 @@ const OUTPUT_SOURCE_ROLE_LABELS: Record<string, string> = {
   automation: "Automation",
 };
 
-function deliverableDocumentLabel(item: PipelineCaseDocumentOutputItem): string | null {
+function deliverableDocumentLabel(
+  item: PipelineCaseDocumentOutputItem,
+): string | null {
   const haystack = `${item.title} ${item.documentKey}`;
   for (const [pattern, label] of DELIVERABLE_OUTPUT_PATTERNS) {
     if (pattern.test(haystack)) return label;
@@ -3822,12 +4871,17 @@ function deliverableDocumentLabel(item: PipelineCaseDocumentOutputItem): string 
 function humanizeOutputStatus(status: string) {
   const normalized = status.trim().toLowerCase();
   if (!normalized) return "Unknown";
-  return normalized.charAt(0).toUpperCase() + normalized.slice(1).replace(/_/g, " ");
+  return (
+    normalized.charAt(0).toUpperCase() + normalized.slice(1).replace(/_/g, " ")
+  );
 }
 
 function isLowTrustOutput(item: PipelineCaseOutputItem) {
   const trust = item.sourceTrust;
-  return trust?.preset === LOW_TRUST_REVIEW_PRESET && trust.disposition === "quarantined";
+  return (
+    trust?.preset === LOW_TRUST_REVIEW_PRESET &&
+    trust.disposition === "quarantined"
+  );
 }
 
 function documentAnchorPath(item: PipelineCaseDocumentOutputItem) {
@@ -3850,7 +4904,14 @@ function OutputLink({
 }) {
   if (/^https?:\/\//i.test(to)) {
     return (
-      <a href={to} target="_blank" rel="noreferrer" className={className} title={title} aria-label={ariaLabel}>
+      <a
+        href={to}
+        target="_blank"
+        rel="noreferrer"
+        className={className}
+        title={title}
+        aria-label={ariaLabel}
+      >
         {children}
       </a>
     );
@@ -3863,12 +4924,20 @@ function OutputLink({
 }
 
 function OutputMetaDot() {
-  return <span className="inline-block h-(--sz-3px) w-(--sz-3px) shrink-0 rounded-full bg-muted-foreground/60" aria-hidden />;
+  return (
+    <span
+      className="inline-block h-(--sz-3px) w-(--sz-3px) shrink-0 rounded-full bg-muted-foreground/60"
+      aria-hidden
+    />
+  );
 }
 
 function OutputDeliverableTag({ label }: { label: string }) {
   return (
-    <Badge variant="outline" className="border-green-600 px-1.5 text-(length:--text-nano) font-semibold uppercase text-green-600 dark:border-green-400 dark:text-green-400">
+    <Badge
+      variant="outline"
+      className="border-green-600 px-1.5 text-(length:--text-nano) font-semibold uppercase text-green-600 dark:border-green-400 dark:text-green-400"
+    >
       {label}
     </Badge>
   );
@@ -3876,7 +4945,10 @@ function OutputDeliverableTag({ label }: { label: string }) {
 
 function OutputUnverifiedTag() {
   return (
-    <Badge variant="outline" className="border-border px-1.5 text-(length:--text-nano) font-semibold uppercase text-muted-foreground">
+    <Badge
+      variant="outline"
+      className="border-border px-1.5 text-(length:--text-nano) font-semibold uppercase text-muted-foreground"
+    >
       Unverified
     </Badge>
   );
@@ -3884,19 +4956,36 @@ function OutputUnverifiedTag() {
 
 function OutputPreview({ text, dimmed }: { text: string; dimmed: boolean }) {
   return (
-    <p className={cn("mt-0.5 text-xs text-muted-foreground line-clamp-2 sm:line-clamp-1", dimmed && "opacity-70")}>
+    <p
+      className={cn(
+        "mt-0.5 text-xs text-muted-foreground line-clamp-2 sm:line-clamp-1",
+        dimmed && "opacity-70",
+      )}
+    >
       {text}
     </p>
   );
 }
 
-function ItemOutputMeta({ item, children }: { item: PipelineCaseOutputItem; children?: ReactNode }) {
-  const statusClass = issueStatusText[item.sourceIssueStatus] ?? issueStatusTextDefault;
-  const roleLabel = OUTPUT_SOURCE_ROLE_LABELS[item.sourceRole] ?? humanizeOutputStatus(item.sourceRole);
+function ItemOutputMeta({
+  item,
+  children,
+}: {
+  item: PipelineCaseOutputItem;
+  children?: ReactNode;
+}) {
+  const statusClass =
+    issueStatusText[item.sourceIssueStatus] ?? issueStatusTextDefault;
+  const roleLabel =
+    OUTPUT_SOURCE_ROLE_LABELS[item.sourceRole] ??
+    humanizeOutputStatus(item.sourceRole);
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-(length:--text-micro) text-muted-foreground">
       <Link
-        to={issueDetailPath({ id: item.sourceIssueId, identifier: item.sourceIssueIdentifier })}
+        to={issueDetailPath({
+          id: item.sourceIssueId,
+          identifier: item.sourceIssueIdentifier,
+        })}
         className="font-mono text-(length:--text-micro) text-muted-foreground hover:text-foreground hover:underline"
         title={item.sourceIssueTitle}
       >
@@ -3916,25 +5005,40 @@ function ItemOutputMeta({ item, children }: { item: PipelineCaseOutputItem; chil
   );
 }
 
-function ItemOutputDocumentRow({ item }: { item: PipelineCaseDocumentOutputItem }) {
+function ItemOutputDocumentRow({
+  item,
+}: {
+  item: PipelineCaseDocumentOutputItem;
+}) {
   const deliverable = deliverableDocumentLabel(item);
   const lowTrust = isLowTrustOutput(item);
   const href = documentAnchorPath(item);
   return (
     <div className="group flex items-start gap-(--sz-11px) py-2.5 hover:bg-accent/50">
       <FileText
-        className={cn("mt-0.5 h-4 w-4 shrink-0", deliverable ? "text-green-600 dark:text-green-400" : "text-muted-foreground")}
+        className={cn(
+          "mt-0.5 h-4 w-4 shrink-0",
+          deliverable
+            ? "text-green-600 dark:text-green-400"
+            : "text-muted-foreground",
+        )}
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <Link to={href} className="truncate text-(length:--text-compact) font-medium text-foreground hover:underline" title={item.title}>
+          <Link
+            to={href}
+            className="truncate text-(length:--text-compact) font-medium text-foreground hover:underline"
+            title={item.title}
+          >
             {item.title}
           </Link>
           {deliverable ? <OutputDeliverableTag label={deliverable} /> : null}
           {lowTrust ? <OutputUnverifiedTag /> : null}
         </div>
         <ItemOutputMeta item={item} />
-        {item.preview ? <OutputPreview text={item.preview} dimmed={lowTrust} /> : null}
+        {item.preview ? (
+          <OutputPreview text={item.preview} dimmed={lowTrust} />
+        ) : null}
       </div>
       <Link
         to={href}
@@ -3948,21 +5052,36 @@ function ItemOutputDocumentRow({ item }: { item: PipelineCaseDocumentOutputItem 
   );
 }
 
-function ItemOutputWorkProductRow({ item }: { item: PipelineCaseWorkProductOutputItem }) {
+function ItemOutputWorkProductRow({
+  item,
+}: {
+  item: PipelineCaseWorkProductOutputItem;
+}) {
   const lowTrust = isLowTrustOutput(item);
-  const href = item.url ?? issueDetailPath({ id: item.sourceIssueId, identifier: item.sourceIssueIdentifier });
+  const href =
+    item.url ??
+    issueDetailPath({
+      id: item.sourceIssueId,
+      identifier: item.sourceIssueIdentifier,
+    });
   return (
     <div className="group flex items-start gap-(--sz-11px) py-2.5 hover:bg-accent/50">
       <Package className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <OutputLink to={href} className="truncate text-(length:--text-compact) font-medium text-foreground hover:underline" title={item.title}>
+          <OutputLink
+            to={href}
+            className="truncate text-(length:--text-compact) font-medium text-foreground hover:underline"
+            title={item.title}
+          >
             {item.title}
           </OutputLink>
           {lowTrust ? <OutputUnverifiedTag /> : null}
         </div>
         <ItemOutputMeta item={item} />
-        {item.preview ? <OutputPreview text={item.preview} dimmed={lowTrust} /> : null}
+        {item.preview ? (
+          <OutputPreview text={item.preview} dimmed={lowTrust} />
+        ) : null}
       </div>
       <OutputLink
         to={href}
@@ -3976,7 +5095,11 @@ function ItemOutputWorkProductRow({ item }: { item: PipelineCaseWorkProductOutpu
   );
 }
 
-function ItemOutputAttachmentRow({ item }: { item: PipelineCaseAttachmentOutputItem }) {
+function ItemOutputAttachmentRow({
+  item,
+}: {
+  item: PipelineCaseAttachmentOutputItem;
+}) {
   const filename = item.filename ?? item.title ?? "Attachment";
   const isImage = item.contentType?.startsWith("image/");
   return (
@@ -3992,7 +5115,12 @@ function ItemOutputAttachmentRow({ item }: { item: PipelineCaseAttachmentOutputI
           className="mt-0.5 block h-(--sz-30px) w-10 shrink-0 overflow-hidden rounded-sm border border-border bg-accent/10"
           aria-label={`Open ${filename}`}
         >
-          <img src={item.contentPath} alt={filename} className="h-full w-full object-cover" loading="lazy" />
+          <img
+            src={item.contentPath}
+            alt={filename}
+            className="h-full w-full object-cover"
+            loading="lazy"
+          />
         </a>
       ) : (
         <TaskcoreIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -4011,7 +5139,9 @@ function ItemOutputAttachmentRow({ item }: { item: PipelineCaseAttachmentOutputI
         </div>
         <ItemOutputMeta item={item}>
           <OutputMetaDot />
-          <span>{item.contentType} · {formatBytes(item.byteSize)}</span>
+          <span>
+            {item.contentType} · {formatBytes(item.byteSize)}
+          </span>
         </ItemOutputMeta>
       </div>
       <div className="flex shrink-0 items-center">
@@ -4051,17 +5181,32 @@ function ItemOutputsSection({
 }) {
   if (!loading && !error && items.length === 0) return null;
 
-  const documents = items.filter((item): item is PipelineCaseDocumentOutputItem => item.kind === "document");
-  const workProducts = items.filter((item): item is PipelineCaseWorkProductOutputItem => item.kind === "work_product");
-  const attachments = items.filter((item): item is PipelineCaseAttachmentOutputItem => item.kind === "attachment");
+  const documents = items.filter(
+    (item): item is PipelineCaseDocumentOutputItem => item.kind === "document",
+  );
+  const workProducts = items.filter(
+    (item): item is PipelineCaseWorkProductOutputItem =>
+      item.kind === "work_product",
+  );
+  const attachments = items.filter(
+    (item): item is PipelineCaseAttachmentOutputItem =>
+      item.kind === "attachment",
+  );
 
-  const groups: Array<{ key: string; label: string; icon: ReactNode; rows: ReactNode[] }> = [];
+  const groups: Array<{
+    key: string;
+    label: string;
+    icon: ReactNode;
+    rows: ReactNode[];
+  }> = [];
   if (documents.length > 0) {
     groups.push({
       key: "document",
       label: "Documents",
       icon: <FileText className="h-4 w-4 text-muted-foreground" />,
-      rows: documents.map((item) => <ItemOutputDocumentRow key={item.id} item={item} />),
+      rows: documents.map((item) => (
+        <ItemOutputDocumentRow key={item.id} item={item} />
+      )),
     });
   }
   if (workProducts.length > 0) {
@@ -4069,7 +5214,9 @@ function ItemOutputsSection({
       key: "work_product",
       label: "Work products",
       icon: <Package className="h-4 w-4 text-muted-foreground" />,
-      rows: workProducts.map((item) => <ItemOutputWorkProductRow key={item.id} item={item} />),
+      rows: workProducts.map((item) => (
+        <ItemOutputWorkProductRow key={item.id} item={item} />
+      )),
     });
   }
   if (attachments.length > 0) {
@@ -4077,7 +5224,9 @@ function ItemOutputsSection({
       key: "attachment",
       label: "Attachments",
       icon: <TaskcoreIcon className="h-4 w-4 text-muted-foreground" />,
-      rows: attachments.map((item) => <ItemOutputAttachmentRow key={item.id} item={item} />),
+      rows: attachments.map((item) => (
+        <ItemOutputAttachmentRow key={item.id} item={item} />
+      )),
     });
   }
 
@@ -4086,7 +5235,10 @@ function ItemOutputsSection({
       title="Item outputs"
       trailing={
         loading ? null : (
-          <Badge variant="ghost" className="bg-muted text-(length:--text-micro) normal-case tracking-normal text-muted-foreground">
+          <Badge
+            variant="ghost"
+            className="bg-muted text-(length:--text-micro) normal-case tracking-normal text-muted-foreground"
+          >
             {items.length}
           </Badge>
         )
@@ -4116,7 +5268,10 @@ function ItemOutputsSection({
       ) : (
         <div>
           {groups.map((group, index) => (
-            <div key={group.key} className={index > 0 ? "border-t border-border" : undefined}>
+            <div
+              key={group.key}
+              className={index > 0 ? "border-t border-border" : undefined}
+            >
               <div className="flex items-center gap-1.5 pb-1.5 pt-2 text-(length:--text-micro) font-semibold uppercase tracking-wide text-muted-foreground">
                 {group.icon}
                 <span>{group.label}</span>
@@ -4137,7 +5292,9 @@ function BuiltFromTree({
   rows: Array<{ case: PipelineCase; stage: PipelineStage }>;
 }) {
   if (rows.length === 0) {
-    return <p className="py-3 text-sm text-muted-foreground">No built-from items.</p>;
+    return (
+      <p className="py-3 text-sm text-muted-foreground">No built-from items.</p>
+    );
   }
   return (
     <ul className="divide-y divide-border">
@@ -4149,15 +5306,20 @@ function BuiltFromTree({
           >
             <GitBranch className="h-4 w-4 text-muted-foreground" />
             <span className="min-w-0">
-              <span className="block truncate font-medium text-foreground">{row.case.title}</span>
+              <span className="block truncate font-medium text-foreground">
+                {row.case.title}
+              </span>
               {(row.case.childCount ?? 0) > 0 ? (
                 <span className="block text-xs text-muted-foreground">
-                  {row.case.childCount} nested {(row.case.childCount ?? 0) === 1 ? "item" : "items"} hidden
+                  {row.case.childCount} nested{" "}
+                  {(row.case.childCount ?? 0) === 1 ? "item" : "items"} hidden
                 </span>
               ) : null}
             </span>
             <span className="rounded-sm border border-border px-2 py-0.5 text-xs text-muted-foreground">
-              {humanizePipelineItemStatus(row.case.terminalKind ?? row.stage.kind)}
+              {humanizePipelineItemStatus(
+                row.case.terminalKind ?? row.stage.kind,
+              )}
             </span>
           </Link>
         </li>
@@ -4194,7 +5356,10 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
   useEffect(() => {
     setBreadcrumbs([
       { label: "Pipelines", href: "/pipelines" },
-      { label: pipeline.data?.name ?? "Pipeline", href: `/pipelines/${pipelineId}` },
+      {
+        label: pipeline.data?.name ?? "Pipeline",
+        href: `/pipelines/${pipelineId}`,
+      },
       { label: "Add items" },
     ]);
   }, [pipeline.data?.name, pipelineId, setBreadcrumbs]);
@@ -4204,7 +5369,10 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
   const invalid = rows.length === 0 || Object.keys(errors).length > 0;
 
   const submit = useMutation({
-    mutationFn: () => pipelinesApi.ingestCasesBatch(pipelineId, { items: buildBatchPayload(rows, fields) }),
+    mutationFn: () =>
+      pipelinesApi.ingestCasesBatch(pipelineId, {
+        items: buildBatchPayload(rows, fields),
+      }),
     onSuccess: async (results) => {
       const failedByIndex = new Map<number, string>();
       results.forEach((result, index) => {
@@ -4221,20 +5389,32 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
         return;
       }
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.detail(pipelineId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.cases(pipelineId) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.pipelines.detail(pipelineId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.pipelines.cases(pipelineId),
+        }),
       ]);
-      pushToast({ title: `${itemCountLabel(rows.length)} submitted`, tone: "success" });
+      pushToast({
+        title: `${itemCountLabel(rows.length)} submitted`,
+        tone: "success",
+      });
       navigate(`/pipelines/${pipelineId}`);
     },
   });
 
   if (pipeline.isLoading || intake.isLoading) return <PageSkeleton />;
   if (!pipeline.data || !intake.data) {
-    return <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">Pipeline not found.</div>;
+    return (
+      <div className="mx-auto max-w-3xl py-10 text-sm text-muted-foreground">
+        Pipeline not found.
+      </div>
+    );
   }
 
-  const firstStageName = intake.data.stageName ?? pipeline.data.stages[0]?.name ?? "first stage";
+  const firstStageName =
+    intake.data.stageName ?? pipeline.data.stages[0]?.name ?? "first stage";
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-8">
@@ -4242,7 +5422,9 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
         <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
           Add to {pipeline.data.name}
         </p>
-        <h1 className="text-2xl font-semibold text-foreground">Build your list, then submit it all at once</h1>
+        <h1 className="text-2xl font-semibold text-foreground">
+          Build your list, then submit it all at once
+        </h1>
         <p className="text-sm text-muted-foreground">
           Items will be added to the first stage ({firstStageName}).
         </p>
@@ -4251,7 +5433,11 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
       <div className="mb-5 flex items-center gap-2 border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
         <Info className="h-4 w-4 shrink-0" />
         <span>
-          These fields come from <span className="font-medium text-foreground">Pipeline settings -&gt; {firstStageName} stage</span>.
+          These fields come from{" "}
+          <span className="font-medium text-foreground">
+            Pipeline settings -&gt; {firstStageName} stage
+          </span>
+          .
         </span>
       </div>
 
@@ -4265,14 +5451,28 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
             intake={intake.data}
             errors={errors[row.id] ?? {}}
             onToggle={() =>
-              setRows((current) => current.map((candidate) => candidate.id === row.id ? { ...candidate, expanded: !candidate.expanded } : candidate))
+              setRows((current) =>
+                current.map((candidate) =>
+                  candidate.id === row.id
+                    ? { ...candidate, expanded: !candidate.expanded }
+                    : candidate,
+                ),
+              )
             }
-            onRemove={() => setRows((current) => current.filter((candidate) => candidate.id !== row.id))}
+            onRemove={() =>
+              setRows((current) =>
+                current.filter((candidate) => candidate.id !== row.id),
+              )
+            }
             onChange={(fieldKey, value) =>
               setRows((current) =>
                 current.map((candidate) =>
                   candidate.id === row.id
-                    ? { ...candidate, values: { ...candidate.values, [fieldKey]: value }, serverError: null }
+                    ? {
+                        ...candidate,
+                        values: { ...candidate.values, [fieldKey]: value },
+                        serverError: null,
+                      }
                     : candidate,
                 ),
               )
@@ -4291,15 +5491,25 @@ function PipelineAddItems({ pipelineId }: { pipelineId: string }) {
       </div>
 
       <div className="mt-10 flex items-center justify-between border-t border-border pt-5">
-        <Button variant="outline" onClick={() => navigate(`/pipelines/${pipelineId}`)}>
+        <Button
+          variant="outline"
+          onClick={() => navigate(`/pipelines/${pipelineId}`)}
+        >
           Cancel
         </Button>
         <div className="flex items-center gap-4">
           <span className="text-sm text-muted-foreground">
-            {rows.length === 0 ? "Add at least one item." : "Count updates live."}
+            {rows.length === 0
+              ? "Add at least one item."
+              : "Count updates live."}
           </span>
-          <Button disabled={invalid || submit.isPending} onClick={() => submit.mutate()}>
-            {submit.isPending ? "Submitting..." : `Submit ${itemCountLabel(rows.length)}`}
+          <Button
+            disabled={invalid || submit.isPending}
+            onClick={() => submit.mutate()}
+          >
+            {submit.isPending
+              ? "Submitting..."
+              : `Submit ${itemCountLabel(rows.length)}`}
           </Button>
         </div>
       </div>
@@ -4335,19 +5545,50 @@ function DraftItemRow({
     .join(" · ");
 
   return (
-    <section className={cn("border border-border bg-background", row.expanded && "border-primary")}>
+    <section
+      className={cn(
+        "border border-border bg-background",
+        row.expanded && "border-primary",
+      )}
+    >
       <div className="grid grid-cols-(--gtc-17) items-center gap-3 px-4 py-3">
         <button type="button" className="min-w-0 text-left" onClick={onToggle}>
-          <span className="block text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Item {index + 1}</span>
-          <span className="block truncate text-sm font-semibold text-foreground">{title}</span>
-          {!row.expanded && preview ? <span className="block truncate text-xs text-muted-foreground">{preview}</span> : null}
-          {!row.expanded && row.serverError ? <span className="block text-xs text-destructive">{row.serverError}</span> : null}
+          <span className="block text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
+            Item {index + 1}
+          </span>
+          <span className="block truncate text-sm font-semibold text-foreground">
+            {title}
+          </span>
+          {!row.expanded && preview ? (
+            <span className="block truncate text-xs text-muted-foreground">
+              {preview}
+            </span>
+          ) : null}
+          {!row.expanded && row.serverError ? (
+            <span className="block text-xs text-destructive">
+              {row.serverError}
+            </span>
+          ) : null}
         </button>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={onToggle} aria-label={row.expanded ? "Collapse item" : "Expand item"}>
-            {row.expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={onToggle}
+            aria-label={row.expanded ? "Collapse item" : "Expand item"}
+          >
+            {row.expanded ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
           </Button>
-          <Button variant="outline" size="icon" onClick={onRemove} aria-label="Remove item">
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={onRemove}
+            aria-label="Remove item"
+          >
             <Trash2 className="h-4 w-4" />
           </Button>
         </div>
@@ -4365,13 +5606,23 @@ function DraftItemRow({
                 onChange={(value) => onChange(field.key, value)}
               />
             ))}
-            {row.serverError ? <p className="md:col-span-2 text-sm text-destructive">{row.serverError}</p> : null}
+            {row.serverError ? (
+              <p className="md:col-span-2 text-sm text-destructive">
+                {row.serverError}
+              </p>
+            ) : null}
           </div>
           <aside className="border border-border p-4 text-sm">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Preview</p>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">
+              Preview
+            </p>
             <p className="font-semibold text-foreground">{title}</p>
-            <p className="mt-3 text-xs text-muted-foreground">First stage on submit:</p>
-            <p className="font-semibold text-foreground">{intake.stageName ?? "First stage"}</p>
+            <p className="mt-3 text-xs text-muted-foreground">
+              First stage on submit:
+            </p>
+            <p className="font-semibold text-foreground">
+              {intake.stageName ?? "First stage"}
+            </p>
           </aside>
         </div>
       ) : null}
@@ -4392,26 +5643,49 @@ export function GeneratedField({
 }) {
   const inputId = `pipeline-intake-${field.key}`;
   return (
-    <label className={cn("block space-y-1", field.type === "multiline" && "md:col-span-2")}>
+    <label
+      className={cn(
+        "block space-y-1",
+        field.type === "multiline" && "md:col-span-2",
+      )}
+    >
       <span className="text-sm font-medium text-foreground">
         {field.label}
-        {field.required ? <span className="ml-1 font-normal text-destructive">required</span> : null}
+        {field.required ? (
+          <span className="ml-1 font-normal text-destructive">required</span>
+        ) : null}
       </span>
       {field.type === "select" ? (
         <Select value={value} onValueChange={onChange}>
-          <SelectTrigger id={inputId} aria-invalid={Boolean(error)} className="w-full">
+          <SelectTrigger
+            id={inputId}
+            aria-invalid={Boolean(error)}
+            className="w-full"
+          >
             <SelectValue placeholder="Choose..." />
           </SelectTrigger>
           <SelectContent>
             {(field.options ?? []).map((option) => (
-              <SelectItem key={option} value={option}>{option}</SelectItem>
+              <SelectItem key={option} value={option}>
+                {option}
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>
       ) : field.type === "multiline" ? (
-        <Textarea id={inputId} value={value} aria-invalid={Boolean(error)} onChange={(event) => onChange(event.target.value)} />
+        <Textarea
+          id={inputId}
+          value={value}
+          aria-invalid={Boolean(error)}
+          onChange={(event) => onChange(event.target.value)}
+        />
       ) : (
-        <Input id={inputId} value={value} aria-invalid={Boolean(error)} onChange={(event) => onChange(event.target.value)} />
+        <Input
+          id={inputId}
+          value={value}
+          aria-invalid={Boolean(error)}
+          onChange={(event) => onChange(event.target.value)}
+        />
       )}
       {error ? <span className="text-xs text-destructive">{error}</span> : null}
     </label>
@@ -4446,7 +5720,11 @@ const REVIEW_QUEUE_SECTION_LABELS: Record<ReviewQueueKind, string> = {
   headsUp: "Heads-up",
 };
 
-const REVIEW_QUEUE_SECTION_ORDER: ReviewQueueKind[] = ["suggestion", "review", "headsUp"];
+const REVIEW_QUEUE_SECTION_ORDER: ReviewQueueKind[] = [
+  "suggestion",
+  "review",
+  "headsUp",
+];
 
 function humanizeFieldLabel(key: string) {
   return key
@@ -4503,10 +5781,12 @@ export function buildReviewQueueRows({
         `Decide whether ${entry.case.title} is ready to move forward.`,
       kind: "review",
       createdAt: entry.case.updatedAt ?? entry.case.createdAt ?? null,
-      expectedVersion: entry.review.expectedVersion ?? entry.case.version ?? null,
+      expectedVersion:
+        entry.review.expectedVersion ?? entry.case.version ?? null,
       suggestionId: null,
       requireRejectReason: entry.review.requireRejectReason !== false,
-      requireRequestChangesReason: entry.review.requireRequestChangesReason !== false,
+      requireRequestChangesReason:
+        entry.review.requireRequestChangesReason !== false,
       fields: null,
     });
   }
@@ -4535,11 +5815,15 @@ export function buildReviewQueueRows({
 
   for (const entry of reviewCases) {
     const id = `review:${entry.case.id}`;
-    const pendingSuggestion = entry.pendingSuggestion ?? entry.case.pendingSuggestion ?? null;
+    const pendingSuggestion =
+      entry.pendingSuggestion ?? entry.case.pendingSuggestion ?? null;
     const existing = rows.get(id);
     if (existing) {
       existing.fields = entry.case.fields ?? null;
-      if (existing.expectedVersion === null && typeof entry.case.version === "number") {
+      if (
+        existing.expectedVersion === null &&
+        typeof entry.case.version === "number"
+      ) {
         existing.expectedVersion = entry.case.version;
       }
       continue;
@@ -4556,10 +5840,12 @@ export function buildReviewQueueRows({
         `Decide whether ${entry.case.title} is ready to move forward.`,
       kind: "review",
       createdAt: entry.case.updatedAt ?? entry.case.createdAt ?? null,
-      expectedVersion: typeof entry.case.version === "number" ? entry.case.version : null,
+      expectedVersion:
+        typeof entry.case.version === "number" ? entry.case.version : null,
       suggestionId: null,
       requireRejectReason: entry.reviewConfig?.requireRejectReason !== false,
-      requireRequestChangesReason: entry.reviewConfig?.requireRequestChangesReason !== false,
+      requireRequestChangesReason:
+        entry.reviewConfig?.requireRequestChangesReason !== false,
       fields: entry.case.fields ?? null,
     });
   }
@@ -4574,17 +5860,26 @@ export function buildReviewQueueRows({
 function ReviewQueueStatusChip({ failed }: { failed: boolean }) {
   if (!failed) return null;
   return (
-    <Badge variant="outline" className="border-amber-200 bg-amber-50 font-semibold text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-300">
+    <Badge
+      variant="outline"
+      className="border-amber-200 bg-amber-50 font-semibold text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-300"
+    >
       <AlertTriangle className="h-3 w-3" />
       Needs attention
     </Badge>
   );
 }
 
-function reviewQueueFieldEntries(fields: Record<string, unknown> | null | undefined) {
+function reviewQueueFieldEntries(
+  fields: Record<string, unknown> | null | undefined,
+) {
   const hidden = new Set(["review"]);
   return Object.entries(fields ?? {})
-    .filter(([key, value]) => !hidden.has(key) && ["string", "number", "boolean"].includes(typeof value))
+    .filter(
+      ([key, value]) =>
+        !hidden.has(key) &&
+        ["string", "number", "boolean"].includes(typeof value),
+    )
     .slice(0, 6);
 }
 
@@ -4612,7 +5907,8 @@ function ReviewQueueDetailDialog({
   const fields = reviewQueueFieldEntries(row?.fields);
   const trimmedNote = note.trim();
   const canDecide = row ? row.kind !== "headsUp" : false;
-  const requestChangesRequiresNote = row?.kind === "review" ? row.requireRequestChangesReason : true;
+  const requestChangesRequiresNote =
+    row?.kind === "review" ? row.requireRequestChangesReason : true;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -4620,23 +5916,34 @@ function ReviewQueueDetailDialog({
         <DialogHeader>
           <DialogTitle>{row?.title ?? "Review item"}</DialogTitle>
           <DialogDescription>
-            {row ? `${row.pipelineName} is waiting for your decision.` : "Review the item and decide what happens next."}
+            {row
+              ? `${row.pipelineName} is waiting for your decision.`
+              : "Review the item and decide what happens next."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5">
           <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">What is being decided</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              What is being decided
+            </p>
             <p className="text-sm text-foreground">{row?.prompt}</p>
           </section>
 
           <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Item preview</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              Item preview
+            </p>
             {fields.length > 0 ? (
               <div className="divide-y divide-border rounded-md border border-border">
                 {fields.map(([key, value]) => (
-                  <div key={key} className="grid grid-cols-(--gtc-51) gap-3 px-3 py-2 text-sm">
-                    <span className="text-muted-foreground">{humanizeFieldLabel(key)}</span>
+                  <div
+                    key={key}
+                    className="grid grid-cols-(--gtc-51) gap-3 px-3 py-2 text-sm"
+                  >
+                    <span className="text-muted-foreground">
+                      {humanizeFieldLabel(key)}
+                    </span>
                     <span className="text-foreground">{String(value)}</span>
                   </div>
                 ))}
@@ -4665,14 +5972,23 @@ function ReviewQueueDetailDialog({
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 rows={3}
-                placeholder={requestChangesRequiresNote ? "Required when requesting changes." : "Optional note."}
+                placeholder={
+                  requestChangesRequiresNote
+                    ? "Required when requesting changes."
+                    : "Optional note."
+                }
               />
             </label>
           ) : null}
         </div>
 
         <DialogFooter className="gap-2 sm:gap-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={pending}
+          >
             Cancel
           </Button>
           {canDecide ? (
@@ -4681,12 +5997,22 @@ function ReviewQueueDetailDialog({
                 type="button"
                 variant="outline"
                 onClick={() => onRequestChanges(trimmedNote)}
-                disabled={pending || (requestChangesRequiresNote && !trimmedNote)}
+                disabled={
+                  pending || (requestChangesRequiresNote && !trimmedNote)
+                }
               >
                 {row?.kind === "suggestion" ? "Not yet" : "Request changes"}
               </Button>
-              <Button type="button" onClick={() => onApprove(trimmedNote)} disabled={pending}>
-                {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+              <Button
+                type="button"
+                onClick={() => onApprove(trimmedNote)}
+                disabled={pending}
+              >
+                {pending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Check className="h-4 w-4" />
+                )}
                 Approve
               </Button>
             </>
@@ -4732,7 +6058,9 @@ function ReviewQueueSection({
     <section className="space-y-2">
       <div className="flex items-baseline justify-between border-b border-border pb-2">
         <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        <span className="text-xs text-muted-foreground">{formatNumber(rows.length)} item{rows.length === 1 ? "" : "s"}</span>
+        <span className="text-xs text-muted-foreground">
+          {formatNumber(rows.length)} item{rows.length === 1 ? "" : "s"}
+        </span>
       </div>
       <div className="divide-y divide-border">
         {rows.map((row) => {
@@ -4778,8 +6106,13 @@ function ReviewQueueSection({
                 ) : null}
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
-                    <p className="truncate font-semibold text-foreground">{row.title}</p>
-                    <Badge variant="outline" className="border-border text-(length:--text-micro) font-semibold text-muted-foreground">
+                    <p className="truncate font-semibold text-foreground">
+                      {row.title}
+                    </p>
+                    <Badge
+                      variant="outline"
+                      className="border-border text-(length:--text-micro) font-semibold text-muted-foreground"
+                    >
                       {row.pipelineName}
                     </Badge>
                     <ReviewQueueStatusChip failed={failed} />
@@ -4794,31 +6127,53 @@ function ReviewQueueSection({
                 </span>
                 {row.kind === "suggestion" ? (
                   <>
-                    <Button type="button" size="sm" disabled={pending} onClick={(event) => {
-                      event.stopPropagation();
-                      onApprove(row);
-                    }}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={pending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onApprove(row);
+                      }}
+                    >
                       Approve
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={pending} onClick={(event) => {
-                      event.stopPropagation();
-                      onDecline(row);
-                    }}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDecline(row);
+                      }}
+                    >
                       Not yet
                     </Button>
                   </>
                 ) : row.kind === "review" ? (
                   <>
-                    <Button type="button" size="sm" disabled={pending} onClick={(event) => {
-                      event.stopPropagation();
-                      onApprove(row);
-                    }}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={pending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onApprove(row);
+                      }}
+                    >
                       Approve
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={pending} onClick={(event) => {
-                      event.stopPropagation();
-                      onRequestChanges(row);
-                    }}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onRequestChanges(row);
+                      }}
+                    >
                       Request changes
                     </Button>
                   </>
@@ -4837,10 +6192,18 @@ export function ReviewQueue() {
   const { setBreadcrumbs } = useBreadcrumbs();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
-  const [hiddenRowIds, setHiddenRowIds] = useState<Set<string>>(() => new Set());
-  const [failedRowIds, setFailedRowIds] = useState<Set<string>>(() => new Set());
-  const [pendingRowIds, setPendingRowIds] = useState<Set<string>>(() => new Set());
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [hiddenRowIds, setHiddenRowIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [failedRowIds, setFailedRowIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [pendingRowIds, setPendingRowIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [detailRow, setDetailRow] = useState<ReviewQueueRow | null>(null);
 
@@ -4849,13 +6212,17 @@ export function ReviewQueue() {
   }, [setBreadcrumbs]);
 
   const attentionQuery = useQuery({
-    queryKey: selectedCompanyId ? queryKeys.pipelines.attention(selectedCompanyId) : ["pipelines", "attention", "none"],
+    queryKey: selectedCompanyId
+      ? queryKeys.pipelines.attention(selectedCompanyId)
+      : ["pipelines", "attention", "none"],
     queryFn: () => pipelinesApi.listAttention(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
 
   const reviewCasesQuery = useQuery({
-    queryKey: selectedCompanyId ? queryKeys.pipelines.reviewCases(selectedCompanyId) : ["pipelines", "review-cases", "none"],
+    queryKey: selectedCompanyId
+      ? queryKeys.pipelines.reviewCases(selectedCompanyId)
+      : ["pipelines", "review-cases", "none"],
     queryFn: () => pipelinesApi.listReviewCases(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
@@ -4871,14 +6238,19 @@ export function ReviewQueue() {
 
   const visibleRows = rows.filter((row) => !hiddenRowIds.has(row.id));
   const actionableRows = visibleRows.filter((row) => row.kind !== "headsUp");
-  const selectedRows = visibleRows.filter((row) => selectedRowIds.has(row.id) && row.kind !== "headsUp");
+  const selectedRows = visibleRows.filter(
+    (row) => selectedRowIds.has(row.id) && row.kind !== "headsUp",
+  );
   const groupedRows = REVIEW_QUEUE_SECTION_ORDER.map((kind) => ({
     kind,
     rows: visibleRows.filter((row) => row.kind === kind),
   }));
-  const openItem = useCallback((row: ReviewQueueRow) => {
-    navigate(`/pipelines/${row.pipelineId}/items/${row.caseId}`);
-  }, [navigate]);
+  const openItem = useCallback(
+    (row: ReviewQueueRow) => {
+      navigate(`/pipelines/${row.pipelineId}/items/${row.caseId}`);
+    },
+    [navigate],
+  );
 
   useEffect(() => {
     if (visibleRows.length === 0) {
@@ -4893,16 +6265,31 @@ export function ReviewQueue() {
   const invalidateReviewQueue = async () => {
     if (!selectedCompanyId) return;
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.attention(selectedCompanyId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.reviewCases(selectedCompanyId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(selectedCompanyId) }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.attention(selectedCompanyId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.reviewCases(selectedCompanyId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.pipelines.list(selectedCompanyId),
+      }),
     ]);
   };
 
   const decideRow = useMutation({
-    mutationFn: async ({ row, decision, note }: { row: ReviewQueueRow; decision: "approve" | "decline" | "request_changes"; note?: string }) => {
+    mutationFn: async ({
+      row,
+      decision,
+      note,
+    }: {
+      row: ReviewQueueRow;
+      decision: "approve" | "decline" | "request_changes";
+      note?: string;
+    }) => {
       if (row.kind === "suggestion") {
-        if (!row.suggestionId) throw new Error("This item is not ready for a decision.");
+        if (!row.suggestionId)
+          throw new Error("This item is not ready for a decision.");
         await pipelinesApi.resolveSuggestion(row.caseId, {
           suggestionId: row.suggestionId,
           resolution: decision === "approve" ? "accept" : "dismiss",
@@ -4911,9 +6298,11 @@ export function ReviewQueue() {
         });
         return;
       }
-      if (row.expectedVersion === null) throw new Error("This item is not ready for a decision.");
+      if (row.expectedVersion === null)
+        throw new Error("This item is not ready for a decision.");
       await pipelinesApi.reviewCase(row.caseId, {
-        decision: decision === "request_changes" ? "request_changes" : "approve",
+        decision:
+          decision === "request_changes" ? "request_changes" : "approve",
         reason: note || null,
         expectedVersion: row.expectedVersion,
       });
@@ -4954,20 +6343,31 @@ export function ReviewQueue() {
     mutationFn: async (targetRows: ReviewQueueRow[]) => {
       if (!selectedCompanyId) throw new Error("Select an organization first.");
       const reviewRows = targetRows.filter((row) => row.kind === "review");
-      const suggestionRows = targetRows.filter((row) => row.kind === "suggestion" && row.suggestionId);
+      const suggestionRows = targetRows.filter(
+        (row) => row.kind === "suggestion" && row.suggestionId,
+      );
       const tasks: Promise<unknown>[] = [];
       if (reviewRows.length > 0) {
         const items = reviewRows.map((row) => {
-          if (row.expectedVersion === null) throw new Error("This item is not ready for a decision.");
-          return { caseId: row.caseId, decision: "approve" as const, expectedVersion: row.expectedVersion };
+          if (row.expectedVersion === null)
+            throw new Error("This item is not ready for a decision.");
+          return {
+            caseId: row.caseId,
+            decision: "approve" as const,
+            expectedVersion: row.expectedVersion,
+          };
         });
         tasks.push(
-          pipelinesApi.bulkReviewCases(selectedCompanyId, { items }).then((response) => {
-            const failures = (response.results ?? []).filter((result) => !result.ok);
-            if (failures.length > 0) {
-              throw new Error("Some items could not be approved.");
-            }
-          }),
+          pipelinesApi
+            .bulkReviewCases(selectedCompanyId, { items })
+            .then((response) => {
+              const failures = (response.results ?? []).filter(
+                (result) => !result.ok,
+              );
+              if (failures.length > 0) {
+                throw new Error("Some items could not be approved.");
+              }
+            }),
         );
       }
       tasks.push(
@@ -5026,11 +6426,16 @@ export function ReviewQueue() {
         return;
       }
 
-      const currentIndex = Math.max(0, visibleRows.findIndex((row) => row.id === activeRowId));
+      const currentIndex = Math.max(
+        0,
+        visibleRows.findIndex((row) => row.id === activeRowId),
+      );
       const key = event.key.toLowerCase();
       if (event.key === "ArrowDown" || key === "j") {
         event.preventDefault();
-        setActiveRowId(visibleRows[Math.min(visibleRows.length - 1, currentIndex + 1)].id);
+        setActiveRowId(
+          visibleRows[Math.min(visibleRows.length - 1, currentIndex + 1)].id,
+        );
         return;
       }
       if (event.key === "ArrowUp" || key === "k") {
@@ -5057,7 +6462,12 @@ export function ReviewQueue() {
   }, [activeRowId, decideRow, openItem, visibleRows]);
 
   if (!selectedCompanyId) {
-    return <EmptyState icon={Hexagon} message="Select an organization to view the review queue." />;
+    return (
+      <EmptyState
+        icon={Hexagon}
+        message="Select an organization to view the review queue."
+      />
+    );
   }
 
   if (attentionQuery.isLoading || reviewCasesQuery.isLoading) {
@@ -5070,7 +6480,9 @@ export function ReviewQueue() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-normal text-foreground">Review queue</h1>
+          <h1 className="text-2xl font-semibold tracking-normal text-foreground">
+            Review queue
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Needs your attention ({formatNumber(visibleRows.length)})
           </p>
@@ -5080,13 +6492,20 @@ export function ReviewQueue() {
           disabled={selectedCount === 0 || bulkApprove.isPending}
           onClick={() => bulkApprove.mutate(selectedRows)}
         >
-          {bulkApprove.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          Approve {formatNumber(selectedCount)} item{selectedCount === 1 ? "" : "s"}
+          {bulkApprove.isPending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Check className="h-4 w-4" />
+          )}
+          Approve {formatNumber(selectedCount)} item
+          {selectedCount === 1 ? "" : "s"}
         </Button>
       </div>
 
       {attentionQuery.error || reviewCasesQuery.error ? (
-        <p className="text-sm text-amber-700 dark:text-amber-300">Some items need attention. Try again in a moment.</p>
+        <p className="text-sm text-amber-700 dark:text-amber-300">
+          Some items need attention. Try again in a moment.
+        </p>
       ) : null}
 
       {visibleRows.length === 0 ? (
@@ -5112,8 +6531,12 @@ export function ReviewQueue() {
                   return next;
                 });
               }}
-              onApprove={(row) => decideRow.mutate({ row, decision: "approve" })}
-              onDecline={(row) => decideRow.mutate({ row, decision: "decline" })}
+              onApprove={(row) =>
+                decideRow.mutate({ row, decision: "approve" })
+              }
+              onDecline={(row) =>
+                decideRow.mutate({ row, decision: "decline" })
+              }
               onRequestChanges={(row) => setDetailRow(row)}
               onOpenItem={openItem}
             />
@@ -5122,7 +6545,10 @@ export function ReviewQueue() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Shortcuts: <span className="font-semibold">j</span>/<span className="font-semibold">k</span> or arrow keys move, <span className="font-semibold">Enter</span> opens item, <span className="font-semibold">a</span> approves.
+        Shortcuts: <span className="font-semibold">j</span>/
+        <span className="font-semibold">k</span> or arrow keys move,{" "}
+        <span className="font-semibold">Enter</span> opens item,{" "}
+        <span className="font-semibold">a</span> approves.
       </p>
 
       <ReviewQueueDetailDialog
@@ -5141,7 +6567,8 @@ export function ReviewQueue() {
           if (!detailRow) return;
           decideRow.mutate({
             row: detailRow,
-            decision: detailRow.kind === "suggestion" ? "decline" : "request_changes",
+            decision:
+              detailRow.kind === "suggestion" ? "decline" : "request_changes",
             note,
           });
           setDetailRow(null);
@@ -5181,7 +6608,12 @@ export function Learnings() {
   });
 
   if (!selectedCompanyId) {
-    return <EmptyState icon={BookOpenText} message="Select an organization to view learnings." />;
+    return (
+      <EmptyState
+        icon={BookOpenText}
+        message="Select an organization to view learnings."
+      />
+    );
   }
 
   if (learningsQuery.isLoading && !learningsQuery.data) {
@@ -5199,7 +6631,9 @@ export function Learnings() {
   return (
     <div className="space-y-6">
       <div className="border-b border-border pb-5">
-        <h1 className="text-2xl font-semibold tracking-normal text-foreground">Learnings</h1>
+        <h1 className="text-2xl font-semibold tracking-normal text-foreground">
+          Learnings
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Patterns from review decisions and hand moves, in plain words.
         </p>
@@ -5235,10 +6669,14 @@ export function Learnings() {
                       key={event.id}
                       className={cn(
                         "grid min-h-11 grid-cols-(--gtc-15) items-center gap-3 border-b border-border/70 px-3 py-2 text-sm last:border-b-0",
-                        forcedMove && "border-l-2 border-l-amber-400 bg-amber-50/50 dark:bg-amber-400/10",
+                        forcedMove &&
+                          "border-l-2 border-l-amber-400 bg-amber-50/50 dark:bg-amber-400/10",
                       )}
                     >
-                      <span className="text-xs text-muted-foreground" title={new Date(event.createdAt).toLocaleString()}>
+                      <span
+                        className="text-xs text-muted-foreground"
+                        title={new Date(event.createdAt).toLocaleString()}
+                      >
                         {relativeTime(event.createdAt)}
                       </span>
                       <div className="min-w-0">
@@ -5248,7 +6686,9 @@ export function Learnings() {
                         >
                           {presentation.sentence}
                         </Link>
-                        <span className="ml-2 text-muted-foreground">{event.pipeline.name}</span>
+                        <span className="ml-2 text-muted-foreground">
+                          {event.pipeline.name}
+                        </span>
                       </div>
                     </div>
                   );
@@ -5264,18 +6704,27 @@ export function Learnings() {
           type="button"
           variant="outline"
           disabled={!canGoPrevious}
-          onClick={() => setOffset((current) => Math.max(0, current - LEARNINGS_PAGE_SIZE))}
+          onClick={() =>
+            setOffset((current) => Math.max(0, current - LEARNINGS_PAGE_SIZE))
+          }
         >
           Previous
         </Button>
         <span className="text-sm text-muted-foreground">
-          {events.length > 0 ? `${formatNumber(firstVisible)}-${formatNumber(lastVisible)}` : "No rows"}
+          {events.length > 0
+            ? `${formatNumber(firstVisible)}-${formatNumber(lastVisible)}`
+            : "No rows"}
         </span>
         <Button
           type="button"
           variant="outline"
           disabled={!canGoNext}
-          onClick={() => setOffset((current) => pagination?.nextOffset ?? current + LEARNINGS_PAGE_SIZE)}
+          onClick={() =>
+            setOffset(
+              (current) =>
+                pagination?.nextOffset ?? current + LEARNINGS_PAGE_SIZE,
+            )
+          }
         >
           Next
         </Button>

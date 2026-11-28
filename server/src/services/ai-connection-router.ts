@@ -424,40 +424,36 @@ export function aiConnectionRouterService(
           );
         if (!application)
           throw new Error("Router application could not be created");
-        await tx
-          .insert(toolConnections)
-          .values({
-            id,
-            companyId: input.companyId,
-            applicationId: application.id,
-            name: config.name,
-            uid: id,
-            connectionPurpose: "ai",
-            transport: "runtime_auth",
-            enabled: config.enabled,
-            status: "active",
-            healthStatus: "ok",
-            config: {
-              aiRouter: { pluginKey },
-              sourceTemplateKey: aiConnectionRouterSlug(pluginKey),
-            },
-            createdByUserId: userId,
-          });
+        await tx.insert(toolConnections).values({
+          id,
+          companyId: input.companyId,
+          applicationId: application.id,
+          name: config.name,
+          uid: id,
+          connectionPurpose: "ai",
+          transport: "runtime_auth",
+          enabled: config.enabled,
+          status: "active",
+          healthStatus: "ok",
+          config: {
+            aiRouter: { pluginKey },
+            sourceTemplateKey: aiConnectionRouterSlug(pluginKey),
+          },
+          createdByUserId: userId,
+        });
         await tx
           .insert(aiConnectionPools)
           .values({ id, companyId: input.companyId, pluginKey, config });
         await tx
           .insert(aiConnectionRouterCursors)
           .values({ poolId: id, companyId: input.companyId });
-        await tx
-          .insert(toolConnectionInstalls)
-          .values({
-            companyId: input.companyId,
-            connectionId: id,
-            targetType: "company",
-            targetId: input.companyId,
-            createdByUserId: userId,
-          });
+        await tx.insert(toolConnectionInstalls).values({
+          companyId: input.companyId,
+          connectionId: id,
+          targetType: "company",
+          targetId: input.companyId,
+          createdByUserId: userId,
+        });
       }
       await logActivity(tx as unknown as Db, {
         companyId: input.companyId,
@@ -888,16 +884,14 @@ export function aiConnectionRouterService(
             "AI connection routers were disabled during allocation",
           );
         await validateSelection(selected, tx as unknown as Db);
-        await tx
-          .insert(aiConnectionTaskPins)
-          .values({
-            companyId: input.companyId,
-            poolId: row.id,
-            agentId: input.agentId,
-            taskKey: input.taskKey,
-            selection: selected,
-            member: candidate.member,
-          });
+        await tx.insert(aiConnectionTaskPins).values({
+          companyId: input.companyId,
+          poolId: row.id,
+          agentId: input.agentId,
+          taskKey: input.taskKey,
+          selection: selected,
+          member: candidate.member,
+        });
         await tx
           .update(aiConnectionRouterCursors)
           .set({

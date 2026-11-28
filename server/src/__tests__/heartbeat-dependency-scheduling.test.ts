@@ -232,16 +232,14 @@ describeEmbeddedPostgres(
               eq(heartbeatRuns.status, "running"),
             ),
           );
-        await db
-          .insert(issueComments)
-          .values({
-            companyId,
-            issueId,
-            authorAgentId: agentId,
-            authorType: "agent",
-            createdByRunId: run!.id,
-            body: "Reviewed and delivered the revised ZIP.",
-          });
+        await db.insert(issueComments).values({
+          companyId,
+          issueId,
+          authorAgentId: agentId,
+          authorType: "agent",
+          createdByRunId: run!.id,
+          body: "Reviewed and delivered the revised ZIP.",
+        });
         await db
           .update(issues)
           .set({ status: "done" })
@@ -256,30 +254,26 @@ describeEmbeddedPostgres(
           model: "test-model",
         };
       });
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Native handoff",
-          issuePrefix: `N${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
-          requireBoardApprovalForNewAgents: false,
-          defaultResponsibleUserId: "responsible-user",
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Parent",
-          role: "engineer",
-          status: "active",
-          adapterType: "codex_local",
-          adapterConfig: {},
-          permissions: {},
-          runtimeConfig: {
-            heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
-          },
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Native handoff",
+        issuePrefix: `N${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+        requireBoardApprovalForNewAgents: false,
+        defaultResponsibleUserId: "responsible-user",
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Parent",
+        role: "engineer",
+        status: "active",
+        adapterType: "codex_local",
+        adapterConfig: {},
+        permissions: {},
+        runtimeConfig: {
+          heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
+        },
+      });
       await db.insert(issues).values([
         {
           id: issueId,
@@ -307,16 +301,14 @@ describeEmbeddedPostgres(
           contextSnapshot: { issueId, wakeReason: "issue_assigned" },
         });
         expect(parentRun).not.toBeNull();
-        await db
-          .insert(issueComments)
-          .values({
-            companyId,
-            issueId,
-            authorAgentId: agentId,
-            authorType: "agent",
-            createdByRunId: parentRun!.id,
-            body: "Waiting for the child revision.",
-          });
+        await db.insert(issueComments).values({
+          companyId,
+          issueId,
+          authorAgentId: agentId,
+          authorType: "agent",
+          createdByRunId: parentRun!.id,
+          body: "Waiting for the child revision.",
+        });
         expect(
           await waitForCondition(
             async () => mockAdapterExecute.mock.calls.length === 1,
@@ -547,70 +539,59 @@ describeEmbeddedPostgres(
           agentId = randomUUID(),
           issueId = randomUUID(),
           childId = randomUUID();
-        await db
-          .insert(companies)
-          .values({
-            id: companyId,
-            name: "Completion",
-            issuePrefix: `R${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
-          });
-        await db
-          .insert(agents)
-          .values({
-            id: agentId,
-            companyId,
-            name: "Lead",
-            role: "engineer",
-            status: "active",
-            adapterType: "codex_local",
-            adapterConfig: {},
-            runtimeConfig: {
-              heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
-            },
-            permissions: {},
-          });
-        await db
-          .insert(issues)
-          .values({
-            id: issueId,
-            companyId,
-            title: "Parent",
-            status: kind === "cancelled" ? "cancelled" : "done",
-            originKind:
-              kind === "ordinary" ? "manual" : "onboarding_first_task",
-            assigneeAgentId: agentId,
-            responsibleUserId: "responsible-user",
-          });
-        await db
-          .insert(issues)
-          .values({
-            id: childId,
-            companyId,
-            title: "Saved result",
-            parentId: issueId,
-            status: "done",
-            assigneeAgentId: agentId,
-          });
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            companyId,
-            agentId,
-            source: "automation",
-            triggerDetail: "system",
-            reason: "issue_children_completed",
-            requestedByActorType: "system",
-            requestedByActorId: "native-status-committer",
-            idempotencyKey: `onboarding-completed:${issueId}`,
-            payload: {
+        await db.insert(companies).values({
+          id: companyId,
+          name: "Completion",
+          issuePrefix: `R${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+        });
+        await db.insert(agents).values({
+          id: agentId,
+          companyId,
+          name: "Lead",
+          role: "engineer",
+          status: "active",
+          adapterType: "codex_local",
+          adapterConfig: {},
+          runtimeConfig: {
+            heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 },
+          },
+          permissions: {},
+        });
+        await db.insert(issues).values({
+          id: issueId,
+          companyId,
+          title: "Parent",
+          status: kind === "cancelled" ? "cancelled" : "done",
+          originKind: kind === "ordinary" ? "manual" : "onboarding_first_task",
+          assigneeAgentId: agentId,
+          responsibleUserId: "responsible-user",
+        });
+        await db.insert(issues).values({
+          id: childId,
+          companyId,
+          title: "Saved result",
+          parentId: issueId,
+          status: "done",
+          assigneeAgentId: agentId,
+        });
+        await db.insert(agentWakeupRequests).values({
+          companyId,
+          agentId,
+          source: "automation",
+          triggerDetail: "system",
+          reason: "issue_children_completed",
+          requestedByActorType: "system",
+          requestedByActorId: "native-status-committer",
+          idempotencyKey: `onboarding-completed:${issueId}`,
+          payload: {
+            issueId,
+            _taskcoreWakeContext: {
               issueId,
-              _taskcoreWakeContext: {
-                issueId,
-                completedChildIssueId: childId,
-                onboardingCompletion: true,
-              },
+              completedChildIssueId: childId,
+              onboardingCompletion: true,
             },
-          });
+          },
+        });
         const result = await heartbeat.dispatchPendingNativeStatusWakeups({
           companyId,
         });

@@ -13,7 +13,12 @@ import { MembershipAction } from "../components/MembershipAction";
 import { StarToggle } from "../components/StarToggle";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
-import { formatDate, formatNumber, formatProjectBudget, projectUrl } from "../lib/utils";
+import {
+  formatDate,
+  formatNumber,
+  formatProjectBudget,
+  projectUrl,
+} from "../lib/utils";
 import {
   isStarred,
   resourceMembershipState,
@@ -21,7 +26,11 @@ import {
   useResourceMemberships,
 } from "../hooks/useResourceMemberships";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { ArrowUpDown, Check, Hexagon, Plus } from "lucide-react";
 import { Lock } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -29,15 +38,18 @@ import { Card } from "@/components/ui/card";
 type ProjectSortField = "name" | "updated" | "created" | "targetDate";
 type ProjectSortDir = "asc" | "desc";
 
-const PROJECT_SORT_OPTIONS: Array<{ field: ProjectSortField; label: string }> = [
-  { field: "name", label: "Name" },
-  { field: "updated", label: "Updated" },
-  { field: "created", label: "Created" },
-  { field: "targetDate", label: "Target date" },
-];
+const PROJECT_SORT_OPTIONS: Array<{ field: ProjectSortField; label: string }> =
+  [
+    { field: "name", label: "Name" },
+    { field: "updated", label: "Updated" },
+    { field: "created", label: "Created" },
+    { field: "targetDate", label: "Target date" },
+  ];
 
 function compareProjectNames(left: Project, right: Project) {
-  const nameDiff = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+  const nameDiff = left.name.localeCompare(right.name, undefined, {
+    sensitivity: "base",
+  });
   return nameDiff !== 0 ? nameDiff : left.id.localeCompare(right.id);
 }
 
@@ -60,7 +72,11 @@ function compareOptionalTime(
   return sortDir === "asc" ? leftTime - rightTime : rightTime - leftTime;
 }
 
-function sortProjects(projects: Project[], sortField: ProjectSortField, sortDir: ProjectSortDir) {
+function sortProjects(
+  projects: Project[],
+  sortField: ProjectSortField,
+  sortDir: ProjectSortDir,
+) {
   return [...projects].sort((left, right) => {
     let comparison = 0;
     if (sortField === "name") {
@@ -68,9 +84,24 @@ function sortProjects(projects: Project[], sortField: ProjectSortField, sortDir:
       return sortDir === "asc" ? comparison : -comparison;
     }
 
-    if (sortField === "updated") comparison = compareOptionalTime(left.updatedAt, right.updatedAt, sortDir);
-    else if (sortField === "created") comparison = compareOptionalTime(left.createdAt, right.createdAt, sortDir);
-    else comparison = compareOptionalTime(left.targetDate, right.targetDate, sortDir);
+    if (sortField === "updated")
+      comparison = compareOptionalTime(
+        left.updatedAt,
+        right.updatedAt,
+        sortDir,
+      );
+    else if (sortField === "created")
+      comparison = compareOptionalTime(
+        left.createdAt,
+        right.createdAt,
+        sortDir,
+      );
+    else
+      comparison = compareOptionalTime(
+        left.targetDate,
+        right.targetDate,
+        sortDir,
+      );
 
     if (comparison === 0) comparison = compareProjectNames(left, right);
     return comparison;
@@ -88,17 +119,18 @@ export function Projects() {
     setBreadcrumbs([{ label: "Projects" }]);
   }, [setBreadcrumbs]);
 
-  const { data: allProjects, isLoading, error } = useQuery({
+  const {
+    data: allProjects,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: queryKeys.projects.list(selectedCompanyId!),
     queryFn: () => projectsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
   const membershipsQuery = useResourceMemberships(selectedCompanyId);
   const membershipMutation = useResourceMembershipMutation(selectedCompanyId);
-  const projects = useMemo(
-    () => allProjects ?? [],
-    [allProjects],
-  );
+  const projects = useMemo(() => allProjects ?? [], [allProjects]);
   const sortedProjects = useMemo(
     () => sortProjects(projects, sortField, sortDir),
     [projects, sortDir, sortField],
@@ -110,17 +142,28 @@ export function Projects() {
     };
 
     for (const project of sortedProjects) {
-      const state = resourceMembershipState(membershipsQuery.data, "project", project.id);
+      const state = resourceMembershipState(
+        membershipsQuery.data,
+        "project",
+        project.id,
+      );
       if (state === "left") groups.other.push(project);
       else groups.mine.push(project);
     }
 
     return groups;
   }, [membershipsQuery.data, sortedProjects]);
-  const sortLabel = PROJECT_SORT_OPTIONS.find((option) => option.field === sortField)?.label ?? "Name";
+  const sortLabel =
+    PROJECT_SORT_OPTIONS.find((option) => option.field === sortField)?.label ??
+    "Name";
 
   if (!selectedCompanyId) {
-    return <EmptyState icon={Hexagon} message="Select an organization to view projects." />;
+    return (
+      <EmptyState
+        icon={Hexagon}
+        message="Select an organization to view projects."
+      />
+    );
   }
 
   if (isLoading) {
@@ -132,7 +175,12 @@ export function Projects() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" className="w-fit text-xs" title="Sort">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-fit text-xs"
+              title="Sort"
+            >
               <ArrowUpDown className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" />
               <span>Sort: {sortLabel}</span>
             </Button>
@@ -150,11 +198,17 @@ export function Projects() {
                   }`}
                   onClick={() => {
                     if (sortField === option.field) {
-                      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+                      setSortDir((current) =>
+                        current === "asc" ? "desc" : "asc",
+                      );
                       return;
                     }
                     setSortField(option.field);
-                    setSortDir(option.field === "name" || option.field === "targetDate" ? "asc" : "desc");
+                    setSortDir(
+                      option.field === "name" || option.field === "targetDate"
+                        ? "asc"
+                        : "desc",
+                    );
                   }}
                 >
                   <span>{option.label}</span>
@@ -188,10 +242,12 @@ export function Projects() {
 
       {projects.length > 0 && (
         <div className="space-y-6">
-          {([
-            ["My Projects", groupedProjects.mine],
-            ["Other Projects", groupedProjects.other],
-          ] as const).map(([label, sectionProjects]) => {
+          {(
+            [
+              ["My Projects", groupedProjects.mine],
+              ["Other Projects", groupedProjects.other],
+            ] as const
+          ).map(([label, sectionProjects]) => {
             if (sectionProjects.length === 0) return null;
 
             return (
@@ -199,35 +255,66 @@ export function Projects() {
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-medium">{label}</h2>
                   <span className="text-xs text-muted-foreground">
-                    {sectionProjects.length} project{sectionProjects.length === 1 ? "" : "s"}
+                    {sectionProjects.length} project
+                    {sectionProjects.length === 1 ? "" : "s"}
                   </span>
                 </div>
                 <Card className="block py-0 overflow-hidden divide-y divide-border">
                   {sectionProjects.map((project) => {
-                    const state = resourceMembershipState(membershipsQuery.data, "project", project.id);
-                    const pending = membershipMutation.isPending &&
-                      membershipMutation.variables?.resourceType === "project" &&
+                    const state = resourceMembershipState(
+                      membershipsQuery.data,
+                      "project",
+                      project.id,
+                    );
+                    const pending =
+                      membershipMutation.isPending &&
+                      membershipMutation.variables?.resourceType ===
+                        "project" &&
                       membershipMutation.variables.resourceId === project.id;
-                    const starPending = pending && membershipMutation.variables?.starred !== undefined;
-                    const joinLeavePending = pending && membershipMutation.variables?.starred === undefined;
-                    const starred = isStarred(membershipsQuery.data, "project", project.id);
+                    const starPending =
+                      pending &&
+                      membershipMutation.variables?.starred !== undefined;
+                    const joinLeavePending =
+                      pending &&
+                      membershipMutation.variables?.starred === undefined;
+                    const starred = isStarred(
+                      membershipsQuery.data,
+                      "project",
+                      project.id,
+                    );
                     return (
                       <EntityRow
                         key={project.id}
-                        leading={<ProjectTile color={project.color ?? null} icon={project.icon ?? null} size="sm" />}
+                        leading={
+                          <ProjectTile
+                            color={project.color ?? null}
+                            icon={project.icon ?? null}
+                            size="sm"
+                          />
+                        }
                         title={project.name}
                         subtitle={project.description ?? undefined}
                         reserveSubtitleSpace
                         to={projectUrl(project)}
-                        className={state === "left" ? "group text-foreground/55" : "group"}
+                        className={
+                          state === "left"
+                            ? "group text-foreground/55"
+                            : "group"
+                        }
                         trailing={
                           <div className="flex items-center gap-3">
-                            {project.visibility === "private" ? <Lock className="size-4 shrink-0 text-muted-foreground" aria-label="Private project" /> : null}
+                            {project.visibility === "private" ? (
+                              <Lock
+                                className="size-4 shrink-0 text-muted-foreground"
+                                aria-label="Private project"
+                              />
+                            ) : null}
                             <span
                               className="hidden text-xs text-muted-foreground tabular-nums sm:inline"
                               title={`${formatNumber(project.taskCount ?? 0)} task${(project.taskCount ?? 0) === 1 ? "" : "s"}`}
                             >
-                              {formatNumber(project.taskCount ?? 0)} task{(project.taskCount ?? 0) === 1 ? "" : "s"}
+                              {formatNumber(project.taskCount ?? 0)} task
+                              {(project.taskCount ?? 0) === 1 ? "" : "s"}
                             </span>
                             {project.budget && (
                               <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
@@ -243,32 +330,42 @@ export function Projects() {
                             <MembershipAction
                               state={state}
                               pending={joinLeavePending}
-                              pendingState={joinLeavePending ? membershipMutation.variables?.state : null}
+                              pendingState={
+                                joinLeavePending
+                                  ? membershipMutation.variables?.state
+                                  : null
+                              }
                               resourceName={project.name}
-                              onJoin={() => membershipMutation.mutate({
-                                resourceType: "project",
-                                resourceId: project.id,
-                                resourceName: project.name,
-                                state: "joined",
-                              })}
-                              onLeave={() => membershipMutation.mutate({
-                                resourceType: "project",
-                                resourceId: project.id,
-                                resourceName: project.name,
-                                state: "left",
-                              })}
+                              onJoin={() =>
+                                membershipMutation.mutate({
+                                  resourceType: "project",
+                                  resourceId: project.id,
+                                  resourceName: project.name,
+                                  state: "joined",
+                                })
+                              }
+                              onLeave={() =>
+                                membershipMutation.mutate({
+                                  resourceType: "project",
+                                  resourceId: project.id,
+                                  resourceName: project.name,
+                                  state: "left",
+                                })
+                              }
                             />
                             <StarToggle
                               size="row"
                               starred={starred}
                               pending={starPending}
                               resourceName={project.name}
-                              onToggle={(next) => membershipMutation.mutate({
-                                resourceType: "project",
-                                resourceId: project.id,
-                                resourceName: project.name,
-                                starred: next,
-                              })}
+                              onToggle={(next) =>
+                                membershipMutation.mutate({
+                                  resourceType: "project",
+                                  resourceId: project.id,
+                                  resourceName: project.name,
+                                  starred: next,
+                                })
+                              }
                             />
                           </div>
                         }

@@ -97,12 +97,10 @@ describeEmbeddedPostgres("runner goal service", () => {
     "does not convert %s into another execution path for goals",
     async (adapterType) => {
       const binding = await seed();
-      await db
-        .update(agents)
-        .set({
-          adapterType,
-          adapterConfig: { engine: "acp", mode: "persistent" },
-        });
+      await db.update(agents).set({
+        adapterType,
+        adapterConfig: { engine: "acp", mode: "persistent" },
+      });
       const enqueueOfflineControl = vi.fn(async () => {});
       const service = runnerGoalService(db, { enqueueOfflineControl });
       const projection = await service.projection(

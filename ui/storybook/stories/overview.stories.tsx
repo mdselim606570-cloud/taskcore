@@ -16,7 +16,13 @@ import {
   Wallet,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 const storyGroups = [
   {
@@ -52,19 +58,22 @@ const storyGroups = [
   {
     title: "Issue Management",
     icon: ListTodo,
-    stories: "Issue lists, filters, properties, documents, run ledger, workspace cards",
+    stories:
+      "Issue lists, filters, properties, documents, run ledger, workspace cards",
     why: "Issues are the core work unit — every view state matters for scan speed.",
   },
   {
     title: "Forms & Editors",
     icon: FormInput,
-    stories: "Markdown editor, JSON schema forms, env vars, schedule editor, pickers",
+    stories:
+      "Markdown editor, JSON schema forms, env vars, schedule editor, pickers",
     why: "Rich editors need isolated review for empty, filled, and validation states.",
   },
   {
     title: "Budget & Finance",
     icon: Wallet,
-    stories: "Incident cards, provider quotas, biller spend, subscription panels",
+    stories:
+      "Incident cards, provider quotas, biller spend, subscription panels",
     why: "Financial controls are safety-critical and need threshold state coverage.",
   },
   {
@@ -76,7 +85,8 @@ const storyGroups = [
   {
     title: "Projects & Goals",
     icon: FolderKanban,
-    stories: "Project properties, workspace cards, goal trees, runtime controls",
+    stories:
+      "Project properties, workspace cards, goal trees, runtime controls",
     why: "Hierarchical views (goals, projects, workspaces) need expand/collapse coverage.",
   },
   {
@@ -88,23 +98,91 @@ const storyGroups = [
 ];
 
 const coverageRows = [
-  ["System primitives", "Covered", "State matrix across size, variant, disabled, icon, and overlay behavior"],
-  ["Status language", "Covered", "Issue/agent lifecycle badges, priorities, quota thresholds, and empty states"],
-  ["Task surfaces", "Covered", "Inbox-style rows with unread, selected, archive, and trailing metadata states"],
-  ["Governance", "Covered", "Pending, revision-requested, approved, and budget-specific approval payloads"],
-  ["Budget controls", "Covered", "Healthy, warning, hard-stop, compact, plain, and editable card variants"],
-  ["Execution UX", "Covered", "Run transcript detail, live widget, dashboard card, streaming and settled views"],
-  ["Invite UX", "Covered", "Fixture-backed access roles, invite landing, pending, accepted, expired, and error states"],
-  ["Navigation & layout", "Planned", "Sidebar, breadcrumbs, command palette, company rail, mobile nav"],
-  ["Agent management", "Planned", "Agent properties, config forms, icon picker, action buttons, active panel"],
-  ["Issue management", "Planned", "Issue lists, filters, properties, documents, run ledger, workspace cards"],
-  ["Forms & editors", "Planned", "Markdown editor, JSON schema, env vars, schedule editor, pickers"],
-  ["Budget & finance", "Planned", "Incident cards, provider quotas, biller spend, subscription panels"],
-  ["Dialogs & modals", "Planned", "New issue/agent/goal/project dialogs, diff modal, image gallery"],
-  ["Projects & goals", "Planned", "Project properties, workspace cards, goal trees, runtime controls"],
-  ["Chat & comments", "Covered", "Comment threads, run chat, issue chat with timeline events"],
-  ["Data viz & misc", "Planned", "Activity charts, kanban, filter bar, live widget, onboarding, skeletons"],
-  ["Full app pages", "Deferred", "API-driven route stories after page data loaders can be fixture-injected"],
+  [
+    "System primitives",
+    "Covered",
+    "State matrix across size, variant, disabled, icon, and overlay behavior",
+  ],
+  [
+    "Status language",
+    "Covered",
+    "Issue/agent lifecycle badges, priorities, quota thresholds, and empty states",
+  ],
+  [
+    "Task surfaces",
+    "Covered",
+    "Inbox-style rows with unread, selected, archive, and trailing metadata states",
+  ],
+  [
+    "Governance",
+    "Covered",
+    "Pending, revision-requested, approved, and budget-specific approval payloads",
+  ],
+  [
+    "Budget controls",
+    "Covered",
+    "Healthy, warning, hard-stop, compact, plain, and editable card variants",
+  ],
+  [
+    "Execution UX",
+    "Covered",
+    "Run transcript detail, live widget, dashboard card, streaming and settled views",
+  ],
+  [
+    "Invite UX",
+    "Covered",
+    "Fixture-backed access roles, invite landing, pending, accepted, expired, and error states",
+  ],
+  [
+    "Navigation & layout",
+    "Planned",
+    "Sidebar, breadcrumbs, command palette, company rail, mobile nav",
+  ],
+  [
+    "Agent management",
+    "Planned",
+    "Agent properties, config forms, icon picker, action buttons, active panel",
+  ],
+  [
+    "Issue management",
+    "Planned",
+    "Issue lists, filters, properties, documents, run ledger, workspace cards",
+  ],
+  [
+    "Forms & editors",
+    "Planned",
+    "Markdown editor, JSON schema, env vars, schedule editor, pickers",
+  ],
+  [
+    "Budget & finance",
+    "Planned",
+    "Incident cards, provider quotas, biller spend, subscription panels",
+  ],
+  [
+    "Dialogs & modals",
+    "Planned",
+    "New issue/agent/goal/project dialogs, diff modal, image gallery",
+  ],
+  [
+    "Projects & goals",
+    "Planned",
+    "Project properties, workspace cards, goal trees, runtime controls",
+  ],
+  [
+    "Chat & comments",
+    "Covered",
+    "Comment threads, run chat, issue chat with timeline events",
+  ],
+  [
+    "Data viz & misc",
+    "Planned",
+    "Activity charts, kanban, filter bar, live widget, onboarding, skeletons",
+  ],
+  [
+    "Full app pages",
+    "Deferred",
+    "API-driven route stories after page data loaders can be fixture-injected",
+  ],
 ];
 
 function StorybookGuide() {
@@ -122,8 +200,9 @@ function StorybookGuide() {
                 Board UI stories for real control-plane states
               </h1>
               <p className="mt-4 text-sm leading-6 text-muted-foreground sm:text-base">
-                This Storybook is organized as a review workspace for Taskcore's operator UI: primitives first,
-                product surfaces second, and the former UX test routes as isolated fixture-backed stories.
+                This Storybook is organized as a review workspace for Taskcore's
+                operator UI: primitives first, product surfaces second, and the
+                former UX test routes as isolated fixture-backed stories.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -139,7 +218,10 @@ function StorybookGuide() {
           {storyGroups.map((group) => {
             const Icon = group.icon;
             return (
-              <Card key={group.title} className="taskcore-story__frame shadow-none">
+              <Card
+                key={group.title}
+                className="taskcore-story__frame shadow-none"
+              >
                 <CardHeader>
                   <div className="flex h-10 w-10 items-center justify-center border border-border bg-background">
                     <Icon className="h-4 w-4 text-muted-foreground" />
@@ -164,12 +246,19 @@ function StorybookGuide() {
           </div>
           <div className="divide-y divide-border">
             {coverageRows.map(([area, status, detail]) => (
-              <div key={area} className="grid gap-3 px-5 py-4 text-sm sm:grid-cols-[180px_120px_minmax(0,1fr)]">
+              <div
+                key={area}
+                className="grid gap-3 px-5 py-4 text-sm sm:grid-cols-[180px_120px_minmax(0,1fr)]"
+              >
                 <div className="font-medium">{area}</div>
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground">
-                    {status === "Covered" ? <CheckCircle2 className="h-3 w-3 text-emerald-500" /> : null}
-                    {status === "Planned" ? <Route className="h-3 w-3 text-cyan-500" /> : null}
+                    {status === "Covered" ? (
+                      <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                    ) : null}
+                    {status === "Planned" ? (
+                      <Route className="h-3 w-3 text-cyan-500" />
+                    ) : null}
                     {status}
                   </span>
                 </div>

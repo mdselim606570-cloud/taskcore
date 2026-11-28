@@ -15,12 +15,19 @@ import {
   PanelRight,
   Rows3,
 } from "lucide-react";
-import { IssueColumnPicker, InboxIssueMetaLeading, InboxIssueTrailingColumns } from "@/components/IssueColumns";
+import {
+  IssueColumnPicker,
+  InboxIssueMetaLeading,
+  InboxIssueTrailingColumns,
+} from "@/components/IssueColumns";
 import { IssueContinuationHandoff } from "@/components/IssueContinuationHandoff";
 import { IssueDocumentsSection } from "@/components/IssueDocumentsSection";
 import { IssueFiltersPopover } from "@/components/IssueFiltersPopover";
 import { IssueGroupHeader } from "@/components/IssueGroupHeader";
-import { IssueLinkQuicklook, IssueQuicklookCard } from "@/components/IssueLinkQuicklook";
+import {
+  IssueLinkQuicklook,
+  IssueQuicklookCard,
+} from "@/components/IssueLinkQuicklook";
 import { useLocation } from "@/lib/router";
 import { IssueProperties } from "@/components/IssueProperties";
 import { IssueRunLedgerContent } from "@/components/IssueRunLedger";
@@ -32,10 +39,23 @@ import { PriorityIcon } from "@/components/PriorityIcon";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { countActiveIssueFilters, defaultIssueFilterState, type IssueFilterState } from "@/lib/issue-filters";
-import { DEFAULT_INBOX_ISSUE_COLUMNS, type InboxIssueColumn } from "@/lib/inbox";
+import {
+  countActiveIssueFilters,
+  defaultIssueFilterState,
+  type IssueFilterState,
+} from "@/lib/issue-filters";
+import {
+  DEFAULT_INBOX_ISSUE_COLUMNS,
+  type InboxIssueColumn,
+} from "@/lib/inbox";
 import { queryKeys } from "@/lib/queryKeys";
 import {
   storybookAgentMap,
@@ -54,12 +74,24 @@ import {
 const companyId = "company-storybook";
 const issueListViewKey = "storybook:issue-management:list";
 const scopedIssueListViewKey = `${issueListViewKey}:${companyId}`;
-const visibleColumns: InboxIssueColumn[] = ["status", "id", "assignee", "kickedOffBy", "project", "workspace", "labels", "updated"];
+const visibleColumns: InboxIssueColumn[] = [
+  "status",
+  "id",
+  "assignee",
+  "kickedOffBy",
+  "project",
+  "workspace",
+  "labels",
+  "updated",
+];
 
-const issueDocumentSummaries = storybookIssueDocuments.map(({ body: _body, ...summary }) => summary);
+const issueDocumentSummaries = storybookIssueDocuments.map(
+  ({ body: _body, ...summary }) => summary,
+);
 const primaryIssue: Issue = {
   ...storybookIssues[0]!,
-  planDocument: storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
+  planDocument:
+    storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
   documentSummaries: issueDocumentSummaries,
   currentExecutionWorkspace: storybookExecutionWorkspaces[0]!,
 };
@@ -76,7 +108,9 @@ const modelOverrideIssue: Issue = {
     },
   },
 };
-const childIssues = storybookIssues.filter((issue) => issue.parentId === primaryIssue.id);
+const childIssues = storybookIssues.filter(
+  (issue) => issue.parentId === primaryIssue.id,
+);
 const longProject: Project = {
   ...storybookProjects[0]!,
   id: "project-long-properties-pane-regression",
@@ -107,7 +141,8 @@ const longParentIssue: Issue = {
   issueNumber: 1,
   projectId: longProject.id,
   project: longProject,
-  title: "MAIN - properties pane QA target with a parent title long enough to overflow the 320px pane",
+  title:
+    "MAIN - properties pane QA target with a parent title long enough to overflow the 320px pane",
 };
 const longValueIssue: Issue = {
   ...primaryIssue,
@@ -119,7 +154,8 @@ const longValueIssue: Issue = {
   project: longProject,
   labelIds: longLabels.map((label) => label.id),
   labels: longLabels,
-  title: "Child task used to verify the properties pane does not scroll horizontally",
+  title:
+    "Child task used to verify the properties pane does not scroll horizontally",
   ancestors: [
     {
       id: longParentIssue.id,
@@ -187,16 +223,36 @@ function Section({
   );
 }
 
-function hydrateStorybookQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  queryClient.setQueryData(queryKeys.companies.all, { companies: storybookCompanies, unauthorized: false });
+function hydrateStorybookQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  queryClient.setQueryData(queryKeys.companies.all, {
+    companies: storybookCompanies,
+    unauthorized: false,
+  });
   queryClient.setQueryData(queryKeys.auth.session, storybookAuthSession);
   queryClient.setQueryData(queryKeys.agents.list(companyId), storybookAgents);
-  queryClient.setQueryData(queryKeys.projects.list(companyId), storybookProjects);
-  queryClient.setQueryData(queryKeys.projects.list(companyId, { includeArchived: true }), storybookProjects);
+  queryClient.setQueryData(
+    queryKeys.projects.list(companyId),
+    storybookProjects,
+  );
+  queryClient.setQueryData(
+    queryKeys.projects.list(companyId, { includeArchived: true }),
+    storybookProjects,
+  );
   queryClient.setQueryData(queryKeys.issues.list(companyId), storybookIssues);
-  queryClient.setQueryData(queryKeys.issues.labels(companyId), storybookIssueLabels);
-  queryClient.setQueryData(queryKeys.issues.documents(primaryIssue.id), storybookIssueDocuments);
-  queryClient.setQueryData(queryKeys.issues.runs(primaryIssue.id), storybookIssueRuns);
+  queryClient.setQueryData(
+    queryKeys.issues.labels(companyId),
+    storybookIssueLabels,
+  );
+  queryClient.setQueryData(
+    queryKeys.issues.documents(primaryIssue.id),
+    storybookIssueDocuments,
+  );
+  queryClient.setQueryData(
+    queryKeys.issues.runs(primaryIssue.id),
+    storybookIssueRuns,
+  );
   queryClient.setQueryData(queryKeys.issues.liveRuns(primaryIssue.id), []);
   queryClient.setQueryData(queryKeys.issues.activeRun(primaryIssue.id), null);
   queryClient.setQueryData(queryKeys.instance.experimentalSettings, {
@@ -228,8 +284,14 @@ function hydrateStorybookQueries(queryClient: ReturnType<typeof useQueryClient>)
     ],
   });
   queryClient.setQueryData(
-    queryKeys.sidebarPreferences.projectOrder(companyId, storybookAuthSession.user.id),
-    { orderedIds: storybookProjects.map((project) => project.id), updatedAt: null },
+    queryKeys.sidebarPreferences.projectOrder(
+      companyId,
+      storybookAuthSession.user.id,
+    ),
+    {
+      orderedIds: storybookProjects.map((project) => project.id),
+      updatedAt: null,
+    },
   );
   queryClient.setQueryData(
     queryKeys.executionWorkspaces.summaryList(companyId),
@@ -265,7 +327,10 @@ function seedIssueListLocalStorage() {
       collapsedParents: [],
     }),
   );
-  window.localStorage.setItem(`${scopedIssueListViewKey}:issue-columns`, JSON.stringify(visibleColumns));
+  window.localStorage.setItem(
+    `${scopedIssueListViewKey}:issue-columns`,
+    JSON.stringify(visibleColumns),
+  );
 }
 
 function StorybookData({ children }: { children: React.ReactNode }) {
@@ -283,14 +348,23 @@ function LongValueStorybookData({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [ready] = useState(() => {
     hydrateStorybookQueries(queryClient);
-    queryClient.setQueryData(queryKeys.projects.list(companyId), [longProject, ...storybookProjects]);
-    queryClient.setQueryData(queryKeys.projects.list(companyId, { includeArchived: true }), [longProject, ...storybookProjects]);
+    queryClient.setQueryData(queryKeys.projects.list(companyId), [
+      longProject,
+      ...storybookProjects,
+    ]);
+    queryClient.setQueryData(
+      queryKeys.projects.list(companyId, { includeArchived: true }),
+      [longProject, ...storybookProjects],
+    );
     queryClient.setQueryData(queryKeys.issues.list(companyId), [
       longValueIssue,
       longParentIssue,
       ...storybookIssues,
     ]);
-    queryClient.setQueryData(queryKeys.issues.labels(companyId), [...longLabels, ...storybookIssueLabels]);
+    queryClient.setQueryData(queryKeys.issues.labels(companyId), [
+      ...longLabels,
+      ...storybookIssueLabels,
+    ]);
     seedIssueListLocalStorage();
     return true;
   });
@@ -298,7 +372,11 @@ function LongValueStorybookData({ children }: { children: React.ReactNode }) {
   return ready ? children : null;
 }
 
-function IssuePropertiesLongValuePane({ inline = false }: { inline?: boolean }) {
+function IssuePropertiesLongValuePane({
+  inline = false,
+}: {
+  inline?: boolean;
+}) {
   return (
     <LongValueStorybookData>
       <div className="taskcore-story p-6">
@@ -309,7 +387,9 @@ function IssuePropertiesLongValuePane({ inline = false }: { inline?: boolean }) 
               : "flex h-[620px] w-80 flex-col overflow-hidden border border-border bg-card"
           }
         >
-          <div className="border-b border-border px-4 py-2 text-sm font-medium">Properties</div>
+          <div className="border-b border-border px-4 py-2 text-sm font-medium">
+            Properties
+          </div>
           <ScrollArea className="flex-1">
             <div className="p-4">
               <IssueProperties
@@ -327,11 +407,21 @@ function IssuePropertiesLongValuePane({ inline = false }: { inline?: boolean }) 
   );
 }
 
-const relationshipChildren: Issue[] = ["in_progress", "todo", "in_review", "done"].map((status, index) => ({
+const relationshipChildren: Issue[] = [
+  "in_progress",
+  "todo",
+  "in_review",
+  "done",
+].map((status, index) => ({
   ...storybookIssues[0]!,
   id: `relationship-child-${index}`,
   identifier: `PAP-${18312 + index}`,
-  title: ["Implement task badges", "Review task relationships", "Verify keyboard navigation", "Ship task properties"][index]!,
+  title: [
+    "Implement task badges",
+    "Review task relationships",
+    "Verify keyboard navigation",
+    "Ship task properties",
+  ][index]!,
   status: status as Issue["status"],
   parentId: "relationship-demo",
 }));
@@ -347,36 +437,73 @@ const relationshipIssue: Issue = {
   blocks: [relationshipChildren[3]!],
 };
 
-function IssuePropertiesRelationshipBadgesPane({ inline = false }: { inline?: boolean }) {
+function IssuePropertiesRelationshipBadgesPane({
+  inline = false,
+}: {
+  inline?: boolean;
+}) {
   const [issue, setIssue] = useState(relationshipIssue);
   const location = useLocation();
   return (
     <LongValueStorybookData>
       <div className="taskcore-story flex flex-wrap items-start gap-6 p-6">
         <div className="w-80 max-w-full border border-border bg-card">
-          <div className="border-b border-border px-4 py-2 text-sm font-medium">Properties</div>
+          <div className="border-b border-border px-4 py-2 text-sm font-medium">
+            Properties
+          </div>
           <div className="p-4">
             <IssueProperties
               issue={issue}
               childIssues={relationshipChildren}
               inline={inline}
               sidePanelContentOnly
-              onUpdate={(patch) => setIssue((current) => ({
-                ...current,
-                ...patch,
-                blockedBy: patch.blockedByIssueIds
-                  ? [...relationshipChildren, ...storybookIssues, longParentIssue, longValueIssue].filter((child) => (patch.blockedByIssueIds as string[]).includes(child.id))
-                  : current.blockedBy,
-              }))}
+              onUpdate={(patch) =>
+                setIssue((current) => ({
+                  ...current,
+                  ...patch,
+                  blockedBy: patch.blockedByIssueIds
+                    ? [
+                        ...relationshipChildren,
+                        ...storybookIssues,
+                        longParentIssue,
+                        longValueIssue,
+                      ].filter((child) =>
+                        (patch.blockedByIssueIds as string[]).includes(
+                          child.id,
+                        ),
+                      )
+                    : current.blockedBy,
+                }))
+              }
             />
           </div>
         </div>
         <div className="max-w-sm space-y-3 text-sm">
           <h2 className="font-semibold">Task relationship badges</h2>
-          <p className="text-muted-foreground">Click a status icon or task ID to navigate. Hover or focus a blocker to reveal its remove button. Only the X removes that blocker.</p>
-          <p className="text-muted-foreground">The arrow opens the relationship picker. Badge widths stay fixed on hover.</p>
-          <p>Current route: <code data-testid="relationship-route" className="font-mono text-xs">{location.pathname}</code></p>
-          <Button variant="outline" size="sm" onClick={() => setIssue(relationshipIssue)}>Reset blockers</Button>
+          <p className="text-muted-foreground">
+            Click a status icon or task ID to navigate. Hover or focus a blocker
+            to reveal its remove button. Only the X removes that blocker.
+          </p>
+          <p className="text-muted-foreground">
+            The arrow opens the relationship picker. Badge widths stay fixed on
+            hover.
+          </p>
+          <p>
+            Current route:{" "}
+            <code
+              data-testid="relationship-route"
+              className="font-mono text-xs"
+            >
+              {location.pathname}
+            </code>
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIssue(relationshipIssue)}
+          >
+            Reset blockers
+          </Button>
         </div>
       </div>
     </LongValueStorybookData>
@@ -388,7 +515,9 @@ function IssuePropertiesModelOverridePane() {
     <StorybookData>
       <div className="taskcore-story p-6">
         <div className="mx-auto w-80 border border-border bg-card">
-          <div className="border-b border-border px-4 py-2 text-sm font-medium">Properties</div>
+          <div className="border-b border-border px-4 py-2 text-sm font-medium">
+            Properties
+          </div>
           <div className="p-4">
             <IssueProperties
               issue={modelOverrideIssue}
@@ -413,7 +542,9 @@ function IssuePropertiesMobileBlockerActionsPane() {
         'button[aria-label^="Actions for blocker"]',
       );
       if (!trigger) return;
-      trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      trigger.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
       trigger.click();
     }, 0);
     return () => window.clearTimeout(openTimer);
@@ -423,7 +554,9 @@ function IssuePropertiesMobileBlockerActionsPane() {
     <StorybookData>
       <div ref={rootRef} className="taskcore-story min-h-screen p-4">
         <div className="mx-auto max-w-sm border border-border bg-background">
-          <div className="border-b border-border px-4 py-2 text-sm font-medium">Properties</div>
+          <div className="border-b border-border px-4 py-2 text-sm font-medium">
+            Properties
+          </div>
           <div className="p-4">
             <IssueProperties
               issue={storybookIssues[1]!}
@@ -465,7 +598,10 @@ function ColumnConfigurationMatrix() {
           </span>
         </div>
         {storybookIssues.slice(0, 3).map((issue) => (
-          <div key={issue.id} className="grid grid-cols-[minmax(0,1fr)_minmax(420px,0.9fr)] items-center border-b border-border/60 px-4 py-3 last:border-b-0">
+          <div
+            key={issue.id}
+            className="grid grid-cols-[minmax(0,1fr)_minmax(420px,0.9fr)] items-center border-b border-border/60 px-4 py-3 last:border-b-0"
+          >
             <div className="flex min-w-0 items-center gap-2">
               <InboxIssueMetaLeading
                 issue={issue}
@@ -473,22 +609,55 @@ function ColumnConfigurationMatrix() {
                 showStatus={visibleColumnSet.has("status")}
                 showIdentifier={visibleColumnSet.has("id")}
               />
-              <span className="truncate text-sm font-medium">{issue.title}</span>
+              <span className="truncate text-sm font-medium">
+                {issue.title}
+              </span>
             </div>
             <InboxIssueTrailingColumns
               issue={issue}
-              columns={columns.filter((column) => !["status", "id"].includes(column))}
-              projectName={storybookProjects.find((project) => project.id === issue.projectId)?.name ?? null}
-              projectColor={storybookProjects.find((project) => project.id === issue.projectId)?.color ?? null}
-              workspaceId={issue.projectWorkspaceId ?? issue.executionWorkspaceId}
-              workspaceName={issue.currentExecutionWorkspace?.name ?? "Board UI"}
-              assigneeName={issue.assigneeAgentId ? storybookAgentMap.get(issue.assigneeAgentId)?.name ?? null : null}
+              columns={columns.filter(
+                (column) => !["status", "id"].includes(column),
+              )}
+              projectName={
+                storybookProjects.find(
+                  (project) => project.id === issue.projectId,
+                )?.name ?? null
+              }
+              projectColor={
+                storybookProjects.find(
+                  (project) => project.id === issue.projectId,
+                )?.color ?? null
+              }
+              workspaceId={
+                issue.projectWorkspaceId ?? issue.executionWorkspaceId
+              }
+              workspaceName={
+                issue.currentExecutionWorkspace?.name ?? "Board UI"
+              }
+              assigneeName={
+                issue.assigneeAgentId
+                  ? (storybookAgentMap.get(issue.assigneeAgentId)?.name ?? null)
+                  : null
+              }
               assigneeUserName={issue.assigneeUserId ? "Riley Board" : null}
-              creatorAgentName={issue.createdByAgentId ? storybookAgentMap.get(issue.createdByAgentId)?.name ?? null : null}
+              creatorAgentName={
+                issue.createdByAgentId
+                  ? (storybookAgentMap.get(issue.createdByAgentId)?.name ??
+                    null)
+                  : null
+              }
               creatorUserName={issue.createdByUserId ? "Riley Board" : null}
               currentUserId="user-board"
-              parentIdentifier={storybookIssues.find((candidate) => candidate.id === issue.parentId)?.identifier ?? null}
-              parentTitle={storybookIssues.find((candidate) => candidate.id === issue.parentId)?.title ?? null}
+              parentIdentifier={
+                storybookIssues.find(
+                  (candidate) => candidate.id === issue.parentId,
+                )?.identifier ?? null
+              }
+              parentTitle={
+                storybookIssues.find(
+                  (candidate) => candidate.id === issue.parentId,
+                )?.title ?? null
+              }
             />
           </div>
         ))}
@@ -500,18 +669,36 @@ function ColumnConfigurationMatrix() {
             <Columns3 className="h-4 w-4" />
             Column configuration
           </CardTitle>
-          <CardDescription>Open picker plus sort state tokens used beside issue rows.</CardDescription>
+          <CardDescription>
+            Open picker plus sort state tokens used beside issue rows.
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div ref={triggerRef}>
             <IssueColumnPicker
-              availableColumns={["status", "id", "assignee", "project", "workspace", "parent", "labels", "updated"]}
+              availableColumns={[
+                "status",
+                "id",
+                "assignee",
+                "project",
+                "workspace",
+                "parent",
+                "labels",
+                "updated",
+              ]}
               visibleColumnSet={visibleColumnSet}
               onToggleColumn={(column, enabled) => {
                 setColumns((current) => {
-                  const next = enabled ? [...current, column] : current.filter((value) => value !== column);
-                  return DEFAULT_INBOX_ISSUE_COLUMNS.filter((candidate) => next.includes(candidate)).concat(
-                    next.filter((candidate) => !DEFAULT_INBOX_ISSUE_COLUMNS.includes(candidate)),
+                  const next = enabled
+                    ? [...current, column]
+                    : current.filter((value) => value !== column);
+                  return DEFAULT_INBOX_ISSUE_COLUMNS.filter((candidate) =>
+                    next.includes(candidate),
+                  ).concat(
+                    next.filter(
+                      (candidate) =>
+                        !DEFAULT_INBOX_ISSUE_COLUMNS.includes(candidate),
+                    ),
                   );
                 });
               }}
@@ -527,12 +714,17 @@ function ColumnConfigurationMatrix() {
             ].map((item) => {
               const Icon = item.icon;
               return (
-                <div key={item.label} className="flex items-center justify-between rounded-md border border-border bg-background/70 px-3 py-2 text-sm">
+                <div
+                  key={item.label}
+                  className="flex items-center justify-between rounded-md border border-border bg-background/70 px-3 py-2 text-sm"
+                >
                   <span className="flex items-center gap-2">
                     <Icon className="h-3.5 w-3.5 text-muted-foreground" />
                     {item.label}
                   </span>
-                  <span className="text-xs text-muted-foreground">{item.state}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {item.state}
+                  </span>
                 </div>
               );
             })}
@@ -545,20 +737,39 @@ function ColumnConfigurationMatrix() {
 
 function GroupHeaderMatrix() {
   const rows = [
-    { label: "In progress", trailing: "1 issue", badge: <StatusBadge status="in_progress" /> },
-    { label: "High priority", trailing: "3 issues", badge: <PriorityIcon priority="high" showLabel /> },
-    { label: "CodexCoder", trailing: "3 assigned", badge: <Identity name="CodexCoder" size="sm" /> },
+    {
+      label: "In progress",
+      trailing: "1 issue",
+      badge: <StatusBadge status="in_progress" />,
+    },
+    {
+      label: "High priority",
+      trailing: "3 issues",
+      badge: <PriorityIcon priority="high" showLabel />,
+    },
+    {
+      label: "CodexCoder",
+      trailing: "3 assigned",
+      badge: <Identity name="CodexCoder" size="sm" />,
+    },
   ];
 
   return (
     <div className="grid gap-4 md:grid-cols-3">
       {rows.map((row, index) => (
-        <div key={row.label} className="rounded-lg border border-border bg-background/70 p-2">
+        <div
+          key={row.label}
+          className="rounded-lg border border-border bg-background/70 p-2"
+        >
           <IssueGroupHeader
             label={row.label}
             collapsible
             collapsed={index === 1}
-            trailing={<span className="text-xs text-muted-foreground">{row.trailing}</span>}
+            trailing={
+              <span className="text-xs text-muted-foreground">
+                {row.trailing}
+              </span>
+            }
           />
           <div className="border-t border-border px-3 py-4">{row.badge}</div>
         </div>
@@ -588,17 +799,37 @@ function OpenFiltersPopover() {
       <div ref={triggerRef}>
         <IssueFiltersPopover
           state={state}
-          onChange={(patch) => setState((current) => ({ ...current, ...patch }))}
+          onChange={(patch) =>
+            setState((current) => ({ ...current, ...patch }))
+          }
           activeFilterCount={countActiveIssueFilters(state, true)}
-          agents={storybookAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
-          projects={storybookProjects.map((project) => ({ id: project.id, name: project.name }))}
-          labels={storybookIssueLabels.map((label) => ({ id: label.id, name: label.name, color: label.color }))}
+          agents={storybookAgents.map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+          }))}
+          projects={storybookProjects.map((project) => ({
+            id: project.id,
+            name: project.name,
+          }))}
+          labels={storybookIssueLabels.map((label) => ({
+            id: label.id,
+            name: label.name,
+            color: label.color,
+          }))}
           currentUserId="user-board"
           enableRoutineVisibilityFilter
           buttonVariant="outline"
-          workspaces={storybookExecutionWorkspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+          workspaces={storybookExecutionWorkspaces.map((workspace) => ({
+            id: workspace.id,
+            name: workspace.name,
+          }))}
           creators={[
-            { id: "user:user-board", label: "Riley Board", kind: "user", searchText: "board user human" },
+            {
+              id: "user:user-board",
+              label: "Riley Board",
+              kind: "user",
+              searchText: "board user human",
+            },
             ...storybookAgents.map((agent) => ({
               id: `agent:${agent.id}`,
               label: agent.name,
@@ -631,16 +862,34 @@ function RunLedgerWithCostColumns() {
           <span className="text-right">Cost</span>
         </div>
         {storybookIssueRuns.map((run) => {
-          const start = run.startedAt ? new Date(run.startedAt).getTime() : null;
-          const end = run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now();
-          const minutes = start ? Math.max(1, Math.round((end - start) / 60_000)) : null;
-          const costCents = typeof run.usageJson?.costCents === "number" ? run.usageJson.costCents : 0;
+          const start = run.startedAt
+            ? new Date(run.startedAt).getTime()
+            : null;
+          const end = run.finishedAt
+            ? new Date(run.finishedAt).getTime()
+            : Date.now();
+          const minutes = start
+            ? Math.max(1, Math.round((end - start) / 60_000))
+            : null;
+          const costCents =
+            typeof run.usageJson?.costCents === "number"
+              ? run.usageJson.costCents
+              : 0;
           return (
-            <div key={run.runId} className="grid grid-cols-[1fr_90px_80px_70px] gap-2 border-b border-border/60 px-3 py-2 text-xs last:border-b-0">
+            <div
+              key={run.runId}
+              className="grid grid-cols-[1fr_90px_80px_70px] gap-2 border-b border-border/60 px-3 py-2 text-xs last:border-b-0"
+            >
               <span className="min-w-0 truncate font-mono">{run.runId}</span>
-              <span className="capitalize text-muted-foreground">{run.status}</span>
-              <span className="text-muted-foreground">{minutes ? `${minutes}m` : "unknown"}</span>
-              <span className="text-right font-mono">${(costCents / 100).toFixed(2)}</span>
+              <span className="capitalize text-muted-foreground">
+                {run.status}
+              </span>
+              <span className="text-muted-foreground">
+                {minutes ? `${minutes}m` : "unknown"}
+              </span>
+              <span className="text-right font-mono">
+                ${(costCents / 100).toFixed(2)}
+              </span>
             </div>
           );
         })}
@@ -650,7 +899,8 @@ function RunLedgerWithCostColumns() {
 }
 
 function WorkspaceCardWithRuntime() {
-  const service = primaryIssue.currentExecutionWorkspace?.runtimeServices?.[0] ?? null;
+  const service =
+    primaryIssue.currentExecutionWorkspace?.runtimeServices?.[0] ?? null;
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -665,12 +915,17 @@ function WorkspaceCardWithRuntime() {
             <GitBranch className="h-4 w-4" />
             Runtime status
           </CardTitle>
-          <CardDescription>Branch, path, and running service context paired with the workspace card.</CardDescription>
+          <CardDescription>
+            Branch, path, and running service context paired with the workspace
+            card.
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">Branch</span>
-            <span className="truncate font-mono text-xs">{primaryIssue.currentExecutionWorkspace?.branchName}</span>
+            <span className="truncate font-mono text-xs">
+              {primaryIssue.currentExecutionWorkspace?.branchName}
+            </span>
           </div>
           <div className="space-y-1">
             <span className="text-muted-foreground">Path</span>
@@ -721,7 +976,9 @@ function QuicklookSurfaces() {
           IssuesQuicklook
         </div>
         <IssuesQuicklook issue={storybookIssues[2]!}>
-          <Button variant="outline" size="sm">Hover preview trigger</Button>
+          <Button variant="outline" size="sm">
+            Hover preview trigger
+          </Button>
         </IssuesQuicklook>
         <div className="mt-4 rounded-md border border-border bg-card p-3">
           <IssueQuicklookCard
@@ -743,10 +1000,13 @@ function IssueManagementStories() {
             <div className="flex flex-wrap items-start justify-between gap-5">
               <div>
                 <div className="taskcore-story__label">Issue management</div>
-                <h1 className="mt-2 text-3xl font-semibold tracking-tight">List, detail, filters, runs, and workspace states</h1>
+                <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+                  List, detail, filters, runs, and workspace states
+                </h1>
                 <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-                  Fixture-backed issue management stories cover the operational states used by the board when reviewing,
-                  filtering, handing off, and continuing agent work.
+                  Fixture-backed issue management stories cover the operational
+                  states used by the board when reviewing, filtering, handing
+                  off, and continuing agent work.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -757,7 +1017,10 @@ function IssueManagementStories() {
             </div>
           </section>
 
-          <Section eyebrow="IssuesList" title="Full list view with grouped issue rows and column headers">
+          <Section
+            eyebrow="IssuesList"
+            title="Full list view with grouped issue rows and column headers"
+          >
             <div className="mb-3 grid grid-cols-[minmax(0,1fr)_120px_120px_110px] gap-3 rounded-lg border border-border bg-background/70 px-4 py-2 text-[11px] font-semibold uppercase text-muted-foreground">
               <span>Issue</span>
               <span>Assignee</span>
@@ -776,15 +1039,24 @@ function IssueManagementStories() {
             />
           </Section>
 
-          <Section eyebrow="IssueColumns" title="Column configuration and sorting states">
+          <Section
+            eyebrow="IssueColumns"
+            title="Column configuration and sorting states"
+          >
             <ColumnConfigurationMatrix />
           </Section>
 
-          <Section eyebrow="IssueGroupHeader" title="Grouped by status, priority, and assignee">
+          <Section
+            eyebrow="IssueGroupHeader"
+            title="Grouped by status, priority, and assignee"
+          >
             <GroupHeaderMatrix />
           </Section>
 
-          <Section eyebrow="IssueProperties" title="Full issue detail sidebar with all property fields">
+          <Section
+            eyebrow="IssueProperties"
+            title="Full issue detail sidebar with all property fields"
+          >
             <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
               <div className="space-y-4 rounded-lg border border-border bg-background/70 p-5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -792,8 +1064,12 @@ function IssueManagementStories() {
                   <PriorityIcon priority={primaryIssue.priority} showLabel />
                   <Badge variant="secondary">{primaryIssue.identifier}</Badge>
                 </div>
-                <h3 className="text-2xl font-semibold tracking-tight">{primaryIssue.title}</h3>
-                <p className="max-w-2xl text-sm leading-6 text-muted-foreground">{primaryIssue.description}</p>
+                <h3 className="text-2xl font-semibold tracking-tight">
+                  {primaryIssue.title}
+                </h3>
+                <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+                  {primaryIssue.description}
+                </p>
               </div>
               <div className="rounded-lg border border-border bg-background/70 p-4">
                 <IssueProperties
@@ -807,8 +1083,13 @@ function IssueManagementStories() {
             </div>
             <div className="mt-5 grid gap-4 lg:grid-cols-3">
               {attributionIssues.map((issue) => (
-                <div key={issue.id} className="rounded-lg border border-border bg-background/70 p-4">
-                  <div className="mb-3 truncate text-sm font-medium">{issue.title}</div>
+                <div
+                  key={issue.id}
+                  className="rounded-lg border border-border bg-background/70 p-4"
+                >
+                  <div className="mb-3 truncate text-sm font-medium">
+                    {issue.title}
+                  </div>
                   <IssueProperties
                     issue={issue}
                     childIssues={[]}
@@ -820,7 +1101,10 @@ function IssueManagementStories() {
             </div>
           </Section>
 
-          <Section eyebrow="IssueDocumentsSection" title="Documents list with plan and notes documents">
+          <Section
+            eyebrow="IssueDocumentsSection"
+            title="Documents list with plan and notes documents"
+          >
             <IssueDocumentsSection
               issue={primaryIssue}
               canDeleteDocuments
@@ -828,35 +1112,69 @@ function IssueManagementStories() {
             />
           </Section>
 
-          <Section eyebrow="IssueFiltersPopover" title="Open filter popover with status, priority, and assignee filters">
+          <Section
+            eyebrow="IssueFiltersPopover"
+            title="Open filter popover with status, priority, and assignee filters"
+          >
             <OpenFiltersPopover />
           </Section>
 
-          <Section eyebrow="IssueContinuationHandoff" title="Expanded handoff for continuing work across runs">
-            <IssueContinuationHandoff document={storybookContinuationHandoff} focusSignal={1} />
+          <Section
+            eyebrow="IssueContinuationHandoff"
+            title="Expanded handoff for continuing work across runs"
+          >
+            <IssueContinuationHandoff
+              document={storybookContinuationHandoff}
+              focusSignal={1}
+            />
           </Section>
 
-          <Section eyebrow="IssueRunLedger" title="Run history table with status, duration, and cost columns">
+          <Section
+            eyebrow="IssueRunLedger"
+            title="Run history table with status, duration, and cost columns"
+          >
             <RunLedgerWithCostColumns />
           </Section>
 
-          <Section eyebrow="IssueWorkspaceCard" title="Workspace info card with branch, path, and runtime status">
+          <Section
+            eyebrow="IssueWorkspaceCard"
+            title="Workspace info card with branch, path, and runtime status"
+          >
             <WorkspaceCardWithRuntime />
           </Section>
 
-          <Section eyebrow="Quicklook" title="Linked issue popup and side-panel quick look">
+          <Section
+            eyebrow="Quicklook"
+            title="Linked issue popup and side-panel quick look"
+          >
             <QuicklookSurfaces />
           </Section>
 
           <section className="grid gap-4 md:grid-cols-3">
             {[
-              { icon: LayoutList, label: "List density", detail: "Grouped rows keep status and ownership visible." },
-              { icon: Filter, label: "Filtering", detail: "Selected filters are explicit and clearable." },
-              { icon: Rows3, label: "Detail panels", detail: "Properties, documents, runs, and workspaces stay close to the task." },
+              {
+                icon: LayoutList,
+                label: "List density",
+                detail: "Grouped rows keep status and ownership visible.",
+              },
+              {
+                icon: Filter,
+                label: "Filtering",
+                detail: "Selected filters are explicit and clearable.",
+              },
+              {
+                icon: Rows3,
+                label: "Detail panels",
+                detail:
+                  "Properties, documents, runs, and workspaces stay close to the task.",
+              },
             ].map((item) => {
               const Icon = item.icon;
               return (
-                <Card key={item.label} className="taskcore-story__frame shadow-none">
+                <Card
+                  key={item.label}
+                  className="taskcore-story__frame shadow-none"
+                >
                   <CardHeader>
                     <Icon className="h-4 w-4 text-muted-foreground" />
                     <CardTitle>{item.label}</CardTitle>
@@ -897,7 +1215,12 @@ export const IssuePropertiesUnavailablePolicy: Story = {
     <StorybookData>
       <div className="taskcore-story p-6">
         <IssueProperties
-          issue={{ ...primaryIssue, executionPolicy: { stages: {} } as unknown as Issue["executionPolicy"] }}
+          issue={{
+            ...primaryIssue,
+            executionPolicy: {
+              stages: {},
+            } as unknown as Issue["executionPolicy"],
+          }}
           onUpdate={() => undefined}
           inline
         />

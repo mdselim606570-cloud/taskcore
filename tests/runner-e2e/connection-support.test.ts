@@ -420,16 +420,14 @@ describe("target and selected credential boundaries", () => {
         deploymentMode: "authenticated",
       },
     });
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            commit: "b".repeat(40),
-            deploymentMode: "authenticated",
-          }),
-        ),
-      );
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          commit: "b".repeat(40),
+          deploymentMode: "authenticated",
+        }),
+      ),
+    );
     try {
       await expect(
         verifyConnectionTarget("https://staging.example.test", config),

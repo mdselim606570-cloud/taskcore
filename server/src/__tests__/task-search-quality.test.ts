@@ -65,30 +65,26 @@ describe.skipIf(!support.supported)(
       postgresVersion = String(
         (await db.execute(sql`SELECT version()`))[0]!.version,
       );
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Search benchmark",
-          issuePrefix: "EVAL",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Search benchmark",
+        issuePrefix: "EVAL",
+      });
       for (const [index, entry] of taskSearchCorpus.entries()) {
         const id = randomUUID();
         keys.set(id, entry.key);
         const updatedAt = new Date(Date.UTC(2026, 0, 1) + index * 60_000);
-        await db
-          .insert(issues)
-          .values({
-            id,
-            companyId,
-            title: entry.title,
-            identifier:
-              "identifier" in entry ? entry.identifier : `EVAL-${index + 1}`,
-            description: "description" in entry ? entry.description : null,
-            status: "status" in entry ? entry.status : "todo",
-            updatedAt,
-            createdAt: updatedAt,
-          });
+        await db.insert(issues).values({
+          id,
+          companyId,
+          title: entry.title,
+          identifier:
+            "identifier" in entry ? entry.identifier : `EVAL-${index + 1}`,
+          description: "description" in entry ? entry.description : null,
+          status: "status" in entry ? entry.status : "todo",
+          updatedAt,
+          createdAt: updatedAt,
+        });
         if ("comments" in entry) {
           for (const body of entry.comments)
             await db
@@ -97,15 +93,13 @@ describe.skipIf(!support.supported)(
         }
         if ("document" in entry) {
           const documentId = randomUUID();
-          await db
-            .insert(documents)
-            .values({
-              id: documentId,
-              companyId,
-              title: entry.document.title,
-              latestBody: entry.document.body,
-              format: "markdown",
-            });
+          await db.insert(documents).values({
+            id: documentId,
+            companyId,
+            title: entry.document.title,
+            latestBody: entry.document.body,
+            format: "markdown",
+          });
           await db
             .insert(issueDocuments)
             .values({ companyId, issueId: id, documentId, key: "plan" });

@@ -31,7 +31,8 @@ export function ProfileActionDialog({
 }) {
   if (!kind || !profile) return null;
 
-  const defaultDeleteBlocked = kind === "delete" && profile.summary.isCompanyDefault;
+  const defaultDeleteBlocked =
+    kind === "delete" && profile.summary.isCompanyDefault;
   const copy = {
     archive: {
       title: "Archive profile",
@@ -65,11 +66,16 @@ export function ProfileActionDialog({
         {defaultDeleteBlocked ? (
           <div className="flex gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>Choose another access profile and make it the organization default first.</span>
+            <span>
+              Choose another access profile and make it the organization default
+              first.
+            </span>
           </div>
         ) : null}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             variant={kind === "delete" ? "destructive" : "default"}
             disabled={pending || defaultDeleteBlocked}

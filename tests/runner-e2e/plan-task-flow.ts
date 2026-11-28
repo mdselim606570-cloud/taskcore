@@ -343,14 +343,12 @@ export async function runPlanTaskFlow(input: Input) {
       captureError = String(error);
     }
     const finalSkills = await Promise.all(
-      [f.agent.id, alexId, rileyId]
-        .filter(Boolean)
-        .map(async (id) => ({
-          id,
-          skills: await api
-            .get(`/api/agents/${id}/skills?companyId=${f.company.id}`)
-            .catch((error) => ({ error: String(error) })),
-        })),
+      [f.agent.id, alexId, rileyId].filter(Boolean).map(async (id) => ({
+        id,
+        skills: await api
+          .get(`/api/agents/${id}/skills?companyId=${f.company.id}`)
+          .catch((error) => ({ error: String(error) })),
+      })),
     );
     await captureRuns();
     await input.evidence("plan-task-runs.json", runEvidence);

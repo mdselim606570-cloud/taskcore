@@ -708,16 +708,14 @@ export function decisionModelService(
             ),
           })
           .returning();
-        await tx
-          .insert(budgetReservations)
-          .values({
-            companyId: context.companyId,
-            decisionInvocationId: invocation.id,
-            agentId: current.agentId,
-            projectId: current.projectId,
-            amountCents: unitsToCents(amount),
-            providerStartedAt: invocation.startedAt,
-          });
+        await tx.insert(budgetReservations).values({
+          companyId: context.companyId,
+          decisionInvocationId: invocation.id,
+          agentId: current.agentId,
+          projectId: current.projectId,
+          amountCents: unitsToCents(amount),
+          providerStartedAt: invocation.startedAt,
+        });
         return { invocation };
       },
     );

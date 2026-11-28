@@ -44,13 +44,11 @@ const support = await getEmbeddedPostgresTestSupport();
 
     async function seed() {
       const companyId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: companyId,
-          issuePrefix: companyId.slice(0, 8),
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: companyId,
+        issuePrefix: companyId.slice(0, 8),
+      });
       const [project] = await db
         .insert(projects)
         .values({ companyId, name: "Contained intake" })

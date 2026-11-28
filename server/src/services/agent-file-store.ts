@@ -313,21 +313,19 @@ export function agentFileStore(db: Db) {
     actor: AuthorizationActor,
     details: Record<string, unknown>,
   ) {
-    await tx
-      .insert(activityLog)
-      .values({
-        companyId: agent.companyId,
-        actorType: actor.type === "board" ? "user" : "agent",
-        actorId: (actor.type === "board" ? actor.userId : actor.agentId)!,
-        agentId: actor.type === "agent" ? actor.agentId : null,
-        runId: actor.runId,
-        responsibleUserId:
-          actor.type === "board" ? actor.userId : actor.onBehalfOfUserId,
-        action: "agent.files_updated",
-        entityType: "agent",
-        entityId: agent.id,
-        details,
-      });
+    await tx.insert(activityLog).values({
+      companyId: agent.companyId,
+      actorType: actor.type === "board" ? "user" : "agent",
+      actorId: (actor.type === "board" ? actor.userId : actor.agentId)!,
+      agentId: actor.type === "agent" ? actor.agentId : null,
+      runId: actor.runId,
+      responsibleUserId:
+        actor.type === "board" ? actor.userId : actor.onBehalfOfUserId,
+      action: "agent.files_updated",
+      entityType: "agent",
+      entityId: agent.id,
+      details,
+    });
   }
   return {
     locked,

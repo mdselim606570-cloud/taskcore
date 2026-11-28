@@ -22,7 +22,11 @@ export function MyIssues() {
     setBreadcrumbs([{ label: "My Tasks" }]);
   }, [setBreadcrumbs]);
 
-  const { data: issues, isLoading, error } = useQuery({
+  const {
+    data: issues,
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: queryKeys.issues.list(selectedCompanyId!),
     queryFn: () => issuesApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
@@ -32,9 +36,11 @@ export function MyIssues() {
     return (
       <EmptyState
         icon={ListTodo}
-        message={streamlinedUiEnabled
-          ? "Select an organization to view your tasks."
-          : "Select a company to view your tasks."}
+        message={
+          streamlinedUiEnabled
+            ? "Select an organization to view your tasks."
+            : "Select a company to view your tasks."
+        }
       />
     );
   }
@@ -45,7 +51,7 @@ export function MyIssues() {
 
   // Show issues that are not assigned (user-created or unassigned)
   const myIssues = (issues ?? []).filter(
-    (i) => !i.assigneeAgentId && !["done", "cancelled"].includes(i.status)
+    (i) => !i.assigneeAgentId && !["done", "cancelled"].includes(i.status),
   );
 
   return (
@@ -65,7 +71,11 @@ export function MyIssues() {
               title={issue.title}
               to={`/issues/${issue.identifier ?? issue.id}`}
               leading={
-                <StatusIcon status={issue.status} externalConversationState={issue.externalConversationState} blockerAttention={issue.blockerAttention} />
+                <StatusIcon
+                  status={issue.status}
+                  externalConversationState={issue.externalConversationState}
+                  blockerAttention={issue.blockerAttention}
+                />
               }
               trailing={
                 <span className="text-xs text-muted-foreground">

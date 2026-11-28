@@ -7,23 +7,32 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { Card } from "@/components/ui/card";
-import { companyDirectoryQueryOptions, useAccountIdentity } from "@/api/companies-query";
+import {
+  companyDirectoryQueryOptions,
+  useAccountIdentity,
+} from "@/api/companies-query";
 import { useToast } from "@/context/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
 
 export function InstanceAccess() {
-  const { userId: accountUserId, settled: accountSettled } = useAccountIdentity();
+  const { userId: accountUserId, settled: accountSettled } =
+    useAccountIdentity();
   const { setBreadcrumbs } = useBreadcrumbs();
   const { pushToast } = useToast();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [selectedCompanyIds, setSelectedCompanyIds] = useState<Set<string>>(new Set());
+  const [selectedCompanyIds, setSelectedCompanyIds] = useState<Set<string>>(
+    new Set(),
+  );
 
   useEffect(() => {
     setBreadcrumbs([
       { label: "Settings", href: "/company/settings" },
-      { label: "Instance settings", href: "/company/settings/instance/general" },
+      {
+        label: "Instance settings",
+        href: "/company/settings/instance/general",
+      },
       { label: "Access" },
     ]);
   }, [setBreadcrumbs]);
@@ -68,11 +77,18 @@ export function InstanceAccess() {
   }, [userAccessQuery.data]);
 
   const updateCompanyAccessMutation = useMutation({
-    mutationFn: () => accessApi.setUserCompanyAccess(selectedUserId!, [...selectedCompanyIds]),
+    mutationFn: () =>
+      accessApi.setUserCompanyAccess(selectedUserId!, [...selectedCompanyIds]),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.access.userCompanyAccess(selectedUserId!) });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.access.adminUsers(search) });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.access.userCompanyAccess(selectedUserId!),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.access.adminUsers(search),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.companies.all,
+      });
       pushToast({ title: "Organization access updated", tone: "success" });
     },
   });
@@ -84,16 +100,28 @@ export function InstanceAccess() {
       return accessApi.demoteInstanceAdmin(selectedUserId);
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.access.adminUsers(search) });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.access.adminUsers(search),
+      });
       if (selectedUserId) {
-        await queryClient.invalidateQueries({ queryKey: queryKeys.access.userCompanyAccess(selectedUserId) });
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.access.userCompanyAccess(selectedUserId),
+        });
       }
       pushToast({ title: "Instance role updated", tone: "success" });
     },
   });
 
-  if (usersQuery.isLoading || !accountSettled || (usersQuery.isSuccess && companiesQuery.isPending)) {
-    return <div className="text-sm text-muted-foreground">Loading instance access…</div>;
+  if (
+    usersQuery.isLoading ||
+    !accountSettled ||
+    (usersQuery.isSuccess && companiesQuery.isPending)
+  ) {
+    return (
+      <div className="text-sm text-muted-foreground">
+        Loading instance access…
+      </div>
+    );
   }
 
   if (usersQuery.error) {
@@ -109,7 +137,9 @@ export function InstanceAccess() {
   if (companiesQuery.error) {
     return (
       <div className="space-y-3">
-        <p className="text-sm text-destructive">Failed to load organizations. Try again before changing access.</p>
+        <p className="text-sm text-destructive">
+          Failed to load organizations. Try again before changing access.
+        </p>
         <Button onClick={() => void companiesQuery.refetch()}>Try again</Button>
       </div>
     );
@@ -123,7 +153,8 @@ export function InstanceAccess() {
           <h1 className="text-lg font-semibold">Instance Access</h1>
         </div>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Search users, manage instance-admin status, and control which organizations they can access.
+          Search users, manage instance-admin status, and control which
+          organizations they can access.
         </p>
       </div>
 
@@ -152,15 +183,20 @@ export function InstanceAccess() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate font-medium">{user.name || user.email || user.id}</div>
-                    <div className="truncate text-sm text-muted-foreground">{user.email || user.id}</div>
+                    <div className="truncate font-medium">
+                      {user.name || user.email || user.id}
+                    </div>
+                    <div className="truncate text-sm text-muted-foreground">
+                      {user.email || user.id}
+                    </div>
                   </div>
                   {user.isInstanceAdmin ? (
                     <ShieldCheck className="h-4 w-4 text-emerald-600" />
                   ) : null}
                 </div>
                 <div className="mt-2 text-xs text-muted-foreground">
-                  {user.activeCompanyMembershipCount} active organization memberships
+                  {user.activeCompanyMembershipCount} active organization
+                  memberships
                 </div>
               </button>
             ))}
@@ -169,30 +205,46 @@ export function InstanceAccess() {
 
         <Card className="block space-y-4 p-5">
           {!selectedUserId ? (
-            <div className="text-sm text-muted-foreground">Select a user to inspect instance access.</div>
+            <div className="text-sm text-muted-foreground">
+              Select a user to inspect instance access.
+            </div>
           ) : userAccessQuery.isLoading ? (
-            <div className="text-sm text-muted-foreground">Loading user access…</div>
+            <div className="text-sm text-muted-foreground">
+              Loading user access…
+            </div>
           ) : userAccessQuery.error ? (
             <div className="text-sm text-destructive">
-              {userAccessQuery.error instanceof Error ? userAccessQuery.error.message : "Failed to load user access."}
+              {userAccessQuery.error instanceof Error
+                ? userAccessQuery.error.message
+                : "Failed to load user access."}
             </div>
           ) : (
             <>
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="text-lg font-semibold">
-                    {selectedUser?.name || selectedUser?.email || selectedUserId}
+                    {selectedUser?.name ||
+                      selectedUser?.email ||
+                      selectedUserId}
                   </div>
                   <div className="text-sm text-muted-foreground">
                     {selectedUser?.email || selectedUserId}
                   </div>
                 </div>
                 <Button
-                  variant={selectedUser?.isInstanceAdmin ? "outline" : "default"}
-                  onClick={() => setAdminMutation.mutate(!(selectedUser?.isInstanceAdmin ?? false))}
+                  variant={
+                    selectedUser?.isInstanceAdmin ? "outline" : "default"
+                  }
+                  onClick={() =>
+                    setAdminMutation.mutate(
+                      !(selectedUser?.isInstanceAdmin ?? false),
+                    )
+                  }
                   disabled={setAdminMutation.isPending}
                 >
-                  {selectedUser?.isInstanceAdmin ? "Remove instance admin" : "Promote to instance admin"}
+                  {selectedUser?.isInstanceAdmin
+                    ? "Remove instance admin"
+                    : "Promote to instance admin"}
                 </Button>
               </div>
 
@@ -200,7 +252,8 @@ export function InstanceAccess() {
                 <div>
                   <h2 className="text-sm font-semibold">Organization access</h2>
                   <p className="text-sm text-muted-foreground">
-                    Toggle organization membership for this user. New access defaults to an active operator membership.
+                    Toggle organization membership for this user. New access
+                    defaults to an active operator membership.
                   </p>
                 </div>
                 <div className="grid gap-3 md:grid-cols-2">
@@ -221,8 +274,12 @@ export function InstanceAccess() {
                         }}
                       />
                       <span className="space-y-1">
-                        <span className="block text-sm font-medium">{company.name}</span>
-                        <span className="block text-xs text-muted-foreground">{company.issuePrefix}</span>
+                        <span className="block text-sm font-medium">
+                          {company.name}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {company.issuePrefix}
+                        </span>
                       </span>
                     </label>
                   ))}
@@ -232,7 +289,9 @@ export function InstanceAccess() {
                     onClick={() => updateCompanyAccessMutation.mutate()}
                     disabled={updateCompanyAccessMutation.isPending}
                   >
-                    {updateCompanyAccessMutation.isPending ? "Saving…" : "Save organization access"}
+                    {updateCompanyAccessMutation.isPending
+                      ? "Saving…"
+                      : "Save organization access"}
                   </Button>
                 </div>
               </div>
@@ -240,22 +299,27 @@ export function InstanceAccess() {
               <div className="space-y-2">
                 <h2 className="text-sm font-semibold">Current memberships</h2>
                 <div className="space-y-2">
-                  {(userAccessQuery.data?.companyAccess ?? []).map((membership) => (
-                    <div
-                      key={membership.id}
-                      className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm"
-                    >
-                      <div>
-                        <div className="font-medium">{membership.companyName || membership.companyId}</div>
-                        <div className="text-muted-foreground">
-                          {membership.membershipRole || "unset"} • {membership.status}
+                  {(userAccessQuery.data?.companyAccess ?? []).map(
+                    (membership) => (
+                      <div
+                        key={membership.id}
+                        className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <div className="font-medium">
+                            {membership.companyName || membership.companyId}
+                          </div>
+                          <div className="text-muted-foreground">
+                            {membership.membershipRole || "unset"} •{" "}
+                            {membership.status}
+                          </div>
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          {new Date(membership.updatedAt).toLocaleDateString()}
                         </div>
                       </div>
-                      <div className="text-xs text-muted-foreground">
-                        {new Date(membership.updatedAt).toLocaleDateString()}
-                      </div>
-                    </div>
-                  ))}
+                    ),
+                  )}
                 </div>
               </div>
             </>

@@ -503,15 +503,13 @@ async function createRemoteMcpToolFixture(
         })
         .where(eq(connectionGrants.connectionId, f.connection.id));
       expect(await f.resolve()).toBeNull();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: f.company.id,
-          principalType: "user",
-          principalId: "instruction-owner",
-          membershipRole: "member",
-          status: "active",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: f.company.id,
+        principalType: "user",
+        principalId: "instruction-owner",
+        membershipRole: "member",
+        status: "active",
+      });
       await db
         .update(heartbeatRuns)
         .set({ responsibleUserId: "instruction-owner" })

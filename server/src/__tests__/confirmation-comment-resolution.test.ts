@@ -60,13 +60,11 @@ const support = await getEmbeddedPostgresTestSupport();
         agentId = randomUUID(),
         issueId = randomUUID(),
         runId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Replies",
-          issuePrefix: companyId.slice(0, 8),
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Replies",
+        issuePrefix: companyId.slice(0, 8),
+      });
       if (conversation) {
         await db
           .insert(authUsers)
@@ -78,24 +76,20 @@ const support = await getEmbeddedPostgresTestSupport();
             updatedAt: new Date(),
           })
           .onConflictDoNothing();
-        await db
-          .insert(companyMemberships)
-          .values({
-            companyId,
-            principalType: "user",
-            principalId: "operator",
-            status: "active",
-            membershipRole: "member",
-          });
-      }
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
+        await db.insert(companyMemberships).values({
           companyId,
-          name: "Planner",
-          adapterType: "taskcore_runner",
+          principalType: "user",
+          principalId: "operator",
+          status: "active",
+          membershipRole: "member",
         });
+      }
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Planner",
+        adapterType: "taskcore_runner",
+      });
       const [issue] = await db
         .insert(issues)
         .values({
@@ -114,17 +108,15 @@ const support = await getEmbeddedPostgresTestSupport();
             : {}),
         })
         .returning();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          nativeIssueId: issueId,
-          status: "running",
-          runtimeMode: "native",
-          contextSnapshot: { issueId, conversationSessionGeneration: 1 },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        nativeIssueId: issueId,
+        status: "running",
+        runtimeMode: "native",
+        contextSnapshot: { issueId, conversationSessionGeneration: 1 },
+      });
       await db
         .update(issues)
         .set({ executionRunId: runId })
@@ -450,17 +442,15 @@ const support = await getEmbeddedPostgresTestSupport();
         .update(issueThreadInteractions)
         .set({ payload: { version: 1, prompt: "x".repeat(2500) } })
         .where(eq(issueThreadInteractions.id, f.card.id));
-      await db
-        .insert(issueThreadInteractions)
-        .values(
-          Array.from({ length: 13 }, () => ({
-            companyId: f.companyId,
-            issueId: f.issueId,
-            kind: "request_confirmation",
-            payload: { version: 1 as const, prompt: "Another proposal" },
-            createdAt: new Date(Date.now() + 1000),
-          })),
-        );
+      await db.insert(issueThreadInteractions).values(
+        Array.from({ length: 13 }, () => ({
+          companyId: f.companyId,
+          issueId: f.issueId,
+          kind: "request_confirmation",
+          payload: { version: 1 as const, prompt: "Another proposal" },
+          createdAt: new Date(Date.now() + 1000),
+        })),
+      );
       const snapshot = await getConversationConfirmationContext({ db, ...f });
       expect(snapshot?.truncated).toBe(true);
       expect(snapshot?.cards).toHaveLength(12);
@@ -657,16 +647,14 @@ const support = await getEmbeddedPostgresTestSupport();
         const other = await seed();
         f.args.input.commentId = other.comment.id;
       } else if (kind === "newer-message") {
-        await db
-          .insert(issueComments)
-          .values({
-            companyId: f.companyId,
-            issueId: f.issueId,
-            authorUserId: "operator",
-            authorType: "user",
-            body: "Wait, do not proceed.",
-            createdAt: new Date(Date.now() + 1000),
-          });
+        await db.insert(issueComments).values({
+          companyId: f.companyId,
+          issueId: f.issueId,
+          authorUserId: "operator",
+          authorType: "user",
+          body: "Wait, do not proceed.",
+          createdAt: new Date(Date.now() + 1000),
+        });
       } else
         await db
           .update(issueComments)
@@ -831,14 +819,12 @@ const support = await getEmbeddedPostgresTestSupport();
       const documentId = randomUUID(),
         revisionId = randomUUID(),
         nextRevisionId = randomUUID();
-      await db
-        .insert(documents)
-        .values({
-          id: documentId,
-          companyId: f.companyId,
-          latestBody: "New plan",
-          latestRevisionId: nextRevisionId,
-        });
+      await db.insert(documents).values({
+        id: documentId,
+        companyId: f.companyId,
+        latestBody: "New plan",
+        latestRevisionId: nextRevisionId,
+      });
       await db.insert(documentRevisions).values([
         {
           id: revisionId,
@@ -855,14 +841,12 @@ const support = await getEmbeddedPostgresTestSupport();
           body: "New plan",
         },
       ]);
-      await db
-        .insert(issueDocuments)
-        .values({
-          companyId: f.companyId,
-          issueId: f.issueId,
-          documentId,
-          key: "plan",
-        });
+      await db.insert(issueDocuments).values({
+        companyId: f.companyId,
+        issueId: f.issueId,
+        documentId,
+        key: "plan",
+      });
       await db
         .update(issueThreadInteractions)
         .set({

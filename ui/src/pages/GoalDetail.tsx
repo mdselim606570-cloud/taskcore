@@ -36,7 +36,9 @@ export function GoalPropertiesToggleButton({
       size="icon-xs"
       className={cn(
         "hidden md:inline-flex shrink-0 transition-opacity duration-200",
-        panelVisible ? "opacity-0 pointer-events-none w-0 overflow-hidden" : "opacity-100",
+        panelVisible
+          ? "opacity-0 pointer-events-none w-0 overflow-hidden"
+          : "opacity-100",
       )}
       onClick={onShowProperties}
       title="Show properties"
@@ -57,24 +59,27 @@ export function GoalDetail() {
   const {
     data: goal,
     isLoading,
-    error
+    error,
   } = useQuery({
     queryKey: queryKeys.goals.detail(goalId!),
     queryFn: () => goalsApi.get(goalId!),
-    enabled: !!goalId
+    enabled: !!goalId,
   });
   const resolvedCompanyId = goal?.companyId ?? selectedCompanyId;
 
   const { data: allGoals } = useQuery({
     queryKey: queryKeys.goals.list(resolvedCompanyId!),
     queryFn: () => goalsApi.list(resolvedCompanyId!),
-    enabled: !!resolvedCompanyId
+    enabled: !!resolvedCompanyId,
   });
 
   const { data: allProjects } = useQuery({
-    queryKey: queryKeys.projects.list(resolvedCompanyId!, { includeArchived: true }),
-    queryFn: () => projectsApi.list(resolvedCompanyId!, { includeArchived: true }),
-    enabled: !!resolvedCompanyId
+    queryKey: queryKeys.projects.list(resolvedCompanyId!, {
+      includeArchived: true,
+    }),
+    queryFn: () =>
+      projectsApi.list(resolvedCompanyId!, { includeArchived: true }),
+    enabled: !!resolvedCompanyId,
   });
 
   useEffect(() => {
@@ -87,14 +92,14 @@ export function GoalDetail() {
       goalsApi.update(goalId!, data),
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: queryKeys.goals.detail(goalId!)
+        queryKey: queryKeys.goals.detail(goalId!),
       });
       if (resolvedCompanyId) {
         queryClient.invalidateQueries({
-          queryKey: queryKeys.goals.list(resolvedCompanyId)
+          queryKey: queryKeys.goals.list(resolvedCompanyId),
         });
       }
-    }
+    },
   });
 
   const uploadImage = useMutation({
@@ -103,9 +108,9 @@ export function GoalDetail() {
       return assetsApi.uploadImage(
         resolvedCompanyId,
         file,
-        `goals/${goalId ?? "draft"}`
+        `goals/${goalId ?? "draft"}`,
       );
-    }
+    },
   });
 
   const childGoals = (allGoals ?? []).filter((g) => g.parentId === goalId);
@@ -119,7 +124,7 @@ export function GoalDetail() {
   useEffect(() => {
     setBreadcrumbs([
       { label: "Goals", href: "/goals" },
-      { label: goal?.title ?? goalId ?? "Goal" }
+      { label: goal?.title ?? goalId ?? "Goal" },
     ]);
   }, [setBreadcrumbs, goal, goalId]);
 
@@ -129,7 +134,7 @@ export function GoalDetail() {
         <GoalProperties
           goal={goal}
           onUpdate={(data) => updateGoal.mutate(data)}
-        />
+        />,
       );
     }
     return () => closePanel();

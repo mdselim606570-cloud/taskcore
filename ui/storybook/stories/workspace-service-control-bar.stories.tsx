@@ -6,7 +6,9 @@ import {
 
 const noop = () => {};
 
-function entry(overrides: Partial<WorkspaceServiceControlEntry> = {}): WorkspaceServiceControlEntry {
+function entry(
+  overrides: Partial<WorkspaceServiceControlEntry> = {},
+): WorkspaceServiceControlEntry {
   return {
     key: "svc-dev",
     name: "dev",
@@ -93,8 +95,20 @@ export const LongUrl: Story = {
 
 const MULTI_SERVICES: WorkspaceServiceControlEntry[] = [
   entry({ key: "svc-web", name: "web" }),
-  entry({ key: "svc-api", name: "api", state: "starting", url: null, port: 8080 }),
-  entry({ key: "svc-worker", name: "worker", state: "stopped", url: null, port: null }),
+  entry({
+    key: "svc-api",
+    name: "api",
+    state: "starting",
+    url: null,
+    port: 8080,
+  }),
+  entry({
+    key: "svc-worker",
+    name: "worker",
+    state: "stopped",
+    url: null,
+    port: null,
+  }),
 ];
 
 export const MultiService: Story = {
@@ -198,18 +212,36 @@ export const AllStates: Story = {
       {(
         [
           ["Stopped", entry({ state: "stopped" })],
-          ["Provisioning", entry({ state: "provisioning", url: null, port: null })],
+          [
+            "Provisioning",
+            entry({ state: "provisioning", url: null, port: null }),
+          ],
           ["Starting", entry({ state: "starting" })],
           ["Running", entry()],
           ["Unhealthy", entry({ healthStatus: "unhealthy" })],
           ["Stopping", entry({ state: "stopping" })],
           ["Restarting", entry({ state: "restarting" })],
-          ["Failed", entry({ state: "failed", failureDetail: "dev exited with code 1, 12s ago" })],
+          [
+            "Failed",
+            entry({
+              state: "failed",
+              failureDetail: "dev exited with code 1, 12s ago",
+            }),
+          ],
         ] as const
       ).map(([label, service]) => (
-        <div key={label} className="flex w-full items-center justify-between gap-6">
-          <span className="text-sm font-medium text-muted-foreground">{label}</span>
-          <WorkspaceServiceControlBar services={[service]} onAction={noop} onViewLogs={noop} />
+        <div
+          key={label}
+          className="flex w-full items-center justify-between gap-6"
+        >
+          <span className="text-sm font-medium text-muted-foreground">
+            {label}
+          </span>
+          <WorkspaceServiceControlBar
+            services={[service]}
+            onAction={noop}
+            onViewLogs={noop}
+          />
         </div>
       ))}
     </div>

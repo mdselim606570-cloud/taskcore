@@ -2298,25 +2298,21 @@ describe("TaskcoreControlPlanePort conformance", () => {
     // A separate parent session must see the decision this review run recorded.
     const parentId = "36000000-0000-4000-8000-000000000024";
     const parentRunId = "37000000-0000-4000-8000-000000000024";
-    await db
-      .insert(issues)
-      .values({
-        id: parentId,
-        companyId: identity.companyId,
-        title: "Resume after review",
-        status: "in_progress",
-        assigneeAgentId: reviewerAgentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: parentRunId,
-        companyId: identity.companyId,
-        agentId: reviewerAgentId,
-        nativeIssueId: parentId,
-        status: "running",
-        runtimeMode: "native",
-      });
+    await db.insert(issues).values({
+      id: parentId,
+      companyId: identity.companyId,
+      title: "Resume after review",
+      status: "in_progress",
+      assigneeAgentId: reviewerAgentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: parentRunId,
+      companyId: identity.companyId,
+      agentId: reviewerAgentId,
+      nativeIssueId: parentId,
+      status: "running",
+      runtimeMode: "native",
+    });
     await db
       .update(issues)
       .set({ executionRunId: parentRunId })
@@ -2435,13 +2431,11 @@ describe("TaskcoreControlPlanePort conformance", () => {
     ).resolves.toMatchObject({ childReviewOutcomes: [] });
     await db.update(issues).set({ parentId }).where(eq(issues.id, issueId));
     const otherCompanyId = "38000000-0000-4000-8000-000000000024";
-    await db
-      .insert(companies)
-      .values({
-        id: otherCompanyId,
-        name: "Unrelated company",
-        issuePrefix: "P6R",
-      });
+    await db.insert(companies).values({
+      id: otherCompanyId,
+      name: "Unrelated company",
+      issuePrefix: "P6R",
+    });
     await expect(
       childReviewOutcomes(db, otherCompanyId, parentId),
     ).resolves.toEqual([]);
@@ -2740,68 +2734,60 @@ describe("TaskcoreControlPlanePort conformance", () => {
     const identity = CONTROL_PLANE_CONFORMANCE_OPEN.identity;
     async function preparedRun(parentId: string | null) {
       const agentId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId: identity.companyId,
-          name: parentId ? "Child worker" : "Parent lead",
-          adapterType: "codex_local",
-          status: "running",
-        });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId: identity.companyId,
+        name: parentId ? "Child worker" : "Parent lead",
+        adapterType: "codex_local",
+        status: "running",
+      });
       const issueId = randomUUID();
       const runId = randomUUID();
       const localContractId = randomUUID();
       const runnerInstanceId = randomUUID();
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId: identity.companyId,
-          parentId,
-          title: parentId ? "Revised child" : "Deliver revised child result",
-          status: "in_progress",
-          assigneeAgentId: agentId,
-          workMode: "standard",
-        });
-      await db
-        .insert(completionContracts)
-        .values({
-          id: localContractId,
-          companyId: identity.companyId,
-          issueId,
-          revision: 1,
-          schemaVersion: "taskcore.completion-contract.v1",
-          policyVersion: "phase6-v3",
-          risk: "low",
-          completionAuthority: "agent_claim_policy",
-          incompleteCriteriaPolicy: "preserve_non_terminal",
-          contractJson: {
-            revision: "handoff-race-v1",
-            objective: "Deliver the requested result",
-            criteria: [
-              { id: "objective", requirement: "Complete the requested work" },
-            ],
-          },
-          canonicalSha256: localContractId,
-          createdByActorType: "system",
-          createdByActorId: "test",
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: identity.companyId,
-          agentId,
-          status: "succeeded",
-          runtimeMode: "native",
-          nativeIssueId: issueId,
-          nativeSessionId: identity.sessionId,
-          runnerInstanceId,
-          completionContractId: localContractId,
-          completionContractSha256: localContractId,
-          contextSnapshot: { issueId },
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId: identity.companyId,
+        parentId,
+        title: parentId ? "Revised child" : "Deliver revised child result",
+        status: "in_progress",
+        assigneeAgentId: agentId,
+        workMode: "standard",
+      });
+      await db.insert(completionContracts).values({
+        id: localContractId,
+        companyId: identity.companyId,
+        issueId,
+        revision: 1,
+        schemaVersion: "taskcore.completion-contract.v1",
+        policyVersion: "phase6-v3",
+        risk: "low",
+        completionAuthority: "agent_claim_policy",
+        incompleteCriteriaPolicy: "preserve_non_terminal",
+        contractJson: {
+          revision: "handoff-race-v1",
+          objective: "Deliver the requested result",
+          criteria: [
+            { id: "objective", requirement: "Complete the requested work" },
+          ],
+        },
+        canonicalSha256: localContractId,
+        createdByActorType: "system",
+        createdByActorId: "test",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: identity.companyId,
+        agentId,
+        status: "succeeded",
+        runtimeMode: "native",
+        nativeIssueId: issueId,
+        nativeSessionId: identity.sessionId,
+        runnerInstanceId,
+        completionContractId: localContractId,
+        completionContractSha256: localContractId,
+        contextSnapshot: { issueId },
+      });
       const port = new TaskcoreControlPlanePort(db, {
         ...identity,
         agentId,

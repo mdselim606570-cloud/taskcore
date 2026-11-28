@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdvancedRule, WizardSelections } from "./profile-model";
 import { WizardToolsStep } from "./WizardToolsStep";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 function tool(id: string, toolName: string): ToolCatalogEntry {
   return {
@@ -36,7 +38,10 @@ const appGroups = [
 ];
 
 function setNativeValue(el: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set;
   setter?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
@@ -95,10 +100,14 @@ describe("WizardToolsStep", () => {
       (button) => button.textContent?.trim() === "Advanced rules",
     );
     flushSync(() => {
-      advancedTrigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      advancedTrigger?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
 
-    const patternInput = container.querySelector('input[placeholder="e.g. gmail.send*"]') as HTMLInputElement;
+    const patternInput = container.querySelector(
+      'input[placeholder="e.g. gmail.send*"]',
+    ) as HTMLInputElement;
     flushSync(() => {
       setNativeValue(patternInput, "gmail.send*");
     });

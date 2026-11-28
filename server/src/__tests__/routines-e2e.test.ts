@@ -361,14 +361,12 @@ describeEmbeddedPostgres("routine routes end-to-end", () => {
     const { companyId, agentId, userId } = await seedFixture();
     const routineId = randomUUID();
     const triggerId = randomUUID();
-    await db
-      .insert(routines)
-      .values({
-        id: routineId,
-        companyId,
-        assigneeAgentId: agentId,
-        title: "Private routine",
-      });
+    await db.insert(routines).values({
+      id: routineId,
+      companyId,
+      assigneeAgentId: agentId,
+      title: "Private routine",
+    });
     await db
       .insert(routineTriggers)
       .values({ id: triggerId, companyId, routineId, kind: "api" });
@@ -413,14 +411,12 @@ describeEmbeddedPostgres("routine routes end-to-end", () => {
     const { companyId, agentId, userId } = await seedFixture();
     const routineId = randomUUID();
     const triggerId = randomUUID();
-    await db
-      .insert(routines)
-      .values({
-        id: routineId,
-        companyId,
-        assigneeAgentId: agentId,
-        title: "Private routine",
-      });
+    await db.insert(routines).values({
+      id: routineId,
+      companyId,
+      assigneeAgentId: agentId,
+      title: "Private routine",
+    });
     await db
       .insert(routineTriggers)
       .values({ id: triggerId, companyId, routineId, kind: "api" });

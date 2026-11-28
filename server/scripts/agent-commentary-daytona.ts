@@ -89,14 +89,12 @@ export async function acquireCommentaryDaytonaTarget(
     issueId: fixture.issueId,
     config,
   };
-  await db
-    .insert(environments)
-    .values({
-      id: environmentId,
-      name: `feedback-smoke-${environmentId}`,
-      driver: "sandbox",
-      config: { provider: "daytona", image },
-    });
+  await db.insert(environments).values({
+    id: environmentId,
+    name: `feedback-smoke-${environmentId}`,
+    driver: "sandbox",
+    config: { provider: "daytona", image },
+  });
   console.error(`Acquiring disposable ${mode} Daytona sandbox.`);
   const lease = await acquireDaytonaLeaseWithCleanup({
     ...fixture,
@@ -139,18 +137,16 @@ export async function acquireCommentaryDaytonaTarget(
       .where(eq(environmentLeases.id, leaseId));
   };
   try {
-    await db
-      .insert(environmentLeases)
-      .values({
-        id: leaseId,
-        companyId: fixture.companyId,
-        environmentId,
-        issueId: fixture.issueId,
-        heartbeatRunId: fixture.runId,
-        provider: "daytona",
-        providerLeaseId: lease.providerLeaseId,
-        metadata: lease.metadata,
-      });
+    await db.insert(environmentLeases).values({
+      id: leaseId,
+      companyId: fixture.companyId,
+      environmentId,
+      issueId: fixture.issueId,
+      heartbeatRunId: fixture.runId,
+      provider: "daytona",
+      providerLeaseId: lease.providerLeaseId,
+      metadata: lease.metadata,
+    });
     const target: AdapterSandboxExecutionTarget = {
       kind: "remote",
       transport: "sandbox",

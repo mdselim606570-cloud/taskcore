@@ -87,12 +87,10 @@ describe("Slack avatar download", () => {
   it("does not download a successful HTML login response as an image", async () => {
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn()
-        .mockResolvedValue({
-          ok: true,
-          headers: new Headers({ "content-type": "text/html" }),
-        }),
+      vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({ "content-type": "text/html" }),
+      }),
     );
     const { node } = render(
       <SlackAvatarContent

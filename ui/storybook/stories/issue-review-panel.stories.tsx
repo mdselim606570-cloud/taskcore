@@ -18,7 +18,9 @@ function Frame({
 }) {
   return (
     <div className="mx-auto space-y-2 p-6" style={{ maxWidth: width }}>
-      <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-xs uppercase tracking-wide text-muted-foreground">
+        {label}
+      </div>
       {children}
     </div>
   );
@@ -44,7 +46,8 @@ const stalledReviewRow: AttentionItem = {
     {
       id: "choose_review_path",
       label: "Choose review path",
-      description: "Add a reviewer or waiting path, return the issue to work, or accept it.",
+      description:
+        "Add a reviewer or waiting path, return the issue to work, or accept it.",
     },
     {
       id: "request_changes",
@@ -129,7 +132,10 @@ export const DecisionsCardInlineNarrow: Story = {
   render: () => {
     const [expanded, setExpanded] = useState(true);
     return (
-      <Frame width={390} label="Decisions · phone width — the inline verbs stack, never overlap">
+      <Frame
+        width={390}
+        label="Decisions · phone width — the inline verbs stack, never overlap"
+      >
         <AttentionQueueRow
           item={stalledReviewRow}
           companyId="company-1"

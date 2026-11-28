@@ -292,22 +292,20 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
       .update(issues)
       .set({ status: "blocked", executionRunId: null })
       .where(eq(issues.id, seeded.issueId));
-    await db
-      .insert(issueRecoveryActions)
-      .values({
-        companyId: seeded.companyId,
-        sourceIssueId: seeded.issueId,
-        kind: "active_run_watchdog",
-        cause: "legacy_execution_requires_reconciliation",
-        fingerprint: seeded.runId,
-        status: "resolved",
-        outcome: "blocked",
-        nextAction: "Automatic recovery stopped.",
-        evidence: {
-          runId: seeded.runId,
-          automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
-        },
-      });
+    await db.insert(issueRecoveryActions).values({
+      companyId: seeded.companyId,
+      sourceIssueId: seeded.issueId,
+      kind: "active_run_watchdog",
+      cause: "legacy_execution_requires_reconciliation",
+      fingerprint: seeded.runId,
+      status: "resolved",
+      outcome: "blocked",
+      nextAction: "Automatic recovery stopped.",
+      evidence: {
+        runId: seeded.runId,
+        automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
+      },
+    });
     const [lease] = await db
       .insert(environmentLeases)
       .values({
@@ -321,14 +319,12 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
       })
       .returning();
     // Occupy the agent's slot on another task so this test never invokes a model.
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        status: "running",
-        contextSnapshot: { issueId: randomUUID() },
-      });
+    await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId,
+      agentId: seeded.agentId,
+      status: "running",
+      contextSnapshot: { issueId: randomUUID() },
+    });
     const client = app(seeded.companyId);
     const queue = await request(client)
       .get(`/api/issues/${seeded.issueId}/queued-comments`)
@@ -857,14 +853,12 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
       .set({ processPid: child.pid })
       .where(eq(heartbeatRuns.id, seeded.runId));
     // Occupy another task to inspect admission without invoking a paid provider.
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        status: "running",
-        contextSnapshot: { issueId: randomUUID() },
-      });
+    await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId,
+      agentId: seeded.agentId,
+      status: "running",
+      contextSnapshot: { issueId: randomUUID() },
+    });
     const client = app(seeded.companyId);
     const queue = await request(client)
       .get(`/api/issues/${seeded.issueId}/queued-comments`)
@@ -1016,33 +1010,29 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
         .update(issues)
         .set({ executionRunId: null })
         .where(eq(issues.id, seeded.issueId));
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId: seeded.companyId,
-          sourceIssueId: seeded.issueId,
-          kind: "active_run_watchdog",
-          cause:
-            runtime === "legacy"
-              ? "legacy_execution_requires_reconciliation"
-              : "native_continuation_requires_reconciliation",
-          fingerprint: seeded.runId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Inspect stopped execution",
-          evidence: {
-            runId: seeded.runId,
-            automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
-          },
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: seeded.companyId,
-          agentId: seeded.agentId,
-          status: "running",
-          contextSnapshot: { issueId: randomUUID() },
-        });
+      await db.insert(issueRecoveryActions).values({
+        companyId: seeded.companyId,
+        sourceIssueId: seeded.issueId,
+        kind: "active_run_watchdog",
+        cause:
+          runtime === "legacy"
+            ? "legacy_execution_requires_reconciliation"
+            : "native_continuation_requires_reconciliation",
+        fingerprint: seeded.runId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Inspect stopped execution",
+        evidence: {
+          runId: seeded.runId,
+          automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
+        },
+      });
+      await db.insert(heartbeatRuns).values({
+        companyId: seeded.companyId,
+        agentId: seeded.agentId,
+        status: "running",
+        contextSnapshot: { issueId: randomUUID() },
+      });
       const client = app(seeded.companyId);
       const queue = await request(client)
         .get(`/api/issues/${seeded.issueId}/queued-comments`)
@@ -1234,14 +1224,12 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
       .update(issues)
       .set({ executionRunId: null })
       .where(eq(issues.id, seeded.issueId));
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        status: "running",
-        contextSnapshot: { issueId: randomUUID() },
-      });
+    await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId,
+      agentId: seeded.agentId,
+      status: "running",
+      contextSnapshot: { issueId: randomUUID() },
+    });
     await heartbeatService(db).resumeQueuedRuns();
     const [wake] = await db
       .select()
@@ -1416,14 +1404,12 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
         .where(eq(issues.id, seeded.issueId));
       // Occupy this agent on a different task so the actual successor remains
       // queued and the test never launches a provider.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: seeded.companyId,
-          agentId: seeded.agentId,
-          status: "running",
-          contextSnapshot: { issueId: randomUUID() },
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: seeded.companyId,
+        agentId: seeded.agentId,
+        status: "running",
+        contextSnapshot: { issueId: randomUUID() },
+      });
       const client = app(seeded.companyId, "other-operator");
       const queue = await request(client)
         .get(`/api/issues/${seeded.issueId}/queued-comments`)
@@ -1527,26 +1513,22 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
         .where(eq(agentWakeupRequests.id, seeded.wakeId));
       // Keep this agent at capacity so successful delivery queues a successor
       // without launching a provider. The independent run shares only the task.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: seeded.companyId,
-          agentId: seeded.agentId,
-          status: "running",
-          contextSnapshot: { issueId: randomUUID() },
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: seeded.companyId,
+        agentId: seeded.agentId,
+        status: "running",
+        contextSnapshot: { issueId: randomUUID() },
+      });
       const successorAgentId = owner === "same" ? seeded.agentId : randomUUID();
       if (owner === "other")
-        await db
-          .insert(agents)
-          .values({
-            id: successorAgentId,
-            companyId: seeded.companyId,
-            name: "Independent agent",
-            role: "engineer",
-            status: "idle",
-            adapterType: "claude_local",
-          });
+        await db.insert(agents).values({
+          id: successorAgentId,
+          companyId: seeded.companyId,
+          name: "Independent agent",
+          role: "engineer",
+          status: "idle",
+          adapterType: "claude_local",
+        });
       const [existingRun] = await db
         .insert(heartbeatRuns)
         .values({
@@ -1652,30 +1634,26 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
         .update(issues)
         .set({ executionRunId: null })
         .where(eq(issues.id, seeded.issueId));
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId: seeded.companyId,
-          sourceIssueId: seeded.issueId,
-          kind: "active_run_watchdog",
-          cause: "legacy_execution_requires_reconciliation",
-          fingerprint: seeded.runId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Automatic recovery stopped.",
-          evidence: {
-            runId: seeded.runId,
-            automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
-          },
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: seeded.companyId,
-          agentId: seeded.agentId,
-          status: "running",
-          contextSnapshot: { issueId: randomUUID() },
-        });
+      await db.insert(issueRecoveryActions).values({
+        companyId: seeded.companyId,
+        sourceIssueId: seeded.issueId,
+        kind: "active_run_watchdog",
+        cause: "legacy_execution_requires_reconciliation",
+        fingerprint: seeded.runId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Automatic recovery stopped.",
+        evidence: {
+          runId: seeded.runId,
+          automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
+        },
+      });
+      await db.insert(heartbeatRuns).values({
+        companyId: seeded.companyId,
+        agentId: seeded.agentId,
+        status: "running",
+        contextSnapshot: { issueId: randomUUID() },
+      });
       const client = app(seeded.companyId, "other-operator");
       const queue = await request(client)
         .get(`/api/issues/${seeded.issueId}/queued-comments`)
@@ -1795,31 +1773,27 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
         .update(issues)
         .set({ executionRunId: null })
         .where(eq(issues.id, seeded.issueId));
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId: seeded.companyId,
-          sourceIssueId: seeded.issueId,
-          kind: "active_run_watchdog",
-          cause: "legacy_execution_requires_reconciliation",
-          fingerprint: seeded.runId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Automatic recovery stopped.",
-          evidence: {
-            runId: seeded.runId,
-            automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
-          },
-        });
+      await db.insert(issueRecoveryActions).values({
+        companyId: seeded.companyId,
+        sourceIssueId: seeded.issueId,
+        kind: "active_run_watchdog",
+        cause: "legacy_execution_requires_reconciliation",
+        fingerprint: seeded.runId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Automatic recovery stopped.",
+        evidence: {
+          runId: seeded.runId,
+          automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
+        },
+      });
       // Leave the agent's only slot occupied on another task so dispatch stays queued.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: seeded.companyId,
-          agentId: seeded.agentId,
-          status: "running",
-          contextSnapshot: { issueId: randomUUID() },
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: seeded.companyId,
+        agentId: seeded.agentId,
+        status: "running",
+        contextSnapshot: { issueId: randomUUID() },
+      });
       await heartbeatService(db).resumeQueuedRuns();
       expect(
         (
@@ -1882,17 +1856,15 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
           },
         });
       if (actorType === "rejected_admission") {
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId: seeded.companyId,
-            agentId: seeded.agentId,
-            status: "cancelled",
-            runtimeMode: "legacy",
-            errorCode: "execution_reconciliation_required",
-            contextSnapshot: { issueId: seeded.issueId },
-            finishedAt: new Date(),
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId: seeded.companyId,
+          agentId: seeded.agentId,
+          status: "cancelled",
+          runtimeMode: "legacy",
+          errorCode: "execution_reconciliation_required",
+          contextSnapshot: { issueId: seeded.issueId },
+          finishedAt: new Date(),
+        });
       }
       await Promise.all([
         heartbeatService(db).resumeQueuedRuns(),
@@ -1960,14 +1932,12 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
       .update(issues)
       .set({ executionRunId: null })
       .where(eq(issues.id, seeded.issueId));
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        companyId: seeded.companyId,
-        agentId: seeded.agentId,
-        status: "running",
-        contextSnapshot: { issueId: randomUUID() },
-      });
+    await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId,
+      agentId: seeded.agentId,
+      status: "running",
+      contextSnapshot: { issueId: randomUUID() },
+    });
     await heartbeatService(db).resumeQueuedRuns();
     const [wake] = await db
       .select()

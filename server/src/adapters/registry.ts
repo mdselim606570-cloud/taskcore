@@ -1255,9 +1255,7 @@ export function listEnabledServerAdapters(): ServerAdapterModule[] {
     : Array.from(adaptersByType.values());
 }
 
-export async function detectAdapterModel(
-  type: string,
-): Promise<{
+export async function detectAdapterModel(type: string): Promise<{
   model: string;
   provider: string;
   source: string;

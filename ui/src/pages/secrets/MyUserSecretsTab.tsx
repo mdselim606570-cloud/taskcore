@@ -11,11 +11,7 @@ import { cn } from "../../lib/utils";
 import { useToastActions } from "../../context/ToastContext";
 import { SetMyUserSecretDialog } from "./SetMyUserSecretDialog";
 import { SecretPathName } from "./SecretPathName";
-import {
-  myValueLabel,
-  myValueState,
-  myValueTone,
-} from "./my-value-state";
+import { myValueLabel, myValueState, myValueTone } from "./my-value-state";
 
 /**
  * Secrets → My secrets tab. Lists every company user-secret definition paired
@@ -35,9 +31,12 @@ export function MyUserSecretsTab({ companyId }: { companyId: string }) {
   const entries = mySecretsQuery.data ?? [];
 
   const clear = useMutation({
-    mutationFn: (secret: CompanySecret) => secretsApi.removeMyUserSecret(companyId, secret.id),
+    mutationFn: (secret: CompanySecret) =>
+      secretsApi.removeMyUserSecret(companyId, secret.id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.secrets.myUserSecrets(companyId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.secrets.myUserSecrets(companyId),
+      });
       pushToast({ title: "Value cleared", tone: "info" });
     },
     onError: (err) =>
@@ -57,13 +56,14 @@ export function MyUserSecretsTab({ companyId }: { companyId: string }) {
       <div className="flex items-start gap-2 rounded-md border border-violet-500/30 bg-violet-500/5 px-4 py-3 text-xs text-violet-800 dark:text-violet-200">
         <UserRound className="h-4 w-4 mt-0.5 shrink-0" />
         <p>
-          These are credentials only you provide. Each value is yours alone — used when you are the
-          user responsible for a run — and is never shown back to anyone, including admins.
+          These are credentials only you provide. Each value is yours alone —
+          used when you are the user responsible for a run — and is never shown
+          back to anyone, including admins.
           {missingCount > 0 ? (
             <span className="font-medium">
               {" "}
-              {missingCount} required secret{missingCount === 1 ? " still needs" : "s still need"} your
-              value.
+              {missingCount} required secret
+              {missingCount === 1 ? " still needs" : "s still need"} your value.
             </span>
           ) : null}
         </p>
@@ -74,7 +74,11 @@ export function MyUserSecretsTab({ companyId }: { companyId: string }) {
           <div className="flex items-center gap-2 py-4 text-sm text-destructive">
             <AlertCircle className="h-4 w-4" /> Failed to load your secrets:{" "}
             {(mySecretsQuery.error as Error).message}
-            <Button variant="ghost" size="sm" onClick={() => mySecretsQuery.refetch()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => mySecretsQuery.refetch()}
+            >
               Retry
             </Button>
           </div>
@@ -148,19 +152,30 @@ function MyUserSecretRow({
           ) : null}
         </div>
         {definition.description ? (
-          <p className="mt-1 text-xs text-muted-foreground">{definition.description}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {definition.description}
+          </p>
         ) : null}
         {definition.usageGuidance ? (
-          <p className="mt-1 text-(length:--text-micro) text-muted-foreground/80">{definition.usageGuidance}</p>
+          <p className="mt-1 text-(length:--text-micro) text-muted-foreground/80">
+            {definition.usageGuidance}
+          </p>
         ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <Badge variant="outline" className={cn("text-(length:--text-micro)", myValueTone(state))}>
+        <Badge
+          variant="outline"
+          className={cn("text-(length:--text-micro)", myValueTone(state))}
+        >
           {myValueLabel(state)}
         </Badge>
         {!disabledDefinition ? (
-          <Button size="sm" variant={secret ? "outline" : "default"} onClick={onSet}>
+          <Button
+            size="sm"
+            variant={secret ? "outline" : "default"}
+            onClick={onSet}
+          >
             {secret ? "Update" : "Set value"}
           </Button>
         ) : null}

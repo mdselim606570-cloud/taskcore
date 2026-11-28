@@ -811,14 +811,12 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
   it("limits project-scoped gates to activity in the routine project", async () => {
     const { companyId, projectId, routine, svc } = await seedFixture();
     const otherProjectId = randomUUID();
-    await db
-      .insert(projects)
-      .values({
-        id: otherProjectId,
-        companyId,
-        name: "Other",
-        status: "in_progress",
-      });
+    await db.insert(projects).values({
+      id: otherProjectId,
+      companyId,
+      name: "Other",
+      status: "in_progress",
+    });
     const windowStart = new Date(Date.now() - 60_000);
     const now = new Date();
     await insertDispatchedRun({

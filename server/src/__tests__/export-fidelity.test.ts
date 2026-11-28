@@ -63,23 +63,21 @@ describeEmbeddedPostgres("export fidelity counts", () => {
     const issueA = randomUUID();
     const issueB = randomUUID();
     const otherIssue = randomUUID();
-    await db
-      .insert(issues)
-      .values([
-        issueRow({ id: issueA, companyId, identifier: "LOCAL-1" }),
-        issueRow({
-          id: issueB,
-          companyId,
-          identifier: "LOCAL-2",
-          monitorScheduledBy: "agent",
-        }),
-        issueRow({
-          id: otherIssue,
-          companyId: otherCompanyId,
-          identifier: "OTHER-1",
-          monitorScheduledBy: "agent",
-        }),
-      ]);
+    await db.insert(issues).values([
+      issueRow({ id: issueA, companyId, identifier: "LOCAL-1" }),
+      issueRow({
+        id: issueB,
+        companyId,
+        identifier: "LOCAL-2",
+        monitorScheduledBy: "agent",
+      }),
+      issueRow({
+        id: otherIssue,
+        companyId: otherCompanyId,
+        identifier: "OTHER-1",
+        monitorScheduledBy: "agent",
+      }),
+    ]);
 
     const labelId = randomUUID();
     const otherLabelId = randomUUID();
@@ -96,16 +94,14 @@ describeEmbeddedPostgres("export fidelity counts", () => {
       { issueId: issueA, labelId, companyId },
       { issueId: otherIssue, labelId: otherLabelId, companyId: otherCompanyId },
     ]);
-    await db
-      .insert(issueRelations)
-      .values([
-        {
-          companyId,
-          issueId: issueA,
-          relatedIssueId: issueB,
-          type: "blocks" as const,
-        },
-      ]);
+    await db.insert(issueRelations).values([
+      {
+        companyId,
+        issueId: issueA,
+        relatedIssueId: issueB,
+        type: "blocks" as const,
+      },
+    ]);
 
     const counts = await collectExportFidelityCounts(db, companyId);
     expect(counts).toEqual({

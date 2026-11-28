@@ -127,11 +127,9 @@ test.describe.serial("applications lifecycle", () => {
     // The pill is derived from two react-query fetches (applications +
     // connections), so keep the same generous window the rest of this spec uses.
     const connectorList = page.getByRole("list", { name: "Connector list" });
-    const connectedRow = connectorList
-      .getByRole("listitem")
-      .filter({
-        has: page.getByRole("heading", { name: connectedName, exact: true }),
-      });
+    const connectedRow = connectorList.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: connectedName, exact: true }),
+    });
     await expect(connectedRow).toBeVisible();
     await expect(
       connectedRow.getByText(/^(Connected|Needs attention)$/),
@@ -143,11 +141,9 @@ test.describe.serial("applications lifecycle", () => {
 
     // The not-connected app has no connection, so the health sweep never touches
     // it and its Connect action stay deterministic.
-    const notConnectedRow = connectorList
-      .getByRole("listitem")
-      .filter({
-        has: page.getByRole("heading", { name: notConnectedName, exact: true }),
-      });
+    const notConnectedRow = connectorList.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: notConnectedName, exact: true }),
+    });
     await expect(notConnectedRow).toBeVisible();
     await expect(notConnectedRow).toHaveAttribute("data-connected", "false");
     await expect(

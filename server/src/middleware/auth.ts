@@ -482,16 +482,14 @@ export function actorMiddleware(
       ) {
         const conversation =
           identityRun?.contextSnapshot?.conversationMode === true;
-        _res
-          .status(403)
-          .json({
-            error: conversation
-              ? "This conversation turn was cancelled"
-              : "This run was cancelled",
-            code: conversation
-              ? "conversation_turn_cancelled"
-              : "agent_run_cancelled",
-          });
+        _res.status(403).json({
+          error: conversation
+            ? "This conversation turn was cancelled"
+            : "This run was cancelled",
+          code: conversation
+            ? "conversation_turn_cancelled"
+            : "agent_run_cancelled",
+        });
         return;
       }
       if (

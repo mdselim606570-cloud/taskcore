@@ -512,11 +512,9 @@ export function companyRoutes(
       resource: { type: "company", companyId },
     });
     if (!companyScopeDecision.allowed) {
-      res
-        .status(403)
-        .json({
-          error: "Timeline is outside this actor's authorization boundary",
-        });
+      res.status(403).json({
+        error: "Timeline is outside this actor's authorization boundary",
+      });
       return;
     }
 

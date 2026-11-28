@@ -1161,13 +1161,11 @@ export function pluginRoutes(
         res.json(result);
       } catch (err) {
         if (err instanceof ToolGatewayHttpError) {
-          res
-            .status(err.status)
-            .json({
-              error: err.message,
-              reasonCode: err.reasonCode,
-              ...err.details,
-            });
+          res.status(err.status).json({
+            error: err.message,
+            reasonCode: err.reasonCode,
+            ...err.details,
+          });
           return;
         }
         const message = err instanceof Error ? err.message : String(err);
@@ -1999,11 +1997,9 @@ export function pluginRoutes(
       return;
     }
     if (plugin.status !== "ready") {
-      res
-        .status(503)
-        .json({
-          error: `Plugin is not ready (current status: ${plugin.status})`,
-        });
+      res.status(503).json({
+        error: `Plugin is not ready (current status: ${plugin.status})`,
+      });
       return;
     }
     const isWorkerRunning =

@@ -8,10 +8,16 @@ import { useCompany } from "@/context/CompanyContext";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { accessApi } from "../api/access";
 import { authApi } from "../api/auth";
-import { fetchCompanyListForCurrentAccount, useCompanyListQuery } from "../api/companies-query";
+import {
+  fetchCompanyListForCurrentAccount,
+  useCompanyListQuery,
+} from "../api/companies-query";
 import { healthApi } from "../api/health";
 import { getAdapterLabel } from "../adapters/adapter-display-registry";
-import { clearPendingInviteToken, rememberPendingInviteToken } from "../lib/invite-memory";
+import {
+  clearPendingInviteToken,
+  rememberPendingInviteToken,
+} from "../lib/invite-memory";
 import { queryKeys } from "../lib/queryKeys";
 import { formatDate } from "../lib/utils";
 
@@ -40,7 +46,9 @@ function readNestedString(value: unknown, path: string[]): string | null {
     if (!current || typeof current !== "object") return null;
     current = (current as Record<string, unknown>)[segment];
   }
-  return typeof current === "string" && current.trim().length > 0 ? current : null;
+  return typeof current === "string" && current.trim().length > 0
+    ? current
+    : null;
 }
 
 const fieldClassName =
@@ -114,8 +122,8 @@ function mapInviteAuthFeedback(
 function isBootstrapAcceptancePayload(payload: unknown) {
   return Boolean(
     payload &&
-      typeof payload === "object" &&
-      "bootstrapAccepted" in (payload as Record<string, unknown>),
+    typeof payload === "object" &&
+    "bootstrapAccepted" in (payload as Record<string, unknown>),
   );
 }
 
@@ -165,28 +173,37 @@ function AwaitingJoinApprovalPanel({
 
   return (
     <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
-      <div className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6" data-testid="invite-pending-approval">
+      <div
+        className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6"
+        data-testid="invite-pending-approval"
+      >
         <div className="flex items-center gap-3">
           <InviteCompanyLogo
             companyDisplayName={companyDisplayName}
             companyLogoUrl={companyLogoUrl}
             className="h-12 w-12 border border-zinc-800 rounded-none"
           />
-          <h1 className="text-lg font-semibold">Request to join {companyDisplayName}</h1>
+          <h1 className="text-lg font-semibold">
+            Request to join {companyDisplayName}
+          </h1>
         </div>
         <div className="mt-4 space-y-3">
           <p className="text-sm text-zinc-400">
-            Your request is still awaiting approval. {approverLabel} must approve your request to join.
+            Your request is still awaiting approval. {approverLabel} must
+            approve your request to join.
           </p>
           <div className="border border-zinc-800 p-3">
             <p className="text-xs text-zinc-500 mb-1">Approval page</p>
             <p className="text-sm text-zinc-200">Settings → Members</p>
           </div>
           <p className="text-sm text-zinc-400">
-            Ask them to visit <span className="text-zinc-200">Settings → Members</span> to approve your request.
+            Ask them to visit{" "}
+            <span className="text-zinc-200">Settings → Members</span> to approve
+            your request.
           </p>
           <p className="text-xs text-zinc-500">
-            Refresh this page after you've been approved — you'll be redirected automatically.
+            Refresh this page after you've been approved — you'll be redirected
+            automatically.
           </p>
         </div>
         {claimSecret && claimApiKeyPath ? (
@@ -198,7 +215,8 @@ function AwaitingJoinApprovalPanel({
         ) : null}
         {onboardingTextUrl ? (
           <div className="mt-4 text-xs text-zinc-400">
-            Onboarding: <span className="font-mono break-all">{onboardingTextUrl}</span>
+            Onboarding:{" "}
+            <span className="font-mono break-all">{onboardingTextUrl}</span>
           </div>
         ) : null}
       </div>
@@ -217,9 +235,13 @@ export function InviteLandingPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [agentName, setAgentName] = useState("");
-  const [adapterType, setAdapterType] = useState<AgentAdapterType>("claude_local");
+  const [adapterType, setAdapterType] =
+    useState<AgentAdapterType>("claude_local");
   const [capabilities, setCapabilities] = useState("");
-  const [result, setResult] = useState<{ kind: "bootstrap" | "join"; payload: unknown } | null>(null);
+  const [result, setResult] = useState<{
+    kind: "bootstrap" | "join";
+    payload: unknown;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authFeedback, setAuthFeedback] = useState<AuthFeedback | null>(null);
   const [autoAcceptStarted, setAutoAcceptStarted] = useState(false);
@@ -259,14 +281,17 @@ export function InviteLandingPage() {
     enabled: !!sessionQuery.data && !!inviteQuery.data?.companyId,
     staleTime: 0,
   });
-  const membershipIsAccountScoped = healthQuery.data?.deploymentMode !== "local_trusted";
+  const membershipIsAccountScoped =
+    healthQuery.data?.deploymentMode !== "local_trusted";
   // No `sessionQuery.data` term: the query only fetches while a session exists, so
   // the flag cannot be true without one, and if the session lapses the observer
   // re-keys to the anonymous entry and holds no data to leak.
   const membershipListIsCurrent = membershipIsAccountScoped
     ? companiesQuery.isFetchedAfterMount
     : true;
-  const companyList = membershipListIsCurrent ? companiesQuery.data?.companies ?? [] : [];
+  const companyList = membershipListIsCurrent
+    ? (companiesQuery.data?.companies ?? [])
+    : [];
 
   useEffect(() => {
     if (token) rememberPendingInviteToken(token);
@@ -303,12 +328,15 @@ export function InviteLandingPage() {
   const inviteJoinRequestType = invite?.joinRequestType ?? null;
   const canCompleteAcceptedHumanInvite =
     inviteJoinRequestType === "human" &&
-    (inviteJoinRequestStatus === "pending_approval" || inviteJoinRequestStatus === "approved");
+    (inviteJoinRequestStatus === "pending_approval" ||
+      inviteJoinRequestStatus === "approved");
   const requiresHumanAccount =
     healthQuery.data?.deploymentMode === "authenticated" &&
     !sessionQuery.data &&
     invite?.allowedJoinTypes !== "agent";
-  const showsAgentForm = invite?.inviteType !== "bootstrap_ceo" && invite?.allowedJoinTypes === "agent";
+  const showsAgentForm =
+    invite?.inviteType !== "bootstrap_ceo" &&
+    invite?.allowedJoinTypes === "agent";
   const shouldAutoAcceptHumanInvite =
     Boolean(sessionQuery.data) &&
     !showsAgentForm &&
@@ -326,18 +354,24 @@ export function InviteLandingPage() {
   const authCanSubmit =
     email.trim().length > 0 &&
     password.trim().length > 0 &&
-    (authMode === "sign_in" || (name.trim().length > 0 && password.trim().length >= 8));
+    (authMode === "sign_in" ||
+      (name.trim().length > 0 && password.trim().length >= 8));
 
   const acceptMutation = useMutation({
     mutationFn: async () => {
       if (!invite) throw new Error("Invite not found");
       if (isCheckingExistingMembership) {
-        throw new Error("Checking your organization access. Try again in a moment.");
+        throw new Error(
+          "Checking your organization access. Try again in a moment.",
+        );
       }
       if (isCurrentMember) {
         throw new Error("This account already belongs to the organization.");
       }
-      if (invite.inviteType === "bootstrap_ceo" || invite.allowedJoinTypes !== "agent") {
+      if (
+        invite.inviteType === "bootstrap_ceo" ||
+        invite.allowedJoinTypes !== "agent"
+      ) {
         return accessApi.acceptInvite(token, { requestType: "human" });
       }
       return accessApi.acceptInvite(token, {
@@ -353,9 +387,16 @@ export function InviteLandingPage() {
       const asBootstrap = isBootstrapAcceptancePayload(payload);
       setResult({ kind: asBootstrap ? "bootstrap" : "join", payload });
       await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.access.currentBoardAccess });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
-      if (invite?.companyId && isApprovedHumanJoinPayload(payload, showsAgentForm)) {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.access.currentBoardAccess,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.companies.all,
+      });
+      if (
+        invite?.companyId &&
+        isApprovedHumanJoinPayload(payload, showsAgentForm)
+      ) {
         setSelectedCompanyId(invite.companyId, { source: "manual" });
         navigate("/", { replace: true });
       }
@@ -366,7 +407,12 @@ export function InviteLandingPage() {
   });
 
   useEffect(() => {
-    if (!shouldAutoAcceptHumanInvite || autoAcceptStarted || acceptMutation.isPending) return;
+    if (
+      !shouldAutoAcceptHumanInvite ||
+      autoAcceptStarted ||
+      acceptMutation.isPending
+    )
+      return;
     setAutoAcceptStarted(true);
     setError(null);
     acceptMutation.mutate();
@@ -389,15 +435,21 @@ export function InviteLandingPage() {
       rememberPendingInviteToken(token);
       await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
       await queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.access.currentBoardAccess });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.access.currentBoardAccess,
+      });
       // Keyed to the account that just signed in — the helper resolves the
       // identity past the invalidation above rather than trusting the session
       // entry still sitting in the cache — and forced past whatever is cached
       // for it. This replaces the hand-rolled cancel-and-refetch this PR
       // originally carried, which #11488 made both unnecessary and weaker.
-      const { companies: freshCompanies } = await fetchCompanyListForCurrentAccount(queryClient);
+      const { companies: freshCompanies } =
+        await fetchCompanyListForCurrentAccount(queryClient);
 
-      if (invite?.companyId && freshCompanies.some((company) => company.id === invite.companyId)) {
+      if (
+        invite?.companyId &&
+        freshCompanies.some((company) => company.id === invite.companyId)
+      ) {
         clearPendingInviteToken(token);
         setSelectedCompanyId(invite.companyId, { source: "manual" });
         navigate("/", { replace: true });
@@ -436,21 +488,40 @@ export function InviteLandingPage() {
   }, [invite, isCurrentMember, sessionQuery.data, showsAgentForm]);
 
   if (!token) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid invite token.</div>;
+    return (
+      <div className="mx-auto max-w-xl py-10 text-sm text-destructive">
+        Invalid invite token.
+      </div>
+    );
   }
 
-  if (inviteQuery.isLoading || healthQuery.isLoading || sessionQuery.isLoading) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading invite...</div>;
+  if (
+    inviteQuery.isLoading ||
+    healthQuery.isLoading ||
+    sessionQuery.isLoading
+  ) {
+    return (
+      <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Loading invite...
+      </div>
+    );
   }
 
   if (isCheckingExistingMembership) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Checking your access...</div>;
+    return (
+      <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Checking your access...
+      </div>
+    );
   }
 
   if (inviteQuery.error || !invite) {
     return (
       <div className="mx-auto max-w-xl py-10">
-        <div className="border border-border bg-card p-6" data-testid="invite-error">
+        <div
+          className="border border-border bg-card p-6"
+          data-testid="invite-error"
+        >
           <h1 className="text-lg font-semibold">Invite not available</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             This invite may be expired, revoked, or already used.
@@ -465,10 +536,17 @@ export function InviteLandingPage() {
     inviteJoinRequestType === "human" &&
     isCurrentMember
   ) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Opening organization...</div>;
+    return (
+      <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Opening organization...
+      </div>
+    );
   }
 
-  if (inviteJoinRequestStatus === "pending_approval" && !canCompleteAcceptedHumanInvite) {
+  if (
+    inviteJoinRequestStatus === "pending_approval" &&
+    !canCompleteAcceptedHumanInvite
+  ) {
     return (
       <AwaitingJoinApprovalPanel
         companyDisplayName={companyDisplayName}
@@ -481,7 +559,10 @@ export function InviteLandingPage() {
   if (inviteJoinRequestStatus && !canCompleteAcceptedHumanInvite) {
     return (
       <div className="mx-auto max-w-xl py-10">
-        <div className="border border-border bg-card p-6" data-testid="invite-error">
+        <div
+          className="border border-border bg-card p-6"
+          data-testid="invite-error"
+        >
           <h1 className="text-lg font-semibold">Invite not available</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {inviteJoinRequestStatus === "rejected"
@@ -514,40 +595,47 @@ export function InviteLandingPage() {
       claimApiKeyPath?: string;
       onboarding?: Record<string, unknown>;
     };
-    const claimSecret = typeof payload.claimSecret === "string" ? payload.claimSecret : null;
-    const claimApiKeyPath = typeof payload.claimApiKeyPath === "string" ? payload.claimApiKeyPath : null;
-    const onboardingTextUrl = readNestedString(payload.onboarding, ["textInstructions", "url"]);
+    const claimSecret =
+      typeof payload.claimSecret === "string" ? payload.claimSecret : null;
+    const claimApiKeyPath =
+      typeof payload.claimApiKeyPath === "string"
+        ? payload.claimApiKeyPath
+        : null;
+    const onboardingTextUrl = readNestedString(payload.onboarding, [
+      "textInstructions",
+      "url",
+    ]);
     const joinedNow = !showsAgentForm && payload.status === "approved";
 
-    return (
-      joinedNow ? (
-        <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
-          <div className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6">
-            <div className="flex items-center gap-3">
-              <InviteCompanyLogo
-                companyDisplayName={companyDisplayName}
-                companyLogoUrl={companyLogoUrl}
-                className="h-12 w-12 border border-zinc-800 rounded-none"
-              />
-              <h1 className="text-lg font-semibold">You joined the organization</h1>
-            </div>
-            <div className="mt-4">
-              <Button asChild className="w-full rounded-none">
-                <Link to="/">Open board</Link>
-              </Button>
-            </div>
+    return joinedNow ? (
+      <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
+        <div className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6">
+          <div className="flex items-center gap-3">
+            <InviteCompanyLogo
+              companyDisplayName={companyDisplayName}
+              companyLogoUrl={companyLogoUrl}
+              className="h-12 w-12 border border-zinc-800 rounded-none"
+            />
+            <h1 className="text-lg font-semibold">
+              You joined the organization
+            </h1>
+          </div>
+          <div className="mt-4">
+            <Button asChild className="w-full rounded-none">
+              <Link to="/">Open board</Link>
+            </Button>
           </div>
         </div>
-      ) : (
-        <AwaitingJoinApprovalPanel
-          companyDisplayName={companyDisplayName}
-          companyLogoUrl={companyLogoUrl}
-          invitedByUserName={invitedByUserName}
-          claimSecret={claimSecret}
-          claimApiKeyPath={claimApiKeyPath}
-          onboardingTextUrl={onboardingTextUrl}
-        />
-      )
+      </div>
+    ) : (
+      <AwaitingJoinApprovalPanel
+        companyDisplayName={companyDisplayName}
+        companyLogoUrl={companyLogoUrl}
+        invitedByUserName={invitedByUserName}
+        claimSecret={claimSecret}
+        claimApiKeyPath={claimApiKeyPath}
+        onboardingTextUrl={onboardingTextUrl}
+      />
     );
   }
 
@@ -567,7 +655,9 @@ export function InviteLandingPage() {
                   You&apos;ve been invited to join Taskcore
                 </p>
                 <h1 className="mt-2 text-2xl font-semibold">
-                  {invite.inviteType === "bootstrap_ceo" ? "Set up Taskcore" : `Join ${companyDisplayName}`}
+                  {invite.inviteType === "bootstrap_ceo"
+                    ? "Set up Taskcore"
+                    : `Join ${companyDisplayName}`}
                 </h1>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-300">
                   {showsAgentForm
@@ -581,35 +671,56 @@ export function InviteLandingPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Organization</div>
-                <div className="mt-1 text-sm text-zinc-100">{companyDisplayName}</div>
-              </div>
-              <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Invited by</div>
-                <div className="mt-1 text-sm text-zinc-100">{invitedByUserName ?? "Taskcore board"}</div>
-              </div>
-              <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Requested access</div>
+                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
+                  Organization
+                </div>
                 <div className="mt-1 text-sm text-zinc-100">
-                  {showsAgentForm ? "Agent join request" : requestedHumanRole ?? "Organization access"}
+                  {companyDisplayName}
                 </div>
               </div>
               <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Invite expires</div>
-                <div className="mt-1 text-sm text-zinc-100">{formatDate(invite.expiresAt)}</div>
+                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
+                  Invited by
+                </div>
+                <div className="mt-1 text-sm text-zinc-100">
+                  {invitedByUserName ?? "Taskcore board"}
+                </div>
+              </div>
+              <div className="border border-zinc-800 p-3">
+                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
+                  Requested access
+                </div>
+                <div className="mt-1 text-sm text-zinc-100">
+                  {showsAgentForm
+                    ? "Agent join request"
+                    : (requestedHumanRole ?? "Organization access")}
+                </div>
+              </div>
+              <div className="border border-zinc-800 p-3">
+                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
+                  Invite expires
+                </div>
+                <div className="mt-1 text-sm text-zinc-100">
+                  {formatDate(invite.expiresAt)}
+                </div>
               </div>
             </div>
 
             {inviteMessage ? (
               <div className="border border-amber-500/40 bg-amber-500/10 p-4">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-amber-200/80">Message from inviter</div>
-                <p className="mt-2 text-sm leading-6 text-amber-50">{inviteMessage}</p>
+                <div className="text-xs uppercase tracking-(--tracking-caps) text-amber-200/80">
+                  Message from inviter
+                </div>
+                <p className="mt-2 text-sm leading-6 text-amber-50">
+                  {inviteMessage}
+                </p>
               </div>
             ) : null}
 
             {sessionQuery.data ? (
               <div className="border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-50">
-                Signed in as <span className="font-medium">{sessionLabel}</span>.
+                Signed in as <span className="font-medium">{sessionLabel}</span>
+                .
               </div>
             ) : null}
           </section>
@@ -618,9 +729,12 @@ export function InviteLandingPage() {
             {showsAgentForm ? (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-semibold">Submit agent details</h2>
+                  <h2 className="text-lg font-semibold">
+                    Submit agent details
+                  </h2>
                   <p className="mt-1 text-sm text-zinc-400">
-                    This invite will create an approval request for a new agent in {companyDisplayName}.
+                    This invite will create an approval request for a new agent
+                    in {companyDisplayName}.
                   </p>
                 </div>
                 <label className="block text-sm">
@@ -636,11 +750,20 @@ export function InviteLandingPage() {
                   <select
                     className={fieldClassName}
                     value={adapterType}
-                    onChange={(event) => setAdapterType(event.target.value as AgentAdapterType)}
+                    onChange={(event) =>
+                      setAdapterType(event.target.value as AgentAdapterType)
+                    }
                   >
                     {joinAdapterOptions.map((type) => (
-                      <option key={type} value={type} disabled={!ENABLED_INVITE_ADAPTERS.has(type)}>
-                        {getAdapterLabel(type)}{!ENABLED_INVITE_ADAPTERS.has(type) ? " (Coming soon)" : ""}
+                      <option
+                        key={type}
+                        value={type}
+                        disabled={!ENABLED_INVITE_ADAPTERS.has(type)}
+                      >
+                        {getAdapterLabel(type)}
+                        {!ENABLED_INVITE_ADAPTERS.has(type)
+                          ? " (Coming soon)"
+                          : ""}
                       </option>
                     ))}
                   </select>
@@ -657,7 +780,9 @@ export function InviteLandingPage() {
                 {error ? <p className="text-xs text-red-400">{error}</p> : null}
                 <Button
                   className="w-full rounded-none"
-                  disabled={acceptMutation.isPending || agentName.trim().length === 0}
+                  disabled={
+                    acceptMutation.isPending || agentName.trim().length === 0
+                  }
                   onClick={() => acceptMutation.mutate()}
                 >
                   {acceptMutation.isPending ? "Working..." : joinButtonLabel}
@@ -667,7 +792,9 @@ export function InviteLandingPage() {
               <div className="space-y-5">
                 <div>
                   <h2 className="text-lg font-semibold">
-                    {authMode === "sign_up" ? "Create your account" : "Sign in to continue"}
+                    {authMode === "sign_up"
+                      ? "Create your account"
+                      : "Sign in to continue"}
                   </h2>
                   <p className="mt-1 text-sm text-zinc-400">
                     {authMode === "sign_up"
@@ -710,12 +837,19 @@ export function InviteLandingPage() {
                 <form
                   className="space-y-4"
                   method="post"
-                  action={authMode === "sign_up" ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email"}
+                  action={
+                    authMode === "sign_up"
+                      ? "/api/auth/sign-up/email"
+                      : "/api/auth/sign-in/email"
+                  }
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (authMutation.isPending) return;
                     if (!authCanSubmit) {
-                      setAuthFeedback({ tone: "error", message: "Please fill in all required fields." });
+                      setAuthFeedback({
+                        tone: "error",
+                        message: "Please fill in all required fields.",
+                      });
                       return;
                     }
                     authMutation.mutate();
@@ -737,8 +871,12 @@ export function InviteLandingPage() {
                         autoComplete="name"
                         required
                         aria-required="true"
-                        aria-invalid={authFeedback?.tone === "error" ? true : undefined}
-                        aria-describedby={authFeedback ? authErrorId : undefined}
+                        aria-invalid={
+                          authFeedback?.tone === "error" ? true : undefined
+                        }
+                        aria-describedby={
+                          authFeedback ? authErrorId : undefined
+                        }
                         autoFocus
                       />
                     </label>
@@ -758,7 +896,9 @@ export function InviteLandingPage() {
                       autoComplete="username"
                       required
                       aria-required="true"
-                      aria-invalid={authFeedback?.tone === "error" ? true : undefined}
+                      aria-invalid={
+                        authFeedback?.tone === "error" ? true : undefined
+                      }
                       aria-describedby={authFeedback ? authErrorId : undefined}
                       autoFocus={authMode === "sign_in"}
                     />
@@ -775,10 +915,16 @@ export function InviteLandingPage() {
                         setPassword(event.target.value);
                         setAuthFeedback(null);
                       }}
-                      autoComplete={authMode === "sign_in" ? "current-password" : "new-password"}
+                      autoComplete={
+                        authMode === "sign_in"
+                          ? "current-password"
+                          : "new-password"
+                      }
                       required
                       aria-required="true"
-                      aria-invalid={authFeedback?.tone === "error" ? true : undefined}
+                      aria-invalid={
+                        authFeedback?.tone === "error" ? true : undefined
+                      }
                       aria-describedby={authFeedback ? authErrorId : undefined}
                     />
                   </label>
@@ -787,7 +933,9 @@ export function InviteLandingPage() {
                       id={authErrorId}
                       role="alert"
                       className={`text-xs ${
-                        authFeedback.tone === "info" ? "text-amber-300" : "text-red-400"
+                        authFeedback.tone === "info"
+                          ? "text-amber-300"
+                          : "text-red-400"
                       }`}
                     >
                       {authFeedback.message}
@@ -820,25 +968,29 @@ export function InviteLandingPage() {
                     {isCurrentMember
                       ? "Already in this organization"
                       : shouldAutoAcceptHumanInvite
-                      ? "Completing organization access"
-                      : invite.inviteType === "bootstrap_ceo"
-                        ? "Accept bootstrap invite"
-                        : "Accept organization invite"}
+                        ? "Completing organization access"
+                        : invite.inviteType === "bootstrap_ceo"
+                          ? "Accept bootstrap invite"
+                          : "Accept organization invite"}
                   </h2>
                   <p className="mt-1 text-sm text-zinc-400">
                     {shouldAutoAcceptHumanInvite
                       ? `Granting your access to ${companyDisplayName}.`
                       : isCurrentMember
-                      ? `This account already belongs to ${companyDisplayName}.`
-                      : `This will ${
-                          invite.inviteType === "bootstrap_ceo" ? "finish setting up Taskcore" : `grant or complete your access to ${companyDisplayName}`
-                        }.`}
+                        ? `This account already belongs to ${companyDisplayName}.`
+                        : `This will ${
+                            invite.inviteType === "bootstrap_ceo"
+                              ? "finish setting up Taskcore"
+                              : `grant or complete your access to ${companyDisplayName}`
+                          }.`}
                   </p>
                 </div>
                 {error ? <p className="text-xs text-red-400">{error}</p> : null}
                 {shouldAutoAcceptHumanInvite ? (
                   <div className="text-sm text-zinc-400">
-                    {acceptMutation.isPending ? "Submitting request..." : "Finishing sign-in..."}
+                    {acceptMutation.isPending
+                      ? "Submitting request..."
+                      : "Finishing sign-in..."}
                   </div>
                 ) : (
                   <Button
@@ -847,7 +999,9 @@ export function InviteLandingPage() {
                     onClick={() => {
                       if (isCurrentMember && invite.companyId) {
                         clearPendingInviteToken(token);
-                        setSelectedCompanyId(invite.companyId, { source: "manual" });
+                        setSelectedCompanyId(invite.companyId, {
+                          source: "manual",
+                        });
                         navigate("/", { replace: true });
                         return;
                       }

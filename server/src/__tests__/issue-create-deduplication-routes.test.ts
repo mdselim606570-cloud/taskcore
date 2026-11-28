@@ -199,13 +199,11 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
     const app = createApp();
 
     const [keyed, titleOnly] = await Promise.all([
-      request(app)
-        .post(`/api/companies/${companyId}/issues`)
-        .send({
-          parentId: parent.id,
-          title: "Coordinate launch",
-          idempotencyKey: "run-2:coordinate-launch",
-        }),
+      request(app).post(`/api/companies/${companyId}/issues`).send({
+        parentId: parent.id,
+        title: "Coordinate launch",
+        idempotencyKey: "run-2:coordinate-launch",
+      }),
       request(app)
         .post(`/api/companies/${companyId}/issues`)
         .send({ parentId: parent.id, title: "Coordinate launch" }),

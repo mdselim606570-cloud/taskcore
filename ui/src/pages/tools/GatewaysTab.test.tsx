@@ -4,7 +4,11 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import type { ToolMcpGatewayToken, ToolMcpGatewayWithTokens, ToolProfileWithDetails } from "@taskcore/shared";
+import type {
+  ToolMcpGatewayToken,
+  ToolMcpGatewayWithTokens,
+  ToolProfileWithDetails,
+} from "@taskcore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GatewaysTab } from "./GatewaysTab";
 import { RelativeTime } from "./shared";
@@ -61,7 +65,9 @@ async function flushReact() {
   }
 }
 
-function profile(overrides: Partial<ToolProfileWithDetails> = {}): ToolProfileWithDetails {
+function profile(
+  overrides: Partial<ToolProfileWithDetails> = {},
+): ToolProfileWithDetails {
   return {
     id: "profile-1",
     companyId: "company-1",
@@ -90,7 +96,9 @@ function profile(overrides: Partial<ToolProfileWithDetails> = {}): ToolProfileWi
   };
 }
 
-function token(overrides: Partial<ToolMcpGatewayToken> = {}): ToolMcpGatewayToken {
+function token(
+  overrides: Partial<ToolMcpGatewayToken> = {},
+): ToolMcpGatewayToken {
   return {
     id: "token-1",
     companyId: "company-1",
@@ -117,7 +125,9 @@ function token(overrides: Partial<ToolMcpGatewayToken> = {}): ToolMcpGatewayToke
   };
 }
 
-function gateway(overrides: Partial<ToolMcpGatewayWithTokens> = {}): ToolMcpGatewayWithTokens {
+function gateway(
+  overrides: Partial<ToolMcpGatewayWithTokens> = {},
+): ToolMcpGatewayWithTokens {
   return {
     id: "gateway-1",
     companyId: "company-1",
@@ -157,7 +167,10 @@ function gateway(overrides: Partial<ToolMcpGatewayWithTokens> = {}): ToolMcpGate
       callerPassthrough: { enabled: false, allowedHeaders: [] },
       staticHeaders: [],
       generatedMetadata: { enabled: false, allowedHeaders: [] },
-      responseHeaders: { forwardMcpRequiredHeaders: true, forwardSafeCacheHeaders: true },
+      responseHeaders: {
+        forwardMcpRequiredHeaders: true,
+        forwardSafeCacheHeaders: true,
+      },
     },
     metadataPolicy: {
       version: 1,
@@ -191,7 +204,9 @@ describe("GatewaysTab", () => {
   let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
-    vi.spyOn(Date, "now").mockReturnValue(new Date("2026-06-16T12:00:00.000Z").getTime());
+    vi.spyOn(Date, "now").mockReturnValue(
+      new Date("2026-06-16T12:00:00.000Z").getTime(),
+    );
     listProfilesMock.mockResolvedValue({ profiles: [profile()] });
     listAgentsMock.mockResolvedValue([]);
     listProjectsMock.mockResolvedValue([]);
@@ -247,7 +262,9 @@ describe("GatewaysTab", () => {
       ],
     });
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await render(
       <QueryClientProvider client={client}>
         <GatewaysTab companyId="company-1" />

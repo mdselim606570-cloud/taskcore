@@ -9,9 +9,18 @@ import type {
   UserSecretDefinition,
 } from "@taskcore/shared";
 import { Secrets } from "@/pages/Secrets";
-import { SecretBindingPicker, type SecretBindingValue } from "@/components/SecretBindingPicker";
+import {
+  SecretBindingPicker,
+  type SecretBindingValue,
+} from "@/components/SecretBindingPicker";
 import { EnvironmentVariablesEditor } from "@/components/environment-variables-editor";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useCompany } from "@/context/CompanyContext";
 import { queryKeys } from "@/lib/queryKeys";
@@ -85,16 +94,24 @@ if (typeof window !== "undefined") {
 function StorybookSecretsFixtures({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   // Seed query caches synchronously so children hydrate from cache on first render.
-  queryClient.setQueryData(queryKeys.secrets.list(COMPANY_ID), storybookSecrets);
+  queryClient.setQueryData(
+    queryKeys.secrets.list(COMPANY_ID),
+    storybookSecrets,
+  );
   queryClient.setQueryData(
     queryKeys.secrets.userDefinitions(COMPANY_ID),
     storybookUserSecretDefinitions,
   );
   queryClient.setQueryData(
     queryKeys.secrets.myUserSecrets(COMPANY_ID),
-    storybookUserSecretDefinitions.map((definition) => ({ definition, secret: null })),
+    storybookUserSecretDefinitions.map((definition) => ({
+      definition,
+      secret: null,
+    })),
   );
-  for (const [definitionId, summary] of Object.entries(storybookUserSecretCoverage)) {
+  for (const [definitionId, summary] of Object.entries(
+    storybookUserSecretCoverage,
+  )) {
     queryClient.setQueryData(
       queryKeys.secrets.userDefinitionCoverage(COMPANY_ID, definitionId),
       summary,
@@ -131,11 +148,21 @@ export default meta;
 
 type Story = StoryObj;
 
-function Section({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+function Section({
+  eyebrow,
+  title,
+  children,
+}: {
+  eyebrow: string;
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <section className="border-b border-border pb-8 last:border-b-0">
       <header className="mb-3 px-6 pt-6">
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{eyebrow}</p>
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+          {eyebrow}
+        </p>
         <h2 className="text-lg font-semibold text-foreground">{title}</h2>
       </header>
       <div className="px-6">{children}</div>
@@ -166,7 +193,8 @@ function BindingPickerSurface({
       <CardHeader>
         <CardTitle className="text-sm">{label}</CardTitle>
         <CardDescription className="text-xs">
-          Picker can be reused across agent, project, environment, and plugin config surfaces.
+          Picker can be reused across agent, project, environment, and plugin
+          config surfaces.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -205,7 +233,13 @@ export const BindingPicker: Story = {
 
 export const EnvEditorWithSecrets: Story = {
   render: () => {
-    function EditorDemo({ initial, label }: { initial: Record<string, EnvBinding>; label: string }) {
+    function EditorDemo({
+      initial,
+      label,
+    }: {
+      initial: Record<string, EnvBinding>;
+      label: string;
+    }) {
       const [env, setEnv] = useState<Record<string, EnvBinding>>(initial);
       return (
         <Card className="w-full max-w-2xl">
@@ -237,16 +271,32 @@ export const EnvEditorWithSecrets: Story = {
         <EditorDemo
           label="Healthy bindings"
           initial={{
-            OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+            OPENAI_API_KEY: {
+              type: "secret_ref",
+              secretId: "secret-openai",
+              version: "latest",
+            },
             STAGE: { type: "plain", value: "production" },
           }}
         />
         <EditorDemo
           label="Mixed bindings (some need attention)"
           initial={{
-            OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: 2 },
-            GITHUB_APP_PEM: { type: "secret_ref", secretId: "secret-github", version: "latest" },
-            ABANDONED: { type: "secret_ref", secretId: "missing-id", version: "latest" },
+            OPENAI_API_KEY: {
+              type: "secret_ref",
+              secretId: "secret-openai",
+              version: 2,
+            },
+            GITHUB_APP_PEM: {
+              type: "secret_ref",
+              secretId: "secret-github",
+              version: "latest",
+            },
+            ABANDONED: {
+              type: "secret_ref",
+              secretId: "missing-id",
+              version: "latest",
+            },
           }}
         />
       </div>
@@ -257,24 +307,34 @@ export const EnvEditorWithSecrets: Story = {
 export const RunFailureCopy: Story = {
   render: () => (
     <div className="space-y-4 p-6">
-      <Section eyebrow="Run failure" title="Missing or disabled secret blocks the run">
+      <Section
+        eyebrow="Run failure"
+        title="Missing or disabled secret blocks the run"
+      >
         <Card className="border-destructive/40 bg-destructive/5">
           <CardHeader className="space-y-1">
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-destructive" />
-              <Badge variant="outline" className="border-destructive/40 text-destructive">
+              <Badge
+                variant="outline"
+                className="border-destructive/40 text-destructive"
+              >
                 Run failed
               </Badge>
-              <span className="text-xs font-mono text-muted-foreground">PAP-2350 · run-storybook</span>
+              <span className="text-xs font-mono text-muted-foreground">
+                PAP-2350 · run-storybook
+              </span>
             </div>
             <CardTitle className="text-sm">
               Secret <span className="font-mono">OPENAI_API_KEY</span> is{" "}
               <span className="font-medium text-destructive">disabled</span>
             </CardTitle>
             <CardDescription className="text-xs">
-              The agent tried to resolve <span className="font-mono">env.OPENAI_API_KEY</span> for{" "}
-              <span className="font-mono">agent:CodexCoder</span> but the secret is currently disabled. No value was
-              loaded, no run logs were emitted that contained secret material.
+              The agent tried to resolve{" "}
+              <span className="font-mono">env.OPENAI_API_KEY</span> for{" "}
+              <span className="font-mono">agent:CodexCoder</span> but the secret
+              is currently disabled. No value was loaded, no run logs were
+              emitted that contained secret material.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-xs">
@@ -283,18 +343,28 @@ export const RunFailureCopy: Story = {
               <ul className="list-disc pl-4 space-y-0.5">
                 <li>
                   Re-enable the secret on{" "}
-                  <a className="text-primary underline" href="/PAP/company/settings/secrets">
+                  <a
+                    className="text-primary underline"
+                    href="/PAP/company/settings/secrets"
+                  >
                     Company settings &gt; Secrets
                   </a>
                 </li>
-                <li>Or, rotate to a new value and pin v3 explicitly for this agent.</li>
-                <li>Or, swap the binding to a different secret with the binding picker.</li>
+                <li>
+                  Or, rotate to a new value and pin v3 explicitly for this
+                  agent.
+                </li>
+                <li>
+                  Or, swap the binding to a different secret with the binding
+                  picker.
+                </li>
               </ul>
             </div>
             <div>
               <p className="text-muted-foreground">Audit</p>
               <p className="font-mono text-[11px]">
-                secret_access_events.outcome=failure error=secret_disabled consumer=agent:CodexCoder
+                secret_access_events.outcome=failure error=secret_disabled
+                consumer=agent:CodexCoder
               </p>
             </div>
           </CardContent>

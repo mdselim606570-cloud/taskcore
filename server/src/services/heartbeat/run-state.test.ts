@@ -161,13 +161,11 @@ describePostgres("heartbeat run state database wiring", () => {
 
   async function fixture() {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Run state",
-        issuePrefix: `S${companyId.slice(0, 8)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Run state",
+      issuePrefix: `S${companyId.slice(0, 8)}`,
+    });
     const [agent] = await db
       .insert(agents)
       .values({

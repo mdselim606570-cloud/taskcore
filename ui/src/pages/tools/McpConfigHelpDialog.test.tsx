@@ -33,7 +33,9 @@ async function flushReact() {
 
 function helpTrigger(): HTMLButtonElement {
   const button = Array.from(document.body.querySelectorAll("button")).find(
-    (candidate) => candidate.getAttribute("aria-label") === "Get help creating an MCP config",
+    (candidate) =>
+      candidate.getAttribute("aria-label") ===
+      "Get help creating an MCP config",
   );
   if (!button) throw new Error("help trigger not found");
   return button as HTMLButtonElement;
@@ -46,7 +48,11 @@ function buttonWithText(text: string): HTMLButtonElement | undefined {
 }
 
 function promptTextarea(): HTMLTextAreaElement | undefined {
-  return document.body.querySelector<HTMLTextAreaElement>("#mcp-config-help-prompt") ?? undefined;
+  return (
+    document.body.querySelector<HTMLTextAreaElement>(
+      "#mcp-config-help-prompt",
+    ) ?? undefined
+  );
 }
 
 /**
@@ -76,7 +82,9 @@ describe("Paste a config — MCP config help", () => {
   async function render() {
     const nextRoot = createRoot(container);
     root = nextRoot;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       nextRoot.render(
         <QueryClientProvider client={queryClient}>
@@ -100,7 +108,9 @@ describe("Paste a config — MCP config help", () => {
     await render();
 
     const trigger = helpTrigger();
-    expect(trigger.getAttribute("aria-label")).toBe("Get help creating an MCP config");
+    expect(trigger.getAttribute("aria-label")).toBe(
+      "Get help creating an MCP config",
+    );
     // It's a real button, so it is tabbable and Enter/Space activate it without
     // any extra key handling.
     expect(trigger.tagName).toBe("BUTTON");
@@ -111,14 +121,18 @@ describe("Paste a config — MCP config help", () => {
     await render();
     await openHelp();
 
-    expect(document.body.textContent).toContain("Ask an agent for an MCP config");
+    expect(document.body.textContent).toContain(
+      "Ask an agent for an MCP config",
+    );
     const textarea = promptTextarea();
     expect(textarea).toBeTruthy();
     expect(textarea!.readOnly).toBe(true);
     expect(textarea!.value).toBe(MCP_CONFIG_HELP_PROMPT);
     // The prompt has an associated label, so a screen reader announces what the
     // focused field is.
-    expect(document.body.querySelector('label[for="mcp-config-help-prompt"]')).toBeTruthy();
+    expect(
+      document.body.querySelector('label[for="mcp-config-help-prompt"]'),
+    ).toBeTruthy();
   });
 
   it("copies the prompt and confirms it", async () => {
@@ -126,46 +140,72 @@ describe("Paste a config — MCP config help", () => {
     await openHelp();
 
     await act(async () => {
-      buttonWithText("Get a config with an agent")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonWithText("Get a config with an agent")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await flushReact();
 
-    expect(copyTextToClipboardMock).toHaveBeenCalledExactlyOnceWith(MCP_CONFIG_HELP_PROMPT);
-    expect(document.querySelector('pre[aria-label="Setup prompt"]')?.textContent).toBe(MCP_CONFIG_HELP_PROMPT);
+    expect(copyTextToClipboardMock).toHaveBeenCalledExactlyOnceWith(
+      MCP_CONFIG_HELP_PROMPT,
+    );
+    expect(
+      document.querySelector('pre[aria-label="Setup prompt"]')?.textContent,
+    ).toBe(MCP_CONFIG_HELP_PROMPT);
     expect(document.body.textContent).toContain("Copied to clipboard");
   });
 
   it("tells the operator to copy by hand when the clipboard is unavailable", async () => {
-    copyTextToClipboardMock.mockRejectedValue(new Error("Clipboard unavailable"));
+    copyTextToClipboardMock.mockRejectedValue(
+      new Error("Clipboard unavailable"),
+    );
     await render();
     await openHelp();
 
     await act(async () => {
-      buttonWithText("Get a config with an agent")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonWithText("Get a config with an agent")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await flushReact();
 
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Select and copy the prompt above");
+      expect(document.body.textContent).toContain(
+        "Select and copy the prompt above",
+      );
     });
-    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Setup prompt"]')?.value).toBe(MCP_CONFIG_HELP_PROMPT);
+    expect(
+      document.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Setup prompt"]',
+      )?.value,
+    ).toBe(MCP_CONFIG_HELP_PROMPT);
   });
 
   it("makes no connection or import request when opened or copied", async () => {
     await render();
 
     // Type something first: copying help must not submit it either.
-    const configTextarea = Array.from(container.querySelectorAll("textarea"))[0]!;
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-    setter?.call(configTextarea, '{"mcpServers":{"x":{"url":"https://example.test/mcp"}}}');
+    const configTextarea = Array.from(
+      container.querySelectorAll("textarea"),
+    )[0]!;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    setter?.call(
+      configTextarea,
+      '{"mcpServers":{"x":{"url":"https://example.test/mcp"}}}',
+    );
     configTextarea.dispatchEvent(new Event("input", { bubbles: true }));
     await flushReact();
 
     await openHelp();
     await act(async () => {
-      buttonWithText("Get a config with an agent")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonWithText("Get a config with an agent")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
@@ -173,7 +213,9 @@ describe("Paste a config — MCP config help", () => {
     expect(toolsApiMock.connectApp).not.toHaveBeenCalled();
     expect(toolsApiMock.finishApp).not.toHaveBeenCalled();
     // The operator's draft is untouched.
-    expect(configTextarea.value).toBe('{"mcpServers":{"x":{"url":"https://example.test/mcp"}}}');
+    expect(configTextarea.value).toBe(
+      '{"mcpServers":{"x":{"url":"https://example.test/mcp"}}}',
+    );
   });
 });
 
@@ -184,7 +226,9 @@ describe("Paste a config — MCP config help", () => {
 describe("MCP_CONFIG_HELP_PROMPT contract", () => {
   it("asks for official-doc research and confirmation of the target", () => {
     expect(MCP_CONFIG_HELP_PROMPT).toContain("official documentation");
-    expect(MCP_CONFIG_HELP_PROMPT).toMatch(/ask me for its name or a link to its documentation/i);
+    expect(MCP_CONFIG_HELP_PROMPT).toMatch(
+      /ask me for its name or a link to its documentation/i,
+    );
   });
 
   it("asks for one paste-ready mcpServers JSON object, first", () => {
@@ -196,7 +240,9 @@ describe("MCP_CONFIG_HELP_PROMPT contract", () => {
 
   it("requires credential placeholders rather than live secrets", () => {
     expect(MCP_CONFIG_HELP_PROMPT).toContain("<YOUR_API_KEY>");
-    expect(MCP_CONFIG_HELP_PROMPT).toMatch(/Do not ask me to paste a real token/);
+    expect(MCP_CONFIG_HELP_PROMPT).toMatch(
+      /Do not ask me to paste a real token/,
+    );
   });
 
   it("asks for setup, scope, OAuth notes and source links", () => {
@@ -204,13 +250,19 @@ describe("MCP_CONFIG_HELP_PROMPT contract", () => {
     expect(MCP_CONFIG_HELP_PROMPT).toMatch(/scopes or permissions/);
     expect(MCP_CONFIG_HELP_PROMPT).toMatch(/which fields are optional/);
     expect(MCP_CONFIG_HELP_PROMPT).toMatch(/browser sign-in \(OAuth\)/);
-    expect(MCP_CONFIG_HELP_PROMPT).toMatch(/official documentation links you actually used/);
+    expect(MCP_CONFIG_HELP_PROMPT).toMatch(
+      /official documentation links you actually used/,
+    );
   });
 
   it("asks for uncertainty disclosure and local-stdio guidance", () => {
     expect(MCP_CONFIG_HELP_PROMPT).toMatch(/Do not invent fields/);
-    expect(MCP_CONFIG_HELP_PROMPT).toMatch(/say which part you are unsure about/);
-    expect(MCP_CONFIG_HELP_PROMPT).toMatch(/only runs locally as a command \(stdio\)/);
+    expect(MCP_CONFIG_HELP_PROMPT).toMatch(
+      /say which part you are unsure about/,
+    );
+    expect(MCP_CONFIG_HELP_PROMPT).toMatch(
+      /only runs locally as a command \(stdio\)/,
+    );
   });
 
   it("interpolates nothing — it is a constant, so it cannot leak tenant data", () => {

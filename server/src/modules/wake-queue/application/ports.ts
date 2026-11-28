@@ -61,10 +61,7 @@ export interface WakeQueueHost {
    * port never re-reads the issue on a separate connection while the
    * module's own transaction is open.
    */
-  getRoutineEnv(input: {
-    companyId: string;
-    issue: IssueSnapshot;
-  }): Promise<{
+  getRoutineEnv(input: { companyId: string; issue: IssueSnapshot }): Promise<{
     routineId: string | null;
     env: unknown;
     responsibleUserId: string | null;

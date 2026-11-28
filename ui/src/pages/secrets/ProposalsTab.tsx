@@ -10,7 +10,10 @@ import {
   Link2,
   Loader2,
 } from "lucide-react";
-import type { CompanySecretProviderConfig, SecretProposalView } from "@taskcore/shared";
+import type {
+  CompanySecretProviderConfig,
+  SecretProposalView,
+} from "@taskcore/shared";
 import { secretsApi } from "../../api/secrets";
 import { queryKeys } from "../../lib/queryKeys";
 import { cn } from "../../lib/utils";
@@ -61,14 +64,21 @@ function ProposalRow({
         className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 text-muted-foreground"
         aria-hidden="true"
       >
-        {isSecret ? <KeyRound className="size-3.5" /> : <Link2 className="size-3.5" />}
+        {isSecret ? (
+          <KeyRound className="size-3.5" />
+        ) : (
+          <Link2 className="size-3.5" />
+        )}
       </span>
 
       <div className="min-w-0 flex-1 space-y-1.5">
         {/* Headline */}
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           {isSecret ? (
-            <SecretPathName name={proposal.proposedName ?? "—"} className="text-sm" />
+            <SecretPathName
+              name={proposal.proposedName ?? "—"}
+              className="text-sm"
+            />
           ) : (
             <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
               {proposal.target ? (
@@ -77,7 +87,9 @@ function ProposalRow({
                 <span className="text-muted-foreground">agent</span>
               )}
               <DeliveryBadge configPath={proposal.configPath} />
-              <code className="font-mono text-xs">{envKey || proposal.configPath}</code>
+              <code className="font-mono text-xs">
+                {envKey || proposal.configPath}
+              </code>
               <ArrowRight className="size-3 text-muted-foreground" />
               <span className="inline-flex items-center gap-1">
                 <KeyRound className="size-3 text-muted-foreground" />
@@ -91,7 +103,11 @@ function ProposalRow({
         {/* Provenance meta */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1">
-            by <AgentRefChip agent={proposal.proposedBy} className="font-medium text-foreground" />
+            by{" "}
+            <AgentRefChip
+              agent={proposal.proposedBy}
+              className="font-medium text-foreground"
+            />
           </span>
           {proposal.originIssue ? (
             <>
@@ -116,7 +132,11 @@ function ProposalRow({
             </>
           ) : null}
           <span aria-hidden="true">·</span>
-          <span className={cn(expiry.urgent && "text-amber-600 dark:text-amber-400")}>
+          <span
+            className={cn(
+              expiry.urgent && "text-amber-600 dark:text-amber-400",
+            )}
+          >
             {expiry.text}
           </span>
         </div>
@@ -193,8 +213,9 @@ export function ProposalsTab({
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
-        Agents propose credentials and access bindings; you approve or reject them here. Proposed
-        values are never shown — only a fingerprint and length.
+        Agents propose credentials and access bindings; you approve or reject
+        them here. Proposed values are never shown — only a fingerprint and
+        length.
       </p>
       {sorted.map((proposal) => (
         <ProposalRow

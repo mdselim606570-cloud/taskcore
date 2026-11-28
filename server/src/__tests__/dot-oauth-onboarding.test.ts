@@ -61,15 +61,13 @@ describe("Dot onboarding with an operator-issued pairing capability", () => {
   });
   async function fixture(authorizationOrigin?: string) {
     const userId = randomUUID();
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Operator",
-        email: userId + "@example.test",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Operator",
+      email: userId + "@example.test",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     const [company] = await db
       .insert(companies)
       .values({
@@ -77,15 +75,13 @@ describe("Dot onboarding with an operator-issued pairing capability", () => {
         issuePrefix: "DO" + randomBytes(3).toString("hex"),
       })
       .returning();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: company!.id,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: "owner",
-        status: "active",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: company!.id,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: "owner",
+      status: "active",
+    });
     const [agent] = await db
       .insert(agents)
       .values({

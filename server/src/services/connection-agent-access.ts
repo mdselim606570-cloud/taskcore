@@ -115,17 +115,15 @@ export async function grantConnectionAgentTools(
           entry.effect === "include",
       )
     ) {
-      await db
-        .insert(toolProfileEntries)
-        .values({
-          companyId: connection.companyId,
-          profileId: profile.id,
-          selectorType: "catalog_entry",
-          effect: "include",
-          catalogEntryId: tool.catalogEntryId,
-          connectionId: connection.id,
-          applicationId: connection.applicationId,
-        });
+      await db.insert(toolProfileEntries).values({
+        companyId: connection.companyId,
+        profileId: profile.id,
+        selectorType: "catalog_entry",
+        effect: "include",
+        catalogEntryId: tool.catalogEntryId,
+        connectionId: connection.id,
+        applicationId: connection.applicationId,
+      });
     }
     if (tool.permission === "ask_first") {
       const name = `connection-intent:${agentId}:${tool.catalogEntryId}`;

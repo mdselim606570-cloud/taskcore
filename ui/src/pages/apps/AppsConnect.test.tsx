@@ -124,13 +124,11 @@ const PAGERDUTY = CONNECTABLE_APP_DEFINITIONS.find(
 
 vi.mock("@/api/tools", () => ({
   toolsApi: {
-    syncAggregatorApps: vi
-      .fn()
-      .mockResolvedValue({
-        apps: [],
-        sync: { status: "idle" },
-        discovery: { availability: "available" },
-      }),
+    syncAggregatorApps: vi.fn().mockResolvedValue({
+      apps: [],
+      sync: { status: "idle" },
+      discovery: { availability: "available" },
+    }),
     listGallery: (companyId: string) => listGalleryMock(companyId),
     listApplications: (companyId: string) => listApplicationsMock(companyId),
     listConnections: (companyId: string) => listConnectionsMock(companyId),

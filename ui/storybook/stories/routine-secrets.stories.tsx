@@ -12,7 +12,13 @@ import type {
 } from "@taskcore/shared";
 import { EnvironmentVariablesEditor } from "@/components/environment-variables-editor";
 import { RoutineHistoryTab } from "@/components/RoutineHistoryTab";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { useCompany } from "@/context/CompanyContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { storybookCompanies, storybookSecrets } from "../fixtures/taskcoreData";
@@ -31,9 +37,18 @@ function StorybookRoutineFixtures({
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
-  queryClient.setQueryData(queryKeys.companies.all, { companies: storybookCompanies, unauthorized: false });
-  queryClient.setQueryData(queryKeys.secrets.list(COMPANY_ID), storybookSecrets);
-  queryClient.setQueryData(queryKeys.routines.revisions("routine-storybook"), revisions);
+  queryClient.setQueryData(queryKeys.companies.all, {
+    companies: storybookCompanies,
+    unauthorized: false,
+  });
+  queryClient.setQueryData(
+    queryKeys.secrets.list(COMPANY_ID),
+    storybookSecrets,
+  );
+  queryClient.setQueryData(
+    queryKeys.routines.revisions("routine-storybook"),
+    revisions,
+  );
 
   const { selectedCompanyId, setSelectedCompanyId } = useCompany();
   useEffect(() => {
@@ -65,7 +80,9 @@ function SecretsTabSurface({
   initial: RoutineEnvConfig | null;
   title: string;
 }) {
-  const [env, setEnv] = useState<Record<string, EnvBinding>>(() => (initial ?? {}) as Record<string, EnvBinding>);
+  const [env, setEnv] = useState<Record<string, EnvBinding>>(
+    () => (initial ?? {}) as Record<string, EnvBinding>,
+  );
   return (
     <Card className="w-full max-w-2xl">
       <CardHeader>
@@ -74,13 +91,15 @@ function SecretsTabSurface({
           {title}
         </CardTitle>
         <CardDescription className="text-xs">
-          The Secrets tab on a routine reuses the env-var editor and adds a one-line precedence helper.
+          The Secrets tab on a routine reuses the env-var editor and adds a
+          one-line precedence helper.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-xs text-muted-foreground">
-          Routine secrets apply to every issue this routine creates. They override matching keys in
-          project and agent env. <span className="font-mono">TASKCORE_*</span> variables are reserved.
+          Routine secrets apply to every issue this routine creates. They
+          override matching keys in project and agent env.{" "}
+          <span className="font-mono">TASKCORE_*</span> variables are reserved.
         </p>
         <EnvironmentVariablesEditor
           value={env}
@@ -92,7 +111,9 @@ function SecretsTabSurface({
             key: name.toLowerCase(),
             description: `New routine secret ${name}`,
           })}
-          onChange={(next) => setEnv((next ?? {}) as Record<string, EnvBinding>)}
+          onChange={(next) =>
+            setEnv((next ?? {}) as Record<string, EnvBinding>)
+          }
         />
       </CardContent>
     </Card>
@@ -116,9 +137,17 @@ export const SecretsTabConfigured: Story = {
       <SecretsTabSurface
         title="Configured — mix of secret refs and plain values"
         initial={{
-          OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+          OPENAI_API_KEY: {
+            type: "secret_ref",
+            secretId: "secret-openai",
+            version: "latest",
+          },
           STAGE: { type: "plain", value: "production" },
-          GH_TOKEN: { type: "secret_ref", secretId: "secret-aws-prod", version: 2 },
+          GH_TOKEN: {
+            type: "secret_ref",
+            secretId: "secret-aws-prod",
+            version: 2,
+          },
         }}
       />
     </div>
@@ -131,9 +160,21 @@ export const SecretsTabDisabledOrMissing: Story = {
       <SecretsTabSurface
         title="Bindings need attention — disabled secret + missing secret"
         initial={{
-          OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
-          GITHUB_APP_PEM: { type: "secret_ref", secretId: "secret-github", version: "latest" },
-          ABANDONED: { type: "secret_ref", secretId: "missing-id", version: "latest" },
+          OPENAI_API_KEY: {
+            type: "secret_ref",
+            secretId: "secret-openai",
+            version: "latest",
+          },
+          GITHUB_APP_PEM: {
+            type: "secret_ref",
+            secretId: "secret-github",
+            version: "latest",
+          },
+          ABANDONED: {
+            type: "secret_ref",
+            secretId: "missing-id",
+            version: "latest",
+          },
         }}
       />
     </div>
@@ -166,7 +207,10 @@ function makeSnapshot(env: RoutineEnvConfig | null): RoutineRevisionSnapshotV1 {
   };
 }
 
-function makeRoutine(latestRevisionId: string, latestRevisionNumber: number): Routine {
+function makeRoutine(
+  latestRevisionId: string,
+  latestRevisionNumber: number,
+): Routine {
   return {
     id: "routine-storybook",
     companyId: COMPANY_ID,
@@ -185,7 +229,11 @@ function makeRoutine(latestRevisionId: string, latestRevisionNumber: number): Ro
     activityGateScope: "company",
     variables: [],
     env: makeSnapshot({
-      OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+      OPENAI_API_KEY: {
+        type: "secret_ref",
+        secretId: "secret-openai",
+        version: "latest",
+      },
       STAGE: { type: "plain", value: "production" },
     }).routine.env,
     latestRevisionId,
@@ -213,7 +261,11 @@ export const HistoryDiffWithEnv: Story = {
         title: "Nightly digest",
         description: "Summarize agent activity each night.",
         snapshot: makeSnapshot({
-          OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+          OPENAI_API_KEY: {
+            type: "secret_ref",
+            secretId: "secret-openai",
+            version: "latest",
+          },
           STAGE: { type: "plain", value: "production" },
         }),
         changeSummary: "Added STAGE plain value",
@@ -231,7 +283,11 @@ export const HistoryDiffWithEnv: Story = {
         title: "Nightly digest",
         description: "Summarize agent activity each night.",
         snapshot: makeSnapshot({
-          OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: 2 },
+          OPENAI_API_KEY: {
+            type: "secret_ref",
+            secretId: "secret-openai",
+            version: 2,
+          },
           GH_TOKEN: { type: "plain", value: "legacy" },
         }),
         changeSummary: "Created routine",

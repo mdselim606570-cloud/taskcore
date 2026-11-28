@@ -41,8 +41,17 @@ vi.mock("../context/CompanyContext", () => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
-    <a href={to} {...props}>{children}</a>
+  Link: ({
+    children,
+    to,
+    ...props
+  }: {
+    children: React.ReactNode;
+    to: string;
+  }) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
   ),
   useParams: () => mockUseParams(),
 }));
@@ -57,7 +66,10 @@ async function flushReact() {
   });
 }
 
-function windowStats(key: "last7" | "last30" | "all", label: string): UserProfileResponse["stats"][number] {
+function windowStats(
+  key: "last7" | "last30" | "all",
+  label: string,
+): UserProfileResponse["stats"][number] {
   return {
     key,
     label,
@@ -87,7 +99,11 @@ function profileFor(userId: string): UserProfileResponse {
       membershipStatus: "active",
       joinedAt: new Date("2026-01-05T00:00:00Z"),
     },
-    stats: [windowStats("last7", "Last 7 days"), windowStats("last30", "Last 30 days"), windowStats("all", "All time")],
+    stats: [
+      windowStats("last7", "Last 7 days"),
+      windowStats("last30", "Last 30 days"),
+      windowStats("all", "All time"),
+    ],
     daily: [],
     recentIssues: [],
     recentActivity: [],
@@ -122,10 +138,15 @@ describe("UserProfile", () => {
     vi.clearAllMocks();
   });
 
-  async function render(profile: UserProfileResponse, hiddenSettings: string[] = []) {
+  async function render(
+    profile: UserProfileResponse,
+    hiddenSettings: string[] = [],
+  ) {
     mockUserProfilesApi.get.mockResolvedValue(profile);
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     queryClient.setQueryData(queryKeys.health, {
       status: "ok",
       deploymentMode: "authenticated",
@@ -148,10 +169,14 @@ describe("UserProfile", () => {
     const root = await render(profileFor("user-1"));
 
     expect(container.textContent).toContain("Jane Example");
-    const editLink = container.querySelector<HTMLAnchorElement>(`a[href="${EDIT_PROFILE_HREF}"]`);
+    const editLink = container.querySelector<HTMLAnchorElement>(
+      `a[href="${EDIT_PROFILE_HREF}"]`,
+    );
     expect(editLink).not.toBeNull();
     expect(editLink?.textContent).toContain("Edit profile");
-    expect(editLink?.querySelector("svg")?.classList).toContain("lucide-user-round-pen");
+    expect(editLink?.querySelector("svg")?.classList).toContain(
+      "lucide-user-round-pen",
+    );
 
     await act(async () => root.unmount());
   });
@@ -160,7 +185,9 @@ describe("UserProfile", () => {
     const root = await render(profileFor("user-2"));
 
     expect(container.textContent).toContain("Jane Example");
-    expect(container.querySelector(`a[href="${EDIT_PROFILE_HREF}"]`)).toBeNull();
+    expect(
+      container.querySelector(`a[href="${EDIT_PROFILE_HREF}"]`),
+    ).toBeNull();
     expect(container.textContent).not.toContain("Edit profile");
 
     await act(async () => root.unmount());
@@ -170,7 +197,9 @@ describe("UserProfile", () => {
     const root = await render(profileFor("user-1"), ["instance.profile"]);
 
     expect(container.textContent).toContain("Jane Example");
-    expect(container.querySelector(`a[href="${EDIT_PROFILE_HREF}"]`)).toBeNull();
+    expect(
+      container.querySelector(`a[href="${EDIT_PROFILE_HREF}"]`),
+    ).toBeNull();
 
     await act(async () => root.unmount());
   });

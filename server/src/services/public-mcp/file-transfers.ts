@@ -204,15 +204,13 @@ export function createPublicMcpTransfers(
         throw new McpCapabilityError(
           "Too many active file links. Wait for earlier links to expire.",
         );
-      await tx
-        .insert(mcpFileTickets)
-        .values({
-          tokenHash: hashMcpSecret(token),
-          companyId: p.grant.companyId,
-          grantId: p.grant.id,
-          ...target,
-          expiresAt,
-        });
+      await tx.insert(mcpFileTickets).values({
+        tokenHash: hashMcpSecret(token),
+        companyId: p.grant.companyId,
+        grantId: p.grant.id,
+        ...target,
+        expiresAt,
+      });
     });
     return {
       url: `${oauth.config.origin}/mcp/files/${target.uploadId ? "upload" : "download"}?ticket=${token}`,

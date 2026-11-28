@@ -2349,15 +2349,13 @@ describeEmbeddedPostgres("authorization service", () => {
       const company = await createCompany(db, "wake");
       const agent = await createAgent(db, company.id);
       const userId = await createUser(db);
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: company.id,
-          principalType: "user",
-          principalId: userId,
-          status: "active",
-          membershipRole: "operator",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: userId,
+        status: "active",
+        membershipRole: "operator",
+      });
       const auth = authorizationService(db);
       const actor = {
         type: "board" as const,

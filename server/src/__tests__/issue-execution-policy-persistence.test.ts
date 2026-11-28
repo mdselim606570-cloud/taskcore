@@ -45,21 +45,17 @@ const support = await getEmbeddedPostgresTestSupport();
                 ],
               }),
         });
-        await db
-          .insert(companies)
-          .values({
-            id: companyId,
-            name: "Policy fixture",
-            issuePrefix: `P${companyId.slice(0, 6)}`,
-          });
-        await db
-          .insert(issues)
-          .values({
-            id: issueId,
-            companyId,
-            title: "Review limit fixture",
-            executionPolicy: original,
-          });
+        await db.insert(companies).values({
+          id: companyId,
+          name: "Policy fixture",
+          issuePrefix: `P${companyId.slice(0, 6)}`,
+        });
+        await db.insert(issues).values({
+          id: issueId,
+          companyId,
+          title: "Review limit fixture",
+          executionPolicy: original,
+        });
         const edited = buildExecutionPolicy({
           existingPolicy: original,
           reviewerValues: [],

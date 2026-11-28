@@ -64,13 +64,11 @@ const support = external
         currentRunId = randomUUID(),
         leaseId = randomUUID();
       const actionId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Workspace repair API",
-          issuePrefix: `W${companyId.slice(0, 7)}`,
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Workspace repair API",
+        issuePrefix: `W${companyId.slice(0, 7)}`,
+      });
       await db.insert(agents).values([
         {
           id: originalAgentId,
@@ -90,23 +88,21 @@ const support = external
       const ownerId = options.conversationReset
         ? originalAgentId
         : currentAgentId;
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Preserve changed task",
-          status: "in_progress",
-          assigneeAgentId: options.noCurrentOwner ? null : ownerId,
-          ...(options.conversationReset
-            ? {
-                conversationAgentId: originalAgentId,
-                conversationUserId: "fixture-board",
-                conversationState: "active",
-                conversationSessionGeneration: 2,
-              }
-            : {}),
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Preserve changed task",
+        status: "in_progress",
+        assigneeAgentId: options.noCurrentOwner ? null : ownerId,
+        ...(options.conversationReset
+          ? {
+              conversationAgentId: originalAgentId,
+              conversationUserId: "fixture-board",
+              conversationState: "active",
+              conversationSessionGeneration: 2,
+            }
+          : {}),
+      });
       const workspaceRestoreRecovery = {
         schema: LEGACY_WORKSPACE_RECOVERY_SCHEMA,
         leaseIds: [leaseId],
@@ -168,43 +164,39 @@ const support = external
           }),
         },
       });
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          id: actionId,
-          companyId,
-          sourceIssueId: issueId,
-          kind: "active_run_watchdog",
-          cause: "legacy_execution_requires_reconciliation",
-          ownerType: "board",
-          returnOwnerAgentId: originalAgentId,
-          fingerprint: `legacy-execution:${sourceRunId}`,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Repair the retained workspace before continuing.",
-          evidence: {
-            runId: sourceRunId,
-            workspaceRestoreFailure: "restore_failed",
-            workspaceRestoreRecovery,
-            automaticRecovery: { replay: "blocked" },
-          },
-        });
+      await db.insert(issueRecoveryActions).values({
+        id: actionId,
+        companyId,
+        sourceIssueId: issueId,
+        kind: "active_run_watchdog",
+        cause: "legacy_execution_requires_reconciliation",
+        ownerType: "board",
+        returnOwnerAgentId: originalAgentId,
+        fingerprint: `legacy-execution:${sourceRunId}`,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Repair the retained workspace before continuing.",
+        evidence: {
+          runId: sourceRunId,
+          workspaceRestoreFailure: "restore_failed",
+          workspaceRestoreRecovery,
+          automaticRecovery: { replay: "blocked" },
+        },
+      });
       const newerId = options.newerAction ? randomUUID() : null;
       if (newerId)
-        await db
-          .insert(issueRecoveryActions)
-          .values({
-            id: newerId,
-            companyId,
-            sourceIssueId: issueId,
-            kind: "configuration_validation",
-            cause: "configuration_incomplete",
-            ownerType: "board",
-            status: "active",
-            fingerprint: `newer:${currentRunId}`,
-            nextAction: "Review the current configuration.",
-            evidence: { runId: currentRunId },
-          });
+        await db.insert(issueRecoveryActions).values({
+          id: newerId,
+          companyId,
+          sourceIssueId: issueId,
+          kind: "configuration_validation",
+          cause: "configuration_incomplete",
+          ownerType: "board",
+          status: "active",
+          fingerprint: `newer:${currentRunId}`,
+          nextAction: "Review the current configuration.",
+          evidence: { runId: currentRunId },
+        });
       const [issueBefore] = await db
         .select()
         .from(issues)
@@ -492,15 +484,13 @@ const support = external
         const foreignTaskId =
           scenario === "other_task" ? randomUUID() : other.issueId;
         if (scenario === "other_task")
-          await db
-            .insert(issues)
-            .values({
-              id: foreignTaskId,
-              companyId: f.companyId,
-              title: "Other task",
-              status: "todo",
-              assigneeAgentId: f.originalAgentId,
-            });
+          await db.insert(issues).values({
+            id: foreignTaskId,
+            companyId: f.companyId,
+            title: "Other task",
+            status: "todo",
+            assigneeAgentId: f.originalAgentId,
+          });
         if (scenario !== "wrong_decision_run")
           await db
             .update(heartbeatRuns)

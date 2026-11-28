@@ -97,12 +97,21 @@ const GMAIL_TOOLS = [
   tool("g-read", "gmail.read", "read", "Read message", "conn-gmail"),
   tool("g-send", "gmail.send", "write", "Send message", "conn-gmail"),
 ];
-const SLACK_TOOLS = [tool("s-list", "slack.list", "read", "List channels", "conn-slack")];
+const SLACK_TOOLS = [
+  tool("s-list", "slack.list", "read", "List channels", "conn-slack"),
+];
 
-function connection(id: string, name: string, installs: InstallState): ToolConnection {
+function connection(
+  id: string,
+  name: string,
+  installs: InstallState,
+): ToolConnection {
   const rows = [
     ...(installs.onAll ? [{ targetType: "company", targetId: COMPANY }] : []),
-    ...[...installs.agentIds].map((targetId) => ({ targetType: "agent", targetId })),
+    ...[...installs.agentIds].map((targetId) => ({
+      targetType: "agent",
+      targetId,
+    })),
   ].map((r, i) => ({
     id: `${id}-install-${i}`,
     companyId: COMPANY,
@@ -137,7 +146,10 @@ function PanelHarness({
   install: InstallState;
   capabilities?: ToolConnectionCapabilities;
 }) {
-  const [access, setAccess] = useState<AccessDraft>({ mode: "all", agentIds: new Set() });
+  const [access, setAccess] = useState<AccessDraft>({
+    mode: "all",
+    agentIds: new Set(),
+  });
   return (
     <div className="mx-auto max-w-3xl bg-background p-6">
       <PermissionsPanel
@@ -174,19 +186,13 @@ export const AppDetailAgentsIPick: Story = {
 
 export const AppDetailAnyAgent: Story = {
   name: "1 · App detail — Any agent",
-  render: () => (
-    <PanelHarness
-      install={{ onAll: true, agentIds: new Set() }}
-    />
-  ),
+  render: () => <PanelHarness install={{ onAll: true, agentIds: new Set() }} />,
 };
 
 export const AppDetailNoAgentsYet: Story = {
   name: "1 · App detail — no agents yet",
   render: () => (
-    <PanelHarness
-      install={{ onAll: false, agentIds: new Set() }}
-    />
+    <PanelHarness install={{ onAll: false, agentIds: new Set() }} />
   ),
 };
 
@@ -223,30 +229,52 @@ export const AppDetailMemberWithoutCompanyInstall: Story = {
 function SeededAgentTools() {
   const allowed = [...GMAIL_TOOLS, SLACK_TOOLS[0]];
   const connections = [
-    connection("conn-gmail", "Gmail", { onAll: false, agentIds: new Set(["a-sage"]) }),
+    connection("conn-gmail", "Gmail", {
+      onAll: false,
+      agentIds: new Set(["a-sage"]),
+    }),
     connection("conn-slack", "Slack", { onAll: false, agentIds: new Set() }),
   ];
   const client = useMemo(() => {
     const c = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false } },
+      defaultOptions: {
+        queries: {
+          staleTime: Infinity,
+          gcTime: Infinity,
+          retry: false,
+          refetchOnMount: false,
+        },
+      },
     });
-    c.setQueryData(queryKeys.tools.effectiveProfilesForAgent(COMPANY, "a-sage"), {
-      agentId: "a-sage",
-      profiles: [],
-      bindings: [],
-      allowedTools: allowed,
-      allowedToolNames: allowed.map((t) => t.toolName),
-      installedConnections: connections.filter((conn) => conn.id === "conn-gmail"),
-    });
+    c.setQueryData(
+      queryKeys.tools.effectiveProfilesForAgent(COMPANY, "a-sage"),
+      {
+        agentId: "a-sage",
+        profiles: [],
+        bindings: [],
+        allowedTools: allowed,
+        allowedToolNames: allowed.map((t) => t.toolName),
+        installedConnections: connections.filter(
+          (conn) => conn.id === "conn-gmail",
+        ),
+      },
+    );
     c.setQueryData(queryKeys.tools.connections(COMPANY), { connections });
-    c.setQueryData(queryKeys.tools.catalog("conn-gmail"), { catalog: GMAIL_TOOLS });
-    c.setQueryData(queryKeys.tools.catalog("conn-slack"), { catalog: SLACK_TOOLS });
+    c.setQueryData(queryKeys.tools.catalog("conn-gmail"), {
+      catalog: GMAIL_TOOLS,
+    });
+    c.setQueryData(queryKeys.tools.catalog("conn-slack"), {
+      catalog: SLACK_TOOLS,
+    });
     return c;
   }, []);
   return (
     <QueryClientProvider client={client}>
       <div className="mx-auto max-w-6xl bg-background p-6">
-        <AgentToolsTab agent={{ id: "a-sage", name: "Sage" } as never} companyId={COMPANY} />
+        <AgentToolsTab
+          agent={{ id: "a-sage", name: "Sage" } as never}
+          companyId={COMPANY}
+        />
       </div>
     </QueryClientProvider>
   );
@@ -285,7 +313,14 @@ function SeededAccessStep({
 }) {
   const client = useMemo(() => {
     const c = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false } },
+      defaultOptions: {
+        queries: {
+          staleTime: Infinity,
+          gcTime: Infinity,
+          retry: false,
+          refetchOnMount: false,
+        },
+      },
     });
     c.setQueryData(queryKeys.agents.list(COMPANY), AGENTS);
     return c;
@@ -306,7 +341,9 @@ function SeededAccessStep({
           installAgentIds={ids}
           setInstallAgentIds={setIds}
           capabilities={capabilities}
-          submitLabel={authKind === "oauth" ? "Continue to Gmail" : "Save and continue"}
+          submitLabel={
+            authKind === "oauth" ? "Continue to Gmail" : "Save and continue"
+          }
           continuesToProvider={authKind === "oauth"}
           onBack={() => {}}
           onContinue={() => {}}

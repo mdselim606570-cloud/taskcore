@@ -55,55 +55,47 @@ const support = external
       const sourceRunId = randomUUID(),
         leaseId = randomUUID(),
         actionId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Workspace repair",
-          issuePrefix: `W${companyId.slice(0, 6)}`,
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Worker",
-          role: "engineer",
-          adapterType: "claude_local",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Recover saved work",
-          status: "blocked",
-          assigneeAgentId: agentId,
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Workspace repair",
+        issuePrefix: `W${companyId.slice(0, 6)}`,
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Worker",
+        role: "engineer",
+        adapterType: "claude_local",
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Recover saved work",
+        status: "blocked",
+        assigneeAgentId: agentId,
+      });
       const workspaceRestoreRecovery = {
         schema: LEGACY_WORKSPACE_RECOVERY_SCHEMA,
         leaseIds: [leaseId],
       };
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: sourceRunId,
-          companyId,
-          agentId,
-          runtimeMode: "legacy",
-          status: "failed",
-          errorCode: "workspace_restore_failed",
-          contextSnapshot: { issueId },
-          finishedAt: new Date("2000-01-01T00:00:00Z"),
-          runnerProfileJson: {
-            adapterDispatch: { adapterType: "claude_local" },
-          },
-          resultJson: {
-            workspaceRestoreFailure: "restore_failed",
-            conversationContinuation: "continue_conversation_v1",
-            workspaceRestoreRecovery,
-          },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: sourceRunId,
+        companyId,
+        agentId,
+        runtimeMode: "legacy",
+        status: "failed",
+        errorCode: "workspace_restore_failed",
+        contextSnapshot: { issueId },
+        finishedAt: new Date("2000-01-01T00:00:00Z"),
+        runnerProfileJson: {
+          adapterDispatch: { adapterType: "claude_local" },
+        },
+        resultJson: {
+          workspaceRestoreFailure: "restore_failed",
+          conversationContinuation: "continue_conversation_v1",
+          workspaceRestoreRecovery,
+        },
+      });
       const identity = {
         id: leaseId,
         companyId,
@@ -124,26 +116,24 @@ const support = external
           }),
         },
       });
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          id: actionId,
-          companyId,
-          sourceIssueId: issueId,
-          kind: "active_run_watchdog",
-          cause: "legacy_execution_requires_reconciliation",
-          fingerprint: sourceRunId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction:
-            "Recover the missing workspace files and record repair evidence.",
-          evidence: {
-            runId: sourceRunId,
-            workspaceRestoreFailure: "restore_failed",
-            workspaceRestoreRecovery,
-            automaticRecovery: { replay: "blocked" },
-          },
-        });
+      await db.insert(issueRecoveryActions).values({
+        id: actionId,
+        companyId,
+        sourceIssueId: issueId,
+        kind: "active_run_watchdog",
+        cause: "legacy_execution_requires_reconciliation",
+        fingerprint: sourceRunId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction:
+          "Recover the missing workspace files and record repair evidence.",
+        evidence: {
+          runId: sourceRunId,
+          workspaceRestoreFailure: "restore_failed",
+          workspaceRestoreRecovery,
+          automaticRecovery: { replay: "blocked" },
+        },
+      });
       const decision: ExecutionReconciliation = {
         runId: sourceRunId,
         providerStopped: true,
@@ -178,16 +168,14 @@ const support = external
           .update(heartbeatRuns)
           .set({ status })
           .where(eq(heartbeatRuns.id, f.sourceRunId));
-        await db
-          .insert(issueComments)
-          .values({
-            id: commentId,
-            companyId: f.companyId,
-            issueId: f.issueId,
-            authorType: "user",
-            authorUserId: "board",
-            body: "/new",
-          });
+        await db.insert(issueComments).values({
+          id: commentId,
+          companyId: f.companyId,
+          issueId: f.issueId,
+          authorType: "user",
+          authorUserId: "board",
+          body: "/new",
+        });
         await db
           .update(issues)
           .set({
@@ -372,17 +360,15 @@ const support = external
         .update(heartbeatRuns)
         .set({ processPid: process.pid })
         .where(eq(heartbeatRuns.id, f.sourceRunId));
-      await db
-        .insert(environmentLeases)
-        .values({
-          companyId: f.companyId,
-          heartbeatRunId: f.sourceRunId,
-          provider: "local",
-          leasePolicy: "ephemeral",
-          status: "released",
-          releasedAt: new Date(),
-          cleanupStatus: "success",
-        });
+      await db.insert(environmentLeases).values({
+        companyId: f.companyId,
+        heartbeatRunId: f.sourceRunId,
+        provider: "local",
+        leasePolicy: "ephemeral",
+        status: "released",
+        releasedAt: new Date(),
+        cleanupStatus: "success",
+      });
       expect(
         await getExecutionBlocker(db, f.companyId, f.issueId),
       ).toMatchObject({

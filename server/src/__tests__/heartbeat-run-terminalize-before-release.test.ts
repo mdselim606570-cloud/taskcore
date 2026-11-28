@@ -393,18 +393,16 @@ describeEmbeddedPostgres(
           .insert(environments)
           .values({ name: `cleanup-${runId}`, driver: "sandbox" })
           .returning();
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId,
-            environmentId: environment.id,
-            heartbeatRunId: runId,
-            agentId,
-            provider,
-            providerLeaseId: "sandbox-owned",
-            status: "active",
-            leasePolicy: "ephemeral",
-          });
+        await db.insert(environmentLeases).values({
+          companyId,
+          environmentId: environment.id,
+          heartbeatRunId: runId,
+          agentId,
+          provider,
+          providerLeaseId: "sandbox-owned",
+          status: "active",
+          leasePolicy: "ephemeral",
+        });
         const releaseRunLeases = vi.fn(async () => []);
         const heartbeat = heartbeatService(db, {
           environmentRuntime: {

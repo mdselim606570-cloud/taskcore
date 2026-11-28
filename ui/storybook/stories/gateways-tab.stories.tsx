@@ -14,7 +14,8 @@ const POPULATED: ToolMcpGatewayWithTokens[] = [
     companyId: COMPANY,
     name: "Engineering inbox",
     slug: "engineering-inbox",
-    description: "Shared MCP endpoint for the engineering org's editors and IDEs.",
+    description:
+      "Shared MCP endpoint for the engineering org's editors and IDEs.",
     status: "active",
     profileId: "profile-eng",
     agentId: null,
@@ -92,7 +93,9 @@ const POPULATED: ToolMcpGatewayWithTokens[] = [
             },
           },
         },
-        notes: ["Edit ~/Library/Application Support/Claude/claude_desktop_config.json"],
+        notes: [
+          "Edit ~/Library/Application Support/Claude/claude_desktop_config.json",
+        ],
       },
       {
         client: "vscode",
@@ -156,7 +159,8 @@ const POPULATED: ToolMcpGatewayWithTokens[] = [
     agentId: null,
     projectId: null,
     issueId: null,
-    endpointPath: "/api/mcp/gateways/legacy-very-long-slug-for-overflow-testing-of-the-mono-chip-on-mobile-and-desktop",
+    endpointPath:
+      "/api/mcp/gateways/legacy-very-long-slug-for-overflow-testing-of-the-mono-chip-on-mobile-and-desktop",
     metadata: null,
     createdByAgentId: null,
     createdByUserId: "user-dotta",
@@ -184,7 +188,12 @@ const POPULATED: ToolMcpGatewayWithTokens[] = [
 function seededClient(gateways: ToolMcpGatewayWithTokens[]) {
   const c = new QueryClient({
     defaultOptions: {
-      queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false },
+      queries: {
+        staleTime: Infinity,
+        gcTime: Infinity,
+        retry: false,
+        refetchOnMount: false,
+      },
     },
   });
   c.setQueryData(["tools", "gateways", COMPANY], { gateways });

@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Issue } from "@taskcore/shared";
-import { IssueMonitorBanner, IssueMonitorComposerStrip } from "@/components/IssueMonitorBanner";
+import {
+  IssueMonitorBanner,
+  IssueMonitorComposerStrip,
+} from "@/components/IssueMonitorBanner";
 import { IssueProperties } from "@/components/IssueProperties";
 import {
   storybookExecutionWorkspaces,
@@ -8,11 +11,14 @@ import {
   storybookIssues,
 } from "../fixtures/taskcoreData";
 
-const issueDocumentSummaries = storybookIssueDocuments.map(({ body: _body, ...summary }) => summary);
+const issueDocumentSummaries = storybookIssueDocuments.map(
+  ({ body: _body, ...summary }) => summary,
+);
 
 const baseIssue: Issue = {
   ...storybookIssues[0]!,
-  planDocument: storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
+  planDocument:
+    storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
   documentSummaries: issueDocumentSummaries,
   currentExecutionWorkspace: storybookExecutionWorkspaces[0]!,
 };
@@ -26,7 +32,11 @@ const monitoredIssue: Issue = {
   monitorNotes: "Polling Greptile for completed analysis.",
   monitorAttemptCount: 2,
   executionPolicy: {
-    ...(baseIssue.executionPolicy ?? { mode: "normal", commentRequired: true, stages: [] }),
+    ...(baseIssue.executionPolicy ?? {
+      mode: "normal",
+      commentRequired: true,
+      stages: [],
+    }),
     monitor: {
       nextCheckAt: inFiveMinutes().toISOString(),
       notes: "Polling Greptile for completed analysis.",
@@ -45,7 +55,11 @@ const triggeredIssue: Issue = {
   monitorAttemptCount: 3,
   monitorNotes: "Greptile review was checked and needs another pass.",
   executionPolicy: {
-    ...(baseIssue.executionPolicy ?? { mode: "normal", commentRequired: true, stages: [] }),
+    ...(baseIssue.executionPolicy ?? {
+      mode: "normal",
+      commentRequired: true,
+      stages: [],
+    }),
   },
   executionState: {
     ...(baseIssue.executionState ?? {
@@ -71,7 +85,11 @@ const clearedIssue: Issue = {
   monitorAttemptCount: 0,
   monitorNotes: null,
   executionPolicy: {
-    ...(baseIssue.executionPolicy ?? { mode: "normal", commentRequired: true, stages: [] }),
+    ...(baseIssue.executionPolicy ?? {
+      mode: "normal",
+      commentRequired: true,
+      stages: [],
+    }),
   },
   executionState: {
     ...(baseIssue.executionState ?? {
@@ -118,12 +136,16 @@ const executionStateStub = baseIssue.executionState ?? {
   lastDecisionOutcome: null,
 };
 
-type StoryMonitor = NonNullable<NonNullable<Issue["executionState"]>["monitor"]>;
+type StoryMonitor = NonNullable<
+  NonNullable<Issue["executionState"]>["monitor"]
+>;
 
 function withMonitor(monitor: StoryMonitor | null): Issue {
   return {
     ...baseIssue,
-    monitorNextCheckAt: monitor?.nextCheckAt ? new Date(monitor.nextCheckAt) : null,
+    monitorNextCheckAt: monitor?.nextCheckAt
+      ? new Date(monitor.nextCheckAt)
+      : null,
     monitorAttemptCount: monitor?.attemptCount ?? 0,
     executionState: { ...executionStateStub, monitor },
     scheduledRetry: null,
@@ -214,17 +236,26 @@ function MonitorSurfaceStories() {
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Pinned top banner — retrying (attempt 3)
         </div>
-        <IssueMonitorBanner issue={retryingMonitorIssue} onCheckNow={() => undefined} />
+        <IssueMonitorBanner
+          issue={retryingMonitorIssue}
+          onCheckNow={() => undefined}
+        />
 
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Pinned top banner — due now
         </div>
-        <IssueMonitorBanner issue={dueNowMonitorIssue} onCheckNow={() => undefined} />
+        <IssueMonitorBanner
+          issue={dueNowMonitorIssue}
+          onCheckNow={() => undefined}
+        />
 
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Pinned top banner — overdue (warning tone)
         </div>
-        <IssueMonitorBanner issue={overdueMonitorIssue} onCheckNow={() => undefined} />
+        <IssueMonitorBanner
+          issue={overdueMonitorIssue}
+          onCheckNow={() => undefined}
+        />
 
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Pinned top banner — cleared / none (renders nothing)
@@ -248,7 +279,10 @@ function MonitorSurfaceStories() {
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Composer strip — overdue
         </div>
-        <IssueMonitorComposerStrip issue={overdueMonitorIssue} onCheckNow={() => undefined} />
+        <IssueMonitorComposerStrip
+          issue={overdueMonitorIssue}
+          onCheckNow={() => undefined}
+        />
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">

@@ -118,14 +118,12 @@ suite("task project repository provisioning", () => {
     await instanceSettingsService(db).updateExperimental({
       enableIsolatedWorkspaces: true,
     });
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Email company",
-        issuePrefix: `E${companyId.slice(0, 6)}`,
-        defaultResponsibleUserId: "responsible-user",
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Email company",
+      issuePrefix: `E${companyId.slice(0, 6)}`,
+      defaultResponsibleUserId: "responsible-user",
+    });
     await db
       .insert(projects)
       .values({ id: projectId, companyId, name: "Onboarding" });
@@ -134,27 +132,23 @@ suite("task project repository provisioning", () => {
       await mkdir(source, { recursive: true });
       await writeFile(path.join(source, "reference.txt"), id);
       await db.insert(projects).values({ id, companyId, name: id });
-      await db
-        .insert(projectWorkspaces)
-        .values({
-          id: randomUUID(),
-          companyId,
-          projectId: id,
-          name: "Reference",
-          sourceType: "local_path",
-          cwd: source,
-          isPrimary: true,
-        });
-    }
-    await db
-      .insert(environments)
-      .values({
-        id: environmentId,
-        name: "Email sandbox",
-        driver: "sandbox",
-        status: "active",
-        config: { provider: "fake", image: "fake:test" },
+      await db.insert(projectWorkspaces).values({
+        id: randomUUID(),
+        companyId,
+        projectId: id,
+        name: "Reference",
+        sourceType: "local_path",
+        cwd: source,
+        isPrimary: true,
       });
+    }
+    await db.insert(environments).values({
+      id: environmentId,
+      name: "Email sandbox",
+      driver: "sandbox",
+      status: "active",
+      config: { provider: "fake", image: "fake:test" },
+    });
     await db.insert(agents).values({
       id: agentId,
       companyId,
@@ -271,14 +265,12 @@ suite("task project repository provisioning", () => {
       .from(agents)
       .where(eq(agents.id, agentId));
     const reassignedAgentId = randomUUID();
-    await db
-      .insert(agents)
-      .values({
-        ...originalAgent,
-        id: reassignedAgentId,
-        name: "Next agent",
-        status: "idle",
-      });
+    await db.insert(agents).values({
+      ...originalAgent,
+      id: reassignedAgentId,
+      name: "Next agent",
+      status: "idle",
+    });
     await db
       .update(issues)
       .set({ status: "todo", assigneeAgentId: reassignedAgentId })
@@ -340,14 +332,12 @@ suite("task project repository provisioning", () => {
         enableIsolatedWorkspaces: true,
         enableIsolatedWorkspacesByDefault: true,
       });
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Research",
-          issuePrefix: `R${companyId.slice(0, 6)}`,
-          defaultResponsibleUserId: "responsible-user",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Research",
+        issuePrefix: `R${companyId.slice(0, 6)}`,
+        defaultResponsibleUserId: "responsible-user",
+      });
       await db.insert(projects).values({
         id: projectId,
         companyId,
@@ -385,19 +375,17 @@ suite("task project repository provisioning", () => {
           isPrimary: true,
         });
       }
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Researcher",
-          role: "engineer",
-          status: "idle",
-          adapterType: "codex_local",
-          adapterConfig: {},
-          runtimeConfig: {},
-          permissions: {},
-        });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Researcher",
+        role: "engineer",
+        status: "idle",
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      });
       await db.insert(issues).values({
         id: issueId,
         companyId,
@@ -510,22 +498,18 @@ suite("task project repository provisioning", () => {
       );
       await writeFile(path.join(source, "README.md"), "preserved dirty work");
       await writeFile(path.join(source, "private.secret"), "must not copy");
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Bootstrap recovery",
-          issuePrefix: `R${companyId.slice(0, 6)}`,
-          defaultResponsibleUserId: "responsible-user",
-        });
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId,
-          name: "Local source",
-          status: "in_progress",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Bootstrap recovery",
+        issuePrefix: `R${companyId.slice(0, 6)}`,
+        defaultResponsibleUserId: "responsible-user",
+      });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId,
+        name: "Local source",
+        status: "in_progress",
+      });
       await db.insert(projectWorkspaces).values([
         {
           id: randomUUID(),
@@ -548,29 +532,25 @@ suite("task project repository provisioning", () => {
           isPrimary: false,
         },
       ]);
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Test",
-          role: "engineer",
-          status: "idle",
-          adapterType: "codex_local",
-          adapterConfig: {},
-          runtimeConfig: {},
-          permissions: {},
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          projectId,
-          title: "Recover startup and use existing work",
-          status: "todo",
-          assigneeAgentId: agentId,
-        });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Test",
+        role: "engineer",
+        status: "idle",
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        projectId,
+        title: "Recover startup and use existing work",
+        status: "todo",
+        assigneeAgentId: agentId,
+      });
       let inject = true;
       const canonicalSource = await realpath(source);
       const scheduler = createWorkspaceGitOperationScheduler();
@@ -759,46 +739,38 @@ suite("task project repository provisioning", () => {
           isPrimary: index === 0,
         });
       }
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Repo test",
-          issuePrefix: `R${companyId.slice(0, 6)}`,
-          defaultResponsibleUserId: "responsible-user",
-        });
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId,
-          name: "Multi-repo",
-          status: "in_progress",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Repo test",
+        issuePrefix: `R${companyId.slice(0, 6)}`,
+        defaultResponsibleUserId: "responsible-user",
+      });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId,
+        name: "Multi-repo",
+        status: "in_progress",
+      });
       await db.insert(projectWorkspaces).values(repositoryRows);
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Test",
-          role: "engineer",
-          status: "idle",
-          adapterType: "codex_local",
-          adapterConfig: {},
-          runtimeConfig: {},
-          permissions: {},
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          projectId,
-          title: "Use project repositories",
-          status: "todo",
-          assigneeAgentId: agentId,
-        });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Test",
+        role: "engineer",
+        status: "idle",
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        projectId,
+        title: "Use project repositories",
+        status: "todo",
+        assigneeAgentId: agentId,
+      });
       const run = await heartbeat.wakeup(agentId, {
         source: "on_demand",
         triggerDetail: "manual",

@@ -46,7 +46,8 @@ vi.mock("../api/approvals", () => ({
 }));
 
 vi.mock("../api/access", async () => {
-  const actual = await vi.importActual<typeof import("../api/access")>("../api/access");
+  const actual =
+    await vi.importActual<typeof import("../api/access")>("../api/access");
   return {
     ...actual,
     accessApi: {
@@ -65,7 +66,9 @@ vi.mock("../api/dashboard", () => ({
 }));
 
 vi.mock("../api/execution-workspaces", () => ({
-  executionWorkspacesApi: { listSummaries: apiMocks.executionWorkspaceSummaries },
+  executionWorkspacesApi: {
+    listSummaries: apiMocks.executionWorkspaceSummaries,
+  },
 }));
 
 vi.mock("../api/issues", () => ({
@@ -149,7 +152,9 @@ import {
 
 vi.mock("@/lib/router", () => ({
   Link: ({ children, className, ...props }: ComponentProps<"a">) => (
-    <a className={className} {...props}>{children}</a>
+    <a className={className} {...props}>
+      {children}
+    </a>
   ),
   useLocation: () => routerMock.location,
   useNavigate: () => routerMock.navigate,
@@ -357,8 +362,14 @@ function resetInboxApiMocks() {
   apiMocks.issuesList.mockResolvedValue([]);
   apiMocks.issuesCount.mockResolvedValue({ count: 0 });
   apiMocks.issueLabels.mockResolvedValue([]);
-  apiMocks.archiveFromInbox.mockResolvedValue({ id: "issue-1", archivedAt: new Date() });
-  apiMocks.unarchiveFromInbox.mockResolvedValue({ id: "issue-1", archivedAt: new Date() });
+  apiMocks.archiveFromInbox.mockResolvedValue({
+    id: "issue-1",
+    archivedAt: new Date(),
+  });
+  apiMocks.unarchiveFromInbox.mockResolvedValue({
+    id: "issue-1",
+    archivedAt: new Date(),
+  });
   apiMocks.agentsList.mockResolvedValue([]);
   apiMocks.heartbeatRunsList.mockResolvedValue([]);
   apiMocks.liveRunsForCompany.mockResolvedValue([]);
@@ -386,36 +397,89 @@ describe("Inbox toolbar", () => {
     container.remove();
   });
 
-  it.each([
-    { tab: "mine", userId: "user-1", visible: ["own-failure"], hidden: ["other-failure", "unowned-failure"] },
-    { tab: "mine", userId: "user-2", visible: ["other-failure"], hidden: ["own-failure", "unowned-failure"] },
-    { tab: "mine", userId: "local-board", visible: ["unowned-failure"], hidden: ["own-failure", "other-failure"] },
-    { tab: "mine", userId: null, visible: [], hidden: ["own-failure", "other-failure", "unowned-failure"] },
-    { tab: "all", userId: "user-1", visible: ["own-failure", "other-failure", "unowned-failure"], hidden: [] },
-  ].flatMap((scenario) => [true, false].map((streamlined) => ({ ...scenario, streamlined }))))(
+  it.each(
+    [
+      {
+        tab: "mine",
+        userId: "user-1",
+        visible: ["own-failure"],
+        hidden: ["other-failure", "unowned-failure"],
+      },
+      {
+        tab: "mine",
+        userId: "user-2",
+        visible: ["other-failure"],
+        hidden: ["own-failure", "unowned-failure"],
+      },
+      {
+        tab: "mine",
+        userId: "local-board",
+        visible: ["unowned-failure"],
+        hidden: ["own-failure", "other-failure"],
+      },
+      {
+        tab: "mine",
+        userId: null,
+        visible: [],
+        hidden: ["own-failure", "other-failure", "unowned-failure"],
+      },
+      {
+        tab: "all",
+        userId: "user-1",
+        visible: ["own-failure", "other-failure", "unowned-failure"],
+        hidden: [],
+      },
+    ].flatMap((scenario) =>
+      [true, false].map((streamlined) => ({ ...scenario, streamlined })),
+    ),
+  )(
     "scopes failed runs on $tab for $userId (streamlined=$streamlined)",
     async ({ tab, userId, visible, hidden, streamlined }) => {
-      apiMocks.experimentalSettings.mockResolvedValue({ enableIsolatedWorkspaces: false, enableStreamlinedUi: streamlined });
+      apiMocks.experimentalSettings.mockResolvedValue({
+        enableIsolatedWorkspaces: false,
+        enableStreamlinedUi: streamlined,
+      });
       routerMock.location.pathname = `/inbox/${tab}`;
-      apiMocks.authSession.mockResolvedValue(userId ? { user: { id: userId }, session: { userId } } : null);
+      apiMocks.authSession.mockResolvedValue(
+        userId ? { user: { id: userId }, session: { userId } } : null,
+      );
       apiMocks.heartbeatRunsList.mockResolvedValue([
-        createFailedRun({ id: "own-failure", agentId: "agent-1", responsibleUserId: "user-1" }),
-        createFailedRun({ id: "other-failure", agentId: "agent-2", responsibleUserId: "user-2", status: "timed_out" }),
+        createFailedRun({
+          id: "own-failure",
+          agentId: "agent-1",
+          responsibleUserId: "user-1",
+        }),
+        createFailedRun({
+          id: "other-failure",
+          agentId: "agent-2",
+          responsibleUserId: "user-2",
+          status: "timed_out",
+        }),
         createFailedRun({ id: "unowned-failure", agentId: "agent-3" }),
       ]);
       const queryClient = new QueryClient({
-        defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: 0 } },
+        defaultOptions: {
+          queries: { retry: false, staleTime: Infinity, gcTime: 0 },
+        },
       });
       const root = createRoot(container);
       try {
         await act(async () => {
-          root.render(<QueryClientProvider client={queryClient}><Inbox /></QueryClientProvider>);
+          root.render(
+            <QueryClientProvider client={queryClient}>
+              <Inbox />
+            </QueryClientProvider>,
+          );
         });
         await vi.waitFor(() => {
           expect(apiMocks.heartbeatRunsList).toHaveBeenCalled();
           expect(queryClient.isFetching()).toBe(0);
-          for (const id of visible) expect(container.querySelector(`a[to$="/runs/${id}"]`)).not.toBeNull();
-          for (const id of hidden) expect(container.querySelector(`a[to$="/runs/${id}"]`)).toBeNull();
+          for (const id of visible)
+            expect(
+              container.querySelector(`a[to$="/runs/${id}"]`),
+            ).not.toBeNull();
+          for (const id of hidden)
+            expect(container.querySelector(`a[to$="/runs/${id}"]`)).toBeNull();
         });
       } finally {
         act(() => root.unmount());
@@ -431,10 +495,17 @@ describe("Inbox toolbar", () => {
       enableStreamlinedUi: false,
     });
     apiMocks.issuesList.mockResolvedValue([
-      createIssue({ id: "legacy-row", identifier: "PAP-1904", title: "Legacy inbox task" }),
+      createIssue({
+        id: "legacy-row",
+        identifier: "PAP-1904",
+        title: "Legacy inbox task",
+      }),
     ]);
     localStorage.setItem(
-      taskCollectionPreferencesStorageKey({ companyId: "company-1", collectionKey: "inbox" }),
+      taskCollectionPreferencesStorageKey({
+        companyId: "company-1",
+        collectionKey: "inbox",
+      }),
       JSON.stringify({
         version: 1,
         companyId: "company-1",
@@ -456,13 +527,19 @@ describe("Inbox toolbar", () => {
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.textContent).toContain("Legacy inbox task"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Legacy inbox task"),
+    );
 
-    expect(container.querySelector('[data-slot="collection-toolbar"]')).toBeNull();
-    expect(container.querySelector('[role="toolbar"][aria-label="Inbox controls"]')).toBeNull();
+    expect(
+      container.querySelector('[data-slot="collection-toolbar"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[role="toolbar"][aria-label="Inbox controls"]'),
+    ).toBeNull();
     expect(container.textContent).toContain("Mine");
     expect(container.querySelector('[data-slot="task-row"]')).toBeNull();
-    const issueLink = container.querySelector('[data-inbox-issue-link]');
+    const issueLink = container.querySelector("[data-inbox-issue-link]");
     // Production reads the legacy Inbox column key and must ignore the
     // Streamlined collection envelope above when the experiment is disabled.
     expect(issueLink?.parentElement?.textContent).toContain("PAP-1904");
@@ -472,7 +549,9 @@ describe("Inbox toolbar", () => {
 
   it("does not render external-object summaries in inbox rows", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    const issue = createIssue({ title: "Inbox row without external object column" });
+    const issue = createIssue({
+      title: "Inbox row without external object column",
+    });
     apiMocks.issuesList.mockResolvedValue([issue]);
     externalObjectMocks.summaries.set(issue.id, {
       total: 1,
@@ -497,7 +576,9 @@ describe("Inbox toolbar", () => {
       expect(container.textContent).toContain(issue.title);
     });
 
-    expect(container.querySelector('[aria-label^="External objects:"]')).toBeNull();
+    expect(
+      container.querySelector('[aria-label^="External objects:"]'),
+    ).toBeNull();
 
     act(() => root.unmount());
   });
@@ -528,14 +609,23 @@ describe("Inbox toolbar", () => {
     });
 
     const rowFor = (text: string) =>
-      [...container.querySelectorAll("[data-inbox-item]")]
-        .find((row) => row.textContent?.includes(text));
+      [...container.querySelectorAll("[data-inbox-item]")].find((row) =>
+        row.textContent?.includes(text),
+      );
 
-    for (const text of ["Hire Agent: New teammate", "Failed run", "Jordan Example"]) {
+    for (const text of [
+      "Hire Agent: New teammate",
+      "Failed run",
+      "Jordan Example",
+    ]) {
       const row = rowFor(text);
       expect(row, `missing inbox row for ${text}`).toBeDefined();
-      expect(row?.querySelector('button[aria-label="Mark as read"]')).not.toBeNull();
-      const archiveButton = row?.querySelector<HTMLButtonElement>('button[aria-label="Archive"]');
+      expect(
+        row?.querySelector('button[aria-label="Mark as read"]'),
+      ).not.toBeNull();
+      const archiveButton = row?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Archive"]',
+      );
       expect(archiveButton).not.toBeNull();
       expect(archiveButton?.className).toContain("opacity-0");
       expect(archiveButton?.className).toContain("group-hover:opacity-100");
@@ -543,8 +633,12 @@ describe("Inbox toolbar", () => {
     }
 
     const approvalRow = rowFor("Hire Agent: New teammate");
-    const approvalActions = [...(approvalRow?.querySelectorAll("button") ?? [])]
-      .filter((button) => button.textContent === "Approve" || button.textContent === "Reject");
+    const approvalActions = [
+      ...(approvalRow?.querySelectorAll("button") ?? []),
+    ].filter(
+      (button) =>
+        button.textContent === "Approve" || button.textContent === "Reject",
+    );
     expect(approvalActions.length).toBeGreaterThanOrEqual(2);
     approvalActions.forEach((button) => {
       expect(button.className).toContain("h-8");
@@ -597,9 +691,14 @@ describe("Inbox toolbar", () => {
       return root;
     };
     const parentToggle = () => {
-      const parentRow = Array.from(container.querySelectorAll("[data-inbox-item]"))
-        .find((row) => row.textContent?.includes(parent.title));
-      return parentRow?.querySelector<HTMLButtonElement>('button[data-slot="icon-button"]') ?? null;
+      const parentRow = Array.from(
+        container.querySelectorAll("[data-inbox-item]"),
+      ).find((row) => row.textContent?.includes(parent.title));
+      return (
+        parentRow?.querySelector<HTMLButtonElement>(
+          'button[data-slot="icon-button"]',
+        ) ?? null
+      );
     };
 
     let root = await mountInbox();
@@ -607,30 +706,49 @@ describe("Inbox toolbar", () => {
       expect(container.textContent).toContain(child.title);
       expect(container.textContent).toContain(grandchild.title);
       const taskRowFor = (title: string) =>
-        Array.from(container.querySelectorAll('[data-slot="task-row"]'))
-          .find((row) => row.textContent?.includes(title));
+        Array.from(container.querySelectorAll('[data-slot="task-row"]')).find(
+          (row) => row.textContent?.includes(title),
+        );
       const childTaskRow = taskRowFor(child.title);
       const grandchildTaskRow = taskRowFor(grandchild.title);
-      expect(childTaskRow?.querySelectorAll('[data-slot="task-row-tree-guide"]')).toHaveLength(1);
-      expect(childTaskRow?.querySelector('button[aria-label="Collapse sub-tasks"]')).not.toBeNull();
-      expect(grandchildTaskRow?.querySelectorAll('[data-slot="task-row-tree-guide"]')).toHaveLength(2);
-      expect(grandchildTaskRow?.querySelector('[data-slot="task-row-disclosure-spacer"]')).not.toBeNull();
+      expect(
+        childTaskRow?.querySelectorAll('[data-slot="task-row-tree-guide"]'),
+      ).toHaveLength(1);
+      expect(
+        childTaskRow?.querySelector('button[aria-label="Collapse sub-tasks"]'),
+      ).not.toBeNull();
+      expect(
+        grandchildTaskRow?.querySelectorAll(
+          '[data-slot="task-row-tree-guide"]',
+        ),
+      ).toHaveLength(2);
+      expect(
+        grandchildTaskRow?.querySelector(
+          '[data-slot="task-row-disclosure-spacer"]',
+        ),
+      ).not.toBeNull();
 
       await act(async () => {
-        parentToggle()?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        parentToggle()?.dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
       });
       await vi.waitFor(() => {
         expect(container.textContent).not.toContain(child.title);
         expect(container.textContent).not.toContain(grandchild.title);
       });
-      expect(JSON.parse(localStorage.getItem(storageKey) ?? "[]")).toEqual([parent.id]);
+      expect(JSON.parse(localStorage.getItem(storageKey) ?? "[]")).toEqual([
+        parent.id,
+      ]);
 
       act(() => root.unmount());
       root = await mountInbox();
       expect(container.textContent).not.toContain(child.title);
 
       await act(async () => {
-        parentToggle()?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        parentToggle()?.dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
       });
       await vi.waitFor(() => {
         expect(container.textContent).toContain(child.title);
@@ -663,13 +781,19 @@ describe("Inbox toolbar", () => {
       );
     });
 
-    expect(container.querySelector('input[placeholder="Search inbox…"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="inbox-blocked-tab-badge"]')).toBeNull();
+    expect(
+      container.querySelector('input[placeholder="Search inbox…"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="inbox-blocked-tab-badge"]'),
+    ).toBeNull();
     expect(container.querySelector('button[title="Filter"]')).not.toBeNull();
     expect(container.querySelector('button[title="Group"]')).not.toBeNull();
     expect(container.querySelector('button[title="Columns"]')).not.toBeNull();
     expect(container.querySelector('button[title="Sort"]')).not.toBeNull();
-    expect(container.querySelector('button[title="Enable parent-child nesting"]')).toBeNull();
+    expect(
+      container.querySelector('button[title="Enable parent-child nesting"]'),
+    ).toBeNull();
     expect(container.textContent).not.toContain("Mark all as read");
 
     act(() => {
@@ -693,12 +817,24 @@ describe("Inbox toolbar", () => {
         );
       });
 
-      const toolbar = container.querySelector('[data-slot="collection-toolbar"]');
+      const toolbar = container.querySelector(
+        '[data-slot="collection-toolbar"]',
+      );
       expect(toolbar?.getAttribute("aria-label")).toBe("Inbox controls");
-      expect(toolbar?.querySelector('[data-slot="collection-toolbar-context"]')).not.toBeNull();
-      expect(toolbar?.querySelector('[data-slot="collection-toolbar-search"] input[placeholder="Search inbox…"]')).not.toBeNull();
-      expect(toolbar?.querySelector('[data-slot="collection-toolbar-controls"]')).not.toBeNull();
-      expect(container.querySelectorAll('input[placeholder="Search inbox…"]')).toHaveLength(1);
+      expect(
+        toolbar?.querySelector('[data-slot="collection-toolbar-context"]'),
+      ).not.toBeNull();
+      expect(
+        toolbar?.querySelector(
+          '[data-slot="collection-toolbar-search"] input[placeholder="Search inbox…"]',
+        ),
+      ).not.toBeNull();
+      expect(
+        toolbar?.querySelector('[data-slot="collection-toolbar-controls"]'),
+      ).not.toBeNull();
+      expect(
+        container.querySelectorAll('input[placeholder="Search inbox…"]'),
+      ).toHaveLength(1);
 
       act(() => root.unmount());
       container.replaceChildren();
@@ -707,11 +843,14 @@ describe("Inbox toolbar", () => {
 
   it("explains that live-run filtering is different from active task statuses", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    localStorage.setItem("taskcore:inbox:filters:company-1", JSON.stringify({
-      allCategoryFilter: "everything",
-      allApprovalFilter: "all",
-      issueFilters: { liveOnly: true },
-    }));
+    localStorage.setItem(
+      "taskcore:inbox:filters:company-1",
+      JSON.stringify({
+        allCategoryFilter: "everything",
+        allApprovalFilter: "all",
+        issueFilters: { liveOnly: true },
+      }),
+    );
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
     });
@@ -725,12 +864,18 @@ describe("Inbox toolbar", () => {
       );
     });
 
-    expect(container.querySelector('[data-testid="inbox-filter-scope-feedback"]')?.textContent)
-      .toBe("Live runs only — tasks currently connected to an agent run.");
+    expect(
+      container.querySelector('[data-testid="inbox-filter-scope-feedback"]')
+        ?.textContent,
+    ).toBe("Live runs only — tasks currently connected to an agent run.");
     const migrated = JSON.parse(
-      localStorage.getItem("taskcore:task-collection:v1:company-1:inbox") ?? "null",
+      localStorage.getItem("taskcore:task-collection:v1:company-1:inbox") ??
+        "null",
     ) as { companyId?: string; collectionKey?: string } | null;
-    expect(migrated).toMatchObject({ companyId: "company-1", collectionKey: "inbox" });
+    expect(migrated).toMatchObject({
+      companyId: "company-1",
+      collectionKey: "inbox",
+    });
 
     act(() => root.unmount());
   });
@@ -739,11 +884,30 @@ describe("Inbox toolbar", () => {
     routerMock.location.pathname = "/inbox/mine";
     const now = new Date();
     const localNoon = (daysAgo: number) =>
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 12, 0, 0);
+      new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - daysAgo,
+        12,
+        0,
+        0,
+      );
     apiMocks.issuesList.mockResolvedValue([
-      createIssue({ id: "today", title: "Today task", lastActivityAt: localNoon(0) }),
-      createIssue({ id: "yesterday", title: "Yesterday task", lastActivityAt: localNoon(1) }),
-      createIssue({ id: "earlier", title: "Earlier task", lastActivityAt: localNoon(3) }),
+      createIssue({
+        id: "today",
+        title: "Today task",
+        lastActivityAt: localNoon(0),
+      }),
+      createIssue({
+        id: "yesterday",
+        title: "Yesterday task",
+        lastActivityAt: localNoon(1),
+      }),
+      createIssue({
+        id: "earlier",
+        title: "Earlier task",
+        lastActivityAt: localNoon(3),
+      }),
     ]);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
@@ -757,17 +921,31 @@ describe("Inbox toolbar", () => {
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.textContent).toContain("Earlier task"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Earlier task"),
+    );
 
-    const separators = [...container.querySelectorAll('[data-testid="inbox-date-group"]')];
-    expect(separators.map((node) => node.textContent?.trim()))
-      .toEqual(["Today", "Yesterday", "Earlier"]);
-    expect(separators.every((separator) => (
-      separator.querySelectorAll("[data-date-group-rule]").length === 2
-    ))).toBe(true);
-    expect(separators.every((separator) => (
-      separator.querySelector("[data-date-group-label]")?.classList.contains("text-muted-foreground/70")
-    ))).toBe(true);
+    const separators = [
+      ...container.querySelectorAll('[data-testid="inbox-date-group"]'),
+    ];
+    expect(separators.map((node) => node.textContent?.trim())).toEqual([
+      "Today",
+      "Yesterday",
+      "Earlier",
+    ]);
+    expect(
+      separators.every(
+        (separator) =>
+          separator.querySelectorAll("[data-date-group-rule]").length === 2,
+      ),
+    ).toBe(true);
+    expect(
+      separators.every((separator) =>
+        separator
+          .querySelector("[data-date-group-label]")
+          ?.classList.contains("text-muted-foreground/70"),
+      ),
+    ).toBe(true);
 
     act(() => root.unmount());
   });
@@ -789,10 +967,25 @@ describe("Inbox toolbar", () => {
     );
     const now = new Date();
     const localNoon = (daysAgo: number) =>
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 12, 0, 0);
+      new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - daysAgo,
+        12,
+        0,
+        0,
+      );
     apiMocks.issuesList.mockResolvedValue([
-      createIssue({ id: "today", title: "Today task", lastActivityAt: localNoon(0) }),
-      createIssue({ id: "earlier", title: "Earlier task", lastActivityAt: localNoon(3) }),
+      createIssue({
+        id: "today",
+        title: "Today task",
+        lastActivityAt: localNoon(0),
+      }),
+      createIssue({
+        id: "earlier",
+        title: "Earlier task",
+        lastActivityAt: localNoon(3),
+      }),
     ]);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
@@ -806,36 +999,53 @@ describe("Inbox toolbar", () => {
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.textContent).toContain("Earlier task"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Earlier task"),
+    );
 
-    expect(container.querySelector('[data-testid="inbox-date-group"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="inbox-date-group"]'),
+    ).toBeNull();
 
     act(() => root.unmount());
   });
 
   it("shows the resolved isolated workspace name in canonical task metadata", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    localStorage.setItem("taskcore:inbox:issue-columns", JSON.stringify(["status", "id", "workspace", "updated"]));
-    apiMocks.experimentalSettings.mockResolvedValue({ enableIsolatedWorkspaces: true });
-    apiMocks.executionWorkspaceSummaries.mockResolvedValue([{
-      id: "execution-workspace-1",
-      name: "Workspace Aurora",
-      mode: "isolated_workspace",
-      projectWorkspaceId: "project-workspace-1",
-    }]);
-    apiMocks.projectsList.mockResolvedValue([{
-      id: "project-1",
-      name: "Launch",
-      color: null,
-      workspaces: [{ id: "project-workspace-1", name: "Main" }],
-      executionWorkspacePolicy: { defaultProjectWorkspaceId: "project-workspace-1" },
-      primaryWorkspace: null,
-    }]);
-    apiMocks.issuesList.mockResolvedValue([createIssue({
-      projectId: "project-1",
-      executionWorkspaceId: "execution-workspace-1",
-      title: "Workspace-aware task",
-    })]);
+    localStorage.setItem(
+      "taskcore:inbox:issue-columns",
+      JSON.stringify(["status", "id", "workspace", "updated"]),
+    );
+    apiMocks.experimentalSettings.mockResolvedValue({
+      enableIsolatedWorkspaces: true,
+    });
+    apiMocks.executionWorkspaceSummaries.mockResolvedValue([
+      {
+        id: "execution-workspace-1",
+        name: "Workspace Aurora",
+        mode: "isolated_workspace",
+        projectWorkspaceId: "project-workspace-1",
+      },
+    ]);
+    apiMocks.projectsList.mockResolvedValue([
+      {
+        id: "project-1",
+        name: "Launch",
+        color: null,
+        workspaces: [{ id: "project-workspace-1", name: "Main" }],
+        executionWorkspacePolicy: {
+          defaultProjectWorkspaceId: "project-workspace-1",
+        },
+        primaryWorkspace: null,
+      },
+    ]);
+    apiMocks.issuesList.mockResolvedValue([
+      createIssue({
+        projectId: "project-1",
+        executionWorkspaceId: "execution-workspace-1",
+        title: "Workspace-aware task",
+      }),
+    ]);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
     });
@@ -850,24 +1060,36 @@ describe("Inbox toolbar", () => {
     });
     // Workspace metadata resolves independently of the task list.
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-slot="task-row"]')?.textContent).toContain("Workspace Aurora");
+      expect(
+        container.querySelector('[data-slot="task-row"]')?.textContent,
+      ).toContain("Workspace Aurora");
     });
 
     const taskRow = container.querySelector('[data-slot="task-row"]');
-    const identifier = taskRow?.querySelector('[data-slot="task-row-identifier"]');
-    const timestamp = taskRow?.querySelector('[data-slot="task-row-timestamp"]');
+    const identifier = taskRow?.querySelector(
+      '[data-slot="task-row-identifier"]',
+    );
+    const timestamp = taskRow?.querySelector(
+      '[data-slot="task-row-timestamp"]',
+    );
     expect(taskRow?.textContent).toContain("Workspace Aurora");
     expect(identifier?.textContent).toBe("PAP-904");
     expect(timestamp).not.toBeNull();
-    if (!identifier || !timestamp) throw new Error("Expected canonical identifier and timestamp columns");
-    expect(identifier.compareDocumentPosition(timestamp) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    if (!identifier || !timestamp)
+      throw new Error("Expected canonical identifier and timestamp columns");
+    expect(
+      identifier.compareDocumentPosition(timestamp) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
 
     act(() => root.unmount());
   });
 
   it("hides workspace grouping when isolated workspaces are disabled", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    apiMocks.experimentalSettings.mockResolvedValue({ enableIsolatedWorkspaces: false });
+    apiMocks.experimentalSettings.mockResolvedValue({
+      enableIsolatedWorkspaces: false,
+    });
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 0 } },
@@ -882,14 +1104,18 @@ describe("Inbox toolbar", () => {
       );
     });
 
-    const groupButton = container.querySelector<HTMLButtonElement>('button[title="Group"]');
+    const groupButton = container.querySelector<HTMLButtonElement>(
+      'button[title="Group"]',
+    );
     expect(groupButton).not.toBeNull();
 
     await act(async () => {
       groupButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
-    const groupOptions = Array.from(document.body.querySelectorAll("button")).map((button) => button.textContent);
+    const groupOptions = Array.from(
+      document.body.querySelectorAll("button"),
+    ).map((button) => button.textContent);
     expect(groupOptions).not.toContain("Workspace");
 
     act(() => {
@@ -917,16 +1143,14 @@ describe("Inbox toolbar", () => {
       expect(apiMocks.issuesList).toHaveBeenCalledTimes(3);
     });
 
-    expect(apiMocks.issuesList.mock.calls.map((call) => call[1]?.includeLiveDescendantSummary)).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect(apiMocks.issuesList.mock.calls.map((call) => call[1]?.limit)).toEqual([
-      500,
-      500,
-      500,
-    ]);
+    expect(
+      apiMocks.issuesList.mock.calls.map(
+        (call) => call[1]?.includeLiveDescendantSummary,
+      ),
+    ).toEqual([true, true, true]);
+    expect(
+      apiMocks.issuesList.mock.calls.map((call) => call[1]?.limit),
+    ).toEqual([500, 500, 500]);
 
     act(() => {
       root.unmount();
@@ -935,8 +1159,16 @@ describe("Inbox toolbar", () => {
 
   it("paints row hover via CSS only, without moving React selection state", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    const issueA = createIssue({ id: "issue-a", identifier: "PAP-1001", title: "First inbox row" });
-    const issueB = createIssue({ id: "issue-b", identifier: "PAP-1002", title: "Second inbox row" });
+    const issueA = createIssue({
+      id: "issue-a",
+      identifier: "PAP-1001",
+      title: "First inbox row",
+    });
+    const issueB = createIssue({
+      id: "issue-b",
+      identifier: "PAP-1002",
+      title: "Second inbox row",
+    });
     apiMocks.issuesList.mockResolvedValue([issueA, issueB]);
 
     const queryClient = new QueryClient({
@@ -952,7 +1184,9 @@ describe("Inbox toolbar", () => {
       );
     });
     await vi.waitFor(() => {
-      expect(container.querySelectorAll("[data-inbox-item]").length).toBeGreaterThanOrEqual(2);
+      expect(
+        container.querySelectorAll("[data-inbox-item]").length,
+      ).toBeGreaterThanOrEqual(2);
     });
 
     const rows = container.querySelectorAll("[data-inbox-item]");
@@ -960,7 +1194,8 @@ describe("Inbox toolbar", () => {
     // The hover wash lives on the IssueRow root band (the overlay link's
     // parent), not the overlay link itself.
     const bandOf = (row: Element): HTMLElement | null =>
-      row.querySelector<HTMLAnchorElement>("a[data-inbox-issue-link]")?.parentElement ?? null;
+      row.querySelector<HTMLAnchorElement>("a[data-inbox-issue-link]")
+        ?.parentElement ?? null;
 
     // Nothing selected before hover — both rows show the hover-accent class.
     expect(bandOf(rows[0]!)?.className).toContain("hover:bg-accent/50");
@@ -1020,8 +1255,10 @@ describe("Inbox toolbar", () => {
     });
 
     const rows = Array.from(container.querySelectorAll("[data-inbox-item]"));
-    const rowFor = (text: string) => rows.find((row) => row.textContent?.includes(text));
-    const markReadButton = (row: Element) => row.querySelector('button[aria-label="Mark as read"]');
+    const rowFor = (text: string) =>
+      rows.find((row) => row.textContent?.includes(text));
+    const markReadButton = (row: Element) =>
+      row.querySelector('button[aria-label="Mark as read"]');
     // The canonical spacer reserves the disclosure column on every leaf row.
     const hasLeadingSpacer = (row: Element) =>
       !!row.querySelector('[data-slot="task-row-disclosure-spacer"]');
@@ -1043,7 +1280,9 @@ describe("Inbox toolbar", () => {
     expect(unreadSlot?.className).toContain("absolute");
     // Only the unread row carries the dot button; the read slot is empty.
     expect(markReadButton(unreadSlot!)).not.toBeNull();
-    expect(readSlot?.querySelector('button[aria-label="Mark as read"]')).toBeNull();
+    expect(
+      readSlot?.querySelector('button[aria-label="Mark as read"]'),
+    ).toBeNull();
     expect(hasLeadingSpacer(unreadRow)).toBe(true);
 
     // Read rows keep the same spacer, so both rows line up.
@@ -1056,9 +1295,21 @@ describe("Inbox toolbar", () => {
 
   it("keeps hover→j/k selection in sync after the list reshapes (PAP-9679)", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    const issueA = createIssue({ id: "issue-a", identifier: "PAP-2001", title: "Sync row A" });
-    const issueB = createIssue({ id: "issue-b", identifier: "PAP-2002", title: "Sync row B" });
-    const issueC = createIssue({ id: "issue-c", identifier: "PAP-2003", title: "Sync row C" });
+    const issueA = createIssue({
+      id: "issue-a",
+      identifier: "PAP-2001",
+      title: "Sync row A",
+    });
+    const issueB = createIssue({
+      id: "issue-b",
+      identifier: "PAP-2002",
+      title: "Sync row B",
+    });
+    const issueC = createIssue({
+      id: "issue-c",
+      identifier: "PAP-2003",
+      title: "Sync row C",
+    });
     apiMocks.issuesList.mockResolvedValue([issueA, issueB, issueC]);
 
     const queryClient = new QueryClient({
@@ -1069,7 +1320,8 @@ describe("Inbox toolbar", () => {
     // Canonical task rows put the selected wash on the root band (the overlay
     // link's parent); find the row with the standalone selected utility.
     const bandOf = (row: Element): HTMLElement | null =>
-      row.querySelector<HTMLAnchorElement>("a[data-inbox-issue-link]")?.parentElement ?? null;
+      row.querySelector<HTMLAnchorElement>("a[data-inbox-issue-link]")
+        ?.parentElement ?? null;
     const selectedRowIndex = () =>
       [...container.querySelectorAll("[data-inbox-item]")].findIndex((row) =>
         bandOf(row)?.className.split(/\s+/).includes("bg-accent/50"),
@@ -1084,7 +1336,9 @@ describe("Inbox toolbar", () => {
         );
       });
       await vi.waitFor(() => {
-        expect(container.querySelectorAll("[data-inbox-item]").length).toBeGreaterThanOrEqual(3);
+        expect(
+          container.querySelectorAll("[data-inbox-item]").length,
+        ).toBeGreaterThanOrEqual(3);
       });
 
       // Pointer physically moves, then hovers the middle row (index 1).
@@ -1092,13 +1346,19 @@ describe("Inbox toolbar", () => {
         window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
         const rows = container.querySelectorAll("[data-inbox-item]");
         rows[1]!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        rows[1]!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+        rows[1]!.dispatchEvent(
+          new MouseEvent("mouseenter", { bubbles: false }),
+        );
       });
 
       // A poll reshapes the list (row B's title changes → new nav array) before
       // the keypress. This is what used to null the hovered index and strand
       // j/k back at the top.
-      apiMocks.issuesList.mockResolvedValue([issueA, { ...issueB, title: "Sync row B (updated)" }, issueC]);
+      apiMocks.issuesList.mockResolvedValue([
+        issueA,
+        { ...issueB, title: "Sync row B (updated)" },
+        issueC,
+      ]);
       await act(async () => {
         await queryClient.invalidateQueries();
       });
@@ -1109,7 +1369,9 @@ describe("Inbox toolbar", () => {
       // j must continue from the hovered row (index 1) → index 2, not jump to
       // the top of the list.
       await act(async () => {
-        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "j", bubbles: true }),
+        );
       });
       expect(selectedRowIndex()).toBe(2);
     } finally {
@@ -1157,9 +1419,15 @@ describe("Inbox toolbar", () => {
         return [];
       });
 
-    const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
     const setVisibility = (state: DocumentVisibilityState) => {
-      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => state,
+      });
     };
     let nowValue = base + 1_000_000;
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowValue);
@@ -1173,7 +1441,9 @@ describe("Inbox toolbar", () => {
         );
       });
       await vi.waitFor(() => {
-        expect(container.querySelectorAll("[data-inbox-item]").length).toBeGreaterThanOrEqual(3);
+        expect(
+          container.querySelectorAll("[data-inbox-item]").length,
+        ).toBeGreaterThanOrEqual(3);
       });
       expect(orderOf()).toEqual(["A", "B", "C"]);
 
@@ -1210,7 +1480,11 @@ describe("Inbox toolbar", () => {
     } finally {
       nowSpy.mockRestore();
       if (visibilityDescriptor) {
-        Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+        Object.defineProperty(
+          document,
+          "visibilityState",
+          visibilityDescriptor,
+        );
       } else {
         setVisibility("visible");
       }
@@ -1222,12 +1496,22 @@ describe("Inbox toolbar", () => {
 
   it("keeps other issue archive controls enabled while one archive is pending", async () => {
     routerMock.location.pathname = "/inbox/mine";
-    const issueA = createIssue({ id: "issue-a", identifier: "PAP-1001", title: "First inbox row" });
-    const issueB = createIssue({ id: "issue-b", identifier: "PAP-1002", title: "Second inbox row" });
+    const issueA = createIssue({
+      id: "issue-a",
+      identifier: "PAP-1001",
+      title: "First inbox row",
+    });
+    const issueB = createIssue({
+      id: "issue-b",
+      identifier: "PAP-1002",
+      title: "Second inbox row",
+    });
     apiMocks.issuesList.mockResolvedValue([issueA, issueB]);
     const archiveA = createDeferred<{ id: string; archivedAt: Date }>();
     apiMocks.archiveFromInbox.mockImplementation((id: string) =>
-      id === "issue-a" ? archiveA.promise : Promise.resolve({ id, archivedAt: new Date() }),
+      id === "issue-a"
+        ? archiveA.promise
+        : Promise.resolve({ id, archivedAt: new Date() }),
     );
 
     const queryClient = new QueryClient({
@@ -1248,12 +1532,16 @@ describe("Inbox toolbar", () => {
     });
 
     const initialArchiveButtons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('button[aria-label="Archive"]'),
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Archive"]',
+      ),
     );
     expect(initialArchiveButtons.length).toBeGreaterThanOrEqual(2);
 
     await act(async () => {
-      initialArchiveButtons[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      initialArchiveButtons[0]!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
     });
 
     await vi.waitFor(() => {
@@ -1269,7 +1557,9 @@ describe("Inbox toolbar", () => {
     expect(remainingArchiveButton?.disabled).toBe(false);
 
     await act(async () => {
-      remainingArchiveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      remainingArchiveButton!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
     });
 
     await vi.waitFor(() => {
@@ -1310,11 +1600,15 @@ describe("Inbox toolbar", () => {
       expect(container.textContent).toContain("Archived inbox row");
     });
 
-    const archiveButton = container.querySelector<HTMLButtonElement>('button[aria-label="Archive"]');
+    const archiveButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Archive"]',
+    );
     expect(archiveButton).not.toBeNull();
 
     await act(async () => {
-      archiveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      archiveButton!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
     });
     await vi.waitFor(() => {
       expect(apiMocks.archiveFromInbox).toHaveBeenCalledWith("issue-a");
@@ -1361,10 +1655,14 @@ describe("Inbox toolbar", () => {
         expect(container.textContent).toContain("Undoable inbox row");
       });
 
-      const archiveButton = container.querySelector<HTMLButtonElement>('button[aria-label="Archive"]');
+      const archiveButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Archive"]',
+      );
       expect(archiveButton).not.toBeNull();
       await act(async () => {
-        archiveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        archiveButton!.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true }),
+        );
       });
       await vi.waitFor(() => {
         expect(container.textContent).not.toContain("Undoable inbox row");
@@ -1372,7 +1670,9 @@ describe("Inbox toolbar", () => {
       });
 
       await act(async () => {
-        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true }));
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "u", bubbles: true }),
+        );
       });
       await vi.waitFor(() => {
         expect(apiMocks.unarchiveFromInbox).toHaveBeenCalledWith("issue-a");
@@ -1446,21 +1746,28 @@ describe("InboxIssueMetaLeading", () => {
     });
 
     // The status glyph is an <svg> coloured from its --status-task-icon-* var.
-    const statusIcon = Array.from(container.querySelectorAll("svg")).find((svg) =>
-      (svg.getAttribute("style") ?? "").includes("--status-task-icon"),
+    const statusIcon = Array.from(container.querySelectorAll("svg")).find(
+      (svg) => (svg.getAttribute("style") ?? "").includes("--status-task-icon"),
     );
-    const liveBadge = container.querySelector('span[class*="px-1.5"][class*="bg-blue-500/10"]');
+    const liveBadge = container.querySelector(
+      'span[class*="px-1.5"][class*="bg-blue-500/10"]',
+    );
     const liveBadgeLabel = Array.from(container.querySelectorAll("span")).find(
       // The pill chassis is a Badge (itself a span with textContent "Live");
       // the label is the inner span without the rounded-full chassis class.
-      (node) => node.textContent === "Live" && node.className.includes("text-") && !node.className.includes("rounded-full"),
+      (node) =>
+        node.textContent === "Live" &&
+        node.className.includes("text-") &&
+        !node.className.includes("rounded-full"),
     );
     const liveDot = container.querySelector('span[class*="bg-blue-500"]');
     const pulseRing = container.querySelector('span[class*="animate-pulse"]');
 
     expect(statusIcon).not.toBeUndefined();
     // Status accent stays visible — not neutralized to muted.
-    expect(statusIcon?.getAttribute("class") ?? "").not.toContain("!text-muted-foreground");
+    expect(statusIcon?.getAttribute("class") ?? "").not.toContain(
+      "!text-muted-foreground",
+    );
     expect(liveBadge).not.toBeNull();
     expect(liveBadge?.className).toContain("bg-blue-500/10");
     expect(liveBadgeLabel).not.toBeNull();
@@ -1575,7 +1882,13 @@ describe("InboxGroupHeader", () => {
     const root = createRoot(container);
 
     act(() => {
-      root.render(<InboxGroupHeader label="Primary workspace (default)" collapsible collapsed={false} />);
+      root.render(
+        <InboxGroupHeader
+          label="Primary workspace (default)"
+          collapsible
+          collapsed={false}
+        />,
+      );
     });
 
     const button = container.querySelector("button");
@@ -1594,7 +1907,9 @@ describe("InboxGroupHeader", () => {
     const root = createRoot(container);
 
     act(() => {
-      root.render(<InboxGroupHeader label="Feature Branch" collapsible collapsed />);
+      root.render(
+        <InboxGroupHeader label="Feature Branch" collapsible collapsed />,
+      );
     });
 
     const button = container.querySelector("button");

@@ -309,9 +309,9 @@ function ConfigEditor({
             ]}
           />
           <p className="text-xs text-muted-foreground">
-            To block merging, require <strong>Taskcore Review</strong> from
-            this GitHub App in your repository’s ruleset. Saving here does not
-            change GitHub rules.
+            To block merging, require <strong>Taskcore Review</strong> from this
+            GitHub App in your repository’s ruleset. Saving here does not change
+            GitHub rules.
           </p>
         </Group>
         <details className="space-y-4 rounded-lg border border-border p-4">
@@ -946,7 +946,11 @@ export function GitHubChatPreview({
                       conversation. PR events can ask the same agent to review
                       changes.
                     </Heading>
-                    <GitHubSetupPrompt instanceUrl={import.meta.env.VITE_TASKCORE_INSTANCE_URL ?? ""} />
+                    <GitHubSetupPrompt
+                      instanceUrl={
+                        import.meta.env.VITE_TASKCORE_INSTANCE_URL ?? ""
+                      }
+                    />
                     <Select
                       disabled={draft.connected}
                       label="Taskcore agent"
@@ -964,7 +968,17 @@ export function GitHubChatPreview({
                       <strong>{draft.agent}</strong>. Linked people use their
                       Taskcore permissions.
                     </Notice>
-                    <GitHubAgentTrustWarning agent={{ name: draft.agent, permissions: { trustPreset: draft.agent === "Code Reviewer" ? "low_trust_review" : "standard" } }} />
+                    <GitHubAgentTrustWarning
+                      agent={{
+                        name: draft.agent,
+                        permissions: {
+                          trustPreset:
+                            draft.agent === "Code Reviewer"
+                              ? "low_trust_review"
+                              : "standard",
+                        },
+                      }}
+                    />
                     {footer("Continue", () => go(1))}
                   </>
                 )}
@@ -1547,9 +1561,9 @@ export function GitHubChatPreview({
           {dialog === "account-auth" && (
             <div className="space-y-4">
               <p className="text-sm">
-                Continue through Taskcore’s existing personal GitHub sign-in.
-                On return, Taskcore verifies your GitHub account before you
-                confirm the link.
+                Continue through Taskcore’s existing personal GitHub sign-in. On
+                return, Taskcore verifies your GitHub account before you confirm
+                the link.
               </p>
               <Button
                 onClick={() => {

@@ -10,7 +10,9 @@ import type { StatusCard } from "@taskcore/shared";
 import { StatusCardTile } from "./StatusCardTile";
 import type { StatusCardView } from "./types";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 if (!HTMLElement.prototype.hasPointerCapture) {
   Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
@@ -21,10 +23,18 @@ if (!HTMLElement.prototype.hasPointerCapture) {
 
 // Keep the tile deterministic: the streaming hook is exercised elsewhere.
 vi.mock("@/components/useSummaryDraftStream", () => ({
-  useSummaryDraftStream: () => ({ runId: null, statusLine: null, draft: null, draftClosed: false, hasStream: false }),
+  useSummaryDraftStream: () => ({
+    runId: null,
+    statusLine: null,
+    draft: null,
+    draftClosed: false,
+    hasStream: false,
+  }),
 }));
 vi.mock("@/components/MarkdownBody", () => ({
-  MarkdownBody: ({ children }: { children: string }) => <div data-testid="markdown-body">{children}</div>,
+  MarkdownBody: ({ children }: { children: string }) => (
+    <div data-testid="markdown-body">{children}</div>
+  ),
 }));
 
 function baseCard(overrides: Partial<StatusCardView>): StatusCardView {
@@ -71,12 +81,18 @@ function baseCard(overrides: Partial<StatusCardView>): StatusCardView {
     createdAt: "2026-07-22T09:00:00.000Z",
     updatedAt: "2026-07-22T11:00:00.000Z",
   };
-  return { ...card, summaryBody: "All on track. Next: review the deep-link fix, then merge.", ...overrides };
+  return {
+    ...card,
+    summaryBody: "All on track. Next: review the deep-link fix, then merge.",
+    ...overrides,
+  };
 }
 
 let container: HTMLDivElement;
 let root: Root;
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
 
 function render(node: ReactNode) {
   flushSync(() => {
@@ -90,7 +106,12 @@ function render(node: ReactNode) {
 
 const noop = () => {};
 
-function tile(card: StatusCardView, handlers: Partial<Record<"onOpen" | "onRefresh" | "onRecompile", () => void>> = {}) {
+function tile(
+  card: StatusCardView,
+  handlers: Partial<
+    Record<"onOpen" | "onRefresh" | "onRecompile", () => void>
+  > = {},
+) {
   return (
     <StatusCardTile
       card={card}
@@ -121,7 +142,9 @@ describe("StatusCardTile lifecycle rendering", () => {
     render(tile(baseCard({ state: "active", pendingChangeCount: 0 })));
     const el = container.querySelector('[data-testid="status-card-tile"]');
     expect(el?.getAttribute("data-lifecycle")).toBe("fresh");
-    expect(container.querySelector('[data-testid="markdown-body"]')?.textContent).toContain("All on track");
+    expect(
+      container.querySelector('[data-testid="markdown-body"]')?.textContent,
+    ).toContain("All on track");
     expect(container.textContent).toContain("every 15m if changed");
   });
 
@@ -130,12 +153,21 @@ describe("StatusCardTile lifecycle rendering", () => {
     expect(container.querySelector('[data-lifecycle="stale"]')).toBeTruthy();
     expect(container.textContent).toContain("5 changes since last update");
     // Stale keeps the last good summary visible (never blank).
-    expect(container.querySelector('[data-testid="markdown-body"]')).toBeTruthy();
+    expect(
+      container.querySelector('[data-testid="markdown-body"]'),
+    ).toBeTruthy();
   });
 
   it("renders a compiling card (setup in flight) with a live spinner and a link to the setup task, no Run now", () => {
     render(
-      tile(baseCard({ state: "compiling", title: null, summaryBody: null, generatingIssueId: "issue-setup" })),
+      tile(
+        baseCard({
+          state: "compiling",
+          title: null,
+          summaryBody: null,
+          generatingIssueId: "issue-setup",
+        }),
+      ),
     );
     const el = container.querySelector('[data-lifecycle="compiling"]');
     expect(el).toBeTruthy();
@@ -147,16 +179,24 @@ describe("StatusCardTile lifecycle rendering", () => {
     const link = container.querySelector('a[href="/issues/issue-setup"]');
     expect(link?.textContent).toContain("View setup task");
     // …and "Run now" is not offered while the run is live (no duplicate/race).
-    expect([...container.querySelectorAll("button")].some((b) => b.textContent?.includes("Run now"))).toBe(false);
+    expect(
+      [...container.querySelectorAll("button")].some((b) =>
+        b.textContent?.includes("Run now"),
+      ),
+    ).toBe(false);
   });
 
   it("renders an updating card with the delta banner and keeps the old summary", () => {
-    render(tile(baseCard({ generatingIssueId: "issue-9", pendingChangeCount: 3 })));
+    render(
+      tile(baseCard({ generatingIssueId: "issue-9", pendingChangeCount: 3 })),
+    );
     expect(container.querySelector('[data-lifecycle="updating"]')).toBeTruthy();
     expect(container.textContent).toContain("Integrating 3 changes");
     const link = container.querySelector('a[href="/issues/issue-9"]');
     expect(link?.textContent).toContain("View update task");
-    expect(container.querySelector('[data-testid="markdown-body"]')?.textContent).toContain("All on track");
+    expect(
+      container.querySelector('[data-testid="markdown-body"]')?.textContent,
+    ).toContain("All on track");
   });
 
   it("renders an error card with retry/details and the last good summary", () => {
@@ -169,13 +209,17 @@ describe("StatusCardTile lifecycle rendering", () => {
 
   it("renders paused (budget) with a paused banner", () => {
     render(tile(baseCard({ state: "paused_budget" })));
-    expect(container.querySelector('[data-lifecycle="paused_budget"]')).toBeTruthy();
+    expect(
+      container.querySelector('[data-lifecycle="paused_budget"]'),
+    ).toBeTruthy();
     expect(container.textContent).toContain("Daily token cap reached");
   });
 
   it("renders paused (hours)", () => {
     render(tile(baseCard({ state: "paused_hours" })));
-    expect(container.querySelector('[data-lifecycle="paused_hours"]')).toBeTruthy();
+    expect(
+      container.querySelector('[data-lifecycle="paused_hours"]'),
+    ).toBeTruthy();
     expect(container.textContent).toContain("Outside active hours");
   });
 
@@ -188,16 +232,24 @@ describe("StatusCardTile lifecycle rendering", () => {
   it("opens the card when the tile body is clicked", () => {
     let opened = 0;
     render(tile(baseCard({}), { onOpen: () => (opened += 1) }));
-    const el = container.querySelector<HTMLElement>('[data-testid="status-card-tile"]');
-    flushSync(() => el?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const el = container.querySelector<HTMLElement>(
+      '[data-testid="status-card-tile"]',
+    );
+    flushSync(() =>
+      el?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
     expect(opened).toBe(1);
   });
 
   it("does not open the card when the actions menu trigger is clicked", () => {
     let opened = 0;
     render(tile(baseCard({}), { onOpen: () => (opened += 1) }));
-    const trigger = container.querySelector<HTMLElement>('[aria-label="Card actions"]');
-    flushSync(() => trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const trigger = container.querySelector<HTMLElement>(
+      '[aria-label="Card actions"]',
+    );
+    flushSync(() =>
+      trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
     expect(opened).toBe(0);
   });
 
@@ -206,15 +258,27 @@ describe("StatusCardTile lifecycle rendering", () => {
     let recompiled = 0;
     render(
       // generatingIssueId null → the first run stalled, so a manual re-kick is offered.
-      tile(baseCard({ state: "compiling", title: null, summaryBody: null, generatingIssueId: null }), {
-        onOpen: () => (opened += 1),
-        onRecompile: () => (recompiled += 1),
-      }),
+      tile(
+        baseCard({
+          state: "compiling",
+          title: null,
+          summaryBody: null,
+          generatingIssueId: null,
+        }),
+        {
+          onOpen: () => (opened += 1),
+          onRecompile: () => (recompiled += 1),
+        },
+      ),
     );
     expect(container.textContent).toContain("Setup didn’t finish");
-    const runButton = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Run now"));
+    const runButton = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Run now"),
+    );
     expect(runButton).toBeTruthy();
-    flushSync(() => runButton?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    flushSync(() =>
+      runButton?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
     expect(recompiled).toBe(1);
     expect(opened).toBe(0);
   });

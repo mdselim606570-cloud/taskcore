@@ -905,13 +905,11 @@ describe("agent routes adapter validation", () => {
       };
       const response = await requestApp(app, (baseUrl) =>
         mode === "create"
-          ? request(baseUrl)
-              .post("/api/companies/company-1/agents")
-              .send({
-                name: "Dot",
-                adapterType: "taskcore_runner",
-                adapterConfig: config,
-              })
+          ? request(baseUrl).post("/api/companies/company-1/agents").send({
+              name: "Dot",
+              adapterType: "taskcore_runner",
+              adapterConfig: config,
+            })
           : mode === "hire"
             ? request(baseUrl)
                 .post("/api/companies/company-1/agent-hires")

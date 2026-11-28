@@ -224,14 +224,12 @@ describe("GitHub source authorization", () => {
   it("distinguishes quota exhaustion from access denial", async () => {
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response("", {
-            status: 403,
-            headers: { "x-ratelimit-remaining": "0" },
-          }),
-        ),
+      vi.fn().mockResolvedValue(
+        new Response("", {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0" },
+        }),
+      ),
     );
     await expect(
       skillSourceGitHubReader(

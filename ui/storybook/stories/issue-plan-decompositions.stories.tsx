@@ -60,7 +60,10 @@ function HydratedSection({
 }) {
   const queryClient = useQueryClient();
   const [ready] = useState(() => {
-    queryClient.setQueryData(queryKeys.issues.acceptedPlanDecompositions(issueId), decompositions);
+    queryClient.setQueryData(
+      queryKeys.issues.acceptedPlanDecompositions(issueId),
+      decompositions,
+    );
     return true;
   });
 
@@ -122,8 +125,6 @@ export const InFlight: Story = {
 
 export const Completed: Story = {
   args: {
-    decompositions: [
-      buildDecomposition({}),
-    ],
+    decompositions: [buildDecomposition({})],
   },
 };

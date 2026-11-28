@@ -934,24 +934,20 @@ describeEmbeddedPostgres(
 
     it("allows the human-requested run through HTTP while rejecting attribution-only authority", async () => {
       const fixture = await seedLowTrustFixture(db);
-      await db
-        .insert(authUsers)
-        .values({
-          id: "board-user",
-          name: "Owner",
-          email: "owner@example.test",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: fixture.company.id,
-          principalType: "user",
-          principalId: "board-user",
-          membershipRole: "owner",
-          status: "active",
-        });
+      await db.insert(authUsers).values({
+        id: "board-user",
+        name: "Owner",
+        email: "owner@example.test",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await db.insert(companyMemberships).values({
+        companyId: fixture.company.id,
+        principalType: "user",
+        principalId: "board-user",
+        membershipRole: "owner",
+        status: "active",
+      });
       // The fixture already occupies the agent's sole execution slot. Let the
       // real board route enqueue work, then bind its queued run for HTTP checks.
       await db
@@ -1083,24 +1079,20 @@ describeEmbeddedPostgres(
 
     it("retains a board backlog assignment and rejects plugin-attributed wakes with forged board payloads", async () => {
       const fixture = await seedLowTrustFixture(db);
-      await db
-        .insert(authUsers)
-        .values({
-          id: "board-user",
-          name: "Owner",
-          email: "owner@example.test",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: fixture.company.id,
-          principalType: "user",
-          principalId: "board-user",
-          membershipRole: "owner",
-          status: "active",
-        });
+      await db.insert(authUsers).values({
+        id: "board-user",
+        name: "Owner",
+        email: "owner@example.test",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await db.insert(companyMemberships).values({
+        companyId: fixture.company.id,
+        principalType: "user",
+        principalId: "board-user",
+        membershipRole: "owner",
+        status: "active",
+      });
       await db
         .update(agents)
         .set({

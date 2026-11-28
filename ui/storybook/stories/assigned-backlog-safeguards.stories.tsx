@@ -7,15 +7,27 @@ import { IssueBlockedNotice } from "@/components/IssueBlockedNotice";
 import { IssueRow } from "@/components/IssueRow";
 import { storybookAgents, createIssue } from "../fixtures/taskcoreData";
 
-const codexAgent = storybookAgents.find((agent) => agent.id === "agent-codex") ?? storybookAgents[0]!;
-const qaAgent = storybookAgents.find((agent) => agent.id === "agent-qa") ?? storybookAgents[0]!;
+const codexAgent =
+  storybookAgents.find((agent) => agent.id === "agent-codex") ??
+  storybookAgents[0]!;
+const qaAgent =
+  storybookAgents.find((agent) => agent.id === "agent-qa") ??
+  storybookAgents[0]!;
 
-function StoryFrame({ title, children }: { title: string; children: ReactNode }) {
+function StoryFrame({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <main className="min-h-screen bg-background p-4 text-foreground sm:p-8">
       <div className="mx-auto max-w-5xl space-y-5">
         <div>
-          <div className="text-xs font-medium uppercase text-muted-foreground">Assigned-backlog UI safeguards</div>
+          <div className="text-xs font-medium uppercase text-muted-foreground">
+            Assigned-backlog UI safeguards
+          </div>
           <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
         </div>
         {children}
@@ -27,7 +39,9 @@ function StoryFrame({ title, children }: { title: string; children: ReactNode })
 function CreationFormPanel() {
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">A. Issue creation chip bar with intent note</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        A. Issue creation chip bar with intent note
+      </div>
 
       <div className="space-y-3 rounded-md border border-border/60 bg-background p-3">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -41,9 +55,12 @@ function CreationFormPanel() {
           </span>
         </div>
         <div className="space-y-1.5">
-          <div className="text-sm font-semibold">Fix flaky deploy step on the worker pipeline</div>
+          <div className="text-sm font-semibold">
+            Fix flaky deploy step on the worker pipeline
+          </div>
           <div className="text-xs text-muted-foreground">
-            Investigate the intermittent timeout the worker pipeline hit during the last release rehearsal.
+            Investigate the intermittent timeout the worker pipeline hit during
+            the last release rehearsal.
           </div>
         </div>
         <div className="flex items-center gap-1.5 border-t border-border pt-3 flex-wrap">
@@ -66,25 +83,35 @@ function CreationFormPanel() {
         <div className="flex items-start gap-2 rounded-md border border-amber-300/70 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
           <Flag className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
           <span className="leading-snug">
-            Assigning implies executable intent — leave status as <span className="font-medium">Backlog</span> only to deliberately park this. The assignee will not be woken until status moves to <span className="font-medium">Todo</span> or <span className="font-medium">In Progress</span>.
+            Assigning implies executable intent — leave status as{" "}
+            <span className="font-medium">Backlog</span> only to deliberately
+            park this. The assignee will not be woken until status moves to{" "}
+            <span className="font-medium">Todo</span> or{" "}
+            <span className="font-medium">In Progress</span>.
           </span>
         </div>
       </div>
 
       <div className="mt-4 rounded-md border border-border bg-popover p-1 text-xs">
-        <div className="px-2 pb-1 text-[10px] uppercase text-muted-foreground">Status options</div>
+        <div className="px-2 pb-1 text-[10px] uppercase text-muted-foreground">
+          Status options
+        </div>
         <div className="flex w-full items-start gap-2 rounded px-2 py-1.5 hover:bg-accent/50">
           <CircleDot className="h-3 w-3 mt-0.5 shrink-0 text-purple-500" />
           <span className="flex flex-col text-left leading-tight">
             <span>Backlog</span>
-            <span className="text-[10px] text-muted-foreground">Parked — assignee will not be woken</span>
+            <span className="text-[10px] text-muted-foreground">
+              Parked — assignee will not be woken
+            </span>
           </span>
         </div>
         <div className="flex w-full items-start gap-2 rounded bg-accent px-2 py-1.5">
           <CircleDot className="h-3 w-3 mt-0.5 shrink-0 text-blue-500" />
           <span className="flex flex-col text-left leading-tight">
             <span>Todo</span>
-            <span className="text-[10px] text-muted-foreground">Executable — assignee will be woken</span>
+            <span className="text-[10px] text-muted-foreground">
+              Executable — assignee will be woken
+            </span>
           </span>
         </div>
       </div>
@@ -95,7 +122,9 @@ function CreationFormPanel() {
 function AssignedBacklogNoticePanel() {
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">B. Issue panel banner — parked with assignee</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        B. Issue panel banner — parked with assignee
+      </div>
       <IssueAssignedBacklogNotice
         issueStatus="backlog"
         assigneeAgent={qaAgent}
@@ -118,7 +147,9 @@ function BlockedByParkedWorkPanel() {
   };
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">C. Parent issue blocked by parked work</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        C. Parent issue blocked by parked work
+      </div>
       <IssueBlockedNotice
         issueStatus="blocked"
         blockers={[parkedBlocker]}
@@ -140,7 +171,9 @@ function BlockedByParkedWorkPanel() {
 function ListRowsPanel() {
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-3 text-sm font-medium text-muted-foreground">D. Issue list row indicators</div>
+      <div className="mb-3 text-sm font-medium text-muted-foreground">
+        D. Issue list row indicators
+      </div>
       <div className="rounded-md border border-border">
         <IssueRow
           issue={createIssue({

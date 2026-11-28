@@ -81,22 +81,18 @@ describe("canonical instruction revisions", () => {
     actorId = randomUUID();
     userId = randomUUID();
     runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Instruction tests",
-        issuePrefix: randomUUID().slice(0, 8),
-      });
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Editor",
-        email: `${userId}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Instruction tests",
+      issuePrefix: randomUUID().slice(0, 8),
+    });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Editor",
+      email: `${userId}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     root = resolveManagedInstructionsRoot({
       id: agentId,
       companyId,
@@ -146,15 +142,13 @@ describe("canonical instruction revisions", () => {
         scope: { agentIds: [agentId] },
       },
     ]);
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId: actorId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId: actorId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     actor = {
       type: "agent",
       companyId,
@@ -211,15 +205,13 @@ describe("canonical instruction revisions", () => {
         );
       };
       await expect(read()).rejects.toMatchObject({ status: 403 });
-      await db
-        .insert(principalPermissionGrants)
-        .values({
-          companyId,
-          principalType: "user",
-          principalId: userId,
-          permissionKey: "agents:configure",
-          scope: { agentIds: [actorId] },
-        });
+      await db.insert(principalPermissionGrants).values({
+        companyId,
+        principalType: "user",
+        principalId: userId,
+        permissionKey: "agents:configure",
+        scope: { agentIds: [actorId] },
+      });
       await expect(read()).rejects.toMatchObject({ status: 403 });
     },
   );
@@ -260,15 +252,13 @@ describe("canonical instruction revisions", () => {
       };
       // The responsible user retains permission on the target throughout.
       await expect(access()).rejects.toMatchObject({ status: 403 });
-      await db
-        .insert(principalPermissionGrants)
-        .values({
-          companyId,
-          principalType: "agent",
-          principalId: actorId,
-          permissionKey: "agents:configure",
-          scope: { agentIds: [actorId] },
-        });
+      await db.insert(principalPermissionGrants).values({
+        companyId,
+        principalType: "agent",
+        principalId: actorId,
+        permissionKey: "agents:configure",
+        scope: { agentIds: [actorId] },
+      });
       await expect(access()).rejects.toMatchObject({ status: 403 });
       await db
         .update(principalPermissionGrants)
@@ -429,29 +419,25 @@ describe("canonical instruction revisions", () => {
     await db
       .delete(principalPermissionGrants)
       .where(eq(principalPermissionGrants.principalId, actorId));
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId,
-        principalType: "agent",
-        principalId: actorId,
-        permissionKey: "agents:suggest-changes",
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId,
+      principalType: "agent",
+      principalId: actorId,
+      permissionKey: "agents:suggest-changes",
+    });
     await expect(
       save("needs approval", first.revision.id),
     ).rejects.toMatchObject({ status: 403 });
     await db
       .delete(principalPermissionGrants)
       .where(eq(principalPermissionGrants.principalId, actorId));
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId,
-        principalType: "agent",
-        principalId: actorId,
-        permissionKey: "agents:configure",
-        scope: { agentIds: [actorId] },
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId,
+      principalType: "agent",
+      principalId: actorId,
+      permissionKey: "agents:configure",
+      scope: { agentIds: [actorId] },
+    });
     await expect(save("out of scope", first.revision.id)).rejects.toMatchObject(
       { status: 403 },
     );
@@ -461,52 +447,46 @@ describe("canonical instruction revisions", () => {
     const sourceRunId = randomUUID(),
       issueId = randomUUID(),
       interactionId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: sourceRunId,
-        companyId,
-        agentId: actorId,
-        status: "succeeded",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: sourceRunId,
+      companyId,
+      agentId: actorId,
+      status: "succeeded",
+    });
     await db
       .insert(issues)
       .values({ id: issueId, companyId, title: "Review instructions" });
     await db
       .delete(principalPermissionGrants)
       .where(eq(principalPermissionGrants.principalId, actorId));
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId,
-        principalType: "agent",
-        principalId: actorId,
-        permissionKey: "agents:suggest-changes",
-      });
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        id: interactionId,
-        companyId,
-        issueId,
-        kind: "request_confirmation",
-        status: "accepted",
-        sourceRunId,
-        createdByAgentId: actorId,
-        payload: {
-          version: 1,
-          prompt: "Apply the instruction change?",
-          detailsMarkdown: "```diff\n+approved\n```",
-          target: {
-            type: "custom",
-            key: `agent:${agentId}:instructions`,
-            revisionId: "proposal",
-          },
+    await db.insert(principalPermissionGrants).values({
+      companyId,
+      principalType: "agent",
+      principalId: actorId,
+      permissionKey: "agents:suggest-changes",
+    });
+    await db.insert(issueThreadInteractions).values({
+      id: interactionId,
+      companyId,
+      issueId,
+      kind: "request_confirmation",
+      status: "accepted",
+      sourceRunId,
+      createdByAgentId: actorId,
+      payload: {
+        version: 1,
+        prompt: "Apply the instruction change?",
+        detailsMarkdown: "```diff\n+approved\n```",
+        target: {
+          type: "custom",
+          key: `agent:${agentId}:instructions`,
+          revisionId: "proposal",
         },
-        result: { version: 1, outcome: "accepted" },
-        resolvedByUserId: userId,
-        resolvedAt: new Date(),
-      });
+      },
+      result: { version: 1, outcome: "accepted" },
+      resolvedByUserId: userId,
+      resolvedAt: new Date(),
+    });
     expect((await service.readCurrent(target(), actor))?.revision.id).toBe(
       first.revision.id,
     );
@@ -606,17 +586,15 @@ describe("canonical instruction revisions", () => {
       service.readCurrent({ companyId: randomUUID(), agentId }, actor),
     ).rejects.toMatchObject({ status: 404 });
     const keyId = randomUUID();
-    await db
-      .insert(agentApiKeys)
-      .values({
-        id: keyId,
-        companyId,
-        agentId: actorId,
-        name: "test",
-        keyHash: randomUUID(),
-        responsibleUserId: userId,
-        revokedAt: new Date(),
-      });
+    await db.insert(agentApiKeys).values({
+      id: keyId,
+      companyId,
+      agentId: actorId,
+      name: "test",
+      keyHash: randomUUID(),
+      responsibleUserId: userId,
+      revokedAt: new Date(),
+    });
     await expect(
       service.commit(
         {
@@ -630,14 +608,12 @@ describe("canonical instruction revisions", () => {
       ),
     ).rejects.toMatchObject({ status: 403 });
     await expect(
-      db
-        .insert(agentInstructionHeads)
-        .values({
-          companyId: randomUUID(),
-          agentId,
-          entryFile,
-          revisionId: first.revision.id,
-        }),
+      db.insert(agentInstructionHeads).values({
+        companyId: randomUUID(),
+        agentId,
+        entryFile,
+        revisionId: first.revision.id,
+      }),
     ).rejects.toThrow();
   });
   it("rejects invalid content, symlinks, traversal and external bundles without changing canonical bytes", async () => {

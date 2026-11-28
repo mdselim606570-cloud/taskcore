@@ -44,8 +44,16 @@ function candidate(
  */
 function mixedCandidates(): CompanySkillProjectScanCandidate[] {
   return [
-    candidate({ slug: "alpha", relativePath: ".claude/skills/alpha", status: "new" }),
-    candidate({ slug: "beta", relativePath: ".claude/skills/beta", status: "new" }),
+    candidate({
+      slug: "alpha",
+      relativePath: ".claude/skills/alpha",
+      status: "new",
+    }),
+    candidate({
+      slug: "beta",
+      relativePath: ".claude/skills/beta",
+      status: "new",
+    }),
     candidate({
       slug: "gamma",
       relativePath: ".claude/skills/gamma",
@@ -81,16 +89,25 @@ describe("ImportSkillsFromProjectDialog selection logic", () => {
   it("select all checks new candidates and leaves conflicts unchecked", () => {
     const candidates = mixedCandidates();
     const selectAll = selectAllSelection(candidates);
-    const defaultChecked = candidates.filter((candidate) => candidate.status === "new");
+    const defaultChecked = candidates.filter(
+      (candidate) => candidate.status === "new",
+    );
     expect(selectAll.size).toBe(defaultChecked.length);
     for (const c of defaultChecked) {
-      expect(selectAll.has(selectionKey(c.workspaceId, c.relativePath))).toBe(true);
+      expect(selectAll.has(selectionKey(c.workspaceId, c.relativePath))).toBe(
+        true,
+      );
     }
-    expect(selectAll.has(selectionKey(WS_A, ".claude/skills/delta"))).toBe(false);
+    expect(selectAll.has(selectionKey(WS_A, ".claude/skills/delta"))).toBe(
+      false,
+    );
   });
 
   it("deselect all yields an empty selection (N = 0)", () => {
-    const deselectAll = new Map<string, { workspaceId: string; path: string }>();
+    const deselectAll = new Map<
+      string,
+      { workspaceId: string; path: string }
+    >();
     expect(deselectAll.size).toBe(0);
   });
 
@@ -134,27 +151,61 @@ describe("ImportSkillsFromProjectDialog selection logic", () => {
       workspace({ id: WS_B, name: "Workspace B", isPrimary: true }),
     ]);
     expect(groups).toHaveLength(2);
-    expect(groups.map((group) => group.workspaceName)).toEqual(["Workspace B", "Workspace A"]);
-    expect(groups[1]?.directories.map((directory) => directory.directoryRoot)).toEqual([
-      ".claude/skills",
-      "skills",
+    expect(groups.map((group) => group.workspaceName)).toEqual([
+      "Workspace B",
+      "Workspace A",
     ]);
+    expect(
+      groups[1]?.directories.map((directory) => directory.directoryRoot),
+    ).toEqual([".claude/skills", "skills"]);
   });
 
   it("filters candidates by name, slug, path, workspace, and status", () => {
     const candidates = mixedCandidates();
-    expect(filterCandidates(candidates, "DELTA").map((entry) => entry.slug)).toEqual(["delta"]);
-    expect(filterCandidates(candidates, "already_imported").map((entry) => entry.slug)).toEqual(["gamma"]);
-    expect(filterCandidates(candidates, ".claude/skills/epsilon").map((entry) => entry.slug)).toEqual(["epsilon"]);
-    expect(filterCandidates(candidates, "workspace a")).toHaveLength(candidates.length);
+    expect(
+      filterCandidates(candidates, "DELTA").map((entry) => entry.slug),
+    ).toEqual(["delta"]);
+    expect(
+      filterCandidates(candidates, "already_imported").map(
+        (entry) => entry.slug,
+      ),
+    ).toEqual(["gamma"]);
+    expect(
+      filterCandidates(candidates, ".claude/skills/epsilon").map(
+        (entry) => entry.slug,
+      ),
+    ).toEqual(["epsilon"]);
+    expect(filterCandidates(candidates, "workspace a")).toHaveLength(
+      candidates.length,
+    );
   });
 
   it("suggests and validates a URL-safe rename for conflicts", () => {
-    const conflict = mixedCandidates().find((entry) => entry.status === "conflict")!;
+    const conflict = mixedCandidates().find(
+      (entry) => entry.status === "conflict",
+    )!;
     expect(suggestedConflictSlug(conflict)).toBe("delta-copy");
-    expect(isValidSelectionSlug({ workspaceId: WS_A, path: conflict.relativePath, slug: "delta-copy" })).toBe(true);
-    expect(isValidSelectionSlug({ workspaceId: WS_A, path: conflict.relativePath, slug: "Delta Copy" })).toBe(false);
-    expect(isValidSelectionSlug({ workspaceId: WS_A, path: conflict.relativePath, slug: "" })).toBe(false);
+    expect(
+      isValidSelectionSlug({
+        workspaceId: WS_A,
+        path: conflict.relativePath,
+        slug: "delta-copy",
+      }),
+    ).toBe(true);
+    expect(
+      isValidSelectionSlug({
+        workspaceId: WS_A,
+        path: conflict.relativePath,
+        slug: "Delta Copy",
+      }),
+    ).toBe(false);
+    expect(
+      isValidSelectionSlug({
+        workspaceId: WS_A,
+        path: conflict.relativePath,
+        slug: "",
+      }),
+    ).toBe(false);
   });
 });
 
@@ -186,14 +237,22 @@ function workspace(overrides: Partial<ProjectWorkspace>): ProjectWorkspace {
 
 describe("scannable workspace detection", () => {
   it("local/git/folder workspaces with a cwd are scannable", () => {
-    expect(isScannableWorkspace(workspace({ sourceType: "local_path" }))).toBe(true);
-    expect(isScannableWorkspace(workspace({ sourceType: "git_repo" }))).toBe(true);
-    expect(isScannableWorkspace(workspace({ sourceType: "non_git_path" }))).toBe(true);
+    expect(isScannableWorkspace(workspace({ sourceType: "local_path" }))).toBe(
+      true,
+    );
+    expect(isScannableWorkspace(workspace({ sourceType: "git_repo" }))).toBe(
+      true,
+    );
+    expect(
+      isScannableWorkspace(workspace({ sourceType: "non_git_path" })),
+    ).toBe(true);
   });
 
   it("remote-managed workspaces are never scannable", () => {
     expect(
-      isScannableWorkspace(workspace({ sourceType: "remote_managed", cwd: null })),
+      isScannableWorkspace(
+        workspace({ sourceType: "remote_managed", cwd: null }),
+      ),
     ).toBe(false);
   });
 

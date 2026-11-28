@@ -1,7 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, LoaderCircle, Save, Trash2, UserRoundPen } from "lucide-react";
-import type { AuthSession, CurrentUserProfile, UpdateCurrentUserProfile } from "@taskcore/shared";
+import type {
+  AuthSession,
+  CurrentUserProfile,
+  UpdateCurrentUserProfile,
+} from "@taskcore/shared";
 import { authApi } from "@/api/auth";
 import { assetsApi } from "@/api/assets";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
@@ -16,7 +20,8 @@ import { Label } from "@/components/ui/label";
 
 function deriveInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
+  if (parts.length >= 2)
+    return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
   return name.slice(0, 2).toUpperCase();
 }
 
@@ -50,16 +55,19 @@ export function ProfileSettings() {
   }, [sessionQuery.data]);
 
   function syncSessionProfile(profile: CurrentUserProfile) {
-    queryClient.setQueryData<AuthSession | null>(queryKeys.auth.session, (current) => {
-      if (!current) return current;
-      return {
-        ...current,
-        user: {
-          ...current.user,
-          ...profile,
-        },
-      };
-    });
+    queryClient.setQueryData<AuthSession | null>(
+      queryKeys.auth.session,
+      (current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          user: {
+            ...current.user,
+            ...profile,
+          },
+        };
+      },
+    );
   }
 
   async function persistProfile(input: UpdateCurrentUserProfile) {
@@ -80,14 +88,18 @@ export function ProfileSettings() {
       setImage(profile.image ?? "");
     },
     onError: (error) => {
-      setActionError(error instanceof Error ? error.message : "Failed to update profile.");
+      setActionError(
+        error instanceof Error ? error.message : "Failed to update profile.",
+      );
     },
   });
 
   const uploadAvatarMutation = useMutation({
     mutationFn: async (file: File) => {
       if (!selectedCompanyId) {
-        throw new Error("Select an organization before uploading a profile avatar.");
+        throw new Error(
+          "Select an organization before uploading a profile avatar.",
+        );
       }
 
       const asset = await assetsApi.uploadImage(
@@ -95,7 +107,10 @@ export function ProfileSettings() {
         file,
         `profiles/${sessionQuery.data?.user.id ?? "board-user"}`,
       );
-      return persistProfile({ name: resolveProfileName(), image: asset.contentPath });
+      return persistProfile({
+        name: resolveProfileName(),
+        image: asset.contentPath,
+      });
     },
     onSuccess: (profile) => {
       setActionError(null);
@@ -103,30 +118,39 @@ export function ProfileSettings() {
       setImage(profile.image ?? "");
     },
     onError: (error) => {
-      setActionError(error instanceof Error ? error.message : "Failed to upload avatar.");
+      setActionError(
+        error instanceof Error ? error.message : "Failed to upload avatar.",
+      );
     },
   });
 
   const removeAvatarMutation = useMutation({
-    mutationFn: () => persistProfile({ name: resolveProfileName(), image: null }),
+    mutationFn: () =>
+      persistProfile({ name: resolveProfileName(), image: null }),
     onSuccess: (profile) => {
       setActionError(null);
       setName(profile.name ?? "");
       setImage(profile.image ?? "");
     },
     onError: (error) => {
-      setActionError(error instanceof Error ? error.message : "Failed to remove avatar.");
+      setActionError(
+        error instanceof Error ? error.message : "Failed to remove avatar.",
+      );
     },
   });
 
   if (sessionQuery.isLoading) {
-    return <div className="text-sm text-muted-foreground">Loading profile...</div>;
+    return (
+      <div className="text-sm text-muted-foreground">Loading profile...</div>
+    );
   }
 
   if (sessionQuery.error || !sessionQuery.data) {
     return (
       <div className="text-sm text-destructive">
-        {sessionQuery.error instanceof Error ? sessionQuery.error.message : "Failed to load profile."}
+        {sessionQuery.error instanceof Error
+          ? sessionQuery.error.message
+          : "Failed to load profile."}
       </div>
     );
   }
@@ -134,7 +158,10 @@ export function ProfileSettings() {
   const currentName = name.trim() || sessionQuery.data.user.name || "Board";
   const currentImage = image.trim() || null;
   const initials = deriveInitials(currentName);
-  const isSavingProfile = updateMutation.isPending || uploadAvatarMutation.isPending || removeAvatarMutation.isPending;
+  const isSavingProfile =
+    updateMutation.isPending ||
+    uploadAvatarMutation.isPending ||
+    removeAvatarMutation.isPending;
   const uploadHint = selectedCompany
     ? `Stored in Taskcore file storage for ${selectedCompany.name}.`
     : "Select an organization to upload an avatar into Taskcore storage.";
@@ -147,7 +174,8 @@ export function ProfileSettings() {
           <h1 className="text-lg font-semibold">Profile</h1>
         </div>
         <p className="text-sm text-muted-foreground">
-          Control how your account appears in the sidebar and other board surfaces.
+          Control how your account appears in the sidebar and other board
+          surfaces.
         </p>
       </div>
 
@@ -184,10 +212,19 @@ export function ProfileSettings() {
                   />
                   <span className="absolute inset-0 z-10 rounded-full bg-black/0 transition-colors group-hover:bg-black/14 group-focus-within:bg-black/14" />
                   <span className="absolute bottom-1 right-1 z-20 flex size-9 items-center justify-center rounded-full border border-background bg-primary text-primary-foreground shadow-sm">
-                    {uploadAvatarMutation.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Camera className="size-4" />}
+                    {uploadAvatarMutation.isPending ? (
+                      <LoaderCircle className="size-4 animate-spin" />
+                    ) : (
+                      <Camera className="size-4" />
+                    )}
                   </span>
-                  <Avatar size="lg" className="data-[size=lg]:size-24 ring-4 ring-background shadow-xl">
-                    {currentImage ? <AvatarImage src={currentImage} alt={currentName} /> : null}
+                  <Avatar
+                    size="lg"
+                    className="data-[size=lg]:size-24 ring-4 ring-background shadow-xl"
+                  >
+                    {currentImage ? (
+                      <AvatarImage src={currentImage} alt={currentName} />
+                    ) : null}
                     <AvatarFallback>{initials}</AvatarFallback>
                   </Avatar>
                 </label>
@@ -198,7 +235,11 @@ export function ProfileSettings() {
                     onClick={() => avatarInputRef.current?.click()}
                     disabled={!selectedCompanyId || isSavingProfile}
                   >
-                    {uploadAvatarMutation.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Camera className="size-4" />}
+                    {uploadAvatarMutation.isPending ? (
+                      <LoaderCircle className="size-4 animate-spin" />
+                    ) : (
+                      <Camera className="size-4" />
+                    )}
                     {currentImage ? "Change photo" : "Upload photo"}
                   </Button>
                   {currentImage ? (
@@ -208,7 +249,11 @@ export function ProfileSettings() {
                       onClick={() => removeAvatarMutation.mutate()}
                       disabled={isSavingProfile}
                     >
-                      {removeAvatarMutation.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                      {removeAvatarMutation.isPending ? (
+                        <LoaderCircle className="size-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="size-4" />
+                      )}
                       Remove
                     </Button>
                   ) : null}
@@ -217,8 +262,12 @@ export function ProfileSettings() {
 
               <div className="min-w-0 flex-1 space-y-2 pb-1">
                 <div>
-                  <h2 className="truncate text-2xl font-semibold text-foreground">{currentName}</h2>
-                  <p className="truncate text-sm text-muted-foreground">{sessionQuery.data.user.email ?? "No email"}</p>
+                  <h2 className="truncate text-2xl font-semibold text-foreground">
+                    {currentName}
+                  </h2>
+                  <p className="truncate text-sm text-muted-foreground">
+                    {sessionQuery.data.user.email ?? "No email"}
+                  </p>
                 </div>
                 <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
                   Click the avatar to upload a new image. {uploadHint}
@@ -232,7 +281,10 @@ export function ProfileSettings() {
           className="grid gap-6 md:grid-cols-2"
           onSubmit={(event) => {
             event.preventDefault();
-            updateMutation.mutate({ name: resolveProfileName(), image: image.trim() || null });
+            updateMutation.mutate({
+              name: resolveProfileName(),
+              image: image.trim() || null,
+            });
           }}
         >
           <div className="space-y-2">
@@ -264,7 +316,11 @@ export function ProfileSettings() {
 
           <div className="md:col-span-2 flex justify-end">
             <Button type="submit" disabled={isSavingProfile || !name.trim()}>
-              {updateMutation.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+              {updateMutation.isPending ? (
+                <LoaderCircle className="size-4 animate-spin" />
+              ) : (
+                <Save className="size-4" />
+              )}
               {updateMutation.isPending ? "Saving..." : "Save profile"}
             </Button>
           </div>

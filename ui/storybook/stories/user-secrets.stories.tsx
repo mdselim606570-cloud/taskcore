@@ -22,7 +22,9 @@ if (typeof window !== "undefined") {
   window.localStorage.setItem("taskcore.selectedCompanyId", COMPANY_ID);
 }
 
-function makeDefinition(overrides: Partial<UserSecretDefinition>): UserSecretDefinition {
+function makeDefinition(
+  overrides: Partial<UserSecretDefinition>,
+): UserSecretDefinition {
   return {
     id: "def-x",
     companyId: COMPANY_ID,
@@ -96,9 +98,24 @@ const slack = makeDefinition({
 const definitions: UserSecretDefinition[] = [ghToken, openai, slack];
 
 const coverage: Record<string, UserSecretCoverageSummary> = {
-  "def-gh": { definitionId: "def-gh", configuredCount: 5, missingCount: 2, inactiveCount: 0 },
-  "def-openai": { definitionId: "def-openai", configuredCount: 7, missingCount: 0, inactiveCount: 0 },
-  "def-slack": { definitionId: "def-slack", configuredCount: 1, missingCount: 5, inactiveCount: 1 },
+  "def-gh": {
+    definitionId: "def-gh",
+    configuredCount: 5,
+    missingCount: 2,
+    inactiveCount: 0,
+  },
+  "def-openai": {
+    definitionId: "def-openai",
+    configuredCount: 7,
+    missingCount: 0,
+    inactiveCount: 0,
+  },
+  "def-slack": {
+    definitionId: "def-slack",
+    configuredCount: 1,
+    missingCount: 5,
+    inactiveCount: 1,
+  },
 };
 
 const myEntries: MyUserSecretEntry[] = [
@@ -109,8 +126,14 @@ const myEntries: MyUserSecretEntry[] = [
 
 function SeedFixtures({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  queryClient.setQueryData(queryKeys.secrets.userDefinitions(COMPANY_ID), definitions);
-  queryClient.setQueryData(queryKeys.secrets.myUserSecrets(COMPANY_ID), myEntries);
+  queryClient.setQueryData(
+    queryKeys.secrets.userDefinitions(COMPANY_ID),
+    definitions,
+  );
+  queryClient.setQueryData(
+    queryKeys.secrets.myUserSecrets(COMPANY_ID),
+    myEntries,
+  );
   for (const [definitionId, summary] of Object.entries(coverage)) {
     queryClient.setQueryData(
       queryKeys.secrets.userDefinitionCoverage(COMPANY_ID, definitionId),
@@ -188,8 +211,16 @@ export const MissingWarning: Story = {
 export const EnvPicker: Story = {
   render: () => {
     const value: Record<string, EnvBinding> = {
-      GH_TOKEN: { type: "user_secret_ref", key: "PERSONAL_GH_TOKEN", required: true },
-      OPENAI_API_KEY: { type: "user_secret_ref", key: "OPENAI_API_KEY", required: false },
+      GH_TOKEN: {
+        type: "user_secret_ref",
+        key: "PERSONAL_GH_TOKEN",
+        required: true,
+      },
+      OPENAI_API_KEY: {
+        type: "user_secret_ref",
+        key: "OPENAI_API_KEY",
+        required: false,
+      },
     };
     return (
       <SeedFixtures>

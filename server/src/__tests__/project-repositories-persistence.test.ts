@@ -182,14 +182,12 @@ const support = await getEmbeddedPostgresTestSupport();
     });
 
     it("loads only usable connection grants, deduplicates repos, and reports partial provider failures", async () => {
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalType: "user",
-          principalId: "alice",
-          membershipRole: "admin",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalType: "user",
+        principalId: "alice",
+        membershipRole: "admin",
+      });
       const [otherCompany] = await db
         .insert(companies)
         .values({ name: "Other", issuePrefix: "OTHER" })
@@ -263,14 +261,12 @@ const support = await getEmbeddedPostgresTestSupport();
           })
           .returning();
         for (const subjectId of audience)
-          await db
-            .insert(connectionGrantMembers)
-            .values({
-              companyId: targetCompanyId,
-              grantId: grant.id,
-              subjectType: "user",
-              subjectId,
-            });
+          await db.insert(connectionGrantMembers).values({
+            companyId: targetCompanyId,
+            grantId: grant.id,
+            subjectType: "user",
+            subjectId,
+          });
         return secret.id;
       }
       const personal = await connection("personal", "user", "alice");

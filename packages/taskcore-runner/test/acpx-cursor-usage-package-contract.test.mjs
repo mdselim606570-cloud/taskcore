@@ -296,22 +296,20 @@ test(
 test("actual native collector near-cap receipt persists with maximum legal request and message IDs", async () => {
   const collector = createCursorNativeUsage(envelope().promptId);
   for (let i = 0; i < 64; i++)
-    collector
-      .beginParent()
-      ?.observe({
-        message: {
-          case: "turnEnded",
-          value: Object.fromEntries(
-            [
-              "inputTokens",
-              "outputTokens",
-              "cacheReadTokens",
-              "cacheWriteTokens",
-              "reasoningTokens",
-            ].map((k) => [k, Number.MAX_SAFE_INTEGER]),
-          ),
-        },
-      });
+    collector.beginParent()?.observe({
+      message: {
+        case: "turnEnded",
+        value: Object.fromEntries(
+          [
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+            "reasoningTokens",
+          ].map((k) => [k, Number.MAX_SAFE_INTEGER]),
+        ),
+      },
+    });
   const receipt = collector.finish();
   assert.equal(receipt.truncated, true);
   assert.ok(JSON.stringify(receipt).length > 15000);

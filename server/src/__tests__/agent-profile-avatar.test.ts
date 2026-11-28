@@ -190,24 +190,20 @@ it("rejects other agents, companies, viewers, and foreign asset references", asy
 it("requires an agent configuration grant for board avatar changes", async () => {
   const f = await fixture();
   const userId = randomUUID();
-  await db
-    .insert(authUsers)
-    .values({
-      id: userId,
-      name: "Member",
-      email: `${userId}@example.test`,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-  await db
-    .insert(companyMemberships)
-    .values({
-      companyId: f.company.id,
-      principalType: "user",
-      principalId: userId,
-      membershipRole: "member",
-      status: "active",
-    });
+  await db.insert(authUsers).values({
+    id: userId,
+    name: "Member",
+    email: `${userId}@example.test`,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  await db.insert(companyMemberships).values({
+    companyId: f.company.id,
+    principalType: "user",
+    principalId: userId,
+    membershipRole: "member",
+    status: "active",
+  });
   const app = appFor({
     type: "board",
     source: "session",
@@ -223,23 +219,19 @@ it("requires an agent configuration grant for board avatar changes", async () =>
   expect(
     await db.select().from(assets).where(eq(assets.companyId, f.company.id)),
   ).toHaveLength(0);
-  await db
-    .insert(principalPermissionGrants)
-    .values({
-      companyId: f.company.id,
-      principalType: "user",
-      principalId: userId,
-      permissionKey: "agents:suggest-changes",
-    });
+  await db.insert(principalPermissionGrants).values({
+    companyId: f.company.id,
+    principalType: "user",
+    principalId: userId,
+    permissionKey: "agents:suggest-changes",
+  });
   await request(app).put(path).send({ imageBase64 }).expect(403);
-  await db
-    .insert(principalPermissionGrants)
-    .values({
-      companyId: f.company.id,
-      principalType: "user",
-      principalId: userId,
-      permissionKey: "agents:configure",
-    });
+  await db.insert(principalPermissionGrants).values({
+    companyId: f.company.id,
+    principalType: "user",
+    principalId: userId,
+    permissionKey: "agents:configure",
+  });
   await request(app).put(path).send({ imageBase64 }).expect(200);
   await request(app).put(path).send({ imageBase64: null }).expect(200);
 });
@@ -319,24 +311,20 @@ it("lets a paired Dot upload without an assignment, with feature and current gra
   const f = await fixture();
   const userId = randomUUID();
   const clientId = randomUUID();
-  await db
-    .insert(authUsers)
-    .values({
-      id: userId,
-      name: "Owner",
-      email: `${userId}@example.test`,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-  await db
-    .insert(companyMemberships)
-    .values({
-      companyId: f.company.id,
-      principalType: "user",
-      principalId: userId,
-      membershipRole: "owner",
-      status: "active",
-    });
+  await db.insert(authUsers).values({
+    id: userId,
+    name: "Owner",
+    email: `${userId}@example.test`,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  await db.insert(companyMemberships).values({
+    companyId: f.company.id,
+    principalType: "user",
+    principalId: userId,
+    membershipRole: "owner",
+    status: "active",
+  });
   await db
     .insert(mcpOauthClients)
     .values({ id: clientId, name: "Dot", redirectUris: [] });
@@ -352,15 +340,13 @@ it("lets a paired Dot upload without an assignment, with feature and current gra
       scopes: ["taskcore:agent"],
     })
     .returning();
-  await db
-    .insert(dotAgentBindings)
-    .values({
-      companyId: f.company.id,
-      agentId: f.agent.id,
-      operatorId: userId,
-      grantId: grant!.id,
-      status: "connected",
-    });
+  await db.insert(dotAgentBindings).values({
+    companyId: f.company.id,
+    agentId: f.agent.id,
+    operatorId: userId,
+    grantId: grant!.id,
+    status: "connected",
+  });
   const principal: McpPrincipal = {
     grant: grant!,
     company: f.company,

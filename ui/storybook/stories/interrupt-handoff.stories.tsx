@@ -1,6 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ArrowRight, User } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   AssigneeChip,
   AssigneeRunningBanner,
@@ -82,17 +88,25 @@ function ActivityCard({
         {/* Assignee change row + wake row */}
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Assignee</span>
+            <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              Assignee
+            </span>
             <AssigneeChip assignee={claude} resolvers={resolvers} />
             <ArrowRight className="h-3 w-3 text-muted-foreground" />
             <AssigneeChip assignee={to} resolvers={resolvers} />
           </div>
-          <HandoffWakeRow to={to} resolvers={resolvers} interruptedRunAttached={interruptedRunAttached} />
+          <HandoffWakeRow
+            to={to}
+            resolvers={resolvers}
+            interruptedRunAttached={interruptedRunAttached}
+          />
         </div>
 
         {/* Composer footer preview */}
         <div className="rounded-md border border-dashed border-border/70 p-2">
-          <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">Composer preview</div>
+          <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+            Composer preview
+          </div>
           <ComposerHandoffPreviewRow preview={preview} resolvers={resolvers} />
         </div>
       </CardContent>
@@ -109,7 +123,10 @@ type Story = StoryObj;
 
 export const StateMatrix: Story = {
   render: () => (
-    <div className="flex flex-col gap-4 p-4" data-testid="interrupt-handoff-matrix">
+    <div
+      className="flex flex-col gap-4 p-4"
+      data-testid="interrupt-handoff-matrix"
+    >
       <ActivityCard
         title="A. Interrupted → handed to QA"
         state="Durable assigneeAgentId = QA; QA wake queued."
@@ -162,7 +179,10 @@ export const PlainTextWarning: Story = {
       plainNameCandidate: { agentId: "agent-qa", matchedText: "QA" },
     });
     return (
-      <div className="max-w-xl p-4" data-testid="interrupt-handoff-plain-warning">
+      <div
+        className="max-w-xl p-4"
+        data-testid="interrupt-handoff-plain-warning"
+      >
         <ComposerHandoffPreviewRow preview={preview} resolvers={resolvers} />
       </div>
     );
@@ -180,7 +200,10 @@ export const AssigneePicker: Story = {
       </div>
     );
     return (
-      <div className="flex flex-col gap-6 p-4 sm:flex-row" data-testid="interrupt-handoff-assignee-picker">
+      <div
+        className="flex flex-col gap-6 p-4 sm:flex-row"
+        data-testid="interrupt-handoff-assignee-picker"
+      >
         <div className="w-60 space-y-1 rounded-md border border-border bg-popover p-1">
           <div className="px-1 pt-1">
             <AssigneeRunningBanner copy={copy} />
@@ -215,9 +238,21 @@ export const AssigneePicker: Story = {
 export const PauseAffects: Story = {
   render: () => {
     const live = computePauseAffectsSummary([
-      { assigneeAgentId: "agent-claude", assigneeUserId: null, activeRun: { status: "running" } },
-      { assigneeAgentId: "agent-qa", assigneeUserId: null, activeRun: { status: "queued" } },
-      { assigneeAgentId: "agent-claude", assigneeUserId: null, activeRun: null },
+      {
+        assigneeAgentId: "agent-claude",
+        assigneeUserId: null,
+        activeRun: { status: "running" },
+      },
+      {
+        assigneeAgentId: "agent-qa",
+        assigneeUserId: null,
+        activeRun: { status: "queued" },
+      },
+      {
+        assigneeAgentId: "agent-claude",
+        assigneeUserId: null,
+        activeRun: null,
+      },
       { assigneeAgentId: null, assigneeUserId: "user-board", activeRun: null },
       { assigneeAgentId: null, assigneeUserId: null, activeRun: null },
     ]);
@@ -226,7 +261,10 @@ export const PauseAffects: Story = {
       { assigneeAgentId: null, assigneeUserId: null, activeRun: null },
     ]);
     return (
-      <div className="flex max-w-xl flex-col gap-4 p-4" data-testid="interrupt-handoff-pause-affects">
+      <div
+        className="flex max-w-xl flex-col gap-4 p-4"
+        data-testid="interrupt-handoff-pause-affects"
+      >
         <PauseAffectsSummaryView summary={live} />
         <PauseAffectsSummaryView summary={idle} />
       </div>

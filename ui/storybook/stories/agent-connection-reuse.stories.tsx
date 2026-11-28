@@ -87,7 +87,9 @@ export const NewCodexSubscription: Story = {
   args: { adapterType: "codex_local" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "Use subscription instead" }));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Use subscription instead" }),
+    );
     await userEvent.click(canvas.getByRole("radio"));
   },
 };

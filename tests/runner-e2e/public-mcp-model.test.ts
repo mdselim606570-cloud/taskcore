@@ -112,15 +112,13 @@ describe("external assistant evidence and billing", () => {
   it("retains a failed partial turn and does not call a missing final answer a pass", async () => {
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          Response.json({
-            model: "gpt-5.4-nano",
-            usage: { input_tokens: 200, output_tokens: 20 },
-            output: [],
-          }),
-        ),
+      vi.fn().mockResolvedValue(
+        Response.json({
+          model: "gpt-5.4-nano",
+          usage: { input_tokens: 200, output_tokens: 20 },
+          output: [],
+        }),
+      ),
     );
     const observe = vi.fn();
     await expect(
@@ -184,20 +182,18 @@ describe("external assistant evidence and billing", () => {
     expect(usage.estimatedCostUsd).toBeGreaterThan(0);
   });
   it("shares the 16-request ceiling across fresh conversations in one cell", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(async () =>
-        Response.json({
-          model: "gpt-5.4-mini",
-          usage: { input_tokens: 10, output_tokens: 10 },
-          output: [
-            {
-              type: "message",
-              content: [{ type: "output_text", text: "Done." }],
-            },
-          ],
-        }),
-      );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      Response.json({
+        model: "gpt-5.4-mini",
+        usage: { input_tokens: 10, output_tokens: 10 },
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "Done." }],
+          },
+        ],
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const usage = assistantUsage("openai", "gpt-5.4-mini");
     const input = {

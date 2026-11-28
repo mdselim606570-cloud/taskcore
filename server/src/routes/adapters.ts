@@ -533,11 +533,9 @@ export function adapterRoutes(
     const { disabled } = req.body as { disabled?: boolean };
 
     if (typeof disabled !== "boolean") {
-      res
-        .status(400)
-        .json({
-          error: 'Request body must include { "disabled": true|false }.',
-        });
+      res.status(400).json({
+        error: 'Request body must include { "disabled": true|false }.',
+      });
       return;
     }
 
@@ -705,11 +703,9 @@ export function adapterRoutes(
 
       // Not found in the external adapter store
       if (!newModule) {
-        res
-          .status(404)
-          .json({
-            error: `Adapter "${type}" is not an externally installed adapter.`,
-          });
+        res.status(404).json({
+          error: `Adapter "${type}" is not an externally installed adapter.`,
+        });
         return;
       }
 
@@ -761,21 +757,16 @@ export function adapterRoutes(
 
     const record = getAdapterPluginByType(type);
     if (!record) {
-      res
-        .status(404)
-        .json({
-          error: `Adapter "${type}" is not an externally installed adapter.`,
-        });
+      res.status(404).json({
+        error: `Adapter "${type}" is not an externally installed adapter.`,
+      });
       return;
     }
 
     if (record.localPath) {
-      res
-        .status(400)
-        .json({
-          error:
-            "Local-path adapters cannot be reinstalled. Use Reload instead.",
-        });
+      res.status(400).json({
+        error: "Local-path adapters cannot be reinstalled. Use Reload instead.",
+      });
       return;
     }
 

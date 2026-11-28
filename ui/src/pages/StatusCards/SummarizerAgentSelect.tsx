@@ -3,7 +3,10 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { agentsApi } from "@/api/agents";
-import { InlineEntitySelector, type InlineEntityOption } from "@/components/InlineEntitySelector";
+import {
+  InlineEntitySelector,
+  type InlineEntityOption,
+} from "@/components/InlineEntitySelector";
 import { isAgentTaskTarget } from "@/lib/company-members";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -33,22 +36,28 @@ export function SummarizerAgentSelect({
   );
   const agentOptions = useMemo<InlineEntityOption[]>(
     () =>
-      (agentsQuery.data ?? [])
-        .filter(isAgentTaskTarget)
-        .map((agent) => ({
-          id: `agent:${agent.id}`,
-          label: agent.name,
-          searchText: `${agent.name} ${agent.role} ${agent.title ?? ""}`,
-        })),
+      (agentsQuery.data ?? []).filter(isAgentTaskTarget).map((agent) => ({
+        id: `agent:${agent.id}`,
+        label: agent.name,
+        searchText: `${agent.name} ${agent.role} ${agent.title ?? ""}`,
+      })),
     [agentsQuery.data],
   );
 
   const renderAgent = (option: InlineEntityOption | null) => {
     if (!option || !option.id) return <span>Summarizer (default)</span>;
-    const agent = option.id.startsWith("agent:") ? agentById.get(option.id.slice("agent:".length)) : null;
+    const agent = option.id.startsWith("agent:")
+      ? agentById.get(option.id.slice("agent:".length))
+      : null;
     return (
       <>
-        {agent ? <AgentAvatar agent={agent} size={16} className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/> : null}
+        {agent ? (
+          <AgentAvatar
+            agent={agent}
+            size={16}
+            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+          />
+        ) : null}
         <span className="truncate">{option.label}</span>
       </>
     );
@@ -62,7 +71,9 @@ export function SummarizerAgentSelect({
       noneLabel="Summarizer (default)"
       searchPlaceholder="Search agents..."
       emptyMessage="No agents found."
-      onChange={(next) => onChange(next.startsWith("agent:") ? next.slice("agent:".length) : "")}
+      onChange={(next) =>
+        onChange(next.startsWith("agent:") ? next.slice("agent:".length) : "")
+      }
       className="h-8 text-sm"
       renderTriggerValue={renderAgent}
       renderOption={(option) => renderAgent(option)}

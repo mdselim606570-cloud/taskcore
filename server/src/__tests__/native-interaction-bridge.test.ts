@@ -48,13 +48,11 @@ describe("P6-19 native interaction bridge", () => {
       "taskcore-native-interaction-",
     );
     db = createDb(temporary.connectionString);
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Native interaction",
-        issuePrefix: "NIB",
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Native interaction",
+      issuePrefix: "NIB",
+    });
     await db.insert(agents).values({
       id: agentId,
       companyId,
@@ -364,13 +362,11 @@ describe("P6-19 native interaction bridge", () => {
     const delegateId = "78000000-0000-4000-8000-000000000020";
     const outsideCompanyId = "78000000-0000-4000-8000-000000000021";
     const outsideAgentId = "78000000-0000-4000-8000-000000000022";
-    await db
-      .insert(companies)
-      .values({
-        id: outsideCompanyId,
-        name: "Outside attention",
-        issuePrefix: "NIO",
-      });
+    await db.insert(companies).values({
+      id: outsideCompanyId,
+      name: "Outside attention",
+      issuePrefix: "NIO",
+    });
     await db.insert(agents).values([
       {
         id: delegateId,
@@ -987,13 +983,11 @@ describe("P6-19 native interaction bridge", () => {
     const outsideCompanyId = randomUUID();
     const outsideIssueId = randomUUID();
     const outsideInteractionId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: outsideCompanyId,
-        name: "Outside audit target",
-        issuePrefix: "OAT",
-      });
+    await db.insert(companies).values({
+      id: outsideCompanyId,
+      name: "Outside audit target",
+      issuePrefix: "OAT",
+    });
     await db.insert(issues).values({
       id: outsideIssueId,
       companyId: outsideCompanyId,

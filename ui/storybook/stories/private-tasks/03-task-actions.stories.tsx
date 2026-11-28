@@ -58,7 +58,15 @@ function PrivacyActionsStory({ child = false }: { child?: boolean }) {
 const meta = {
   title: "Private tasks/03 Task actions",
   decorators: [privacyDecorator],
-  parameters: { ...privacyParameters, docs: { description: { component: "Task menu privacy actions, permission gates and disclosure confirmation." } } },
+  parameters: {
+    ...privacyParameters,
+    docs: {
+      description: {
+        component:
+          "Task menu privacy actions, permission gates and disclosure confirmation.",
+      },
+    },
+  },
   render: () => <PrivacyActionsStory />,
 } satisfies Meta;
 export default meta;
@@ -85,7 +93,9 @@ export const CompanyAdmin: Story = {
 export const MakePublicConfirmation: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await waitFor(() => expect(page.getByRole("button", { name: "Make public" })).toBeEnabled());
+    await waitFor(() =>
+      expect(page.getByRole("button", { name: "Make public" })).toBeEnabled(),
+    );
     await userEvent.click(page.getByRole("button", { name: "Make public" }));
     await expect(await page.findByRole("alertdialog")).toHaveTextContent(
       "Existing private subtasks keep their privacy",
@@ -96,7 +106,9 @@ export const MakePublicFailure: Story = {
   parameters: { privacy: { failure: "visibility" } },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await waitFor(() => expect(page.getByRole("button", { name: "Make public" })).toBeEnabled());
+    await waitFor(() =>
+      expect(page.getByRole("button", { name: "Make public" })).toBeEnabled(),
+    );
     await userEvent.click(page.getByRole("button", { name: "Make public" }));
     const dialog = await page.findByRole("alertdialog");
     await userEvent.click(
@@ -115,13 +127,24 @@ export const MobileConfirmation: Story = {
 
 export const InheritedPrivateParent: Story = {
   render: () => <PrivacyActionsStory child />,
-  parameters: { docs: { description: { story: "Make public is disabled while a private parent controls this task. Hover or focus explains that the task must be moved first." } } },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Make public is disabled while a private parent controls this task. Hover or focus explains that the task must be moved first.",
+      },
+    },
+  },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const button = await page.findByRole("button", { name: "Make public" });
     await expect(button).toBeDisabled();
     await userEvent.hover(button.parentElement!);
-    await waitFor(async () => expect(await page.findByRole("tooltip")).toHaveTextContent("private parent"));
+    await waitFor(async () =>
+      expect(await page.findByRole("tooltip")).toHaveTextContent(
+        "private parent",
+      ),
+    );
   },
 };
 export const PrivateProjectRestriction: Story = {
@@ -131,13 +154,21 @@ export const PrivateProjectRestriction: Story = {
     const button = await page.findByRole("button", { name: "Make public" });
     await waitFor(() => expect(button).toBeDisabled());
     await userEvent.hover(button.parentElement!);
-    await waitFor(async () => expect(await page.findByRole("tooltip")).toHaveTextContent("private project"));
+    await waitFor(async () =>
+      expect(await page.findByRole("tooltip")).toHaveTextContent(
+        "private project",
+      ),
+    );
   },
 };
 export const PersonalProjectCanMakePublic: Story = {
   parameters: { privacy: { taskProject: true, personal: true } },
   play: async ({ canvasElement }) => {
-    await waitFor(() => expect(within(canvasElement).getByRole("button", { name: "Make public" })).toBeEnabled());
+    await waitFor(() =>
+      expect(
+        within(canvasElement).getByRole("button", { name: "Make public" }),
+      ).toBeEnabled(),
+    );
   },
 };
 export const RetryInheritedAccessCheck: Story = {
@@ -145,8 +176,16 @@ export const RetryInheritedAccessCheck: Story = {
   parameters: { privacy: { failure: "parent", retryOnce: true } },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Retry access check" }));
-    await waitFor(() => expect(page.queryByRole("button", { name: "Retry access check" })).not.toBeInTheDocument());
-    await expect(page.getByRole("button", { name: "Make public" })).toBeDisabled();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Retry access check" }),
+    );
+    await waitFor(() =>
+      expect(
+        page.queryByRole("button", { name: "Retry access check" }),
+      ).not.toBeInTheDocument(),
+    );
+    await expect(
+      page.getByRole("button", { name: "Make public" }),
+    ).toBeDisabled();
   },
 };

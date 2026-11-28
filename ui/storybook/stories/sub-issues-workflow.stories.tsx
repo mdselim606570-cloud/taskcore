@@ -172,7 +172,10 @@ const viewStateKey = "storybook:sub-issues-workflow:list";
 const scopedKey = `${viewStateKey}:${companyId}`;
 
 function hydrateQueries(client: ReturnType<typeof useQueryClient>) {
-  client.setQueryData(queryKeys.companies.all, { companies: storybookCompanies, unauthorized: false });
+  client.setQueryData(queryKeys.companies.all, {
+    companies: storybookCompanies,
+    unauthorized: false,
+  });
   client.setQueryData(queryKeys.auth.session, storybookAuthSession);
   client.setQueryData(queryKeys.agents.list(companyId), storybookAgents);
   client.setQueryData(queryKeys.projects.list(companyId), storybookProjects);
@@ -217,7 +220,9 @@ function SubIssuesWorkflowPanel() {
       <main className="taskcore-story__inner">
         <div className="mx-auto max-w-5xl space-y-5">
           <header className="space-y-1">
-            <div className="taskcore-story__label">Issue Detail · Sub-issues</div>
+            <div className="taskcore-story__label">
+              Issue Detail · Sub-issues
+            </div>
             <h1 className="text-2xl font-semibold tracking-tight">
               Workflow-sorted sub-issues with checklist affordances
             </h1>

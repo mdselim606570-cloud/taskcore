@@ -87,7 +87,12 @@ const fixtureIssues: Issue[] = [
       state: "needs_attention",
       severity: "critical",
       stoppedSinceAt: new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString(),
-      owner: { type: "agent", agentId: null, userId: null, label: "CodexCoder" },
+      owner: {
+        type: "agent",
+        agentId: null,
+        userId: null,
+        label: "CodexCoder",
+      },
       action: { label: "Resolve PAP-411", detail: null },
     }),
   },
@@ -115,7 +120,12 @@ const fixtureIssues: Issue[] = [
       reason: "blocked_by_assigned_backlog_issue",
       severity: "medium",
       stoppedSinceAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-      owner: { type: "agent", agentId: null, userId: null, label: "ClaudeCoder" },
+      owner: {
+        type: "agent",
+        agentId: null,
+        userId: null,
+        label: "ClaudeCoder",
+      },
       action: { label: "Resume parked blocker", detail: null },
     }),
   },
@@ -130,7 +140,12 @@ const fixtureIssues: Issue[] = [
       state: "recovery_open",
       severity: "high",
       stoppedSinceAt: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
-      owner: { type: "agent", agentId: null, userId: null, label: "RecoveryAgent" },
+      owner: {
+        type: "agent",
+        agentId: null,
+        userId: null,
+        label: "RecoveryAgent",
+      },
       action: { label: "Resolve PAP-431", detail: null },
     }),
   },
@@ -144,7 +159,9 @@ const fixtureIssues: Issue[] = [
       reason: "external_owner_action",
       state: "external_wait",
       severity: "low",
-      stoppedSinceAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+      stoppedSinceAt: new Date(
+        Date.now() - 3 * 24 * 60 * 60 * 1000,
+      ).toISOString(),
       owner: { type: "external", agentId: null, userId: null, label: "Stripe" },
       action: { label: "Awaiting Stripe", detail: null },
     }),
@@ -159,7 +176,12 @@ const fixtureIssues: Issue[] = [
       reason: "blocked_by_uninvokable_assignee",
       severity: "critical",
       stoppedSinceAt: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-      owner: { type: "agent", agentId: null, userId: null, label: "PausedAgent" },
+      owner: {
+        type: "agent",
+        agentId: null,
+        userId: null,
+        label: "PausedAgent",
+      },
       action: { label: "Reassign or unblock budget", detail: null },
     }),
   },
@@ -168,7 +190,10 @@ const fixtureIssues: Issue[] = [
 function PrimeBlockedFixtures({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   useMemo(() => {
-    queryClient.setQueryData(queryKeys.issues.listBlockedAttention(companyId), fixtureIssues);
+    queryClient.setQueryData(
+      queryKeys.issues.listBlockedAttention(companyId),
+      fixtureIssues,
+    );
   }, [queryClient]);
   return <>{children}</>;
 }
@@ -227,7 +252,10 @@ function BlockedReasonChipsCatalog() {
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Needs attention · high
         </div>
-        <BlockedReasonChip reason="blocked_by_assigned_backlog_issue" severity="high" />
+        <BlockedReasonChip
+          reason="blocked_by_assigned_backlog_issue"
+          severity="high"
+        />
       </div>
       <div className="space-y-2">
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
@@ -245,7 +273,10 @@ function BlockedReasonChipsCatalog() {
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           Owner paused · critical
         </div>
-        <BlockedReasonChip reason="blocked_by_uninvokable_assignee" severity="critical" />
+        <BlockedReasonChip
+          reason="blocked_by_uninvokable_assignee"
+          severity="critical"
+        />
       </div>
     </div>
   );

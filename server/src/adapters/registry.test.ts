@@ -170,13 +170,11 @@ describe("native ACPX environment checks", () => {
         remoteCwd: "/workspace",
         providerKey: "test",
         runner: {
-          execute: vi
-            .fn()
-            .mockResolvedValue({
-              exitCode: 0,
-              timedOut: false,
-              stdout: "Linux\nx86_64\n",
-            }),
+          execute: vi.fn().mockResolvedValue({
+            exitCode: 0,
+            timedOut: false,
+            stdout: "Linux\nx86_64\n",
+          }),
         },
       },
     });

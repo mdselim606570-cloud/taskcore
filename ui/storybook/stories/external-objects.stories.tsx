@@ -16,7 +16,10 @@ import { IssueFiltersPopover } from "@/components/IssueFiltersPopover";
 import { IssueProperties } from "@/components/IssueProperties";
 import { IssueRelatedWorkPanel } from "@/components/IssueRelatedWorkPanel";
 import { IssueRow } from "@/components/IssueRow";
-import { MarkdownBody, type MarkdownExternalReferenceMap } from "@/components/MarkdownBody";
+import {
+  MarkdownBody,
+  type MarkdownExternalReferenceMap,
+} from "@/components/MarkdownBody";
 import {
   countActiveIssueFilters,
   defaultIssueFilterState,
@@ -59,17 +62,21 @@ function makeObject(args: {
     canonicalIdentityHash: args.id,
     displayTitle: args.displayTitle ?? null,
     statusKey: args.statusCategory,
-    statusLabel: args.statusLabel ?? externalObjectCategoryLabel(args.statusCategory),
+    statusLabel:
+      args.statusLabel ?? externalObjectCategoryLabel(args.statusCategory),
     statusCategory: args.statusCategory,
     statusTone: externalObjectFallbackTone(args.statusCategory),
     liveness: args.liveness,
-    isTerminal: ["succeeded", "failed", "closed", "archived"].includes(args.statusCategory),
+    isTerminal: ["succeeded", "failed", "closed", "archived"].includes(
+      args.statusCategory,
+    ),
     data: {},
     remoteVersion: null,
     etag: null,
     lastResolvedAt: "2026-04-24T22:45:00.000Z",
     lastChangedAt: "2026-04-24T22:45:00.000Z",
-    lastErrorAt: args.liveness === "unreachable" ? "2026-04-24T22:50:00.000Z" : null,
+    lastErrorAt:
+      args.liveness === "unreachable" ? "2026-04-24T22:50:00.000Z" : null,
     nextRefreshAt: null,
     refreshStartedAt: null,
     lastErrorCode: null,
@@ -116,7 +123,13 @@ function makeGroup(args: {
   return {
     group: {
       object: args.object,
-      mentions: [makeMention({ id: `${args.object.id}-m`, objectId: args.object.id, sourceKind: "description" })],
+      mentions: [
+        makeMention({
+          id: `${args.object.id}-m`,
+          objectId: args.object.id,
+          sourceKind: "description",
+        }),
+      ],
       mentionCount: args.mentionCount ?? 1,
       sourceLabels: args.sourceLabels ?? ["description"],
     },
@@ -138,10 +151,13 @@ function StateMatrix() {
   return (
     <div className="taskcore-story space-y-8">
       <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">External object status matrix</h1>
+        <h1 className="text-2xl font-semibold">
+          External object status matrix
+        </h1>
         <p className="text-sm text-muted-foreground">
-          Every status category × liveness combination from the UX spec §6, used as the canonical
-          presentational reference for inline markdown, pills, properties, and rollups.
+          Every status category × liveness combination from the UX spec §6, used
+          as the canonical presentational reference for inline markdown, pills,
+          properties, and rollups.
         </p>
       </header>
       <table className="w-full table-auto border-collapse text-sm">
@@ -149,14 +165,18 @@ function StateMatrix() {
           <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
             <th className="px-3 py-2">Category</th>
             {EXTERNAL_OBJECT_LIVENESS_STATES.map((liveness) => (
-              <th key={liveness} className="px-3 py-2">{externalObjectLivenessLabel(liveness)}</th>
+              <th key={liveness} className="px-3 py-2">
+                {externalObjectLivenessLabel(liveness)}
+              </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {EXTERNAL_OBJECT_STATUS_CATEGORIES.map((category) => (
             <tr key={category} className="border-b border-border">
-              <td className="px-3 py-3 font-mono text-xs text-muted-foreground">{category}</td>
+              <td className="px-3 py-3 font-mono text-xs text-muted-foreground">
+                {category}
+              </td>
               {EXTERNAL_OBJECT_LIVENESS_STATES.map((liveness) => (
                 <td key={liveness} className="px-3 py-3">
                   <ExternalObjectStatusIcon
@@ -172,7 +192,9 @@ function StateMatrix() {
       </table>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-medium">Pills (host-rendered identity, no plugin React)</h2>
+        <h2 className="text-lg font-medium">
+          Pills (host-rendered identity, no plugin React)
+        </h2>
         <div className="flex flex-wrap items-center gap-2">
           <ExternalObjectPill
             object={{
@@ -382,20 +404,32 @@ function projectsRollupStory() {
     pushMany("succeeded", args.succeeded ?? 0);
     pushMany("auth_required", args.auth ?? 0);
     const tones = objects.map((o) => o.statusTone);
-    const dominant: ExternalObjectSummary["highestSeverity"] =
-      tones.includes("danger") ? "danger"
-        : tones.includes("warning") ? "warning"
-        : tones.includes("info") ? "info"
-        : tones.includes("success") ? "success"
-        : "muted";
+    const dominant: ExternalObjectSummary["highestSeverity"] = tones.includes(
+      "danger",
+    )
+      ? "danger"
+      : tones.includes("warning")
+        ? "warning"
+        : tones.includes("info")
+          ? "info"
+          : tones.includes("success")
+            ? "success"
+            : "muted";
     const byStatusCategory: Record<string, number> = {};
     for (const obj of objects) {
-      byStatusCategory[obj.statusCategory] = (byStatusCategory[obj.statusCategory] ?? 0) + 1;
+      byStatusCategory[obj.statusCategory] =
+        (byStatusCategory[obj.statusCategory] ?? 0) + 1;
     }
     return {
       total: objects.length,
       byStatusCategory,
-      byLiveness: { fresh: objects.length, stale: 0, auth_required: 0, unreachable: 0, unknown: 0 },
+      byLiveness: {
+        fresh: objects.length,
+        stale: 0,
+        auth_required: 0,
+        unreachable: 0,
+        unknown: 0,
+      },
       highestSeverity: dominant,
       staleCount: args.stale ?? 0,
       authRequiredCount: args.auth ?? 0,
@@ -405,21 +439,38 @@ function projectsRollupStory() {
   }
 
   const projects = [
-    { name: "Taskcore App", color: "#6366f1", summary: summary({ failed: 3, running: 12 }) },
-    { name: "Marketing site", color: "#22c55e", summary: summary({ waiting: 2 }) },
-    { name: "Experimental", color: "#a855f7", summary: summary({ succeeded: 6 }) },
+    {
+      name: "Taskcore App",
+      color: "#6366f1",
+      summary: summary({ failed: 3, running: 12 }),
+    },
+    {
+      name: "Marketing site",
+      color: "#22c55e",
+      summary: summary({ waiting: 2 }),
+    },
+    {
+      name: "Experimental",
+      color: "#a855f7",
+      summary: summary({ succeeded: 6 }),
+    },
     { name: "Auth provider", color: "#f97316", summary: summary({ auth: 1 }) },
   ];
   return (
     <div className="taskcore-story w-72 rounded border border-border bg-background p-2">
-      <div className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">Projects (sidebar)</div>
+      <div className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
+        Projects (sidebar)
+      </div>
       <ul className="flex flex-col">
         {projects.map((project) => (
           <li
             key={project.name}
             className="flex items-center gap-2.5 px-3 py-1.5 text-[13px] font-medium hover:bg-accent/50"
           >
-            <span className="h-3.5 w-3.5 shrink-0 rounded-sm" style={{ backgroundColor: project.color }} />
+            <span
+              className="h-3.5 w-3.5 shrink-0 rounded-sm"
+              style={{ backgroundColor: project.color }}
+            />
             <span className="flex-1 truncate">{project.name}</span>
             <ExternalObjectStatusSummary summary={project.summary} compact />
           </li>
@@ -502,20 +553,32 @@ function makeIntegrationSummary(): ExternalObjectSummary {
       isTerminal: object.isTerminal,
     }));
   const tones = objects.map((o) => o.statusTone);
-  const dominant: ExternalObjectSummary["highestSeverity"] =
-    tones.includes("danger") ? "danger"
-      : tones.includes("warning") ? "warning"
-      : tones.includes("info") ? "info"
-      : tones.includes("success") ? "success"
-      : "muted";
+  const dominant: ExternalObjectSummary["highestSeverity"] = tones.includes(
+    "danger",
+  )
+    ? "danger"
+    : tones.includes("warning")
+      ? "warning"
+      : tones.includes("info")
+        ? "info"
+        : tones.includes("success")
+          ? "success"
+          : "muted";
   const byStatusCategory: Record<string, number> = {};
   for (const o of objects) {
-    byStatusCategory[o.statusCategory] = (byStatusCategory[o.statusCategory] ?? 0) + 1;
+    byStatusCategory[o.statusCategory] =
+      (byStatusCategory[o.statusCategory] ?? 0) + 1;
   }
   return {
     total: objects.length,
     byStatusCategory,
-    byLiveness: { fresh: objects.length - 1, stale: 0, auth_required: 1, unreachable: 0, unknown: 0 },
+    byLiveness: {
+      fresh: objects.length - 1,
+      stale: 0,
+      auth_required: 1,
+      unreachable: 0,
+      unknown: 0,
+    },
     highestSeverity: dominant,
     staleCount: 0,
     authRequiredCount: 1,
@@ -579,20 +642,48 @@ function SidebarMobileDrawer() {
   const summary = makeIntegrationSummary();
   return (
     <div className="taskcore-story mx-auto w-[320px] rounded border border-border bg-background p-2">
-      <div className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">Projects (mobile drawer)</div>
+      <div className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
+        Projects (mobile drawer)
+      </div>
       <ul className="flex flex-col">
         {[
           { name: "Taskcore App", color: "#6366f1", summary },
-          { name: "Marketing site", color: "#22c55e", summary: { ...summary, highestSeverity: "warning", byStatusCategory: { waiting: 2 }, total: 2, objects: [] } },
-          { name: "Experimental", color: "#a855f7", summary: { ...summary, highestSeverity: "muted", byStatusCategory: {}, total: 0, objects: [] } },
+          {
+            name: "Marketing site",
+            color: "#22c55e",
+            summary: {
+              ...summary,
+              highestSeverity: "warning",
+              byStatusCategory: { waiting: 2 },
+              total: 2,
+              objects: [],
+            },
+          },
+          {
+            name: "Experimental",
+            color: "#a855f7",
+            summary: {
+              ...summary,
+              highestSeverity: "muted",
+              byStatusCategory: {},
+              total: 0,
+              objects: [],
+            },
+          },
         ].map((project) => (
           <li
             key={project.name}
             className="flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium hover:bg-accent/50"
           >
-            <span className="h-3.5 w-3.5 shrink-0 rounded-sm" style={{ backgroundColor: project.color }} />
+            <span
+              className="h-3.5 w-3.5 shrink-0 rounded-sm"
+              style={{ backgroundColor: project.color }}
+            />
             <span className="flex-1 truncate">{project.name}</span>
-            <ExternalObjectStatusSummary summary={project.summary as ExternalObjectSummary} compact />
+            <ExternalObjectStatusSummary
+              summary={project.summary as ExternalObjectSummary}
+              compact
+            />
           </li>
         ))}
       </ul>
@@ -614,7 +705,9 @@ function IssueListWithBadge() {
             issue={issue}
             externalObjectSummary={index === 0 ? summary : null}
             desktopTrailing={
-              <span className="text-xs text-muted-foreground">{issue.priority}</span>
+              <span className="text-xs text-muted-foreground">
+                {issue.priority}
+              </span>
             }
           />
         ))}
@@ -642,17 +735,37 @@ function FilterPopoverWithExternalChecked() {
       <div ref={triggerRef}>
         <IssueFiltersPopover
           state={state}
-          onChange={(patch) => setState((current) => ({ ...current, ...patch }))}
+          onChange={(patch) =>
+            setState((current) => ({ ...current, ...patch }))
+          }
           activeFilterCount={countActiveIssueFilters(state, true)}
-          agents={storybookAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
-          projects={storybookProjects.map((project) => ({ id: project.id, name: project.name }))}
-          labels={storybookIssueLabels.map((label) => ({ id: label.id, name: label.name, color: label.color }))}
+          agents={storybookAgents.map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+          }))}
+          projects={storybookProjects.map((project) => ({
+            id: project.id,
+            name: project.name,
+          }))}
+          labels={storybookIssueLabels.map((label) => ({
+            id: label.id,
+            name: label.name,
+            color: label.color,
+          }))}
           currentUserId="user-board"
           enableRoutineVisibilityFilter
           buttonVariant="outline"
-          workspaces={storybookExecutionWorkspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+          workspaces={storybookExecutionWorkspaces.map((workspace) => ({
+            id: workspace.id,
+            name: workspace.name,
+          }))}
           creators={[
-            { id: "user:user-board", label: "Riley Board", kind: "user", searchText: "board user human" },
+            {
+              id: "user:user-board",
+              label: "Riley Board",
+              kind: "user",
+              searchText: "board user human",
+            },
           ]}
         />
       </div>

@@ -41,10 +41,7 @@ import { pluginsApi, type PluginUiContribution } from "@/api/plugins";
 import { authApi } from "@/api/auth";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
-import {
-  PluginBridgeContext,
-  type PluginHostContext,
-} from "./bridge";
+import { PluginBridgeContext, type PluginHostContext } from "./bridge";
 
 export type PluginSlotContext = {
   companyId?: string | null;
@@ -77,14 +74,17 @@ export function resolveRouteSidebarSlot(
 ): ResolvedPluginSlot | null {
   if (!routePath) return null;
 
-  const pageMatches = slots.filter((slot) => slot.type === "page" && slot.routePath === routePath);
+  const pageMatches = slots.filter(
+    (slot) => slot.type === "page" && slot.routePath === routePath,
+  );
   if (pageMatches.length !== 1) return null;
 
   const [pageSlot] = pageMatches;
-  const sidebarMatches = slots.filter((slot) =>
-    slot.type === "routeSidebar"
-    && slot.routePath === routePath
-    && slot.pluginId === pageSlot.pluginId,
+  const sidebarMatches = slots.filter(
+    (slot) =>
+      slot.type === "routeSidebar" &&
+      slot.routePath === routePath &&
+      slot.pluginId === pageSlot.pluginId,
   );
 
   if (sidebarMatches.length !== 1) return null;
@@ -98,13 +98,13 @@ type PluginSlotComponentProps = {
 
 export type RegisteredPluginComponent =
   | {
-    kind: "react";
-    component: ComponentType<PluginSlotComponentProps>;
-  }
+      kind: "react";
+      component: ComponentType<PluginSlotComponentProps>;
+    }
   | {
-    kind: "web-component";
-    tagName: string;
-  };
+      kind: "web-component";
+      tagName: string;
+    };
 
 type SlotFilters = {
   slotTypes: PluginUiSlotType[];
@@ -149,7 +149,15 @@ function usePluginRegistrySubscription(): void {
 }
 
 function requiresEntityType(slotType: PluginUiSlotType): boolean {
-  return slotType === "detailTab" || slotType === "taskDetailView" || slotType === "contextMenuItem" || slotType === "commentAnnotation" || slotType === "commentContextMenuItem" || slotType === "projectSidebarItem" || slotType === "toolbarButton";
+  return (
+    slotType === "detailTab" ||
+    slotType === "taskDetailView" ||
+    slotType === "contextMenuItem" ||
+    slotType === "commentAnnotation" ||
+    slotType === "commentContextMenuItem" ||
+    slotType === "projectSidebarItem" ||
+    slotType === "toolbarButton"
+  );
 }
 
 function getErrorMessage(error: unknown): string {
@@ -187,8 +195,12 @@ export function registerPluginWebComponent(
   notifyRegistryListeners();
 }
 
-function resolveRegisteredComponent(slot: ResolvedPluginSlot): RegisteredPluginComponent | null {
-  return registry.get(buildRegistryKey(slot.pluginKey, slot.exportName)) ?? null;
+function resolveRegisteredComponent(
+  slot: ResolvedPluginSlot,
+): RegisteredPluginComponent | null {
+  return (
+    registry.get(buildRegistryKey(slot.pluginKey, slot.exportName)) ?? null
+  );
 }
 
 export function resolveRegisteredPluginComponent(
@@ -249,7 +261,9 @@ function buildPluginModuleKey(contribution: PluginUiContribution): string {
 }
 
 function buildPluginUiUrl(contribution: PluginUiContribution): string {
-  const cacheHint = encodeURIComponent(contribution.updatedAt ?? contribution.version ?? "0");
+  const cacheHint = encodeURIComponent(
+    contribution.updatedAt ?? contribution.version ?? "0",
+  );
   return `/_plugins/${encodeURIComponent(contribution.pluginId)}/ui/${contribution.uiEntryFile}?v=${cacheHint}`;
 }
 
@@ -302,7 +316,10 @@ ${namedExports}
       `;
 }
 
-function getShimBlobUrl(specifier: "react" | "react-dom" | "react-dom/client" | "react/jsx-runtime" | "sdk-ui"): string {
+function getShimBlobUrl(
+  specifier:
+    "react" | "react-dom" | "react-dom/client" | "react/jsx-runtime" | "sdk-ui",
+): string {
   if (shimBlobUrls[specifier]) return shimBlobUrls[specifier];
 
   let source: string;
@@ -419,18 +436,24 @@ function rewriteBareSpecifiers(source: string): string {
  * @param url - The URL to the plugin's UI entry module
  * @returns The module's exports
  */
-async function importPluginModule(url: string): Promise<Record<string, unknown>> {
+async function importPluginModule(
+  url: string,
+): Promise<Record<string, unknown>> {
   // Check if the bridge registry is available. If not, fall back to direct
   // import (which will fail on bare specifiers but won't crash the loader).
   if (!globalThis.__taskcorePluginBridge__) {
-    console.warn("[plugin-loader] Bridge registry not initialized, falling back to direct import");
+    console.warn(
+      "[plugin-loader] Bridge registry not initialized, falling back to direct import",
+    );
     return import(/* @vite-ignore */ url);
   }
 
   // Fetch the module source text
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Failed to fetch plugin module: ${response.status} ${response.statusText}`);
+    throw new Error(
+      `Failed to fetch plugin module: ${response.status} ${response.statusText}`,
+    );
   }
 
   const source = await response.text();
@@ -469,7 +492,9 @@ async function importPluginModule(url: string): Promise<Record<string, unknown>>
  * that matches an `exportName` declared in a slot AND that export is a
  * string (the custom element tag name), it's registered as a web component.
  */
-async function loadPluginModule(contribution: PluginUiContribution): Promise<void> {
+async function loadPluginModule(
+  contribution: PluginUiContribution,
+): Promise<void> {
   const { pluginId, pluginKey, slots, launchers } = contribution;
   const moduleKey = buildPluginModuleKey(contribution);
 
@@ -557,10 +582,14 @@ async function loadPluginModule(contribution: PluginUiContribution): Promise<voi
   await importPromise;
 }
 
-function isLauncherComponentTarget(launcher: PluginLauncherDeclaration): boolean {
-  return launcher.action.type === "openModal"
-    || launcher.action.type === "openDrawer"
-    || launcher.action.type === "openPopover";
+function isLauncherComponentTarget(
+  launcher: PluginLauncherDeclaration,
+): boolean {
+  return (
+    launcher.action.type === "openModal" ||
+    launcher.action.type === "openDrawer" ||
+    launcher.action.type === "openPopover"
+  );
 }
 
 /**
@@ -569,10 +598,10 @@ function isLauncherComponentTarget(launcher: PluginLauncherDeclaration): boolean
  * Returns a promise that resolves once all modules have been loaded (or
  * failed). Plugins that are already loaded are skipped.
  */
-async function ensurePluginModulesLoaded(contributions: PluginUiContribution[]): Promise<void> {
-  await Promise.all(
-    contributions.map((c) => loadPluginModule(c)),
-  );
+async function ensurePluginModulesLoaded(
+  contributions: PluginUiContribution[],
+): Promise<void> {
+  await Promise.all(contributions.map((c) => loadPluginModule(c)));
 }
 
 export async function ensurePluginContributionLoaded(
@@ -587,7 +616,9 @@ export async function ensurePluginContributionLoaded(
  * - If all are loaded (or no contributions) → "loaded"
  * - If all finished but some errored → "loaded" (errors are logged, not fatal)
  */
-function aggregateLoadState(contributions: PluginUiContribution[]): "loading" | "loaded" {
+function aggregateLoadState(
+  contributions: PluginUiContribution[],
+): "loading" | "loaded" {
   for (const c of contributions) {
     const state = pluginLoadStates.get(buildPluginModuleKey(c));
     if (state === "loading" || state === "idle" || state === undefined) {
@@ -608,7 +639,9 @@ function aggregateLoadState(contributions: PluginUiContribution[]): "loading" | 
  * who consume slots via `usePluginSlots()` automatically get module loading
  * without extra wiring.
  */
-function usePluginModuleLoader(contributions: PluginUiContribution[] | undefined) {
+function usePluginModuleLoader(
+  contributions: PluginUiContribution[] | undefined,
+) {
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -648,16 +681,25 @@ function usePluginModuleLoader(contributions: PluginUiContribution[] | undefined
  */
 export function usePluginSlots(filters: SlotFilters): UsePluginSlotsResult {
   const queryEnabled = filters.enabled ?? true;
-  const { data, isLoading: isQueryLoading, error } = useQuery({
+  const {
+    data,
+    isLoading: isQueryLoading,
+    error,
+  } = useQuery({
     queryKey: queryKeys.plugins.uiContributions,
     queryFn: () => pluginsApi.listUiContributions(),
     enabled: queryEnabled,
   });
 
-  const slotTypesKey = useMemo(() => [...filters.slotTypes].sort().join("|"), [filters.slotTypes]);
+  const slotTypesKey = useMemo(
+    () => [...filters.slotTypes].sort().join("|"),
+    [filters.slotTypes],
+  );
 
   const slots = useMemo(() => {
-    const allowedTypes = new Set(slotTypesKey.split("|").filter(Boolean) as PluginUiSlotType[]);
+    const allowedTypes = new Set(
+      slotTypesKey.split("|").filter(Boolean) as PluginUiSlotType[],
+    );
     const rows: ResolvedPluginSlot[] = [];
     for (const contribution of data ?? []) {
       for (const slot of contribution.slots) {
@@ -688,11 +730,13 @@ export function usePluginSlots(filters: SlotFilters): UsePluginSlotsResult {
 
   // A replacement surface must not disappear while an unrelated plugin loads.
   const contributions = useMemo(() => {
-    const pluginIds = new Set(slots.map(slot => slot.pluginId));
-    return data?.filter(contribution => pluginIds.has(contribution.pluginId));
+    const pluginIds = new Set(slots.map((slot) => slot.pluginId));
+    return data?.filter((contribution) => pluginIds.has(contribution.pluginId));
   }, [data, slots]);
   usePluginModuleLoader(contributions);
-  const modulesLoaded = contributions ? aggregateLoadState(contributions) === "loaded" : true;
+  const modulesLoaded = contributions
+    ? aggregateLoadState(contributions) === "loaded"
+    : true;
   const isLoading = queryEnabled && (isQueryLoading || !modulesLoaded);
 
   return {
@@ -713,7 +757,10 @@ type PluginSlotErrorBoundaryState = {
   hasError: boolean;
 };
 
-class PluginSlotErrorBoundary extends Component<PluginSlotErrorBoundaryProps, PluginSlotErrorBoundaryState> {
+class PluginSlotErrorBoundary extends Component<
+  PluginSlotErrorBoundaryProps,
+  PluginSlotErrorBoundaryState
+> {
   override state: PluginSlotErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): PluginSlotErrorBoundaryState {
@@ -734,7 +781,12 @@ class PluginSlotErrorBoundary extends Component<PluginSlotErrorBoundaryProps, Pl
     if (this.state.hasError) {
       if (this.props.fallback !== undefined) return this.props.fallback;
       return (
-        <div className={cn("rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive", this.props.className)}>
+        <div
+          className={cn(
+            "rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive",
+            this.props.className,
+          )}
+        >
           {this.props.slot.pluginDisplayName}: failed to render
         </div>
       );
@@ -794,7 +846,11 @@ function slotContextToHostContext(
   return {
     companyId: pluginSlotContext.companyId ?? null,
     companyPrefix: pluginSlotContext.companyPrefix ?? null,
-    projectId: pluginSlotContext.projectId ?? (pluginSlotContext.entityType === "project" ? pluginSlotContext.entityId ?? null : null),
+    projectId:
+      pluginSlotContext.projectId ??
+      (pluginSlotContext.entityType === "project"
+        ? (pluginSlotContext.entityId ?? null)
+        : null),
     entityId: pluginSlotContext.entityId ?? null,
     entityType: pluginSlotContext.entityType ?? null,
     parentEntityId: pluginSlotContext.parentEntityId ?? null,
@@ -823,8 +879,14 @@ function PluginBridgeScope({
     queryFn: () => authApi.getSession(),
   });
   const userId = session?.user?.id ?? session?.session?.userId ?? null;
-  const hostContext = useMemo(() => slotContextToHostContext(context, userId), [context, userId]);
-  const value = useMemo(() => ({ pluginId, hostContext }), [pluginId, hostContext]);
+  const hostContext = useMemo(
+    () => slotContextToHostContext(context, userId),
+    [context, userId],
+  );
+  const value = useMemo(
+    () => ({ pluginId, hostContext }),
+    [pluginId, hostContext],
+  );
 
   return (
     <PluginBridgeContext.Provider value={value}>
@@ -866,16 +928,30 @@ export function PluginSlotMount({
     if (fallback !== undefined) return fallback;
     if (missingBehavior === "hidden") return null;
     return (
-      <div className={cn("rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground", className)}>
+      <div
+        className={cn(
+          "rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground",
+          className,
+        )}
+      >
         {slot.pluginDisplayName}: {slot.displayName}
       </div>
     );
   }
 
   if (component.kind === "react") {
-    const node = createElement(component.component, { ...componentProps, slot, context });
+    const node = createElement(component.component, {
+      ...componentProps,
+      slot,
+      context,
+    });
     return (
-      <PluginSlotErrorBoundary key={`${slot.pluginId}:${slot.pluginVersion}:${slot.id}`} slot={slot} className={className} fallback={fallback}>
+      <PluginSlotErrorBoundary
+        key={`${slot.pluginId}:${slot.pluginVersion}:${slot.id}`}
+        slot={slot}
+        className={className}
+        fallback={fallback}
+      >
         <PluginBridgeScope pluginId={slot.pluginId} context={context}>
           {className ? <div className={className}>{node}</div> : node}
         </PluginBridgeScope>
@@ -931,7 +1007,12 @@ export function PluginSlotOutlet({
 
   if (errorMessage && errorBehavior === "inline") {
     return (
-      <div className={cn("rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive", errorClassName)}>
+      <div
+        className={cn(
+          "rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive",
+          errorClassName,
+        )}
+      >
         Plugin extensions unavailable: {errorMessage}
       </div>
     );
@@ -979,4 +1060,5 @@ export function _resetPluginModuleLoader(): void {
 export const _applyJsxRuntimeKeyForTests = applyJsxRuntimeKey;
 export const _createReactShimSourceForTests = createReactShimSource;
 export const _rewriteBareSpecifiersForTests = rewriteBareSpecifiers;
-export const _collectRegisterableExportNamesForTests = collectRegisterableExportNames;
+export const _collectRegisterableExportNamesForTests =
+  collectRegisterableExportNames;

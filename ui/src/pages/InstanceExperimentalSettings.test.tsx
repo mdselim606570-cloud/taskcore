@@ -173,7 +173,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     flushSync(() => {
       root!.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={["/BUT/company/settings/instance/experimental"]}>
+          <MemoryRouter
+            initialEntries={["/BUT/company/settings/instance/experimental"]}
+          >
             <InstanceExperimentalSettings />
           </MemoryRouter>
         </QueryClientProvider>,
@@ -189,10 +191,15 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     mockInstanceSettingsApi.getExperimental.mockImplementation(async () => ({
       ...currentExperimentalSettings,
     }));
-    mockInstanceSettingsApi.updateExperimental.mockImplementation(async (patch) => {
-      currentExperimentalSettings = { ...currentExperimentalSettings, ...patch };
-      return { ...currentExperimentalSettings };
-    });
+    mockInstanceSettingsApi.updateExperimental.mockImplementation(
+      async (patch) => {
+        currentExperimentalSettings = {
+          ...currentExperimentalSettings,
+          ...patch,
+        };
+        return { ...currentExperimentalSettings };
+      },
+    );
   });
 
   afterEach(() => {
@@ -209,90 +216,158 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
   it("renders a page-level warning about instability and lack of guarantees", async () => {
     await renderPage();
 
-    const warning = [...container.querySelectorAll('[role="alert"]')].find((alert) =>
-      alert.textContent?.includes("Experimental features may break at any time."),
+    const warning = [...container.querySelectorAll('[role="alert"]')].find(
+      (alert) =>
+        alert.textContent?.includes(
+          "Experimental features may break at any time.",
+        ),
     );
-    expect(warning?.textContent).toContain("Experimental features may break at any time.");
+    expect(warning?.textContent).toContain(
+      "Experimental features may break at any time.",
+    );
     expect(warning?.textContent).toContain("no compatibility guarantees");
   });
 
   it("does not render an Apps experimental setting", async () => {
     await renderPage();
 
-    expect(container.querySelector('button[aria-label="Toggle apps experimental setting"]')).toBeNull();
+    expect(
+      container.querySelector(
+        'button[aria-label="Toggle apps experimental setting"]',
+      ),
+    ).toBeNull();
     expect(container.textContent).not.toContain("Show the Apps navigation");
   });
 
   it("defaults memory connectors off and persists an explicit toggle in both directions", async () => {
     await renderPage();
-    const selector = 'button[aria-label="Toggle memory connectors experimental setting"]';
-    expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe("false");
-    expect(container.textContent).toContain("Existing connections keep running.");
+    const selector =
+      'button[aria-label="Toggle memory connectors experimental setting"]';
+    expect(
+      container.querySelector(selector)?.getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(container.textContent).toContain(
+      "Existing connections keep running.",
+    );
     for (const enabled of [true, false]) {
-      await act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+      await act(() =>
+        container.querySelector<HTMLButtonElement>(selector)!.click(),
+      );
       await flushReact();
-      expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({ enableMemoryConnectors: enabled });
-      expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe(String(enabled));
+      expect(
+        mockInstanceSettingsApi.updateExperimental,
+      ).toHaveBeenLastCalledWith({ enableMemoryConnectors: enabled });
+      expect(
+        container.querySelector(selector)?.getAttribute("aria-checked"),
+      ).toBe(String(enabled));
     }
   });
 
   it("defaults Combined Inbox + Task List off and persists an explicit toggle in both directions", async () => {
     await renderPage();
-    const selector = 'button[aria-label="Toggle combined inbox and task list experimental setting"]';
+    const selector =
+      'button[aria-label="Toggle combined inbox and task list experimental setting"]';
     expect(container.textContent).toContain("Combined Inbox + Task List");
     expect(container.textContent).not.toContain("Agent Chat v2");
-    expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe("false");
+    expect(
+      container.querySelector(selector)?.getAttribute("aria-checked"),
+    ).toBe("false");
     for (const enabled of [true, false]) {
-      await act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+      await act(() =>
+        container.querySelector<HTMLButtonElement>(selector)!.click(),
+      );
       await flushReact();
-      expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({ enableCombinedInboxTasks: enabled });
-      expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe(String(enabled));
+      expect(
+        mockInstanceSettingsApi.updateExperimental,
+      ).toHaveBeenLastCalledWith({ enableCombinedInboxTasks: enabled });
+      expect(
+        container.querySelector(selector)?.getAttribute("aria-checked"),
+      ).toBe(String(enabled));
     }
   });
 
   it("does not offer a retired MCP aggregators toggle", async () => {
     await renderPage();
-    expect(container.querySelector('button[aria-label="Toggle MCP aggregators experimental setting"]')).toBeNull();
+    expect(
+      container.querySelector(
+        'button[aria-label="Toggle MCP aggregators experimental setting"]',
+      ),
+    ).toBeNull();
     expect(container.textContent).not.toContain("MCP aggregators");
   });
 
   it("defaults assistant connections off and persists an explicit toggle in both directions", async () => {
     await renderPage();
-    const selector = 'button[aria-label="Toggle assistant connections experimental setting"]';
-    expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe("false");
+    const selector =
+      'button[aria-label="Toggle assistant connections experimental setting"]';
+    expect(
+      container.querySelector(selector)?.getAttribute("aria-checked"),
+    ).toBe("false");
     expect(container.textContent).toContain("work already delegated continues");
     for (const enabled of [true, false]) {
-      await act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+      await act(() =>
+        container.querySelector<HTMLButtonElement>(selector)!.click(),
+      );
       await flushReact();
-      expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({ enablePublicMcp: enabled });
-      expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe(String(enabled));
-      expect(Boolean(container.querySelector('a[href="/BUT/apps/assistant-connection"]'))).toBe(enabled);
+      expect(
+        mockInstanceSettingsApi.updateExperimental,
+      ).toHaveBeenLastCalledWith({ enablePublicMcp: enabled });
+      expect(
+        container.querySelector(selector)?.getAttribute("aria-checked"),
+      ).toBe(String(enabled));
+      expect(
+        Boolean(
+          container.querySelector('a[href="/BUT/apps/assistant-connection"]'),
+        ),
+      ).toBe(enabled);
     }
   });
 
   it("names Dot prerequisites and saves its opt-in independently in both directions", async () => {
     await renderPage();
-    const selector = 'button[aria-label="Toggle OpenAI Dot experimental setting"]';
-    expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe("false");
-    expect(container.textContent).toContain("Requires Assistant connections (MCP) and an authenticated instance with a public HTTPS URL");
+    const selector =
+      'button[aria-label="Toggle OpenAI Dot experimental setting"]';
+    expect(
+      container.querySelector(selector)?.getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(container.textContent).toContain(
+      "Requires Assistant connections (MCP) and an authenticated instance with a public HTTPS URL",
+    );
     for (const enabled of [true, false]) {
-      await act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+      await act(() =>
+        container.querySelector<HTMLButtonElement>(selector)!.click(),
+      );
       await flushReact();
-      expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({ enableOpenAiDot: enabled });
-      expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe(String(enabled));
+      expect(
+        mockInstanceSettingsApi.updateExperimental,
+      ).toHaveBeenLastCalledWith({ enableOpenAiDot: enabled });
+      expect(
+        container.querySelector(selector)?.getAttribute("aria-checked"),
+      ).toBe(String(enabled));
     }
   });
 
   it("defaults chat connectors off and persists an explicit toggle in both directions", async () => {
     await renderPage();
-    const selector = 'button[aria-label="Toggle chat connectors experimental setting"]';
-    expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe("false");
-    expect(container.textContent).toContain("Existing chat connections keep running");
+    const selector =
+      'button[aria-label="Toggle chat connectors experimental setting"]';
+    expect(
+      container.querySelector(selector)?.getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(container.textContent).toContain(
+      "Existing chat connections keep running",
+    );
     for (const enabled of [true, false]) {
-      await act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+      await act(() =>
+        container.querySelector<HTMLButtonElement>(selector)!.click(),
+      );
       await flushReact();
-      expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({ enableChatConnectors: enabled });
-      expect(container.querySelector(selector)?.getAttribute("aria-checked")).toBe(String(enabled));
+      expect(
+        mockInstanceSettingsApi.updateExperimental,
+      ).toHaveBeenLastCalledWith({ enableChatConnectors: enabled });
+      expect(
+        container.querySelector(selector)?.getAttribute("aria-checked"),
+      ).toBe(String(enabled));
       expect(currentExperimentalSettings.enableApps).toBe(true);
     }
   });
@@ -300,7 +375,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
   it("does not render the Conference Room Chat experimental setting for now", async () => {
     await renderPage();
 
-    const headings = [...container.querySelectorAll("section h2")].map((h) => h.textContent);
+    const headings = [...container.querySelectorAll("section h2")].map(
+      (h) => h.textContent,
+    );
     expect(headings).not.toContain("Conference Room Chat");
     expect(container.querySelector(CONFERENCE_TOGGLE_SELECTOR)).toBeNull();
   });
@@ -308,9 +385,15 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
   it("does not render the Pipelines experimental setting for now", async () => {
     await renderPage();
 
-    const headings = [...container.querySelectorAll("section h2")].map((h) => h.textContent);
+    const headings = [...container.querySelectorAll("section h2")].map(
+      (h) => h.textContent,
+    );
     expect(headings).not.toContain("Pipelines");
-    expect(container.querySelector('button[aria-label="Toggle pipelines experimental setting"]')).toBeNull();
+    expect(
+      container.querySelector(
+        'button[aria-label="Toggle pipelines experimental setting"]',
+      ),
+    ).toBeNull();
   });
 
   it("does not render the toggle even when the stored flag is currently enabled", async () => {
@@ -333,21 +416,27 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
       "Use the simplified main sidebar, shared Tasks and Inbox presentation, focused task detail layout, and contextual navigation across Agents, Routines, Skills, and Settings.",
     );
 
-    const toggle = container.querySelector<HTMLButtonElement>(STREAMLINED_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      STREAMLINED_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
 
     await act(() => toggle?.click());
     await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({
-      enableStreamlinedUi: false,
-    });
+    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith(
+      {
+        enableStreamlinedUi: false,
+      },
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(() => toggle?.click());
     await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({
-      enableStreamlinedUi: true,
-    });
+    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith(
+      {
+        enableStreamlinedUi: true,
+      },
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -355,7 +444,11 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).not.toContain("Task Watchdogs");
-    expect(container.querySelector('button[aria-label="Toggle task watchdogs experimental setting"]')).toBeNull();
+    expect(
+      container.querySelector(
+        'button[aria-label="Toggle task watchdogs experimental setting"]',
+      ),
+    ).toBeNull();
   });
 
   it("does not expose the retired Runner Preview Ingress setting separately", async () => {
@@ -363,16 +456,20 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).not.toContain("Runner Preview Ingress");
-    expect(container.querySelector(
-      'button[aria-label="Toggle runner preview ingress experimental setting"]',
-    )).toBeNull();
+    expect(
+      container.querySelector(
+        'button[aria-label="Toggle runner preview ingress experimental setting"]',
+      ),
+    ).toBeNull();
   });
 
   it("keeps Taskcore Runner default-off and exposes an explicit opt-in", async () => {
     await renderPage();
 
     expect(container.textContent).toContain("Taskcore Runner");
-    expect(container.textContent).toContain("Onboarding continues to use legacy adapters");
+    expect(container.textContent).toContain(
+      "Onboarding continues to use legacy adapters",
+    );
     const toggle = container.querySelector<HTMLButtonElement>(
       TASKCORE_RUNNER_TOGGLE_SELECTOR,
     );
@@ -432,9 +529,11 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     });
     await flushReact();
 
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({
-      enableClassicTaskInterface: false,
-    });
+    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith(
+      {
+        enableClassicTaskInterface: false,
+      },
+    );
   });
 
   it("renders and patches the Decisions experimental toggle", async () => {
@@ -445,7 +544,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
       "Show the Decisions item in the main sidebar",
     );
 
-    const toggle = container.querySelector<HTMLButtonElement>(DECISIONS_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      DECISIONS_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -467,7 +568,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
       "Restore the Goals item in the main sidebar while the goals surface is being evaluated.",
     );
 
-    const toggle = container.querySelector<HTMLButtonElement>(GOALS_SIDEBAR_LINK_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      GOALS_SIDEBAR_LINK_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -484,11 +587,15 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
   it("hides the isolated-workspaces-by-default toggle while isolated workspaces are off", async () => {
     await renderPage();
 
-    expect(container.querySelector(ISOLATED_WORKSPACES_TOGGLE_SELECTOR)).not.toBeNull();
+    expect(
+      container.querySelector(ISOLATED_WORKSPACES_TOGGLE_SELECTOR),
+    ).not.toBeNull();
     expect(
       container.querySelector(ISOLATED_WORKSPACES_BY_DEFAULT_TOGGLE_SELECTOR),
     ).toBeNull();
-    expect(container.textContent).not.toContain("Use Isolated Workspaces By Default");
+    expect(container.textContent).not.toContain(
+      "Use Isolated Workspaces By Default",
+    );
   });
 
   it("keeps the dependent toggle hidden even when its stored flag is already on", async () => {
@@ -514,7 +621,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     };
     await renderPage();
 
-    expect(container.textContent).toContain("Use Isolated Workspaces By Default");
+    expect(container.textContent).toContain(
+      "Use Isolated Workspaces By Default",
+    );
     expect(container.textContent).toContain("per-task worktree");
 
     const toggle = container.querySelector<HTMLButtonElement>(
@@ -537,9 +646,11 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     });
     await flushReact();
 
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({
-      enableIsolatedWorkspacesByDefault: false,
-    });
+    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith(
+      {
+        enableIsolatedWorkspacesByDefault: false,
+      },
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
   });
 
@@ -561,9 +672,13 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     setWorktreeRuntimeMeta(false);
     await renderPage();
 
-    const headings = [...container.querySelectorAll("section h2")].map((h) => h.textContent);
+    const headings = [...container.querySelectorAll("section h2")].map(
+      (h) => h.textContent,
+    );
     expect(headings).not.toContain("Run tasks in this worktree");
-    expect(container.querySelector(WORKTREE_RUN_EXECUTION_TOGGLE_SELECTOR)).toBeNull();
+    expect(
+      container.querySelector(WORKTREE_RUN_EXECUTION_TOGGLE_SELECTOR),
+    ).toBeNull();
   });
 
   it("renders and patches the worktree run-execution toggle when in a worktree", async () => {
@@ -575,7 +690,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
       "isolated git-worktree preview instance",
     );
 
-    const toggle = container.querySelector<HTMLButtonElement>(WORKTREE_RUN_EXECUTION_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      WORKTREE_RUN_EXECUTION_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -596,7 +713,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     expect(container.textContent).toContain(
       "Only tasks created after enabling will run automatically",
     );
-    expect(container.textContent).toContain("Toggling off and on resets the cutoff.");
+    expect(container.textContent).toContain(
+      "Toggling off and on resets the cutoff.",
+    );
     // Off => no armed banner and no fail-closed hint.
     expect(container.textContent).not.toContain("Running tasks created after");
     expect(container.textContent).not.toContain("Execution is suppressed");
@@ -615,7 +734,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
 
     expect(container.textContent).toContain("Running tasks created after");
     expect(container.textContent).not.toContain("Execution is suppressed");
-    const toggle = container.querySelector<HTMLButtonElement>(WORKTREE_RUN_EXECUTION_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      WORKTREE_RUN_EXECUTION_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -656,9 +777,13 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).toContain("Built-in Agents");
-    expect(container.textContent).toContain("Show Taskcore-managed built-in agent surfaces");
+    expect(container.textContent).toContain(
+      "Show Taskcore-managed built-in agent surfaces",
+    );
 
-    const toggle = container.querySelector<HTMLButtonElement>(BUILT_IN_AGENTS_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      BUILT_IN_AGENTS_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -676,9 +801,13 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).toContain("Beta skills");
-    expect(container.textContent).toContain("pin beta releases of the Taskcore core skill");
+    expect(container.textContent).toContain(
+      "pin beta releases of the Taskcore core skill",
+    );
 
-    const toggle = container.querySelector<HTMLButtonElement>(BETA_SKILLS_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      BETA_SKILLS_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -696,9 +825,13 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).toContain("Summaries");
-    expect(container.textContent).toContain("Show Summarizer-generated status slots");
+    expect(container.textContent).toContain(
+      "Show Summarizer-generated status slots",
+    );
 
-    const toggle = container.querySelector<HTMLButtonElement>(SUMMARIES_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      SUMMARIES_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -716,9 +849,13 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).toContain("Status Cards");
-    expect(container.textContent).toContain("experimental shared status-card board");
+    expect(container.textContent).toContain(
+      "experimental shared status-card board",
+    );
 
-    const toggle = container.querySelector<HTMLButtonElement>(STATUS_CARDS_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      STATUS_CARDS_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -732,7 +869,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     });
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
     expect(
-      container.querySelector<HTMLButtonElement>(SUMMARIES_TOGGLE_SELECTOR)?.getAttribute("aria-checked"),
+      container
+        .querySelector<HTMLButtonElement>(SUMMARIES_TOGGLE_SELECTOR)
+        ?.getAttribute("aria-checked"),
     ).toBe("true");
   });
 
@@ -744,7 +883,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     };
     await renderPage();
 
-    const summariesToggle = container.querySelector<HTMLButtonElement>(SUMMARIES_TOGGLE_SELECTOR);
+    const summariesToggle = container.querySelector<HTMLButtonElement>(
+      SUMMARIES_TOGGLE_SELECTOR,
+    );
     await act(async () => {
       summariesToggle?.click();
     });
@@ -756,7 +897,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     });
     expect(summariesToggle?.getAttribute("aria-checked")).toBe("false");
     expect(
-      container.querySelector<HTMLButtonElement>(STATUS_CARDS_TOGGLE_SELECTOR)?.getAttribute("aria-checked"),
+      container
+        .querySelector<HTMLButtonElement>(STATUS_CARDS_TOGGLE_SELECTOR)
+        ?.getAttribute("aria-checked"),
     ).toBe("false");
   });
 
@@ -768,7 +911,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
       'Show a "Server" section in the account drawer with the current server restart time and running commit.',
     );
 
-    const toggle = container.querySelector<HTMLButtonElement>(SERVER_INFO_TOGGLE_SELECTOR);
+    const toggle = container.querySelector<HTMLButtonElement>(
+      SERVER_INFO_TOGGLE_SELECTOR,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
@@ -786,7 +931,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).toContain("Taskcore Developer Mode");
-    expect(container.textContent).toContain("including Honeycomb trace queries on run pages");
+    expect(container.textContent).toContain(
+      "including Honeycomb trace queries on run pages",
+    );
 
     const toggle = container.querySelector<HTMLButtonElement>(
       TASKCORE_DEVELOPER_MODE_TOGGLE_SELECTOR,
@@ -803,7 +950,6 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     });
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
   });
-
 });
 
 describe("InstanceExperimentalSettings — cloud-managed keys", () => {
@@ -822,7 +968,9 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
     flushSync(() => {
       root!.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={["/BUT/company/settings/instance/experimental"]}>
+          <MemoryRouter
+            initialEntries={["/BUT/company/settings/instance/experimental"]}
+          >
             <InstanceExperimentalSettings />
           </MemoryRouter>
         </QueryClientProvider>,
@@ -834,10 +982,12 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
-    mockInstanceSettingsApi.updateExperimental.mockImplementation(async (patch) => ({
-      ...defaultExperimentalSettings(),
-      ...patch,
-    }));
+    mockInstanceSettingsApi.updateExperimental.mockImplementation(
+      async (patch) => ({
+        ...defaultExperimentalSettings(),
+        ...patch,
+      }),
+    );
   });
 
   afterEach(() => {
@@ -861,7 +1011,9 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
 
     expect(container.textContent).toContain(MANAGED_BADGE_TEXT);
 
-    const builtInAgentsToggle = container.querySelector<HTMLButtonElement>(BUILT_IN_AGENTS_TOGGLE_SELECTOR);
+    const builtInAgentsToggle = container.querySelector<HTMLButtonElement>(
+      BUILT_IN_AGENTS_TOGGLE_SELECTOR,
+    );
     expect(builtInAgentsToggle?.getAttribute("aria-checked")).toBe("true");
     expect(builtInAgentsToggle?.disabled).toBe(true);
 
@@ -869,7 +1021,9 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
     await flushReact();
     expect(mockInstanceSettingsApi.updateExperimental).not.toHaveBeenCalled();
 
-    const summariesToggle = container.querySelector<HTMLButtonElement>(SUMMARIES_TOGGLE_SELECTOR);
+    const summariesToggle = container.querySelector<HTMLButtonElement>(
+      SUMMARIES_TOGGLE_SELECTOR,
+    );
     expect(summariesToggle?.disabled).toBe(false);
 
     await act(() => summariesToggle?.click());
@@ -887,7 +1041,10 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
       enableIsolatedWorkspaces: true,
       enableIsolatedWorkspacesByDefault: true,
       managedKeys: {
-        enableIsolatedWorkspacesByDefault: { managed: true, managedBy: "taskcore-cloud" },
+        enableIsolatedWorkspacesByDefault: {
+          managed: true,
+          managedBy: "taskcore-cloud",
+        },
       },
     });
 
@@ -906,9 +1063,13 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
   it("keeps a managed chat connectors setting locked", async () => {
     await renderPage({
       ...defaultExperimentalSettings(),
-      managedKeys: { enableChatConnectors: { managed: true, managedBy: "taskcore-cloud" } },
+      managedKeys: {
+        enableChatConnectors: { managed: true, managedBy: "taskcore-cloud" },
+      },
     });
-    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle chat connectors experimental setting"]');
+    const toggle = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Toggle chat connectors experimental setting"]',
+    );
     expect(toggle?.disabled).toBe(true);
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
     expect(container.textContent).toContain(MANAGED_BADGE_TEXT);
@@ -924,7 +1085,9 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
       },
     });
 
-    const statusCardsToggle = container.querySelector<HTMLButtonElement>(STATUS_CARDS_TOGGLE_SELECTOR);
+    const statusCardsToggle = container.querySelector<HTMLButtonElement>(
+      STATUS_CARDS_TOGGLE_SELECTOR,
+    );
     expect(statusCardsToggle?.disabled).toBe(true);
 
     await act(() => statusCardsToggle?.click());
@@ -942,7 +1105,9 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
       },
     });
 
-    const summariesToggle = container.querySelector<HTMLButtonElement>(SUMMARIES_TOGGLE_SELECTOR);
+    const summariesToggle = container.querySelector<HTMLButtonElement>(
+      SUMMARIES_TOGGLE_SELECTOR,
+    );
     expect(summariesToggle?.disabled).toBe(true);
 
     await act(() => summariesToggle?.click());
@@ -955,12 +1120,16 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
 
     expect(container.textContent).not.toContain(MANAGED_BADGE_TEXT);
 
-    const builtInAgentsToggle = container.querySelector<HTMLButtonElement>(BUILT_IN_AGENTS_TOGGLE_SELECTOR);
+    const builtInAgentsToggle = container.querySelector<HTMLButtonElement>(
+      BUILT_IN_AGENTS_TOGGLE_SELECTOR,
+    );
     expect(builtInAgentsToggle?.disabled).toBe(false);
 
     await act(() => builtInAgentsToggle?.click());
     await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableBuiltInAgents: true });
+    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({
+      enableBuiltInAgents: true,
+    });
   });
 });
 
@@ -977,7 +1146,9 @@ describe("InstanceExperimentalSettings — card ordering and headings (PAP-393)"
     flushSync(() => {
       root!.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={["/BUT/company/settings/instance/experimental"]}>
+          <MemoryRouter
+            initialEntries={["/BUT/company/settings/instance/experimental"]}
+          >
             <InstanceExperimentalSettings />
           </MemoryRouter>
         </QueryClientProvider>,
@@ -989,10 +1160,12 @@ describe("InstanceExperimentalSettings — card ordering and headings (PAP-393)"
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
-    mockInstanceSettingsApi.updateExperimental.mockImplementation(async (patch) => ({
-      ...defaultExperimentalSettings(),
-      ...patch,
-    }));
+    mockInstanceSettingsApi.updateExperimental.mockImplementation(
+      async (patch) => ({
+        ...defaultExperimentalSettings(),
+        ...patch,
+      }),
+    );
   });
 
   afterEach(() => {
@@ -1019,27 +1192,46 @@ describe("InstanceExperimentalSettings — card ordering and headings (PAP-393)"
     ]);
 
     const sections = [...container.querySelectorAll("section")];
-    expect(sections.at(0)?.textContent).not.toContain("Run tasks in this worktree");
-    expect(sections.at(0)?.textContent).not.toContain("Managed Environment Only");
-    expect(sections.at(-2)?.textContent).toContain("Run tasks in this worktree");
+    expect(sections.at(0)?.textContent).not.toContain(
+      "Run tasks in this worktree",
+    );
+    expect(sections.at(0)?.textContent).not.toContain(
+      "Managed Environment Only",
+    );
+    expect(sections.at(-2)?.textContent).toContain(
+      "Run tasks in this worktree",
+    );
     expect(sections.at(-2)?.textContent).toContain("Managed Environment Only");
-    expect(sections.at(-2)?.textContent).toContain("Auto-Restart Dev Server When Idle");
+    expect(sections.at(-2)?.textContent).toContain(
+      "Auto-Restart Dev Server When Idle",
+    );
     expect(sections.at(-2)?.textContent).toContain("Server Info Debug View");
     expect(sections.at(-2)?.textContent).toContain("Smoke Lab");
     expect(sections.at(-2)?.textContent).toContain("Task Plan Decomposition");
-    expect(sections.at(-1)?.textContent).toContain("These features are going to be removed.");
+    expect(sections.at(-1)?.textContent).toContain(
+      "These features are going to be removed.",
+    );
     expect(sections.at(-1)?.textContent).toContain("Classic Task Interface");
     expect(sections.at(-1)?.textContent).toContain("Goals Sidebar Link");
   });
 
   it("alphabetizes cards by their displayed title within each section", async () => {
     setWorktreeRuntimeMeta(true);
-    await renderPage({ ...defaultExperimentalSettings(), enableIsolatedWorkspaces: true });
+    await renderPage({
+      ...defaultExperimentalSettings(),
+      enableIsolatedWorkspaces: true,
+    });
 
     for (const section of container.querySelectorAll("section")) {
-      const titles = [...section.querySelectorAll("h3")].map((heading) => heading.textContent ?? "");
+      const titles = [...section.querySelectorAll("h3")].map(
+        (heading) => heading.textContent ?? "",
+      );
       expect(titles.length).toBeGreaterThan(1);
-      expect(titles).toEqual([...titles].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
+      expect(titles).toEqual(
+        [...titles].sort((a, b) =>
+          a.localeCompare(b, "en", { sensitivity: "base" }),
+        ),
+      );
     }
   });
 
@@ -1048,7 +1240,9 @@ describe("InstanceExperimentalSettings — card ordering and headings (PAP-393)"
 
     const cards = [...container.querySelectorAll('[data-slot="card"]')];
     expect(cards.length).toBeGreaterThan(10);
-    expect(cards.every((card) => card.classList.contains("bg-transparent"))).toBe(true);
+    expect(
+      cards.every((card) => card.classList.contains("bg-transparent")),
+    ).toBe(true);
   });
 
   it("no longer renders an 'Experimental' secondary badge on any card", async () => {
@@ -1086,7 +1280,9 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
   ) {
     mockInstanceSettingsApi.getExperimental.mockResolvedValue(settings);
     root = createRoot(container);
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     queryClient.setQueryData(queryKeys.health, {
       status: "ok",
       ...(hiddenSettings ? { hiddenSettings } : {}),
@@ -1094,7 +1290,9 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
     flushSync(() => {
       root!.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={["/BUT/company/settings/instance/experimental"]}>
+          <MemoryRouter
+            initialEntries={["/BUT/company/settings/instance/experimental"]}
+          >
             <InstanceExperimentalSettings />
           </MemoryRouter>
         </QueryClientProvider>,
@@ -1108,18 +1306,34 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
     { cloud: false, enabled: true },
     { cloud: true, enabled: false },
     { cloud: true, enabled: true },
-  ])("offers no AI routing control with cloud=$cloud and enabled=$enabled", async ({ cloud, enabled }) => {
-    await renderPage(undefined, {
-      ...defaultExperimentalSettings(),
-      enableAiConnectionRouters: enabled,
-      ...(cloud ? { managedKeys: { enableAiConnectionRouters: { managed: true, managedBy: "taskcore-cloud" as const } } } : {}),
-    });
+  ])(
+    "offers no AI routing control with cloud=$cloud and enabled=$enabled",
+    async ({ cloud, enabled }) => {
+      await renderPage(undefined, {
+        ...defaultExperimentalSettings(),
+        enableAiConnectionRouters: enabled,
+        ...(cloud
+          ? {
+              managedKeys: {
+                enableAiConnectionRouters: {
+                  managed: true,
+                  managedBy: "taskcore-cloud" as const,
+                },
+              },
+            }
+          : {}),
+      });
 
-    expect(container.textContent).toContain("Experimental features");
-    expect(container.textContent).not.toContain("AI connection routers");
-    expect(container.querySelector('button[aria-label="Toggle AI connection routers experimental setting"]')).toBeNull();
-    expect(mockInstanceSettingsApi.updateExperimental).not.toHaveBeenCalled();
-  });
+      expect(container.textContent).toContain("Experimental features");
+      expect(container.textContent).not.toContain("AI connection routers");
+      expect(
+        container.querySelector(
+          'button[aria-label="Toggle AI connection routers experimental setting"]',
+        ),
+      ).toBeNull();
+      expect(mockInstanceSettingsApi.updateExperimental).not.toHaveBeenCalled();
+    },
+  );
 
   it("renders nothing for an operator-hidden toggle and keeps the rest", async () => {
     await renderPage(["instance.experimental.enableEnvironments"]);
@@ -1131,37 +1345,65 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
 
   it("keeps only permitted controls in alphabetical order, including when hidden features are enabled", async () => {
     setWorktreeRuntimeMeta(true);
-    const visible = new Set(["enableExternalObjects", "enableMemoryConnectors", "enableSimplifiedEnglishInteractions"]);
+    const visible = new Set([
+      "enableExternalObjects",
+      "enableMemoryConnectors",
+      "enableSimplifiedEnglishInteractions",
+    ]);
     await renderPage(
-      INSTANCE_FEATURE_KEYS.filter((key) => !visible.has(key)).map((key) => `instance.experimental.${key}`),
+      INSTANCE_FEATURE_KEYS.filter((key) => !visible.has(key)).map(
+        (key) => `instance.experimental.${key}`,
+      ),
       {
         ...defaultExperimentalSettings(),
         enableIsolatedWorkspaces: true,
         enableIsolatedWorkspacesByDefault: true,
         enableTaskcoreDeveloperMode: true,
         managedKeys: {
-          enableIsolatedWorkspacesByDefault: { managed: true, managedBy: "taskcore-cloud" },
+          enableIsolatedWorkspacesByDefault: {
+            managed: true,
+            managedBy: "taskcore-cloud",
+          },
         },
       },
     );
 
-    expect([...container.querySelectorAll("h3")].map((heading) => heading.textContent)).toEqual([
+    expect(
+      [...container.querySelectorAll("h3")].map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual([
       "Enable External Objects",
       "Memory connectors",
       "Simplified English Interactions",
     ]);
-    expect([...container.querySelectorAll("section h2")].map((heading) => heading.textContent)).toEqual([
-      "Experimental features",
-    ]);
+    expect(
+      [...container.querySelectorAll("section h2")].map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Experimental features"]);
     expect(container.querySelectorAll('button[role="switch"]')).toHaveLength(3);
     expect(mockInstanceSettingsApi.updateExperimental).not.toHaveBeenCalled();
   });
 
   it("retains a section when one of its controls is visible", async () => {
-    const visible = new Set(["enableTaskcoreDeveloperMode", "enableGoalsSidebarLink"]);
-    await renderPage(INSTANCE_FEATURE_KEYS.filter((key) => !visible.has(key)).map((key) => `instance.experimental.${key}`));
-    expect(container.querySelector('[aria-labelledby="developer-mode-heading"] h3')?.textContent).toBe("Taskcore Developer Mode");
-    expect(container.querySelector('[aria-labelledby="legacy-heading"] h3')?.textContent).toBe("Goals Sidebar Link");
+    const visible = new Set([
+      "enableTaskcoreDeveloperMode",
+      "enableGoalsSidebarLink",
+    ]);
+    await renderPage(
+      INSTANCE_FEATURE_KEYS.filter((key) => !visible.has(key)).map(
+        (key) => `instance.experimental.${key}`,
+      ),
+    );
+    expect(
+      container.querySelector('[aria-labelledby="developer-mode-heading"] h3')
+        ?.textContent,
+    ).toBe("Taskcore Developer Mode");
+    expect(
+      container.querySelector('[aria-labelledby="legacy-heading"] h3')
+        ?.textContent,
+    ).toBe("Goals Sidebar Link");
   });
 
   it("shows every toggle when nothing is hidden", async () => {

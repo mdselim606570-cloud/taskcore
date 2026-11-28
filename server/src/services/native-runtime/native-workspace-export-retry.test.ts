@@ -48,21 +48,17 @@ describe("board retry of accepted workspace export", () => {
     await db
       .insert(companies)
       .values({ id: companyId, name: "Export repair", issuePrefix: "EXP" });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Exporter",
-        adapterType: "taskcore_runner",
-      });
-    await db
-      .insert(environments)
-      .values({
-        id: environmentId,
-        name: `Retained ${environmentId}`,
-        driver: "sandbox",
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Exporter",
+      adapterType: "taskcore_runner",
+    });
+    await db.insert(environments).values({
+      id: environmentId,
+      name: `Retained ${environmentId}`,
+      driver: "sandbox",
+    });
   }, 30_000);
   afterAll(async () => {
     await temporary.cleanup();
@@ -76,82 +72,72 @@ describe("board retry of accepted workspace export", () => {
       leaseId = randomUUID(),
       actionId = randomUUID(),
       providerLeaseId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Preserve accepted work",
-        status: "blocked",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(completionContracts)
-      .values({
-        id: contractId,
-        companyId,
-        issueId,
-        revision: 1,
-        schemaVersion: "taskcore.completion-contract.v1",
-        policyVersion: "test",
-        risk: "standard",
-        completionAuthority: "server_arbiter",
-        incompleteCriteriaPolicy: "preserve_non_terminal",
-        contractJson: { objective: "Preserve accepted work" },
-        canonicalSha256: contractId,
-        createdByActorType: "system",
-        createdByActorId: "test",
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "failed",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        nativePhase: "terminal_failure",
-        completionContractId: contractId,
-        runnerProfileJson: {
-          nativeWorkspaceSync: {
-            schema: "taskcore.native-workspace-sync/v1",
-            state: "prepared",
-            descriptorSha256: "a".repeat(64),
-            baselineSha256: "b".repeat(64),
-            finalHostSha256: null,
-            workspaceId: randomUUID(),
-            leaseId,
-            providerLeaseId,
-            remoteCwd: "/work",
-            resourceDisposition: "keep_running",
-          },
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Preserve accepted work",
+      status: "blocked",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(completionContracts).values({
+      id: contractId,
+      companyId,
+      issueId,
+      revision: 1,
+      schemaVersion: "taskcore.completion-contract.v1",
+      policyVersion: "test",
+      risk: "standard",
+      completionAuthority: "server_arbiter",
+      incompleteCriteriaPolicy: "preserve_non_terminal",
+      contractJson: { objective: "Preserve accepted work" },
+      canonicalSha256: contractId,
+      createdByActorType: "system",
+      createdByActorId: "test",
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "failed",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      nativePhase: "terminal_failure",
+      completionContractId: contractId,
+      runnerProfileJson: {
+        nativeWorkspaceSync: {
+          schema: "taskcore.native-workspace-sync/v1",
+          state: "prepared",
+          descriptorSha256: "a".repeat(64),
+          baselineSha256: "b".repeat(64),
+          finalHostSha256: null,
+          workspaceId: randomUUID(),
+          leaseId,
+          providerLeaseId,
+          remoteCwd: "/work",
+          resourceDisposition: "keep_running",
         },
-      });
-    await db
-      .insert(nativeRunResults)
-      .values({
-        id: resultId,
-        companyId,
-        issueId,
-        runId,
-        completionContractId: contractId,
-        serverFingerprint: resultId,
-        schemaStatus: "accepted",
-        resultJson: { work: "already finished" },
-        canonicalSha256: resultId,
-      });
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId,
-        companyId,
-        issueId,
-        phase: "terminal_failure",
-        resultId,
-        failureCode: cause,
-        failureDetail: { workspaceFinalizeAttempt: 1 },
-      });
+      },
+    });
+    await db.insert(nativeRunResults).values({
+      id: resultId,
+      companyId,
+      issueId,
+      runId,
+      completionContractId: contractId,
+      serverFingerprint: resultId,
+      schemaStatus: "accepted",
+      resultJson: { work: "already finished" },
+      canonicalSha256: resultId,
+    });
+    await db.insert(nativeRunFinalizations).values({
+      runId,
+      companyId,
+      issueId,
+      phase: "terminal_failure",
+      resultId,
+      failureCode: cause,
+      failureDetail: { workspaceFinalizeAttempt: 1 },
+    });
     const identity = {
       id: leaseId,
       companyId,
@@ -159,38 +145,34 @@ describe("board retry of accepted workspace export", () => {
       provider: "daytona",
       providerLeaseId,
     };
-    await db
-      .insert(environmentLeases)
-      .values({
-        ...identity,
-        environmentId,
-        issueId,
-        status: "released",
-        releasedAt: new Date(),
-        cleanupStatus: "success",
-        leasePolicy: "reuse_by_environment",
-        metadata: {
-          pluginId: randomUUID(),
-          remoteExecutionTermination: remoteTerminationReceipt(identity, {
-            providerLeaseId,
-            state: "stopped",
-          }),
-        },
-      });
-    await db
-      .insert(issueRecoveryActions)
-      .values({
-        id: actionId,
-        companyId,
-        sourceIssueId: issueId,
-        kind: "active_run_watchdog",
-        ownerType: "board",
-        returnOwnerAgentId: agentId,
-        cause,
-        fingerprint: runId,
-        evidence: { runId },
-        nextAction: "Repair saved files",
-      });
+    await db.insert(environmentLeases).values({
+      ...identity,
+      environmentId,
+      issueId,
+      status: "released",
+      releasedAt: new Date(),
+      cleanupStatus: "success",
+      leasePolicy: "reuse_by_environment",
+      metadata: {
+        pluginId: randomUUID(),
+        remoteExecutionTermination: remoteTerminationReceipt(identity, {
+          providerLeaseId,
+          state: "stopped",
+        }),
+      },
+    });
+    await db.insert(issueRecoveryActions).values({
+      id: actionId,
+      companyId,
+      sourceIssueId: issueId,
+      kind: "active_run_watchdog",
+      ownerType: "board",
+      returnOwnerAgentId: agentId,
+      cause,
+      fingerprint: runId,
+      evidence: { runId },
+      nextAction: "Repair saved files",
+    });
     const request = {
       db,
       companyId,
@@ -201,12 +183,10 @@ describe("board retry of accepted workspace export", () => {
       repairNote:
         "Restored provider transport availability and preserved the saved work.",
       environmentRuntime: {
-        resumeRunLease: vi
-          .fn()
-          .mockResolvedValue({
-            providerLeaseId,
-            metadata: { remoteCwd: "/work" },
-          }),
+        resumeRunLease: vi.fn().mockResolvedValue({
+          providerLeaseId,
+          metadata: { remoteCwd: "/work" },
+        }),
         retryPendingSandboxTeardown: vi
           .fn()
           .mockResolvedValue({ providerLeaseId, state: "stopped" }),
@@ -515,15 +495,13 @@ describe("board retry of accepted workspace export", () => {
         .from(environmentLeases)
         .where(eq(environmentLeases.id, f.leaseId));
       if (kind === "competing_owner")
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId,
-            environmentId,
-            status: "active",
-            provider: lease.provider,
-            providerLeaseId: lease.providerLeaseId,
-          });
+        await db.insert(environmentLeases).values({
+          companyId,
+          environmentId,
+          status: "active",
+          provider: lease.provider,
+          providerLeaseId: lease.providerLeaseId,
+        });
       const released = await releaseCompletedNativeWorkspaceExportRetention(
         db,
         lease,
@@ -613,15 +591,13 @@ describe("board retry of accepted workspace export", () => {
     else
       probe.mockImplementationOnce(async () => {
         if (kind === "admission_changed") {
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              companyId,
-              agentId,
-              nativeIssueId: f.issueId,
-              status: "failed",
-              createdAt: new Date(Date.now() + 1000),
-            });
+          await db.insert(heartbeatRuns).values({
+            companyId,
+            agentId,
+            nativeIssueId: f.issueId,
+            status: "failed",
+            createdAt: new Date(Date.now() + 1000),
+          });
           return { exitCode: 0, timedOut: false };
         }
         if (kind === "cancelled" || kind === "completed") {
@@ -712,15 +688,13 @@ describe("board retry of accepted workspace export", () => {
           .select()
           .from(environmentLeases)
           .where(eq(environmentLeases.id, f.leaseId));
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId,
-            environmentId,
-            status: kind === "retained_owner" ? "retained" : "active",
-            provider: lease.provider,
-            providerLeaseId: lease.providerLeaseId,
-          });
+        await db.insert(environmentLeases).values({
+          companyId,
+          environmentId,
+          status: kind === "retained_owner" ? "retained" : "active",
+          provider: lease.provider,
+          providerLeaseId: lease.providerLeaseId,
+        });
       }
       throw new Error("probe failed after ownership changed");
     });
@@ -855,30 +829,26 @@ describe("board retry of accepted workspace export", () => {
         .set({ resultId: null })
         .where(eq(nativeRunFinalizations.runId, f.runId));
     if (kind === "newer_run")
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId,
-          agentId,
-          nativeIssueId: f.issueId,
-          status: "failed",
-          createdAt: new Date(Date.now() + 1000),
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId,
+        agentId,
+        nativeIssueId: f.issueId,
+        status: "failed",
+        createdAt: new Date(Date.now() + 1000),
+      });
     if (kind === "other_lease" || kind === "retained_lease") {
       const [lease] = await db
         .select()
         .from(environmentLeases)
         .where(eq(environmentLeases.id, f.leaseId));
-      await db
-        .insert(environmentLeases)
-        .values({
-          companyId,
-          environmentId,
-          issueId: f.issueId,
-          status: kind === "retained_lease" ? "retained" : "active",
-          provider: lease.provider,
-          providerLeaseId: lease.providerLeaseId,
-        });
+      await db.insert(environmentLeases).values({
+        companyId,
+        environmentId,
+        issueId: f.issueId,
+        status: kind === "retained_lease" ? "retained" : "active",
+        provider: lease.provider,
+        providerLeaseId: lease.providerLeaseId,
+      });
     }
     if (kind === "lease_rebound")
       await db
@@ -976,16 +946,14 @@ describe("board retry of accepted workspace export", () => {
     "does not dispatch another provider turn from a pending accepted export: %s",
     async (cause) => {
       const f = await seed(cause);
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId,
-          agentId,
-          source: "assignment",
-          status: "claimed",
-          runId: f.runId,
-          payload: { issueId: f.issueId },
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId,
+        agentId,
+        source: "assignment",
+        status: "claimed",
+        runId: f.runId,
+        payload: { issueId: f.issueId },
+      });
       await recoveryService(db, {
         enqueueWakeup: vi.fn(),
       }).reconcileStrandedAssignedIssues();
@@ -1023,41 +991,35 @@ describe("board retry of accepted workspace export", () => {
         })
         .where(eq(issueRecoveryActions.id, f.actionId));
       if (kind === "newer_run")
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId,
-            agentId,
-            nativeIssueId: f.issueId,
-            status: "failed",
-            createdAt: new Date(Date.now() + 1000),
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId,
+          agentId,
+          nativeIssueId: f.issueId,
+          status: "failed",
+          createdAt: new Date(Date.now() + 1000),
+        });
       if (kind === "competing_action")
-        await db
-          .insert(issueRecoveryActions)
-          .values({
-            companyId,
-            sourceIssueId: f.issueId,
-            kind: "active_run_watchdog",
-            ownerType: "board",
-            cause: "other_repair",
-            fingerprint: "other",
-            nextAction: "Preserve another repair",
-          });
+        await db.insert(issueRecoveryActions).values({
+          companyId,
+          sourceIssueId: f.issueId,
+          kind: "active_run_watchdog",
+          ownerType: "board",
+          cause: "other_repair",
+          fingerprint: "other",
+          nextAction: "Preserve another repair",
+        });
       if (kind === "other_lease") {
         const [lease] = await db
           .select()
           .from(environmentLeases)
           .where(eq(environmentLeases.id, f.leaseId));
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId,
-            environmentId,
-            status: "active",
-            provider: lease.provider,
-            providerLeaseId: lease.providerLeaseId,
-          });
+        await db.insert(environmentLeases).values({
+          companyId,
+          environmentId,
+          status: "active",
+          provider: lease.provider,
+          providerLeaseId: lease.providerLeaseId,
+        });
       }
       if (kind === "unaccepted_result")
         await db
@@ -1069,14 +1031,12 @@ describe("board retry of accepted workspace export", () => {
           .select()
           .from(completionContracts)
           .where(eq(completionContracts.issueId, f.issueId));
-        await db
-          .insert(completionContracts)
-          .values({
-            ...old,
-            id: randomUUID(),
-            canonicalSha256: randomUUID(),
-            revision: old.revision + 1,
-          });
+        await db.insert(completionContracts).values({
+          ...old,
+          id: randomUUID(),
+          canonicalSha256: randomUUID(),
+          revision: old.revision + 1,
+        });
       }
       if (kind === "cancelled")
         await db

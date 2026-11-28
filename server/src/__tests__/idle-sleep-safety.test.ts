@@ -462,25 +462,21 @@ if (!support.supported)
       await db
         .insert(companies)
         .values({ id: companyId, name: "Idle test", issuePrefix: "IDLE" });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "On-demand agent",
-          role: "engineer",
-          status: "idle",
-          adapterType: "process",
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          invocationSource: "on_demand",
-          status: "succeeded",
-        });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "On-demand agent",
+        role: "engineer",
+        status: "idle",
+        adapterType: "process",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        invocationSource: "on_demand",
+        status: "succeeded",
+      });
       return { companyId, agentId, runId };
     }
 
@@ -586,14 +582,12 @@ if (!support.supported)
 
     it("blocks a durable deferred wake", async () => {
       const { companyId, agentId } = await seed();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId,
-          agentId,
-          source: "assignment",
-          status: "deferred_issue_execution",
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId,
+        agentId,
+        source: "assignment",
+        status: "deferred_issue_execution",
+      });
       expect(await read()).toEqual(present);
     });
 

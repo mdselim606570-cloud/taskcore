@@ -116,28 +116,24 @@ const support = await getEmbeddedPostgresTestSupport();
     await db
       .insert(companies)
       .values({ id: companyId, name: "Handoff", issuePrefix: "HAND" });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Dickens",
-        role: "general",
-        adapterType: "taskcore_runner",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Chat",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        conversationAgentId: agentId,
-        conversationUserId: "user",
-        conversationState: "active",
-        conversationSessionGeneration: 2,
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Dickens",
+      role: "general",
+      adapterType: "taskcore_runner",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Chat",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      conversationAgentId: agentId,
+      conversationUserId: "user",
+      conversationState: "active",
+      conversationSessionGeneration: 2,
+    });
     await db.insert(issueComments).values([
       {
         companyId,
@@ -198,135 +194,119 @@ const support = await getEmbeddedPostgresTestSupport();
       .update(issues)
       .set({ conversationBoundaryCommentId: boundaryId })
       .where(eq(issues.id, issueId));
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId,
-        issueId,
-        kind: "ask_user_questions",
-        status: "answered",
-        createdByAgentId: agentId,
-        createdAt: new Date(6_000),
-        resolvedAt: new Date(7_000),
-        payload: { version: 1, questions: [] },
-        result: {
-          version: 1,
-          summaryMarkdown: "Use CODEOWNERS and publish a Storybook per PR",
-        },
-      });
+    await db.insert(issueThreadInteractions).values({
+      companyId,
+      issueId,
+      kind: "ask_user_questions",
+      status: "answered",
+      createdByAgentId: agentId,
+      createdAt: new Date(6_000),
+      resolvedAt: new Date(7_000),
+      payload: { version: 1, questions: [] },
+      result: {
+        version: 1,
+        summaryMarkdown: "Use CODEOWNERS and publish a Storybook per PR",
+      },
+    });
     // An activity can start before the wake while its answer arrives later.
     // The answer timestamp, not just the activity's start, fences replay.
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId,
-        issueId,
-        kind: "ask_user_questions",
-        status: "answered",
-        createdByAgentId: agentId,
-        createdAt: new Date(2_500),
-        resolvedAt: new Date(3_500),
-        payload: { version: 1, questions: [] },
-        result: { version: 1, summaryMarkdown: "LATER CUTOFF DECISION" },
-      });
+    await db.insert(issueThreadInteractions).values({
+      companyId,
+      issueId,
+      kind: "ask_user_questions",
+      status: "answered",
+      createdByAgentId: agentId,
+      createdAt: new Date(2_500),
+      resolvedAt: new Date(3_500),
+      payload: { version: 1, questions: [] },
+      result: { version: 1, summaryMarkdown: "LATER CUTOFF DECISION" },
+    });
     const laterAnswerRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: laterAnswerRunId,
-        companyId,
-        agentId,
-        invocationSource: "automation",
-        triggerDetail: "system",
-        status: "succeeded",
-        nativeIssueId: issueId,
-        contextSnapshot: { issueId, conversationSessionGeneration: 2 },
-        createdAt: new Date(2_500),
-        finishedAt: new Date(3_600),
-        runnerProfileJson: {
-          sessionCheckpoint: {
-            semanticResult: { summary: "LATER CUTOFF RUN SUMMARY" },
+    await db.insert(heartbeatRuns).values({
+      id: laterAnswerRunId,
+      companyId,
+      agentId,
+      invocationSource: "automation",
+      triggerDetail: "system",
+      status: "succeeded",
+      nativeIssueId: issueId,
+      contextSnapshot: { issueId, conversationSessionGeneration: 2 },
+      createdAt: new Date(2_500),
+      finishedAt: new Date(3_600),
+      runnerProfileJson: {
+        sessionCheckpoint: {
+          semanticResult: { summary: "LATER CUTOFF RUN SUMMARY" },
+        },
+      },
+    });
+    await db.insert(heartbeatRunEvents).values({
+      companyId,
+      agentId,
+      runId: laterAnswerRunId,
+      seq: 1,
+      eventType: "item.completed",
+      createdAt: new Date(3_500),
+      payload: {
+        prpEvent: {
+          payload: {
+            kind: "agentMessage",
+            channel: "final",
+            text: "LATER CUTOFF REPLY",
           },
         },
-      });
-    await db
-      .insert(heartbeatRunEvents)
-      .values({
-        companyId,
-        agentId,
-        runId: laterAnswerRunId,
-        seq: 1,
-        eventType: "item.completed",
-        createdAt: new Date(3_500),
-        payload: {
-          prpEvent: {
-            payload: {
-              kind: "agentMessage",
-              channel: "final",
-              text: "LATER CUTOFF REPLY",
-            },
-          },
-        },
-      });
+      },
+    });
     const runId = randomUUID(),
       documentId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "automation",
-        triggerDetail: "system",
-        status: "succeeded",
-        nativeIssueId: issueId,
-        contextSnapshot: { issueId, conversationSessionGeneration: 2 },
-        createdAt: new Date(8_000),
-        finishedAt: new Date(9_500),
-        runnerProfileJson: {
-          sessionCheckpoint: {
-            semanticResult: {
-              summary: "Waiting for GitHub access before configuring PR checks",
-            },
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "automation",
+      triggerDetail: "system",
+      status: "succeeded",
+      nativeIssueId: issueId,
+      contextSnapshot: { issueId, conversationSessionGeneration: 2 },
+      createdAt: new Date(8_000),
+      finishedAt: new Date(9_500),
+      runnerProfileJson: {
+        sessionCheckpoint: {
+          semanticResult: {
+            summary: "Waiting for GitHub access before configuring PR checks",
           },
         },
-      });
-    await db
-      .insert(heartbeatRunEvents)
-      .values({
-        companyId,
-        agentId,
-        runId,
-        seq: 1,
-        eventType: "item.completed",
-        createdAt: new Date(9_000),
-        payload: {
-          prpEvent: {
-            payload: {
-              kind: "agentMessage",
-              channel: "final",
-              text: "Repository research complete; next configure PR checks",
-            },
+      },
+    });
+    await db.insert(heartbeatRunEvents).values({
+      companyId,
+      agentId,
+      runId,
+      seq: 1,
+      eventType: "item.completed",
+      createdAt: new Date(9_000),
+      payload: {
+        prpEvent: {
+          payload: {
+            kind: "agentMessage",
+            channel: "final",
+            text: "Repository research complete; next configure PR checks",
           },
         },
-      });
-    await db
-      .insert(documents)
-      .values({
-        id: documentId,
-        companyId,
-        latestBody: "Saved plan: review changed files by CODEOWNERS",
-        updatedAt: new Date(10_000),
-      });
-    await db
-      .insert(issueDocuments)
-      .values({
-        companyId,
-        issueId,
-        documentId,
-        key: "plan",
-        createdAt: new Date(10_000),
-      });
+      },
+    });
+    await db.insert(documents).values({
+      id: documentId,
+      companyId,
+      latestBody: "Saved plan: review changed files by CODEOWNERS",
+      updatedAt: new Date(10_000),
+    });
+    await db.insert(issueDocuments).values({
+      companyId,
+      issueId,
+      documentId,
+      key: "plan",
+      createdAt: new Date(10_000),
+    });
     await db.insert(heartbeatRuns).values([
       {
         companyId,
@@ -479,25 +459,23 @@ const support = await getEmbeddedPostgresTestSupport();
         },
       },
     });
-    await db
-      .insert(heartbeatRunEvents)
-      .values({
-        companyId,
-        agentId,
-        runId,
-        seq: 1,
-        eventType: "item.completed",
-        createdAt: new Date(17_000),
-        payload: {
-          prpEvent: {
-            payload: {
-              kind: "agentMessage",
-              channel: "final",
-              text: "QUARANTINED RUN REPLY",
-            },
+    await db.insert(heartbeatRunEvents).values({
+      companyId,
+      agentId,
+      runId,
+      seq: 1,
+      eventType: "item.completed",
+      createdAt: new Date(17_000),
+      payload: {
+        prpEvent: {
+          payload: {
+            kind: "agentMessage",
+            channel: "final",
+            text: "QUARANTINED RUN REPLY",
           },
         },
-      });
+      },
+    });
     const result = await buildNativeSessionHandoff({
       db,
       companyId,

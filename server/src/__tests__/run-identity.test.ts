@@ -47,51 +47,41 @@ const support = await getEmbeddedPostgresTestSupport();
         agentId = randomUUID(),
         issueId = randomUUID(),
         runId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Identity tests",
-          issuePrefix: companyId.slice(0, 8),
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Shared agent",
-          role: "engineer",
-          adapterType: "codex_local",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Shared task",
-          responsibleUserId: "owner",
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          status: "running",
-          contextSnapshot: { issueId },
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Identity tests",
+        issuePrefix: companyId.slice(0, 8),
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Shared agent",
+        role: "engineer",
+        adapterType: "codex_local",
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Shared task",
+        responsibleUserId: "owner",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "running",
+        contextSnapshot: { issueId },
+      });
       const messageIds: string[] = [];
       for (const author of ["A", "B", "A"]) {
         const id = randomUUID();
-        await db
-          .insert(issueComments)
-          .values({
-            id,
-            companyId,
-            issueId,
-            authorUserId: author,
-            body: "Instruction",
-          });
+        await db.insert(issueComments).values({
+          id,
+          companyId,
+          issueId,
+          authorUserId: author,
+          body: "Instruction",
+        });
         messageIds.push(id);
       }
       return { companyId, agentId, issueId, runId, messageIds };
@@ -221,16 +211,14 @@ const support = await getEmbeddedPostgresTestSupport();
         (await captureRunIdentity(db, input)).context?.responsibleUserId,
       ).toBe("operator");
       const retryRunId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: retryRunId,
-          companyId: input.companyId,
-          agentId: input.agentId,
-          contextSnapshot: input.contextSnapshot,
-          status: "queued",
-          retryOfRunId: input.runId,
-        });
+      await db.insert(heartbeatRuns).values({
+        id: retryRunId,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        contextSnapshot: input.contextSnapshot,
+        status: "queued",
+        retryOfRunId: input.runId,
+      });
       const retried = await initializeRunIdentity(db, {
         companyId: input.companyId,
         runId: retryRunId,
@@ -274,14 +262,12 @@ const support = await getEmbeddedPostgresTestSupport();
             .where(eq(agentWakeupRequests.id, input.queueId));
           if (fault === "other-agent") {
             const agentId = randomUUID();
-            await db
-              .insert(agents)
-              .values({
-                id: agentId,
-                companyId: input.companyId,
-                name: "Other",
-                role: "engineer",
-              });
+            await db.insert(agents).values({
+              id: agentId,
+              companyId: input.companyId,
+              name: "Other",
+              role: "engineer",
+            });
             await db
               .update(agentWakeupRequests)
               .set({ agentId })
@@ -382,14 +368,12 @@ const support = await getEmbeddedPostgresTestSupport();
         (await captureRunIdentity(db, input)).context?.responsibleUserId,
       ).toBe("A");
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: input.companyId,
-          agentId: input.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        status: "running",
+      });
       const retry = await initializeRunIdentity(db, {
         companyId: input.companyId,
         runId,
@@ -449,23 +433,21 @@ const support = await getEmbeddedPostgresTestSupport();
         messageId: input.messageIds[1],
       });
       await expect(captureRunIdentity(db, input)).rejects.toThrow(/reconciled/);
-      await db
-        .insert(heartbeatRunEvents)
-        .values({
-          companyId: input.companyId,
-          runId: input.runId,
-          agentId: input.agentId,
-          seq: 1,
-          eventType: "item.completed",
-          sourceEventId: randomUUID(),
-          payload: {
-            prpEvent: {
-              turnId: "turn-1",
-              itemId: `turn-1:steer:${pending!.messageId}`,
-              payload: { kind: "steering_acknowledgement" },
-            },
+      await db.insert(heartbeatRunEvents).values({
+        companyId: input.companyId,
+        runId: input.runId,
+        agentId: input.agentId,
+        seq: 1,
+        eventType: "item.completed",
+        sourceEventId: randomUUID(),
+        payload: {
+          prpEvent: {
+            turnId: "turn-1",
+            itemId: `turn-1:steer:${pending!.messageId}`,
+            payload: { kind: "steering_acknowledgement" },
           },
-        });
+        },
+      });
       expect(
         (await captureRunIdentity(db, input)).context?.responsibleUserId,
       ).toBe("B");
@@ -491,17 +473,15 @@ const support = await getEmbeddedPostgresTestSupport();
         cause: "instruction",
       });
       const interactionId = randomUUID();
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: interactionId,
-          companyId: input.companyId,
-          issueId: input.issueId,
-          kind: "request_confirmation",
-          sourceRunId: input.runId,
-          sourceIdentityContextId: origin.id,
-          payload: { prompt: "Continue?" } as never,
-        });
+      await db.insert(issueThreadInteractions).values({
+        id: interactionId,
+        companyId: input.companyId,
+        issueId: input.issueId,
+        kind: "request_confirmation",
+        sourceRunId: input.runId,
+        sourceIdentityContextId: origin.id,
+        payload: { prompt: "Continue?" } as never,
+      });
       const b = await reserveSteeredIdentity(db, {
         ...input,
         messageId: input.messageIds[1],
@@ -509,14 +489,12 @@ const support = await getEmbeddedPostgresTestSupport();
       await acceptSteeredIdentity(db, b!);
       for (const approval of [true, false]) {
         const runId = randomUUID();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: runId,
-            companyId: input.companyId,
-            agentId: input.agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          id: runId,
+          companyId: input.companyId,
+          agentId: input.agentId,
+          status: "running",
+        });
         const continued = await initializeRunIdentity(db, {
           companyId: input.companyId,
           runId,
@@ -538,17 +516,15 @@ const support = await getEmbeddedPostgresTestSupport();
         cause: "instruction",
       });
       const interactionId = randomUUID();
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: interactionId,
-          companyId: input.companyId,
-          issueId: input.issueId,
-          kind: "request_confirmation",
-          sourceRunId: input.runId,
-          sourceIdentityContextId: origin.id,
-          payload: { prompt: "Continue?" } as never,
-        });
+      await db.insert(issueThreadInteractions).values({
+        id: interactionId,
+        companyId: input.companyId,
+        issueId: input.issueId,
+        kind: "request_confirmation",
+        sourceRunId: input.runId,
+        sourceIdentityContextId: origin.id,
+        payload: { prompt: "Continue?" } as never,
+      });
       await db
         .update(issues)
         .set({ originIdentityContextId: origin.id })
@@ -558,15 +534,13 @@ const support = await getEmbeddedPostgresTestSupport();
         .where(eq(heartbeatRuns.agentId, input.agentId));
       await db.delete(agents).where(eq(agents.id, input.agentId));
       const agentId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId: input.companyId,
-          name: "Replacement",
-          role: "engineer",
-          adapterType: "codex_local",
-        });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId: input.companyId,
+        name: "Replacement",
+        role: "engineer",
+        adapterType: "codex_local",
+      });
       const [task] = await db
         .select()
         .from(issues)
@@ -578,14 +552,12 @@ const support = await getEmbeddedPostgresTestSupport();
         { interactionId },
       ]) {
         const runId = randomUUID();
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: runId,
-            companyId: input.companyId,
-            agentId,
-            status: "running",
-          });
+        await db.insert(heartbeatRuns).values({
+          id: runId,
+          companyId: input.companyId,
+          agentId,
+          status: "running",
+        });
         const continued = await initializeRunIdentity(db, {
           companyId: input.companyId,
           runId,
@@ -710,14 +682,12 @@ const support = await getEmbeddedPostgresTestSupport();
         cause: "company_default",
       });
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: input.companyId,
-          agentId: input.agentId,
-          status: "running",
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        status: "running",
+      });
       const retry = await initializeRunIdentity(db, {
         companyId: input.companyId,
         runId,

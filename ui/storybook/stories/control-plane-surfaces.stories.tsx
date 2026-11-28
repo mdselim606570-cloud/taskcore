@@ -1,5 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { AlertTriangle, CheckCircle2, Clock3, Eye, GitPullRequest, Inbox, WalletCards } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  Eye,
+  GitPullRequest,
+  Inbox,
+  WalletCards,
+} from "lucide-react";
 import { ActivityRow } from "@/components/ActivityRow";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { BudgetPolicyCard } from "@/components/BudgetPolicyCard";
@@ -8,7 +16,13 @@ import { IssueRow } from "@/components/IssueRow";
 import { PriorityIcon } from "@/components/PriorityIcon";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   storybookActivityEvents,
   storybookAgentMap,
@@ -48,10 +62,14 @@ function ControlPlaneSurfaces() {
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div>
               <div className="taskcore-story__label">Product surfaces</div>
-              <h1 className="mt-2 text-3xl font-semibold tracking-tight">Control-plane boards and cards</h1>
+              <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+                Control-plane boards and cards
+              </h1>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-                Taskcore's common board surfaces are deliberately dense: task rows, approvals, budget policy cards,
-                and audit rows all need to scan quickly while preserving enough state to make autonomous work governable.
+                Taskcore's common board surfaces are deliberately dense: task
+                rows, approvals, budget policy cards, and audit rows all need to
+                scan quickly while preserving enough state to make autonomous
+                work governable.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -62,27 +80,46 @@ function ControlPlaneSurfaces() {
           </div>
         </section>
 
-        <Section eyebrow="Issues" title="Inbox/task rows across selection and unread states">
+        <Section
+          eyebrow="Issues"
+          title="Inbox/task rows across selection and unread states"
+        >
           <div className="overflow-hidden rounded-xl border border-border bg-background/70">
             {storybookIssues.map((issue, index) => (
               <IssueRow
                 key={issue.id}
                 issue={issue}
                 selected={index === 0}
-                unreadState={index === 0 ? "visible" : index === 1 ? "hidden" : null}
+                unreadState={
+                  index === 0 ? "visible" : index === 1 ? "hidden" : null
+                }
                 onMarkRead={() => undefined}
                 onArchive={() => undefined}
                 desktopTrailing={
                   <span className="hidden items-center gap-2 lg:inline-flex">
                     <PriorityIcon priority={issue.priority} showLabel />
                     {issue.assigneeAgentId ? (
-                      <Identity name={storybookAgentMap.get(issue.assigneeAgentId)?.name ?? "Unassigned"} size="sm" />
+                      <Identity
+                        name={
+                          storybookAgentMap.get(issue.assigneeAgentId)?.name ??
+                          "Unassigned"
+                        }
+                        size="sm"
+                      />
                     ) : (
-                      <span className="text-xs text-muted-foreground">Board</span>
+                      <span className="text-xs text-muted-foreground">
+                        Board
+                      </span>
                     )}
                   </span>
                 }
-                trailingMeta={index === 0 ? "3m ago" : index === 1 ? "blocked by budget" : "review requested"}
+                trailingMeta={
+                  index === 0
+                    ? "3m ago"
+                    : index === 1
+                      ? "blocked by budget"
+                      : "review requested"
+                }
                 mobileMeta={<StatusBadge status={issue.status} />}
                 titleSuffix={
                   index === 0 ? (
@@ -96,22 +133,37 @@ function ControlPlaneSurfaces() {
           </div>
         </Section>
 
-        <Section eyebrow="Approvals" title="Governance cards for pending, revision, and approved decisions">
+        <Section
+          eyebrow="Approvals"
+          title="Governance cards for pending, revision, and approved decisions"
+        >
           <div className="grid gap-5 xl:grid-cols-3">
             {storybookApprovals.map((approval) => (
               <ApprovalCard
                 key={approval.id}
                 approval={approval}
-                requesterAgent={approval.requestedByAgentId ? storybookAgentMap.get(approval.requestedByAgentId) ?? null : null}
-                onApprove={approval.status === "pending" ? () => undefined : undefined}
-                onReject={approval.status === "pending" ? () => undefined : undefined}
+                requesterAgent={
+                  approval.requestedByAgentId
+                    ? (storybookAgentMap.get(approval.requestedByAgentId) ??
+                      null)
+                    : null
+                }
+                onApprove={
+                  approval.status === "pending" ? () => undefined : undefined
+                }
+                onReject={
+                  approval.status === "pending" ? () => undefined : undefined
+                }
                 detailLink={`/approvals/${approval.id}`}
               />
             ))}
           </div>
         </Section>
 
-        <Section eyebrow="Budgets" title="Healthy, warning, and hard-stop budget policy cards">
+        <Section
+          eyebrow="Budgets"
+          title="Healthy, warning, and hard-stop budget policy cards"
+        >
           <div className="grid gap-5 xl:grid-cols-3">
             {storybookBudgetSummaries.map((summary, index) => (
               <BudgetPolicyCard
@@ -131,7 +183,10 @@ function ControlPlaneSurfaces() {
           </div>
         </Section>
 
-        <Section eyebrow="Activity" title="Audit rows with agent, user, and system actors">
+        <Section
+          eyebrow="Activity"
+          title="Audit rows with agent, user, and system actors"
+        >
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
             <div className="overflow-hidden rounded-xl border border-border bg-background/70">
               {storybookActivityEvents.map((event) => (
@@ -148,22 +203,49 @@ function ControlPlaneSurfaces() {
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Run summary card language</CardTitle>
-                <CardDescription>Compact status treatments used around live work.</CardDescription>
+                <CardDescription>
+                  Compact status treatments used around live work.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {[
-                  { icon: Clock3, label: "Running", detail: "CodexCoder is editing Storybook fixtures", tone: "text-cyan-600" },
-                  { icon: GitPullRequest, label: "Review", detail: "QAChecker requested browser screenshots", tone: "text-amber-600" },
-                  { icon: CheckCircle2, label: "Verified", detail: "Vitest and static Storybook build passed", tone: "text-emerald-600" },
-                  { icon: AlertTriangle, label: "Blocked", detail: "Budget hard stop paused a run", tone: "text-red-600" },
+                  {
+                    icon: Clock3,
+                    label: "Running",
+                    detail: "CodexCoder is editing Storybook fixtures",
+                    tone: "text-cyan-600",
+                  },
+                  {
+                    icon: GitPullRequest,
+                    label: "Review",
+                    detail: "QAChecker requested browser screenshots",
+                    tone: "text-amber-600",
+                  },
+                  {
+                    icon: CheckCircle2,
+                    label: "Verified",
+                    detail: "Vitest and static Storybook build passed",
+                    tone: "text-emerald-600",
+                  },
+                  {
+                    icon: AlertTriangle,
+                    label: "Blocked",
+                    detail: "Budget hard stop paused a run",
+                    tone: "text-red-600",
+                  },
                 ].map((item) => {
                   const Icon = item.icon;
                   return (
-                    <div key={item.label} className="flex items-start gap-3 rounded-lg border border-border bg-background/70 p-3">
+                    <div
+                      key={item.label}
+                      className="flex items-start gap-3 rounded-lg border border-border bg-background/70 p-3"
+                    >
                       <Icon className={`mt-0.5 h-4 w-4 ${item.tone}`} />
                       <div>
                         <div className="text-sm font-medium">{item.label}</div>
-                        <div className="text-xs leading-5 text-muted-foreground">{item.detail}</div>
+                        <div className="text-xs leading-5 text-muted-foreground">
+                          {item.detail}
+                        </div>
                       </div>
                     </div>
                   );
@@ -185,13 +267,15 @@ function ControlPlaneSurfaces() {
                   <CardDescription>{agent.title}</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
-                  <p className="leading-6 text-muted-foreground">{agent.capabilities}</p>
+                  <p className="leading-6 text-muted-foreground">
+                    {agent.capabilities}
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     <Badge variant="outline">{agent.role}</Badge>
                     <Badge variant="outline">{agent.adapterType}</Badge>
                     <Badge variant="outline" className="gap-1">
-                      <WalletCards className="h-3 w-3" />
-                      ${(agent.spentMonthlyCents / 100).toFixed(0)} spent
+                      <WalletCards className="h-3 w-3" />$
+                      {(agent.spentMonthlyCents / 100).toFixed(0)} spent
                     </Badge>
                   </div>
                 </CardContent>
@@ -208,7 +292,10 @@ function ControlPlaneSurfaces() {
                   <Inbox className="h-4 w-4" />
                   Inbox slice
                 </CardTitle>
-                <CardDescription>Small panels should keep controls reachable without nested cards.</CardDescription>
+                <CardDescription>
+                  Small panels should keep controls reachable without nested
+                  cards.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2">
                 <div className="flex items-center justify-between text-sm">

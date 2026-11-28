@@ -814,16 +814,14 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       updatedAt: new Date("2026-03-19T00:00:00.000Z"),
     });
 
-    await db
-      .insert(heartbeatRunEvents)
-      .values({
-        companyId,
-        agentId,
-        runId,
-        seq: 1,
-        eventType: "adapter.invoke",
-        payload: { adapterType: input?.adapterType ?? "codex_local" },
-      });
+    await db.insert(heartbeatRunEvents).values({
+      companyId,
+      agentId,
+      runId,
+      seq: 1,
+      eventType: "adapter.invoke",
+      payload: { adapterType: input?.adapterType ?? "codex_local" },
+    });
 
     if (input?.includeIssue !== false) {
       await db
@@ -1578,15 +1576,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     async (cause) => {
       const { companyId, agentId, issueId, runId, wakeupRequestId } =
         await seedQueuedIssueRunFixture();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalType: "user",
-          principalId: "responsible-user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalType: "user",
+        principalId: "responsible-user",
+        status: "active",
+        membershipRole: "member",
+      });
       await db
         .update(agents)
         .set({
@@ -1702,17 +1698,15 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       const sourceRunId = randomUUID(),
         commentId = randomUUID(),
         nextCommentId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: sourceRunId,
-          companyId,
-          agentId,
-          status: "failed",
-          createdAt: new Date("2020-01-01T00:00:00Z"),
-          finishedAt: new Date("2020-01-01T00:00:01Z"),
-          contextSnapshot: { issueId },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: sourceRunId,
+        companyId,
+        agentId,
+        status: "failed",
+        createdAt: new Date("2020-01-01T00:00:00Z"),
+        finishedAt: new Date("2020-01-01T00:00:01Z"),
+        contextSnapshot: { issueId },
+      });
       const [comment] = await db
         .insert(issueComments)
         .values({
@@ -1808,16 +1802,14 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
           if (scenario === "timeout")
             expect(denied.length).toBeGreaterThanOrEqual(1);
           if (scenario === "new_message") {
-            await db
-              .insert(issueComments)
-              .values({
-                id: nextCommentId,
-                companyId,
-                issueId,
-                authorType: "user",
-                authorUserId: "responsible-user",
-                body: "Use these new instructions.",
-              });
+            await db.insert(issueComments).values({
+              id: nextCommentId,
+              companyId,
+              issueId,
+              authorType: "user",
+              authorUserId: "responsible-user",
+              body: "Use these new instructions.",
+            });
             await heartbeat.wakeup(agentId, {
               source: "automation",
               reason: "issue_commented",
@@ -1847,15 +1839,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
               .where(eq(issues.id, issueId));
           }
           if (scenario === "superseded") {
-            await db
-              .insert(heartbeatRuns)
-              .values({
-                id: supersedingRunId,
-                companyId,
-                agentId,
-                status: "running",
-                contextSnapshot: { issueId },
-              });
+            await db.insert(heartbeatRuns).values({
+              id: supersedingRunId,
+              companyId,
+              agentId,
+              status: "running",
+              contextSnapshot: { issueId },
+            });
             await db
               .update(issues)
               .set({ executionRunId: supersedingRunId })
@@ -2066,15 +2056,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
               })
               .returning();
             const actorRunId = randomUUID();
-            await db
-              .insert(heartbeatRuns)
-              .values({
-                id: actorRunId,
-                companyId,
-                agentId,
-                status: "running",
-                contextSnapshot: {},
-              });
+            await db.insert(heartbeatRuns).values({
+              id: actorRunId,
+              companyId,
+              agentId,
+              status: "running",
+              contextSnapshot: {},
+            });
             // Neither a rejected checkout nor stale checkout adoption may erase
             // the exact pending retry claim, including mixed checkout owners.
             for (const checkoutRunId of [null, runId, sourceRunId]) {
@@ -2197,47 +2185,41 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       await seedQueuedIssueRunFixture();
     const sourceRunId = randomUUID(),
       commentId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: sourceRunId,
-        companyId,
-        agentId,
-        status: "failed",
-        finishedAt: new Date(),
-        contextSnapshot: { issueId },
-      });
-    await db
-      .insert(issueComments)
-      .values({
-        id: commentId,
-        companyId,
-        issueId,
-        authorType: "user",
-        authorUserId: "responsible-user",
-        body: "Continue the task.",
-      });
-    await db
-      .insert(issueRecoveryActions)
-      .values({
-        companyId,
-        sourceIssueId: issueId,
-        kind: "active_run_watchdog",
-        cause: "legacy_execution_requires_reconciliation",
-        fingerprint: sourceRunId,
-        status: "resolved",
-        outcome: "cancelled",
-        nextAction: "User continued.",
-        evidence: {
-          explicitUserContinuation: {
-            runId,
-            previousRunId: sourceRunId,
-            commentId,
-            actorId: "responsible-user",
-            recordedAt: new Date().toISOString(),
-          },
+    await db.insert(heartbeatRuns).values({
+      id: sourceRunId,
+      companyId,
+      agentId,
+      status: "failed",
+      finishedAt: new Date(),
+      contextSnapshot: { issueId },
+    });
+    await db.insert(issueComments).values({
+      id: commentId,
+      companyId,
+      issueId,
+      authorType: "user",
+      authorUserId: "responsible-user",
+      body: "Continue the task.",
+    });
+    await db.insert(issueRecoveryActions).values({
+      companyId,
+      sourceIssueId: issueId,
+      kind: "active_run_watchdog",
+      cause: "legacy_execution_requires_reconciliation",
+      fingerprint: sourceRunId,
+      status: "resolved",
+      outcome: "cancelled",
+      nextAction: "User continued.",
+      evidence: {
+        explicitUserContinuation: {
+          runId,
+          previousRunId: sourceRunId,
+          commentId,
+          actorId: "responsible-user",
+          recordedAt: new Date().toISOString(),
         },
-      });
+      },
+    });
     await db
       .update(heartbeatRuns)
       .set({
@@ -2613,15 +2595,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       const previous = (
         await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId))
       )[0]!;
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: queuedId,
-          companyId,
-          agentId: previous.agentId,
-          status: "queued",
-          contextSnapshot: { issueId, wakeReason: "issue_commented" },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: queuedId,
+        companyId,
+        agentId: previous.agentId,
+        status: "queued",
+        contextSnapshot: { issueId, wakeReason: "issue_commented" },
+      });
       const { createPostgresRunDispatchAdapter } =
         await import("../modules/run-dispatch/adapters/postgres.js");
       expect(
@@ -2679,15 +2659,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     const previous = (
       await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId))
     )[0]!;
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: queuedId,
-        companyId,
-        agentId: previous.agentId,
-        status: "queued",
-        contextSnapshot: { issueId, wakeReason: "issue_commented" },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: queuedId,
+      companyId,
+      agentId: previous.agentId,
+      status: "queued",
+      contextSnapshot: { issueId, wakeReason: "issue_commented" },
+    });
     const { createPostgresRunDispatchAdapter } =
       await import("../modules/run-dispatch/adapters/postgres.js");
     expect(
@@ -6413,14 +6391,12 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       await instanceSettingsService(db).updateExperimental({
         enableIsolatedWorkspaces: true,
       });
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId,
-          name: "Local documents",
-          status: "in_progress",
-        });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId,
+        name: "Local documents",
+        status: "in_progress",
+      });
       await db.insert(projectWorkspaces).values({
         id: workspaceId,
         companyId,
@@ -6580,14 +6556,12 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
         await instanceSettingsService(db).updateExperimental({
           enableIsolatedWorkspaces: true,
         });
-        await db
-          .insert(projects)
-          .values({
-            id: projectId,
-            companyId,
-            name: "Git connection fixture",
-            status: "in_progress",
-          });
+        await db.insert(projects).values({
+          id: projectId,
+          companyId,
+          name: "Git connection fixture",
+          status: "in_progress",
+        });
         await db.insert(projectWorkspaces).values(
           workspaceIds.map((id, index) => ({
             id,
@@ -6781,14 +6755,12 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     try {
       process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ""}`;
       process.env.TASKCORE_HOME = home;
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId,
-          name: "Additional repository fixture",
-          status: "in_progress",
-        });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId,
+        name: "Additional repository fixture",
+        status: "in_progress",
+      });
       await db.insert(projectWorkspaces).values([
         {
           id: workspaceId,
@@ -8017,31 +7989,27 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
           .where(eq(heartbeatRuns.id, run.id));
       }
       if (dispatchReceipt === "launch" || dispatchReceipt === "provider") {
-        await db
-          .insert(heartbeatRunEvents)
-          .values({
-            companyId,
-            runId,
-            agentId,
-            seq: 1,
-            eventType:
-              dispatchReceipt === "launch"
-                ? "native.process_start_requested"
-                : "provider.event",
-            stream: "system",
-            level: "info",
-            message: "Contradictory execution evidence",
-          });
+        await db.insert(heartbeatRunEvents).values({
+          companyId,
+          runId,
+          agentId,
+          seq: 1,
+          eventType:
+            dispatchReceipt === "launch"
+              ? "native.process_start_requested"
+              : "provider.event",
+          stream: "system",
+          level: "info",
+          message: "Contradictory execution evidence",
+        });
       } else if (dispatchReceipt === "cleanup") {
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId,
-            heartbeatRunId: runId,
-            provider: "local",
-            status: "pending_cleanup",
-            cleanupStatus: "failed",
-          });
+        await db.insert(environmentLeases).values({
+          companyId,
+          heartbeatRunId: runId,
+          provider: "local",
+          status: "pending_cleanup",
+          cleanupStatus: "failed",
+        });
       }
       const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
       const openChildTodoId = randomUUID();
@@ -9037,30 +9005,26 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
           return originalAppend(db, event);
         });
       mockAdapterExecute.mockImplementationOnce((async () => {
-        await db
-          .insert(issueThreadInteractions)
-          .values({
-            id: interactionId,
-            companyId,
-            issueId,
-            sourceRunId: runId,
-            kind: "request_confirmation",
-            title: "Approve the saved plan",
-            payload: { version: 1, prompt: "Accept the plan?" },
-          });
+        await db.insert(issueThreadInteractions).values({
+          id: interactionId,
+          companyId,
+          issueId,
+          sourceRunId: runId,
+          kind: "request_confirmation",
+          title: "Approve the saved plan",
+          payload: { version: 1, prompt: "Accept the plan?" },
+        });
         await db
           .update(issues)
           .set({ status: "in_review" })
           .where(eq(issues.id, issueId));
-        await db
-          .insert(issueComments)
-          .values({
-            companyId,
-            issueId,
-            authorAgentId: agentId,
-            createdByRunId: runId,
-            body: "Plan saved; awaiting approval.",
-          });
+        await db.insert(issueComments).values({
+          companyId,
+          issueId,
+          authorAgentId: agentId,
+          createdByRunId: runId,
+          body: "Plan saved; awaiting approval.",
+        });
         if (providerOutcome === "throws")
           throw new Error("Original provider failure");
         return {
@@ -9165,18 +9129,16 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       agentStatus: "idle",
       runStatus: "queued",
     });
-    await db
-      .insert(budgetPolicies)
-      .values({
-        companyId,
-        scopeType: "company",
-        scopeId: companyId,
-        metric: "billed_cents",
-        windowKind: "calendar_month_utc",
-        amount: 100,
-        reservationCents: "10.0000000",
-        isActive: true,
-      });
+    await db.insert(budgetPolicies).values({
+      companyId,
+      scopeType: "company",
+      scopeId: companyId,
+      metric: "billed_cents",
+      windowKind: "calendar_month_utc",
+      amount: 100,
+      reservationCents: "10.0000000",
+      isActive: true,
+    });
     mockAdapterExecute.mockImplementationOnce(async (raw?: unknown) => {
       const input = raw as {
         onUsage: (
@@ -16069,54 +16031,46 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     await db
       .insert(projects)
       .values({ id: projectId, companyId, name: "Shared project" });
-    await db
-      .insert(projectWorkspaces)
-      .values({
-        id: workspaceId,
-        companyId,
-        projectId,
-        name: "Primary",
-        sourceType: "local_path",
-        cwd: "/tmp/recovery-shared",
-        isPrimary: true,
-      });
+    await db.insert(projectWorkspaces).values({
+      id: workspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      sourceType: "local_path",
+      cwd: "/tmp/recovery-shared",
+      isPrimary: true,
+    });
     await db
       .update(issues)
       .set({ projectId, projectWorkspaceId: workspaceId })
       .where(eq(issues.id, issueId));
-    await db
-      .insert(agents)
-      .values({
-        id: workerId,
-        companyId,
-        name: "Worker",
-        role: "engineer",
-        status: "idle",
-        adapterType: "codex_local",
-        adapterConfig: {},
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: childId,
-        companyId,
-        parentId: issueId,
-        title: "Build the project",
-        status: "in_progress",
-        assigneeAgentId: workerId,
-        projectId,
-        projectWorkspaceId: workspaceId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        companyId,
-        agentId: workerId,
-        status: "scheduled_retry",
-        scheduledRetryAt: new Date(Date.now() + 60_000),
-        scheduledRetryReason: "workspace_busy",
-        contextSnapshot: { issueId: childId },
-      });
+    await db.insert(agents).values({
+      id: workerId,
+      companyId,
+      name: "Worker",
+      role: "engineer",
+      status: "idle",
+      adapterType: "codex_local",
+      adapterConfig: {},
+    });
+    await db.insert(issues).values({
+      id: childId,
+      companyId,
+      parentId: issueId,
+      title: "Build the project",
+      status: "in_progress",
+      assigneeAgentId: workerId,
+      projectId,
+      projectWorkspaceId: workspaceId,
+    });
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: workerId,
+      status: "scheduled_retry",
+      scheduledRetryAt: new Date(Date.now() + 60_000),
+      scheduledRetryReason: "workspace_busy",
+      contextSnapshot: { issueId: childId },
+    });
     const heartbeat = heartbeatService(db);
     const result = await heartbeat.reconcileStrandedAssignedIssues();
     expect(result.continuationRequeued).toBe(0);
@@ -16166,54 +16120,46 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     await db
       .insert(projects)
       .values({ id: projectId, companyId, name: "Shared project" });
-    await db
-      .insert(projectWorkspaces)
-      .values({
-        id: workspaceId,
-        companyId,
-        projectId,
-        name: "Primary",
-        sourceType: "local_path",
-        cwd: "/tmp/recovery-shared",
-        isPrimary: true,
-      });
+    await db.insert(projectWorkspaces).values({
+      id: workspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      sourceType: "local_path",
+      cwd: "/tmp/recovery-shared",
+      isPrimary: true,
+    });
     await db
       .update(issues)
       .set({ projectId, projectWorkspaceId: workspaceId })
       .where(eq(issues.id, issueId));
-    await db
-      .insert(agents)
-      .values({
-        id: workerId,
-        companyId,
-        name: "Worker",
-        role: "engineer",
-        status: "idle",
-        adapterType: "codex_local",
-        adapterConfig: {},
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: childId,
-        companyId,
-        parentId: issueId,
-        title: "Review the project",
-        status: "in_review",
-        assigneeAgentId: workerId,
-        projectId,
-        projectWorkspaceId: workspaceId,
-      });
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        companyId,
-        issueId: childId,
-        kind: "request_confirmation",
-        status: "pending",
-        addresseeAgentId: agentId,
-        payload: { prompt: "Review this delivery" },
-      });
+    await db.insert(agents).values({
+      id: workerId,
+      companyId,
+      name: "Worker",
+      role: "engineer",
+      status: "idle",
+      adapterType: "codex_local",
+      adapterConfig: {},
+    });
+    await db.insert(issues).values({
+      id: childId,
+      companyId,
+      parentId: issueId,
+      title: "Review the project",
+      status: "in_review",
+      assigneeAgentId: workerId,
+      projectId,
+      projectWorkspaceId: workspaceId,
+    });
+    await db.insert(issueThreadInteractions).values({
+      companyId,
+      issueId: childId,
+      kind: "request_confirmation",
+      status: "pending",
+      addresseeAgentId: agentId,
+      payload: { prompt: "Review this delivery" },
+    });
     const heartbeat = heartbeatService(db);
     const result = await heartbeat.reconcileStrandedAssignedIssues();
     expect(result.continuationRequeued).toBe(1);
@@ -17170,13 +17116,11 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
             payload: {},
           })
           .returning();
-        await db
-          .insert(issueApprovals)
-          .values({
-            companyId: fixture.companyId,
-            issueId: fixture.issueId,
-            approvalId: approval!.id,
-          });
+        await db.insert(issueApprovals).values({
+          companyId: fixture.companyId,
+          issueId: fixture.issueId,
+          approvalId: approval!.id,
+        });
       }
       if (gate === "dependency") {
         const [dependency] = await db
@@ -17187,26 +17131,22 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
             status: "todo",
           })
           .returning();
-        await db
-          .insert(issueRelations)
-          .values({
-            companyId: fixture.companyId,
-            issueId: dependency!.id,
-            relatedIssueId: fixture.issueId,
-            type: "blocks",
-          });
+        await db.insert(issueRelations).values({
+          companyId: fixture.companyId,
+          issueId: dependency!.id,
+          relatedIssueId: fixture.issueId,
+          type: "blocks",
+        });
       }
       if (gate === "pause")
-        await db
-          .insert(issueTreeHolds)
-          .values({
-            companyId: fixture.companyId,
-            rootIssueId: fixture.issueId,
-            mode: "pause",
-            status: "active",
-            reason: "Operator pause",
-            releasePolicy: { strategy: "manual" },
-          });
+        await db.insert(issueTreeHolds).values({
+          companyId: fixture.companyId,
+          rootIssueId: fixture.issueId,
+          mode: "pause",
+          status: "active",
+          reason: "Operator pause",
+          releasePolicy: { strategy: "manual" },
+        });
       if (gate === "conversation")
         await db
           .update(issues)

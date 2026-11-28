@@ -168,38 +168,36 @@ describePostgres("tasks created from an issue", () => {
     const historicalId = randomUUID();
     const commentedId = randomUUID();
     expected.add(historicalId);
-    await db
-      .insert(issues)
-      .values([
-        ...rows,
-        {
-          id: historicalId,
-          companyId,
-          title: "Historical child helper",
-          parentId: otherSourceId,
-        },
-        { id: commentedId, companyId, title: "Only commented on by source" },
-        { companyId, title: "Manual child", parentId: sourceId },
-        {
-          companyId,
-          title: "Same agent, unrelated run",
-          createdByAgentId: agentId,
-          originRunId: unrelatedRunId,
-        },
-        {
-          companyId,
-          title: "Hidden",
-          originRunId: legacyRunId,
-          hiddenAt: new Date(),
-        },
-        { companyId, title: "No context", originRunId: missingContextRunId },
-        { companyId, title: "Wrong run company", originRunId: foreignRunId },
-        {
-          companyId: otherCompanyId,
-          title: "Wrong issue company",
-          originRunId: legacyRunId,
-        },
-      ]);
+    await db.insert(issues).values([
+      ...rows,
+      {
+        id: historicalId,
+        companyId,
+        title: "Historical child helper",
+        parentId: otherSourceId,
+      },
+      { id: commentedId, companyId, title: "Only commented on by source" },
+      { companyId, title: "Manual child", parentId: sourceId },
+      {
+        companyId,
+        title: "Same agent, unrelated run",
+        createdByAgentId: agentId,
+        originRunId: unrelatedRunId,
+      },
+      {
+        companyId,
+        title: "Hidden",
+        originRunId: legacyRunId,
+        hiddenAt: new Date(),
+      },
+      { companyId, title: "No context", originRunId: missingContextRunId },
+      { companyId, title: "Wrong run company", originRunId: foreignRunId },
+      {
+        companyId: otherCompanyId,
+        title: "Wrong issue company",
+        originRunId: legacyRunId,
+      },
+    ]);
     await db.insert(activityLog).values([
       {
         companyId,

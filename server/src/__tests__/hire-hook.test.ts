@@ -129,13 +129,11 @@ describe("notifyHireApproved", () => {
   it("logs failed result when adapter onHireApproved returns ok=false", async () => {
     vi.mocked(findActiveServerAdapter).mockReturnValue({
       type: "openclaw_gateway",
-      onHireApproved: vi
-        .fn()
-        .mockResolvedValue({
-          ok: false,
-          error: "HTTP 500",
-          detail: { status: 500 },
-        }),
+      onHireApproved: vi.fn().mockResolvedValue({
+        ok: false,
+        error: "HTTP 500",
+        detail: { status: 500 },
+      }),
     } as any);
 
     const db = mockDbWithAgent({

@@ -91,15 +91,13 @@ const mockCostService = vi.hoisted(() => ({
 }));
 const mockFinanceService = vi.hoisted(() => ({
   createEvent: vi.fn(),
-  summary: vi
-    .fn()
-    .mockResolvedValue({
-      debitCents: 0,
-      creditCents: 0,
-      netCents: 0,
-      estimatedDebitCents: 0,
-      eventCount: 0,
-    }),
+  summary: vi.fn().mockResolvedValue({
+    debitCents: 0,
+    creditCents: 0,
+    netCents: 0,
+    estimatedDebitCents: 0,
+    eventCount: 0,
+  }),
   byBiller: vi.fn().mockResolvedValue([]),
   byKind: vi.fn().mockResolvedValue([]),
   list: vi.fn().mockResolvedValue([]),

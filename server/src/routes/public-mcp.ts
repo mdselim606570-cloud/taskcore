@@ -358,13 +358,11 @@ export function publicMcpIngressRoutes(
         })
         .safeParse(req.body);
       const fail = (code: number, message: string, data?: unknown) =>
-        res
-          .status(code === -32601 ? 404 : code === -32603 ? 500 : 400)
-          .json({
-            jsonrpc: "2.0",
-            id: envelope.success ? envelope.data.id : null,
-            error: { code, message, ...(data ? { data } : {}) },
-          });
+        res.status(code === -32601 ? 404 : code === -32603 ? 500 : 400).json({
+          jsonrpc: "2.0",
+          id: envelope.success ? envelope.data.id : null,
+          error: { code, message, ...(data ? { data } : {}) },
+        });
       if (!envelope.success) {
         fail(-32600, "Invalid MCP request.");
         return;

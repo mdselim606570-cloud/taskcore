@@ -99,9 +99,7 @@ export function AccessEditor({
       people: [...value.people, person],
     });
     setAdding(null);
-    setMessage(
-      `@${person.login} can request work by mentioning the bot.`,
-    );
+    setMessage(`@${person.login} can request work by mentioning the bot.`);
   };
   return (
     <section className="space-y-5">

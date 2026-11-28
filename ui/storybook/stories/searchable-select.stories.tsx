@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { SearchableSelect, type SearchableSelectGroup } from "@/components/SearchableSelect";
+import {
+  SearchableSelect,
+  type SearchableSelectGroup,
+} from "@/components/SearchableSelect";
 import {
   buildReusableExecutionWorkspaceOptionGroups,
   reusableWorkspaceOptionMatches,
@@ -82,13 +85,16 @@ const LONG_WORKSPACES: ReusableExecutionWorkspaceLike[] = [
   ...WORKSPACES.slice(0, 2),
 ];
 
-const GROUPS = buildReusableExecutionWorkspaceOptionGroups(WORKSPACES, { now: NOW });
+const GROUPS = buildReusableExecutionWorkspaceOptionGroups(WORKSPACES, {
+  now: NOW,
+});
 
-const SELECT_GROUPS: SearchableSelectGroup<string, ReusableWorkspaceOption>[] = GROUPS.map((group) => ({
-  id: group.id,
-  label: group.label,
-  options: group.options,
-}));
+const SELECT_GROUPS: SearchableSelectGroup<string, ReusableWorkspaceOption>[] =
+  GROUPS.map((group) => ({
+    id: group.id,
+    label: group.label,
+    options: group.options,
+  }));
 
 const COMPACT_TRIGGER = "h-8 px-2 py-1.5 text-xs font-normal";
 
@@ -116,14 +122,26 @@ function WorkspaceSelect({
     if (!autoOpen && !autoQuery) return;
     let queryTimer: number | undefined;
     const openTimer = window.setTimeout(() => {
-      rootRef.current?.querySelector<HTMLButtonElement>("button[role='combobox']")?.click();
+      rootRef.current
+        ?.querySelector<HTMLButtonElement>("button[role='combobox']")
+        ?.click();
       if (!autoQuery) return;
       queryTimer = window.setTimeout(() => {
-        const input = rootRef.current?.querySelector<HTMLInputElement>("input[cmdk-input]");
+        const input =
+          rootRef.current?.querySelector<HTMLInputElement>("input[cmdk-input]");
         if (!input) return;
-        const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        const valueSetter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value",
+        )?.set;
         valueSetter?.call(input, autoQuery);
-        input.dispatchEvent(new InputEvent("input", { bubbles: true, data: autoQuery, inputType: "insertText" }));
+        input.dispatchEvent(
+          new InputEvent("input", {
+            bubbles: true,
+            data: autoQuery,
+            inputType: "insertText",
+          }),
+        );
       }, 0);
     }, 0);
     return () => {
@@ -145,10 +163,14 @@ function WorkspaceSelect({
         loading={loading}
         disabled={disabled}
         triggerClassName={triggerClassName}
-        filterOption={(option, query) => reusableWorkspaceOptionMatches(option, query)}
+        filterOption={(option, query) =>
+          reusableWorkspaceOptionMatches(option, query)
+        }
         renderOption={(option, { selected }) => (
           <span className="flex min-w-0 flex-col">
-            <span className={`truncate ${selected ? "font-medium" : ""}`}>{option.label}</span>
+            <span className={`truncate ${selected ? "font-medium" : ""}`}>
+              {option.label}
+            </span>
             <span className="truncate text-[11px] text-muted-foreground">
               {option.workspace.status} - {option.description}
             </span>
@@ -166,7 +188,8 @@ function FormContext({ triggerClassName }: { triggerClassName?: string }) {
         <div className="space-y-1.5">
           <div className="text-xs font-medium">Execution workspace</div>
           <div className="text-[11px] text-muted-foreground">
-            Control whether this task runs in the shared workspace, a new isolated workspace, or an existing one.
+            Control whether this task runs in the shared workspace, a new
+            isolated workspace, or an existing one.
           </div>
           {/* Neighbouring native select (mode picker): the row the combobox must match. */}
           <select
@@ -203,7 +226,11 @@ export const EmptyQueryWithRecentAndAllGroups: Story = {
 export const FuzzyQueryMatches: Story = {
   render: () => (
     <div className="w-80">
-      <WorkspaceSelect triggerClassName={COMPACT_TRIGGER} autoOpen autoQuery="pclip selector" />
+      <WorkspaceSelect
+        triggerClassName={COMPACT_TRIGGER}
+        autoOpen
+        autoQuery="pclip selector"
+      />
     </div>
   ),
 };
@@ -213,7 +240,9 @@ export const LongNamesAndPaths: Story = {
     <div className="w-[280px]">
       <WorkspaceSelect
         triggerClassName={COMPACT_TRIGGER}
-        groups={buildReusableExecutionWorkspaceOptionGroups(LONG_WORKSPACES, { now: NOW })}
+        groups={buildReusableExecutionWorkspaceOptionGroups(LONG_WORKSPACES, {
+          now: NOW,
+        })}
         autoOpen
       />
     </div>
@@ -223,7 +252,11 @@ export const LongNamesAndPaths: Story = {
 export const NoMatches: Story = {
   render: () => (
     <div className="w-80">
-      <WorkspaceSelect triggerClassName={COMPACT_TRIGGER} autoOpen autoQuery="not a workspace" />
+      <WorkspaceSelect
+        triggerClassName={COMPACT_TRIGGER}
+        autoOpen
+        autoQuery="not a workspace"
+      />
     </div>
   ),
 };
@@ -247,7 +280,11 @@ export const Disabled: Story = {
 export const SelectedRecentWorkspaceDuplicatedInAllGroup: Story = {
   render: () => (
     <div className="w-80">
-      <WorkspaceSelect triggerClassName={COMPACT_TRIGGER} initialValue="ws-auth-refresh" autoOpen />
+      <WorkspaceSelect
+        triggerClassName={COMPACT_TRIGGER}
+        initialValue="ws-auth-refresh"
+        autoOpen
+      />
     </div>
   ),
 };
@@ -255,7 +292,10 @@ export const SelectedRecentWorkspaceDuplicatedInAllGroup: Story = {
 export const DefaultAndCompactSizeComparison: Story = {
   render: () => (
     <div className="flex w-80 flex-col gap-2">
-      <select className="w-full rounded border border-border bg-transparent px-2 py-1.5 text-xs outline-none" defaultValue="reuse_existing">
+      <select
+        className="w-full rounded border border-border bg-transparent px-2 py-1.5 text-xs outline-none"
+        defaultValue="reuse_existing"
+      >
         <option value="reuse_existing">Reuse existing workspace</option>
       </select>
       <WorkspaceSelect />

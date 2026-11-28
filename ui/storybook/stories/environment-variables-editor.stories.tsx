@@ -41,14 +41,35 @@ const SECRETS: CompanySecret[] = [
   secret("s-github", "GITHUB_TOKEN", { latestVersion: 3 }),
   secret("s-db", "DB_CONNECTION", { latestVersion: 3 }),
   secret("s-openai", "OPENAI_API_KEY", { latestVersion: 2 }),
-  secret("s-resend-long", "/taskcore-cloud/prod/provider/resend/api-key-with-a-very-long-name", { latestVersion: 4 }),
-  secret("s-legacy", "LEGACY_DEPLOY_KEY", { status: "disabled", latestVersion: 2 }),
-  secret("s-archived", "OLD_STRIPE_KEY", { status: "archived", latestVersion: 4 }),
+  secret(
+    "s-resend-long",
+    "/taskcore-cloud/prod/provider/resend/api-key-with-a-very-long-name",
+    { latestVersion: 4 },
+  ),
+  secret("s-legacy", "LEGACY_DEPLOY_KEY", {
+    status: "disabled",
+    latestVersion: 2,
+  }),
+  secret("s-archived", "OLD_STRIPE_KEY", {
+    status: "archived",
+    latestVersion: 4,
+  }),
 ];
 
-const RECENTLY_USED: CompanySecret[] = [SECRETS[2], secret("s-slack", "SLACK_WEBHOOK", { latestVersion: 1 })];
+const RECENTLY_USED: CompanySecret[] = [
+  SECRETS[2],
+  secret("s-slack", "SLACK_WEBHOOK", { latestVersion: 1 }),
+];
 
-function Surface({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+function Surface({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <ToastProvider>
       <div className="p-6">
@@ -57,7 +78,9 @@ function Surface({ title, hint, children }: { title: string; hint?: ReactNode; c
             <CardTitle className="text-sm">{title}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+            {hint ? (
+              <p className="text-xs text-muted-foreground">{hint}</p>
+            ) : null}
             {children}
           </CardContent>
         </Card>
@@ -84,7 +107,11 @@ function Editor({
       disabled={disabled}
       onChange={(next) => setEnv(next ?? {})}
       onCreateSecret={async (name, value) =>
-        secret(`s-new-${name}`, name.toUpperCase(), { key: name, latestVersion: 1, description: `len=${value.length}` })
+        secret(`s-new-${name}`, name.toUpperCase(), {
+          key: name,
+          latestVersion: 1,
+          description: `len=${value.length}`,
+        })
       }
     />
   );
@@ -104,9 +131,16 @@ export const Default: Story = {
       <Editor
         initial={{
           NODE_ENV: { type: "plain", value: "production" },
-          GH_TOKEN: { type: "secret_ref", secretId: "s-github", version: "latest" },
+          GH_TOKEN: {
+            type: "secret_ref",
+            secretId: "s-github",
+            version: "latest",
+          },
           DB_URL: { type: "secret_ref", secretId: "s-db", version: 3 },
-          STRIPE_API_KEY: { type: "plain", value: "sk-live-51H8xL0aBcDeFgHiJkLmNoPq" },
+          STRIPE_API_KEY: {
+            type: "plain",
+            value: "sk-live-51H8xL0aBcDeFgHiJkLmNoPq",
+          },
         }}
       />
     </Surface>
@@ -125,8 +159,15 @@ export const Empty: Story = {
 /** Frame 3 — secret picker open (interactive: click the secret trigger). */
 export const PickerOpen: Story = {
   render: () => (
-    <Surface title="Secret picker" hint="Click the secret value trigger to open the fuzzy picker; type to filter, or pick the pinned “+ Create secret” item.">
-      <Editor initial={{ GH_TOKEN: { type: "secret_ref", secretId: "", version: "latest" } }} />
+    <Surface
+      title="Secret picker"
+      hint="Click the secret value trigger to open the fuzzy picker; type to filter, or pick the pinned “+ Create secret” item."
+    >
+      <Editor
+        initial={{
+          GH_TOKEN: { type: "secret_ref", secretId: "", version: "latest" },
+        }}
+      />
     </Surface>
   ),
 };
@@ -135,7 +176,15 @@ export const PickerOpen: Story = {
 export const LongSecretName: Story = {
   render: () => (
     <Surface title="Long secret name">
-      <Editor initial={{ RESEND_API_KEY: { type: "secret_ref", secretId: "s-resend-long", version: "latest" } }} />
+      <Editor
+        initial={{
+          RESEND_API_KEY: {
+            type: "secret_ref",
+            secretId: "s-resend-long",
+            version: "latest",
+          },
+        }}
+      />
     </Surface>
   ),
 };
@@ -143,8 +192,15 @@ export const LongSecretName: Story = {
 /** Frame 5 — create-secret popover (interactive: open picker → Create secret). */
 export const CreateSecret: Story = {
   render: () => (
-    <Surface title="Create secret" hint="Open the secret picker and choose “+ Create secret …” to open the anchored create popover (name + masked value).">
-      <Editor initial={{ NEW_TOKEN: { type: "secret_ref", secretId: "", version: "latest" } }} />
+    <Surface
+      title="Create secret"
+      hint="Open the secret picker and choose “+ Create secret …” to open the anchored create popover (name + masked value)."
+    >
+      <Editor
+        initial={{
+          NEW_TOKEN: { type: "secret_ref", secretId: "", version: "latest" },
+        }}
+      />
     </Surface>
   ),
 };
@@ -152,8 +208,18 @@ export const CreateSecret: Story = {
 /** Frame 6 — store-as-secret popover (interactive: click the ShieldAlert on the sensitive row). */
 export const StoreAsSecret: Story = {
   render: () => (
-    <Surface title="Store value as secret" hint="The sensitive-looking row shows a ShieldAlert “Store as secret” — click it to open the store popover (value preserved, masked). The adjacent “×” dismisses the hint and unmasks the value, keeping it as plain text.">
-      <Editor initial={{ AWS_SECRET_ACCESS_KEY: { type: "plain", value: "wJalrXUtnFEMI0K7MDENGbPxRfiCYEXAMPLEKEY" } }} />
+    <Surface
+      title="Store value as secret"
+      hint="The sensitive-looking row shows a ShieldAlert “Store as secret” — click it to open the store popover (value preserved, masked). The adjacent “×” dismisses the hint and unmasks the value, keeping it as plain text."
+    >
+      <Editor
+        initial={{
+          AWS_SECRET_ACCESS_KEY: {
+            type: "plain",
+            value: "wJalrXUtnFEMI0K7MDENGbPxRfiCYEXAMPLEKEY",
+          },
+        }}
+      />
     </Surface>
   ),
 };
@@ -161,8 +227,15 @@ export const StoreAsSecret: Story = {
 /** Frame 6 — version popover (interactive: click the amber version tag). */
 export const VersionPopover: Story = {
   render: () => (
-    <Surface title="Version pinning" hint="The bound secret is pinned to v3 (amber tag). Click the tag to choose latest (recommended) or a specific version.">
-      <Editor initial={{ DB_URL: { type: "secret_ref", secretId: "s-db", version: 3 } }} />
+    <Surface
+      title="Version pinning"
+      hint="The bound secret is pinned to v3 (amber tag). Click the tag to choose latest (recommended) or a specific version."
+    >
+      <Editor
+        initial={{
+          DB_URL: { type: "secret_ref", secretId: "s-db", version: 3 },
+        }}
+      />
     </Surface>
   ),
 };
@@ -170,13 +243,24 @@ export const VersionPopover: Story = {
 /** Frame 7 — validation trio + attention summary. */
 export const Validation: Story = {
   render: () => (
-    <Surface title="Validation & health" hint="Invalid charset + reserved prefix warn on load; missing + disabled secret bindings drive the “2 bindings need attention” summary. Add a duplicate name to see the duplicate flag.">
+    <Surface
+      title="Validation & health"
+      hint="Invalid charset + reserved prefix warn on load; missing + disabled secret bindings drive the “2 bindings need attention” summary. Add a duplicate name to see the duplicate flag."
+    >
       <Editor
         initial={{
           "API-URL": { type: "plain", value: "https://api.example.com" },
           TASKCORE_TOKEN: { type: "plain", value: "override" },
-          ABANDONED: { type: "secret_ref", secretId: "gone-1234", version: "latest" },
-          LEGACY: { type: "secret_ref", secretId: "s-legacy", version: "latest" },
+          ABANDONED: {
+            type: "secret_ref",
+            secretId: "gone-1234",
+            version: "latest",
+          },
+          LEGACY: {
+            type: "secret_ref",
+            secretId: "s-legacy",
+            version: "latest",
+          },
         }}
       />
     </Surface>
@@ -186,13 +270,19 @@ export const Validation: Story = {
 /** Frame 8 — bulk-paste result (post-import state, last row flagged sensitive). */
 export const BulkPasteResult: Story = {
   render: () => (
-    <Surface title="Bulk .env paste — result" hint="Pasting a multi-line KEY=VALUE block into an empty Name field imports one row per pair; sensitive-looking rows are auto-flagged.">
+    <Surface
+      title="Bulk .env paste — result"
+      hint="Pasting a multi-line KEY=VALUE block into an empty Name field imports one row per pair; sensitive-looking rows are auto-flagged."
+    >
       <Editor
         initial={{
           NODE_ENV: { type: "plain", value: "production" },
           PORT: { type: "plain", value: "3000" },
           LOG_LEVEL: { type: "plain", value: "info" },
-          STRIPE_API_KEY: { type: "plain", value: "sk-live-51H8xL0aBcDeFgHiJkLmNoPq" },
+          STRIPE_API_KEY: {
+            type: "plain",
+            value: "sk-live-51H8xL0aBcDeFgHiJkLmNoPq",
+          },
         }}
       />
     </Surface>
@@ -208,8 +298,15 @@ export const MobileStacked: Story = {
           <Editor
             initial={{
               NODE_ENV: { type: "plain", value: "production" },
-              GH_TOKEN: { type: "secret_ref", secretId: "s-github", version: "latest" },
-              STRIPE_API_KEY: { type: "plain", value: "sk-live-51H8xL0aBcDeFgHiJkLmNoPq" },
+              GH_TOKEN: {
+                type: "secret_ref",
+                secretId: "s-github",
+                version: "latest",
+              },
+              STRIPE_API_KEY: {
+                type: "plain",
+                value: "sk-live-51H8xL0aBcDeFgHiJkLmNoPq",
+              },
             }}
           />
         </div>
@@ -226,8 +323,16 @@ export const Disabled: Story = {
         disabled
         initial={{
           NODE_ENV: { type: "plain", value: "production" },
-          GH_TOKEN: { type: "secret_ref", secretId: "s-github", version: "latest" },
-          LEGACY: { type: "secret_ref", secretId: "s-legacy", version: "latest" },
+          GH_TOKEN: {
+            type: "secret_ref",
+            secretId: "s-github",
+            version: "latest",
+          },
+          LEGACY: {
+            type: "secret_ref",
+            secretId: "s-legacy",
+            version: "latest",
+          },
         }}
       />
     </Surface>

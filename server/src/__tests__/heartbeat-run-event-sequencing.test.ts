@@ -42,13 +42,11 @@ describe("P6-11..13 / P6-17 canonical event allocator", () => {
         payload: exhaustion,
       };
       try {
-        await db
-          .insert(companies)
-          .values({
-            id: companyId,
-            name: "Exhaustion fixture",
-            issuePrefix: "EXH",
-          });
+        await db.insert(companies).values({
+          id: companyId,
+          name: "Exhaustion fixture",
+          issuePrefix: "EXH",
+        });
         await db
           .insert(agents)
           .values({ id: agentId, companyId, name: "Exhaustion agent" });
@@ -146,13 +144,11 @@ describe("P6-11..13 / P6-17 canonical event allocator", () => {
     const agentId = "20000000-0000-4000-8000-000000000002";
     const runId = "20000000-0000-4000-8000-000000000003";
     try {
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Allocator fixture",
-          issuePrefix: "SEQ",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Allocator fixture",
+        issuePrefix: "SEQ",
+      });
       await db
         .insert(agents)
         .values({ id: agentId, companyId, name: "Allocator agent" });

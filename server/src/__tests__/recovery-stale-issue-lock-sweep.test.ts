@@ -133,16 +133,14 @@ describeEmbeddedPostgres("recovery sweepStaleIssueLocks", () => {
     async (withSettler) => {
       const { companyId, agentId, runningRunId, failedRunId } = await seed();
       const issueId = randomUUID();
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Retry finalization race",
-          status: "in_progress",
-          assigneeAgentId: agentId,
-          executionRunId: runningRunId,
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Retry finalization race",
+        status: "in_progress",
+        assigneeAgentId: agentId,
+        executionRunId: runningRunId,
+      });
       await db
         .update(heartbeatRuns)
         .set({

@@ -44,15 +44,13 @@ const [company] = await db
   .values({ name: "Managed accounts test drive", issuePrefix: "AGG" })
   .returning();
 const userId = randomUUID();
-await db
-  .insert(companyMemberships)
-  .values({
-    companyId: company.id,
-    principalType: "user",
-    principalId: userId,
-    membershipRole: "admin",
-    status: "active",
-  });
+await db.insert(companyMemberships).values({
+  companyId: company.id,
+  principalType: "user",
+  principalId: userId,
+  membershipRole: "admin",
+  status: "active",
+});
 const state = {
   arcadeAccounts: ["Work", "Personal"],
   executorAccounts: ["Work"],
@@ -116,28 +114,24 @@ for (const provider of [
       },
     })
     .returning();
-  await db
-    .insert(connectionGrants)
-    .values({
+  await db.insert(connectionGrants).values({
+    companyId: company.id,
+    connectionId: connection.id,
+    kind: "organization",
+    status: "active",
+    isDefault: true,
+  });
+  await db.insert(toolCatalogEntries).values(
+    gatewayNames[provider].map((toolName) => ({
       companyId: company.id,
       connectionId: connection.id,
-      kind: "organization",
+      name: toolName,
+      toolName,
+      versionHash: "v1",
       status: "active",
-      isDefault: true,
-    });
-  await db
-    .insert(toolCatalogEntries)
-    .values(
-      gatewayNames[provider].map((toolName) => ({
-        companyId: company.id,
-        connectionId: connection.id,
-        name: toolName,
-        toolName,
-        versionHash: "v1",
-        status: "active",
-        riskLevel: "read" as const,
-      })),
-    );
+      riskLevel: "read" as const,
+    })),
+  );
   connections.push({ ...connection, provider, optional });
 }
 const remoteHttpRequest = async (

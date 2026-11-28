@@ -8,7 +8,9 @@ import { AuditTab } from "@/pages/tools/AuditTab";
 const COMPANY = "company-storybook";
 const MIN = 60 * 1000;
 
-function event(overrides: Partial<ToolGatewayActivityEvent> = {}): ToolGatewayActivityEvent {
+function event(
+  overrides: Partial<ToolGatewayActivityEvent> = {},
+): ToolGatewayActivityEvent {
   return {
     id: "evt-1",
     companyId: COMPANY,
@@ -71,7 +73,11 @@ const EVENTS: ToolGatewayActivityEvent[] = [
     applicationDisplayName: "Mercury",
     connectionDisplayName: "Mercury",
     normalizedOutcome: "asked_first",
-    details: { reasonCode: "requires_approval_policy", tool: "mercury:send_money", issueId: "issue-3" },
+    details: {
+      reasonCode: "requires_approval_policy",
+      tool: "mercury:send_money",
+      issueId: "issue-3",
+    },
     createdAt: new Date(Date.now() - 26 * MIN).toISOString(),
   }),
   event({
@@ -83,7 +89,11 @@ const EVENTS: ToolGatewayActivityEvent[] = [
     applicationDisplayName: "GitHub",
     connectionDisplayName: "GitHub",
     normalizedOutcome: "failed",
-    details: { reasonCode: "tool_failed", tool: "github:create_issue", issueId: "issue-4" },
+    details: {
+      reasonCode: "tool_failed",
+      tool: "github:create_issue",
+      issueId: "issue-4",
+    },
     createdAt: new Date(Date.now() - 48 * MIN).toISOString(),
   }),
   event({
@@ -126,7 +136,12 @@ function Seeded({ events }: { events: ToolGatewayActivityEvent[] }) {
   const client = useMemo(() => {
     const c = new QueryClient({
       defaultOptions: {
-        queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false },
+        queries: {
+          staleTime: Infinity,
+          gcTime: Infinity,
+          retry: false,
+          refetchOnMount: false,
+        },
       },
     });
     c.setQueryData(defaultActivityKey(), {
@@ -134,11 +149,16 @@ function Seeded({ events }: { events: ToolGatewayActivityEvent[] }) {
       pageParams: [null],
     });
     // Filtered-empty: typing "refund" resolves to an empty page.
-    c.setQueryData(queryKeys.tools.activity(COMPANY, { window: "24h", search: "refund" }), {
-      pages: [{ events: [], nextCursor: null }],
-      pageParams: [null],
+    c.setQueryData(
+      queryKeys.tools.activity(COMPANY, { window: "24h", search: "refund" }),
+      {
+        pages: [{ events: [], nextCursor: null }],
+        pageParams: [null],
+      },
+    );
+    c.setQueryData(queryKeys.tools.applications(COMPANY), {
+      applications: APPLICATIONS,
     });
-    c.setQueryData(queryKeys.tools.applications(COMPANY), { applications: APPLICATIONS });
     c.setQueryData(queryKeys.agents.list(COMPANY), AGENTS);
     c.setQueryData(queryKeys.tools.policies(COMPANY), { policies: POLICIES });
     return c;

@@ -125,13 +125,15 @@ describe("ImportFromVaultDialog", () => {
         makePreview(
           [
             makeCandidate({
-              externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:prod/stripe-ABC",
+              externalRef:
+                "arn:aws:secretsmanager:us-east-1:1:secret:prod/stripe-ABC",
               remoteName: "prod/stripe",
               name: "prod/stripe",
               key: "prod-stripe",
             }),
             makeCandidate({
-              externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ",
+              externalRef:
+                "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ",
               remoteName: "prod/openai",
               name: "prod/openai",
               key: "prod-openai",
@@ -144,7 +146,8 @@ describe("ImportFromVaultDialog", () => {
         makePreview(
           [
             makeCandidate({
-              externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:prod/sendgrid-Q9",
+              externalRef:
+                "arn:aws:secretsmanager:us-east-1:1:secret:prod/sendgrid-Q9",
               remoteName: "prod/sendgrid",
               name: "prod/sendgrid",
               key: "prod-sendgrid",
@@ -172,7 +175,9 @@ describe("ImportFromVaultDialog", () => {
     await flush();
     await flush();
 
-    const tableBody = document.querySelector('[data-testid="vault-table-body"]');
+    const tableBody = document.querySelector(
+      '[data-testid="vault-table-body"]',
+    );
     expect(tableBody).not.toBeNull();
     expect(document.body.textContent).toContain("prod/stripe");
     expect(document.body.textContent).toContain("prod/openai");
@@ -189,7 +194,9 @@ describe("ImportFromVaultDialog", () => {
     expect(document.body.textContent).toContain("1 selected");
 
     // Load more page
-    const loadMore = document.querySelector('[data-testid="vault-load-more"]') as HTMLButtonElement | null;
+    const loadMore = document.querySelector(
+      '[data-testid="vault-load-more"]',
+    ) as HTMLButtonElement | null;
     expect(loadMore).not.toBeNull();
     await act(async () => {
       loadMore!.click();
@@ -210,26 +217,30 @@ describe("ImportFromVaultDialog", () => {
     mockSecretsApi.remoteImportPreview.mockResolvedValueOnce(
       makePreview([
         makeCandidate({
-          externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:prod/sendgrid-Q9",
+          externalRef:
+            "arn:aws:secretsmanager:us-east-1:1:secret:prod/sendgrid-Q9",
           remoteName: "prod/sendgrid",
           name: "prod/sendgrid",
           key: "prod-sendgrid",
           status: "duplicate",
           importable: false,
           conflicts: [
-            { type: "exact_reference", message: "Already imported", existingSecretId: "secret-sg" },
+            {
+              type: "exact_reference",
+              message: "Already imported",
+              existingSecretId: "secret-sg",
+            },
           ],
         }),
         makeCandidate({
-          externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ",
+          externalRef:
+            "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ",
           remoteName: "prod/openai",
           name: "prod/openai",
           key: "prod-openai",
           status: "conflict",
           importable: true,
-          conflicts: [
-            { type: "name", message: "Name already in use" },
-          ],
+          conflicts: [{ type: "name", message: "Name already in use" }],
         }),
       ]),
     );
@@ -347,7 +358,9 @@ describe("ImportFromVaultDialog", () => {
     await flush();
 
     // Review step: error message visible, Import button disabled.
-    expect(document.body.textContent?.toLowerCase()).toContain("a taskcore secret already uses this");
+    expect(document.body.textContent?.toLowerCase()).toContain(
+      "a taskcore secret already uses this",
+    );
 
     const importBtn = Array.from(document.querySelectorAll("button")).find(
       (btn) => btn.textContent?.startsWith("Import "),
@@ -361,7 +374,8 @@ describe("ImportFromVaultDialog", () => {
   });
 
   it("requires lowercase operator-entered keys during review", async () => {
-    const externalRef = "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ";
+    const externalRef =
+      "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ";
     mockSecretsApi.remoteImportPreview.mockResolvedValueOnce(
       makePreview([
         makeCandidate({
@@ -432,7 +446,8 @@ describe("ImportFromVaultDialog", () => {
   });
 
   it("submits the operator-entered review description", async () => {
-    const externalRef = "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ";
+    const externalRef =
+      "arn:aws:secretsmanager:us-east-1:1:secret:prod/openai-XYZ";
     mockSecretsApi.remoteImportPreview.mockResolvedValueOnce(
       makePreview([
         makeCandidate({
@@ -586,7 +601,10 @@ describe("ImportFromVaultDialog", () => {
           reason: "exact reference already imported",
           secretId: null,
           conflicts: [
-            { type: "exact_reference", message: "exact reference already imported" },
+            {
+              type: "exact_reference",
+              message: "exact reference already imported",
+            },
           ],
         },
         {
@@ -594,7 +612,8 @@ describe("ImportFromVaultDialog", () => {
           name: "gamma",
           key: "gamma",
           status: "error",
-          reason: "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.",
+          reason:
+            "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.",
           secretId: null,
           conflicts: [],
         },
@@ -621,9 +640,11 @@ describe("ImportFromVaultDialog", () => {
     await flush();
 
     // Select all loaded
-    const headerCheckbox = document.querySelector(
-      '[data-testid="vault-table-body"]',
-    )?.parentElement?.querySelector('thead button[role="checkbox"]') as HTMLButtonElement | null;
+    const headerCheckbox = document
+      .querySelector('[data-testid="vault-table-body"]')
+      ?.parentElement?.querySelector(
+        'thead button[role="checkbox"]',
+      ) as HTMLButtonElement | null;
     expect(headerCheckbox).toBeTruthy();
     await act(async () => {
       headerCheckbox!.click();
@@ -655,7 +676,9 @@ describe("ImportFromVaultDialog", () => {
     expect(document.body.textContent).toContain("1 created");
     expect(document.body.textContent).toContain("1 skipped");
     expect(document.body.textContent).toContain("1 failed");
-    expect(document.body.textContent).toContain("AWS Secrets Manager denied the request");
+    expect(document.body.textContent).toContain(
+      "AWS Secrets Manager denied the request",
+    );
     expect(document.body.textContent).not.toContain("AccessDeniedException");
     expect(document.body.textContent).not.toContain("123456789012");
 
@@ -683,7 +706,9 @@ describe("ImportFromVaultDialog", () => {
     });
     await flush();
 
-    expect(document.querySelector('[data-testid="select-empty-vaults"]')).not.toBeNull();
+    expect(
+      document.querySelector('[data-testid="select-empty-vaults"]'),
+    ).not.toBeNull();
     expect(mockSecretsApi.remoteImportPreview).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -717,7 +742,9 @@ describe("ImportFromVaultDialog", () => {
     await flush();
     await flush();
 
-    const banner = document.querySelector('[data-testid="preview-error-banner"]');
+    const banner = document.querySelector(
+      '[data-testid="preview-error-banner"]',
+    );
     expect(banner).not.toBeNull();
     expect(banner?.textContent).toContain("Could not load remote secrets");
 
@@ -733,7 +760,11 @@ describe("ImportFromVaultDialog", () => {
       new ApiError(
         "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.",
         403,
-        { error: "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.", details: { code: "access_denied" } },
+        {
+          error:
+            "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.",
+          details: { code: "access_denied" },
+        },
       ),
     );
 
@@ -755,7 +786,9 @@ describe("ImportFromVaultDialog", () => {
     await flush();
     await flush();
 
-    const banner = document.querySelector('[data-testid="preview-error-banner"]');
+    const banner = document.querySelector(
+      '[data-testid="preview-error-banner"]',
+    );
     expect(banner).not.toBeNull();
     expect(banner?.textContent).toContain("AWS denied list access");
     expect(banner?.textContent).toContain("missing secretsmanager:ListSecrets");
@@ -771,14 +804,16 @@ describe("ImportFromVaultDialog", () => {
   it("debounces search and uses the new query for the next preview", async () => {
     mockSecretsApi.remoteImportPreview
       .mockResolvedValueOnce(makePreview([makeCandidate()]))
-      .mockResolvedValueOnce(makePreview([
-        makeCandidate({
-          externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:stripe-XYZ",
-          remoteName: "stripe",
-          name: "stripe",
-          key: "stripe",
-        }),
-      ]));
+      .mockResolvedValueOnce(
+        makePreview([
+          makeCandidate({
+            externalRef: "arn:aws:secretsmanager:us-east-1:1:secret:stripe-XYZ",
+            remoteName: "stripe",
+            name: "stripe",
+            key: "stripe",
+          }),
+        ]),
+      );
 
     const { queryClient } = makeWrapper();
     const root = createRoot(container);
@@ -798,7 +833,9 @@ describe("ImportFromVaultDialog", () => {
     await flush();
     await flush();
 
-    const search = document.querySelector('[data-testid="vault-search"]') as HTMLInputElement;
+    const search = document.querySelector(
+      '[data-testid="vault-search"]',
+    ) as HTMLInputElement;
     expect(search).not.toBeNull();
     const valueSetter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,

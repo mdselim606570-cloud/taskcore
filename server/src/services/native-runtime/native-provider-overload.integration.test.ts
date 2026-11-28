@@ -54,13 +54,11 @@ describe("durable native provider capacity retry", () => {
       "native-capacity-retry-",
     );
     db = createDb(temporary.connectionString);
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Capacity regression",
-        issuePrefix: "CAP",
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Capacity regression",
+      issuePrefix: "CAP",
+    });
     await db.insert(agents).values([
       {
         id: agentId,
@@ -311,25 +309,21 @@ describe("durable native provider capacity retry", () => {
   it("retries after one and two minutes across restart/replay, then stops", async () => {
     const issueId = randomUUID(),
       originalRunId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Capacity task",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        responsibleUserId: "capacity-owner",
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: originalRunId,
-        companyId,
-        agentId,
-        responsibleUserId: "capacity-owner",
-        contextSnapshot: { issueId, wakeCommentId: "original-message" },
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Capacity task",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      responsibleUserId: "capacity-owner",
+    });
+    await db.insert(heartbeatRuns).values({
+      id: originalRunId,
+      companyId,
+      agentId,
+      responsibleUserId: "capacity-owner",
+      contextSnapshot: { issueId, wakeCommentId: "original-message" },
+    });
     let runId: string = originalRunId;
     const unexpected = vi.fn(async () => {
       throw new Error("Unexpected recovery");
@@ -442,26 +436,22 @@ describe("durable native provider capacity retry", () => {
       runId = randomUUID(),
       olderRunId = randomUUID(),
       commentId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Resumed capacity task",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        responsibleUserId: "capacity-owner",
-      });
-    await db
-      .insert(issueComments)
-      .values({
-        id: commentId,
-        companyId,
-        issueId,
-        authorUserId: "capacity-owner",
-        authorType: "user",
-        body: "Continue the investigation.",
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Resumed capacity task",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      responsibleUserId: "capacity-owner",
+    });
+    await db.insert(issueComments).values({
+      id: commentId,
+      companyId,
+      issueId,
+      authorUserId: "capacity-owner",
+      authorType: "user",
+      body: "Continue the investigation.",
+    });
     const consumedContext = {
       issueId,
       wakeCommentId: commentId,
@@ -532,25 +522,21 @@ describe("durable native provider capacity retry", () => {
   it("does not claim a capacity retry before predecessor cleanup settles", async () => {
     const issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Cleanup capacity task",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        responsibleUserId: "capacity-owner",
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        responsibleUserId: "capacity-owner",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Cleanup capacity task",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      responsibleUserId: "capacity-owner",
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      responsibleUserId: "capacity-owner",
+      contextSnapshot: { issueId },
+    });
     await acceptCapacityFailure(runId, issueId);
     const [retry] = await db
       .select()
@@ -564,15 +550,13 @@ describe("durable native provider capacity retry", () => {
     expect(
       await scheduler.promoteDueScheduledRetries(retry.scheduledRetryAt!),
     ).toMatchObject({ promoted: 1 });
-    await db
-      .insert(environmentLeases)
-      .values({
-        companyId,
-        heartbeatRunId: runId,
-        provider: "local",
-        status: "pending_cleanup",
-        cleanupStatus: "failed",
-      });
+    await db.insert(environmentLeases).values({
+      companyId,
+      heartbeatRunId: runId,
+      provider: "local",
+      status: "pending_cleanup",
+      cleanupStatus: "failed",
+    });
     await scheduler.resumeQueuedRuns();
     expect(
       (
@@ -593,25 +577,21 @@ describe("durable native provider capacity retry", () => {
   it("does not retry or change the task after reassignment", async () => {
     const issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Reassigned capacity task",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        responsibleUserId: "capacity-owner",
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        responsibleUserId: "capacity-owner",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Reassigned capacity task",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      responsibleUserId: "capacity-owner",
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      responsibleUserId: "capacity-owner",
+      contextSnapshot: { issueId },
+    });
     await acceptCapacityFailure(runId, issueId, true);
     expect(
       await db

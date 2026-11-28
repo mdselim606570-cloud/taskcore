@@ -82,15 +82,13 @@ describeEmbeddedPostgres("inbox dismissals", () => {
         .values({ id: companyId, name: "Taskcore", issuePrefix: "PAP" });
       for (const responsibleUserId of ["user-1", "user-2", null]) {
         const agentId = randomUUID();
-        await db
-          .insert(agents)
-          .values({
-            id: agentId,
-            companyId,
-            name: "Agent",
-            role: "engineer",
-            status: "error",
-          });
+        await db.insert(agents).values({
+          id: agentId,
+          companyId,
+          name: "Agent",
+          role: "engineer",
+          status: "error",
+        });
         await db.insert(heartbeatRuns).values({
           companyId,
           agentId,
@@ -102,14 +100,12 @@ describeEmbeddedPostgres("inbox dismissals", () => {
       // Pick the latest run before filtering by user, so a shared agent cannot
       // resurrect this user's older failure after somebody else's success.
       const sharedAgentId = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id: sharedAgentId,
-          companyId,
-          name: "Shared",
-          role: "engineer",
-        });
+      await db.insert(agents).values({
+        id: sharedAgentId,
+        companyId,
+        name: "Shared",
+        role: "engineer",
+      });
       await db.insert(heartbeatRuns).values([
         {
           companyId,

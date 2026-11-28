@@ -63,15 +63,13 @@ if (!support.supported)
         })
         .returning();
       const userId = randomUUID();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: company.id,
-          principalType: "user",
-          principalId: userId,
-          membershipRole: "admin",
-          status: "active",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: userId,
+        membershipRole: "admin",
+        status: "active",
+      });
       const [application] = await db
         .insert(toolApplications)
         .values({
@@ -104,30 +102,26 @@ if (!support.supported)
           },
         })
         .returning();
-      await db
-        .insert(connectionGrants)
-        .values({
-          companyId: company.id,
-          connectionId: connection.id,
-          kind: "organization",
-          status: "active",
-          isDefault: true,
-        });
+      await db.insert(connectionGrants).values({
+        companyId: company.id,
+        connectionId: connection.id,
+        kind: "organization",
+        status: "active",
+        isDefault: true,
+      });
       const names =
         provider === "executor" ? ["integrations"] : ["Notion.ListPages"];
-      await db
-        .insert(toolCatalogEntries)
-        .values(
-          names.map((toolName) => ({
-            companyId: company.id,
-            connectionId: connection.id,
-            name: toolName,
-            toolName,
-            versionHash: "v1",
-            status: "active",
-            riskLevel: "read" as const,
-          })),
-        );
+      await db.insert(toolCatalogEntries).values(
+        names.map((toolName) => ({
+          companyId: company.id,
+          connectionId: connection.id,
+          name: toolName,
+          toolName,
+          versionHash: "v1",
+          status: "active",
+          riskLevel: "read" as const,
+        })),
+      );
       let accounts = [
         {
           integration: "notion",
@@ -266,17 +260,15 @@ if (!support.supported)
       ).toEqual(before);
       const other = await fixture();
       await expect(
-        db
-          .insert(toolConnectionAppSnapshots)
-          .values({
-            companyId: other.company.id,
-            connectionId: f.connection.id,
-            userId: other.actor.actorId,
-            credentialKey: "different",
-            toolkit: "notion",
-            status: "connected",
-            accounts: [],
-          }),
+        db.insert(toolConnectionAppSnapshots).values({
+          companyId: other.company.id,
+          connectionId: f.connection.id,
+          userId: other.actor.actorId,
+          credentialKey: "different",
+          toolkit: "notion",
+          status: "connected",
+          accounts: [],
+        }),
       ).rejects.toThrow();
     });
     it("imports and reconciles Executor accounts without new executable connections or access grants", async () => {
@@ -510,15 +502,13 @@ if (!support.supported)
     it("rejects optional sync configuration by ordinary members and agents", async () => {
       const f = await fixture("arcade");
       const memberId = randomUUID();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId: f.company.id,
-          principalType: "user",
-          principalId: memberId,
-          membershipRole: "member",
-          status: "active",
-        });
+      await db.insert(companyMemberships).values({
+        companyId: f.company.id,
+        principalType: "user",
+        principalId: memberId,
+        membershipRole: "member",
+        status: "active",
+      });
       const app = express();
       app.use(express.json());
       app.use((req, _res, next) => {

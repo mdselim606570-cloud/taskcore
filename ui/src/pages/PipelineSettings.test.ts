@@ -12,32 +12,52 @@ const stages = [{ id: "first-stage" }, { id: "break-assets" }];
 
 describe("resolvePipelineSettingsFallbackStageId", () => {
   it("does not default to the first stage when the URL requested a valid stage", () => {
-    expect(resolvePipelineSettingsFallbackStageId(stages, null, "break-assets")).toBeNull();
+    expect(
+      resolvePipelineSettingsFallbackStageId(stages, null, "break-assets"),
+    ).toBeNull();
   });
 
   it("defaults to the first stage when no stage is selected or requested", () => {
-    expect(resolvePipelineSettingsFallbackStageId(stages, null, null)).toBe("first-stage");
+    expect(resolvePipelineSettingsFallbackStageId(stages, null, null)).toBe(
+      "first-stage",
+    );
   });
 
   it("keeps the current selected stage when one is already selected", () => {
-    expect(resolvePipelineSettingsFallbackStageId(stages, "break-assets", null)).toBeNull();
+    expect(
+      resolvePipelineSettingsFallbackStageId(stages, "break-assets", null),
+    ).toBeNull();
   });
 });
 
 describe("isPipelineSettingsStageSectionAvailable", () => {
   it("accepts deep-linked stage config sections", () => {
-    expect(isPipelineSettingsStageSectionAvailable("working", "instructions")).toBe(true);
-    expect(isPipelineSettingsStageSectionAvailable("working", "advanced")).toBe(true);
-    expect(isPipelineSettingsStageSectionAvailable("working", "secrets")).toBe(true);
-    expect(isPipelineSettingsStageSectionAvailable("working", "activity")).toBe(true);
-    expect(isPipelineSettingsStageSectionAvailable("working", "history")).toBe(true);
+    expect(
+      isPipelineSettingsStageSectionAvailable("working", "instructions"),
+    ).toBe(true);
+    expect(isPipelineSettingsStageSectionAvailable("working", "advanced")).toBe(
+      true,
+    );
+    expect(isPipelineSettingsStageSectionAvailable("working", "secrets")).toBe(
+      true,
+    );
+    expect(isPipelineSettingsStageSectionAvailable("working", "activity")).toBe(
+      true,
+    );
+    expect(isPipelineSettingsStageSectionAvailable("working", "history")).toBe(
+      true,
+    );
   });
 });
 
 describe("pipeline automation issue title templates", () => {
   it("defaults blank title templates for saved stage automation", () => {
-    expect(pipelineAutomationTitleTemplate("")).toBe(PIPELINE_AUTOMATION_DEFAULT_TITLE_TEMPLATE);
-    expect(pipelineAutomationTitleTemplate("  ")).toBe(PIPELINE_AUTOMATION_DEFAULT_TITLE_TEMPLATE);
+    expect(pipelineAutomationTitleTemplate("")).toBe(
+      PIPELINE_AUTOMATION_DEFAULT_TITLE_TEMPLATE,
+    );
+    expect(pipelineAutomationTitleTemplate("  ")).toBe(
+      PIPELINE_AUTOMATION_DEFAULT_TITLE_TEMPLATE,
+    );
   });
 
   it("includes a custom issue title template in the stage automation save payload", () => {
@@ -71,13 +91,15 @@ describe("pipeline automation issue title templates", () => {
       [],
     );
 
-    expect(variables.map((variable) => [variable.name, variable.type])).toEqual([
-      ["pipeline_name", "text"],
-      ["stage_name", "text"],
-      ["case_title", "text"],
-      ["market", "text"],
-      ["case_summary", "text"],
-      ["dueDate", "date"],
-    ]);
+    expect(variables.map((variable) => [variable.name, variable.type])).toEqual(
+      [
+        ["pipeline_name", "text"],
+        ["stage_name", "text"],
+        ["case_title", "text"],
+        ["market", "text"],
+        ["case_summary", "text"],
+        ["dueDate", "date"],
+      ],
+    );
   });
 });

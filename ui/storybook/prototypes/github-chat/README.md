@@ -74,7 +74,6 @@ workspace integration checks follow design approval.
   neither page overflowed horizontally. No browser errors in the checked flows.
 - UI typecheck and token gates passed. All provider actions above were fixtures.
 
-
 ## Approved access model
 
 Access now includes all linked company members or an explicit member list, plus

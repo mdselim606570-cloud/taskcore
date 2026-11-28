@@ -700,10 +700,7 @@ export function createTaskcoreCloudConnector(input: {
         { field: "binding", value: binding },
       );
     },
-    async leaseEvents(values: {
-      subject: string;
-      companyId: string;
-    }): Promise<{
+    async leaseEvents(values: { subject: string; companyId: string }): Promise<{
       leaseId: string;
       events: SealedConnectorEvents["events"];
     } | null> {

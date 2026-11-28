@@ -4,7 +4,10 @@ import type { ComponentProps, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { WorkspaceOverviewItem, WorkspaceOverviewResponse } from "@taskcore/shared";
+import type {
+  WorkspaceOverviewItem,
+  WorkspaceOverviewResponse,
+} from "@taskcore/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workspaces } from "./Workspaces";
 
@@ -15,12 +18,18 @@ const mockExecutionWorkspacesApi = vi.hoisted(() => ({
   getCloseReadiness: vi.fn(),
   update: vi.fn(),
 }));
-const mockInstanceSettingsApi = vi.hoisted(() => ({ getExperimental: vi.fn() }));
+const mockInstanceSettingsApi = vi.hoisted(() => ({
+  getExperimental: vi.fn(),
+}));
 const mockSetBreadcrumbs = vi.hoisted(() => vi.fn());
 const mockSummarySlotCard = vi.hoisted(() => vi.fn());
 
-vi.mock("../api/execution-workspaces", () => ({ executionWorkspacesApi: mockExecutionWorkspacesApi }));
-vi.mock("../api/instanceSettings", () => ({ instanceSettingsApi: mockInstanceSettingsApi }));
+vi.mock("../api/execution-workspaces", () => ({
+  executionWorkspacesApi: mockExecutionWorkspacesApi,
+}));
+vi.mock("../api/instanceSettings", () => ({
+  instanceSettingsApi: mockInstanceSettingsApi,
+}));
 vi.mock("../context/CompanyContext", () => ({
   useCompany: () => ({ selectedCompanyId: "company-1" }),
 }));
@@ -31,7 +40,11 @@ vi.mock("../context/ToastContext", () => ({
   useToastActions: () => ({ pushToast: vi.fn() }),
 }));
 vi.mock("@/lib/router", () => ({
-  Link: ({ children, to, ...props }: ComponentProps<"a"> & { to: string }) => <a href={to} {...props}>{children}</a>,
+  Link: ({ children, to, ...props }: ComponentProps<"a"> & { to: string }) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
+  ),
   Navigate: ({ to }: { to: string }) => <div data-testid="navigate">{to}</div>,
 }));
 vi.mock("../components/IssuesQuicklook", () => ({
@@ -61,7 +74,9 @@ function act(callback: () => void | Promise<void>) {
   return result;
 }
 
-function overviewItem(overrides: Partial<WorkspaceOverviewItem> = {}): WorkspaceOverviewItem {
+function overviewItem(
+  overrides: Partial<WorkspaceOverviewItem> = {},
+): WorkspaceOverviewItem {
   return {
     key: overrides.key ?? "execution:workspace-1",
     kind: "execution_workspace",
@@ -74,9 +89,11 @@ function overviewItem(overrides: Partial<WorkspaceOverviewItem> = {}): Workspace
     strategyType: overrides.strategyType ?? "git_worktree",
     cwd: overrides.cwd ?? "/tmp/workspace-alpha",
     branchName: overrides.branchName ?? "PAP-11916-workspaces",
-    lastUpdatedAt: overrides.lastUpdatedAt ?? new Date("2026-06-25T01:00:00.000Z"),
+    lastUpdatedAt:
+      overrides.lastUpdatedAt ?? new Date("2026-06-25T01:00:00.000Z"),
     projectWorkspaceId: overrides.projectWorkspaceId ?? null,
-    executionWorkspaceId: overrides.executionWorkspaceId ?? overrides.workspaceId ?? "workspace-1",
+    executionWorkspaceId:
+      overrides.executionWorkspaceId ?? overrides.workspaceId ?? "workspace-1",
     executionWorkspaceStatus: overrides.executionWorkspaceStatus ?? "active",
     serviceCount: overrides.serviceCount ?? 1,
     runningServiceCount: overrides.runningServiceCount ?? 1,
@@ -98,7 +115,9 @@ function overviewItem(overrides: Partial<WorkspaceOverviewItem> = {}): Workspace
   };
 }
 
-function overviewResponse(overrides: Partial<WorkspaceOverviewResponse> = {}): WorkspaceOverviewResponse {
+function overviewResponse(
+  overrides: Partial<WorkspaceOverviewResponse> = {},
+): WorkspaceOverviewResponse {
   const items = overrides.items ?? [overviewItem()];
   return {
     items,
@@ -124,8 +143,12 @@ describe("Workspaces", () => {
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
-    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableIsolatedWorkspaces: true });
-    mockExecutionWorkspacesApi.listOverview.mockResolvedValue(overviewResponse());
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableIsolatedWorkspaces: true,
+    });
+    mockExecutionWorkspacesApi.listOverview.mockResolvedValue(
+      overviewResponse(),
+    );
     mockExecutionWorkspacesApi.list.mockResolvedValue([]);
   });
 
@@ -138,37 +161,43 @@ describe("Workspaces", () => {
 
   it("uses the bounded overview endpoint and renders grouped workspace cards with linked task summaries", async () => {
     mockExecutionWorkspacesApi.listOverview
-      .mockResolvedValueOnce(overviewResponse({
-        items: [overviewItem()],
-        total: 2,
-        hasMore: true,
-        nextOffset: 50,
-      }))
-      .mockResolvedValueOnce(overviewResponse({
-        items: [
-          overviewItem({
-            key: "execution:workspace-2",
-            workspaceId: "workspace-2",
-            workspaceName: "Workspace Beta",
-            executionWorkspaceId: "workspace-2",
-            runningServiceCount: 0,
-            linkedIssueCount: 1,
-            linkedIssues: [
-              {
-                id: "issue-2",
-                identifier: "PAP-11917",
-                title: "Verify /workspaces performance improvement",
-                status: "blocked",
-                priority: "medium",
-                updatedAt: new Date("2026-06-25T01:06:00.000Z"),
-              },
-            ],
-          }),
-        ],
-        total: 2,
-        offset: 50,
-      }));
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      .mockResolvedValueOnce(
+        overviewResponse({
+          items: [overviewItem()],
+          total: 2,
+          hasMore: true,
+          nextOffset: 50,
+        }),
+      )
+      .mockResolvedValueOnce(
+        overviewResponse({
+          items: [
+            overviewItem({
+              key: "execution:workspace-2",
+              workspaceId: "workspace-2",
+              workspaceName: "Workspace Beta",
+              executionWorkspaceId: "workspace-2",
+              runningServiceCount: 0,
+              linkedIssueCount: 1,
+              linkedIssues: [
+                {
+                  id: "issue-2",
+                  identifier: "PAP-11917",
+                  title: "Verify /workspaces performance improvement",
+                  status: "blocked",
+                  priority: "medium",
+                  updatedAt: new Date("2026-06-25T01:06:00.000Z"),
+                },
+              ],
+            }),
+          ],
+          total: 2,
+          offset: 50,
+        }),
+      );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
     await act(async () => {
       root = createRoot(container);
@@ -181,40 +210,66 @@ describe("Workspaces", () => {
     await flushQueries();
 
     expect(mockInstanceSettingsApi.getExperimental).toHaveBeenCalled();
-    expect(mockExecutionWorkspacesApi.listOverview).toHaveBeenCalledWith("company-1", { offset: 0 });
+    expect(mockExecutionWorkspacesApi.listOverview).toHaveBeenCalledWith(
+      "company-1",
+      { offset: 0 },
+    );
     expect(mockExecutionWorkspacesApi.list).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Workspaces summary card");
-    expect(mockSummarySlotCard).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: "company-1",
-      scopeKind: "workspaces_overview",
-      title: "Workspace summary",
-    }));
-    const heading = Array.from(container.querySelectorAll("h2")).find((node) => node.textContent === "Workspaces");
-    const summaryCard = container.querySelector('[data-testid="summary-slot-card"]');
-    expect(heading && summaryCard ? Boolean(heading.compareDocumentPosition(summaryCard) & Node.DOCUMENT_POSITION_FOLLOWING) : false).toBe(true);
+    expect(mockSummarySlotCard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: "company-1",
+        scopeKind: "workspaces_overview",
+        title: "Workspace summary",
+      }),
+    );
+    const heading = Array.from(container.querySelectorAll("h2")).find(
+      (node) => node.textContent === "Workspaces",
+    );
+    const summaryCard = container.querySelector(
+      '[data-testid="summary-slot-card"]',
+    );
+    expect(
+      heading && summaryCard
+        ? Boolean(
+            heading.compareDocumentPosition(summaryCard) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+          )
+        : false,
+    ).toBe(true);
     expect(container.textContent).toContain("Taskcore App");
     expect(container.textContent).toContain("Workspace Alpha");
     expect(container.textContent).toContain("PAP-11916");
     expect(container.textContent).toContain("+1 more");
     expect(container.textContent).toContain("Showing 1 of 2 workspaces.");
-    expect(container.querySelector('a[href="/projects/taskcore-app/workspaces"]')).not.toBeNull();
+    expect(
+      container.querySelector('a[href="/projects/taskcore-app/workspaces"]'),
+    ).not.toBeNull();
 
-    const loadMoreButton = Array.from(container.querySelectorAll("button"))
-      .find((button) => button.textContent === "Load more");
+    const loadMoreButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent === "Load more");
     expect(loadMoreButton).not.toBeNull();
     await act(async () => {
       loadMoreButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await flushQueries();
 
-    expect(mockExecutionWorkspacesApi.listOverview).toHaveBeenLastCalledWith("company-1", { offset: 50 });
+    expect(mockExecutionWorkspacesApi.listOverview).toHaveBeenLastCalledWith(
+      "company-1",
+      { offset: 50 },
+    );
     expect(container.textContent).toContain("Workspace Beta");
     expect(container.textContent).toContain("PAP-11917");
   });
 
   it("keeps the isolated-workspaces feature flag redirect", async () => {
-    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableIsolatedWorkspaces: false });
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableIsolatedWorkspaces: false,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
     await act(async () => {
       root = createRoot(container);

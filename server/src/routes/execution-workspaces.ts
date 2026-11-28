@@ -145,12 +145,10 @@ export function executionWorkspaceRoutes(
       resource: { type: "company", companyId },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error:
-          "Execution workspaces are outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error:
+        "Execution workspaces are outside this actor's authorization boundary",
+    });
     return false;
   }
 
@@ -165,12 +163,10 @@ export function executionWorkspaceRoutes(
       resource: { type: "company", companyId },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error:
-          "Runtime service control is outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error:
+        "Runtime service control is outside this actor's authorization boundary",
+    });
     return false;
   }
 
@@ -432,12 +428,10 @@ export function executionWorkspaceRoutes(
 
     const workspaceCwd = existing.cwd;
     if (!workspaceCwd) {
-      res
-        .status(422)
-        .json({
-          error:
-            "Execution workspace needs a local path before Taskcore can run workspace commands",
-        });
+      res.status(422).json({
+        error:
+          "Execution workspace needs a local path before Taskcore can run workspace commands",
+      });
       return;
     }
 
@@ -504,11 +498,9 @@ export function executionWorkspaceRoutes(
         )
       : null;
     if (target.workspaceCommandId && !workspaceCommand) {
-      res
-        .status(404)
-        .json({
-          error: "Workspace command not found for this execution workspace",
-        });
+      res.status(404).json({
+        error: "Workspace command not found for this execution workspace",
+      });
       return;
     }
     if (
@@ -517,11 +509,9 @@ export function executionWorkspaceRoutes(
         (service) => service.id === target.runtimeServiceId,
       )
     ) {
-      res
-        .status(404)
-        .json({
-          error: "Runtime service not found for this execution workspace",
-        });
+      res.status(404).json({
+        error: "Runtime service not found for this execution workspace",
+      });
       return;
     }
     const matchedRuntimeService =
@@ -543,28 +533,22 @@ export function executionWorkspaceRoutes(
       (selectedServiceIndex < 0 ||
         selectedServiceIndex >= configuredServices.length)
     ) {
-      res
-        .status(422)
-        .json({
-          error:
-            "Selected runtime service is not defined in this execution workspace runtime config",
-        });
+      res.status(422).json({
+        error:
+          "Selected runtime service is not defined in this execution workspace runtime config",
+      });
       return;
     }
     if (workspaceCommand?.kind === "job" && action !== "run") {
-      res
-        .status(422)
-        .json({
-          error: `Workspace job "${workspaceCommand.name}" can only be run`,
-        });
+      res.status(422).json({
+        error: `Workspace job "${workspaceCommand.name}" can only be run`,
+      });
       return;
     }
     if (workspaceCommand?.kind === "service" && action === "run") {
-      res
-        .status(422)
-        .json({
-          error: `Workspace service "${workspaceCommand.name}" should be started or restarted, not run`,
-        });
+      res.status(422).json({
+        error: `Workspace service "${workspaceCommand.name}" should be started or restarted, not run`,
+      });
       return;
     }
     if (action === "run" && !workspaceCommand) {
@@ -576,12 +560,10 @@ export function executionWorkspaceRoutes(
       (action === "start" || action === "restart") &&
       !effectiveRuntimeConfig
     ) {
-      res
-        .status(422)
-        .json({
-          error:
-            "Execution workspace has no workspace command configuration or inherited project workspace default",
-        });
+      res.status(422).json({
+        error:
+          "Execution workspace has no workspace command configuration or inherited project workspace default",
+      });
       return;
     }
 

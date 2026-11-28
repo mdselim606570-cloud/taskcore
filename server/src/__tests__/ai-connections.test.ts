@@ -140,25 +140,21 @@ beforeAll(async () => {
     { id: companyId, name: "AI connection tests", issuePrefix: "AIT" },
     { id: otherCompanyId, name: "Other", issuePrefix: "AIO" },
   ]);
-  await db
-    .insert(agents)
-    .values({
-      id: agentId,
+  await db.insert(agents).values({
+    id: agentId,
+    companyId,
+    name: "Nova",
+    adapterType: "claude_local",
+  });
+  await db.insert(companyMemberships).values(
+    ["alice", "bob"].map((principalId) => ({
       companyId,
-      name: "Nova",
-      adapterType: "claude_local",
-    });
-  await db
-    .insert(companyMemberships)
-    .values(
-      ["alice", "bob"].map((principalId) => ({
-        companyId,
-        principalId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      })),
-    );
+      principalId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    })),
+  );
 }, 90000);
 afterAll(async () => {
   await database?.cleanup();
@@ -169,15 +165,13 @@ afterAll(async () => {
 describe("managed AI connections", () => {
   it("marks explicit AI selection rejections without changing their HTTP contract", async () => {
     const owner = "selection-blocker-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const expectSelectionFailure = async (
       promise: Promise<unknown>,
       reason: string,
@@ -224,15 +218,13 @@ describe("managed AI connections", () => {
 
   it("persists first-time recovery directories before consuming a single-use token", async () => {
     const owner = "quota-durable-path";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const original = JSON.stringify({
       tokens: {
         account_id: owner,
@@ -319,15 +311,13 @@ describe("managed AI connections", () => {
     "classifies a manual probe's %s lock failure before starting the provider",
     async (kind) => {
       const owner = `manual-probe-lock-${kind}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const auth = JSON.stringify({
         tokens: {
           account_id: owner,
@@ -408,15 +398,13 @@ describe("managed AI connections", () => {
 
   it("keeps quota refresh outside a manual probe until its rotated credential is saved", async () => {
     const owner = "manual-probe-race";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const auth = (hour: string) =>
       JSON.stringify({
         tokens: {
@@ -500,15 +488,13 @@ describe("managed AI connections", () => {
 
   it("rejects preparation when reconnect replaces the selected credential reference", async () => {
     const owner = "replaced-ref-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const auth = (id: string) =>
       JSON.stringify({
         tokens: { account_id: id, access_token: id, refresh_token: id },
@@ -596,15 +582,13 @@ describe("managed AI connections", () => {
 
   it("caches quota after a real secret read but invalidates credential rotation and revocation", async () => {
     const owner = "quota-cache-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const account = await service.save(
       companyId,
       owner,
@@ -705,15 +689,13 @@ describe("managed AI connections", () => {
 
   it("caches refreshed quota under the saved grant and secret revision", async () => {
     const owner = "quota-refreshed-cache-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const original = JSON.stringify({
       tokens: {
         access_token: "expired-cache",
@@ -771,15 +753,13 @@ describe("managed AI connections", () => {
     "recovers exchanged OAuth tokens after %s persistence failure without another exchange",
     async (failure) => {
       const owner = `quota-rollback-${failure}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const original = JSON.stringify({
         tokens: {
           access_token: `expired-${failure}`,
@@ -823,14 +803,12 @@ describe("managed AI connections", () => {
       create ${failure === "commit" ? "constraint " : ""}trigger quota_save_failure ${failure === "commit" ? "after" : "before"} ${failure === "secret_metadata" ? "update" : "insert"} on ${table}
       ${failure === "commit" ? "deferrable initially deferred" : ""} for each row execute function quota_save_failure();`),
       );
-      const request = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValue(
-          Response.json({
-            access_token: `fresh-${failure}`,
-            refresh_token: `replacement-${failure}`,
-          }),
-        );
+      const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({
+          access_token: `fresh-${failure}`,
+          refresh_token: `replacement-${failure}`,
+        }),
+      );
       const file = quotaCredentialRecoveryPath(companyId, row.grant.id);
       let triggerDropped = false;
       try {
@@ -893,15 +871,13 @@ describe("managed AI connections", () => {
     "defers runtime preparation on a contended %s lock and succeeds once it clears",
     async (kind) => {
       const owner = `runtime-lock-${kind}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const auth = JSON.stringify({
         tokens: {
           access_token: "valid-access",
@@ -1021,15 +997,13 @@ describe("managed AI connections", () => {
     "recovers pending quota credentials before %s can reuse or invalidate the consumed token after %s failure",
     async (consumer, failure) => {
       const owner = `quota-consumer-${consumer}-${failure}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const auth = (marker: string) =>
         JSON.stringify({
           tokens: {
@@ -1166,15 +1140,13 @@ describe("managed AI connections", () => {
     "automatically saves one exchanged token across %s",
     async (failure) => {
       const owner = `quota-once-${failure}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const original = JSON.stringify({
         tokens: {
           access_token: "expired",
@@ -1208,14 +1180,12 @@ describe("managed AI connections", () => {
           }, config);
           throw new Error("Injected lost commit response");
         });
-      const request = vi
-        .spyOn(globalThis, "fetch")
-        .mockResolvedValue(
-          Response.json({
-            access_token: "fresh-once",
-            refresh_token: "replacement-once",
-          }),
-        );
+      const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({
+          access_token: "fresh-once",
+          refresh_token: "replacement-once",
+        }),
+      );
       try {
         await service.refreshQuotaCredential(
           row,
@@ -1241,15 +1211,13 @@ describe("managed AI connections", () => {
 
   it("recovers the current credential's pending replacement before answering a delayed older poll", async () => {
     const owner = "delayed-quota-poll";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const original = JSON.stringify({
       tokens: {
         access_token: "A",
@@ -1339,15 +1307,13 @@ describe("managed AI connections", () => {
     "does not apply a pending refresh over a %s identity",
     async (change) => {
       const owner = `quota-replay-${change}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const original = JSON.stringify({
         tokens: {
           access_token: "expired",
@@ -1453,15 +1419,13 @@ describe("managed AI connections", () => {
 
   it("saves exchanged tokens when the quota deadline expires during response-body reading", async () => {
     const owner = "quota-body-deadline-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const original = JSON.stringify({
       tokens: {
         access_token: "expired",
@@ -1547,17 +1511,15 @@ describe("managed AI connections", () => {
       });
     const quotaOwner = "slow-quota-owner",
       runOwner = "slow-quota-other-run";
-    await db
-      .insert(companyMemberships)
-      .values(
-        [quotaOwner, runOwner].map((principalId) => ({
-          companyId,
-          principalId,
-          principalType: "user" as const,
-          status: "active" as const,
-          membershipRole: "member" as const,
-        })),
-      );
+    await db.insert(companyMemberships).values(
+      [quotaOwner, runOwner].map((principalId) => ({
+        companyId,
+        principalId,
+        principalType: "user" as const,
+        status: "active" as const,
+        membershipRole: "member" as const,
+      })),
+    );
     for (const owner of [quotaOwner, runOwner])
       await service.save(
         companyId,
@@ -1661,17 +1623,15 @@ describe("managed AI connections", () => {
     async (kind) => {
       const owner = `slow-quota-login-${kind}`,
         loginOwner = kind === "reconnect" ? owner : "contended-login-owner";
-      await db
-        .insert(companyMemberships)
-        .values(
-          [...new Set([owner, loginOwner])].map((principalId) => ({
-            companyId,
-            principalId,
-            principalType: "user",
-            status: "active",
-            membershipRole: "member",
-          })),
-        );
+      await db.insert(companyMemberships).values(
+        [...new Set([owner, loginOwner])].map((principalId) => ({
+          companyId,
+          principalId,
+          principalType: "user",
+          status: "active",
+          membershipRole: "member",
+        })),
+      );
       const original = JSON.stringify({
         tokens: {
           account_id: owner,
@@ -1710,19 +1670,17 @@ describe("managed AI connections", () => {
           : {}),
       } as const;
       const sessionId = randomUUID();
-      await db
-        .insert(adapterAuthSessions)
-        .values({
-          id: sessionId,
-          publicSessionId: randomUUID(),
-          companyId,
-          environmentId: environment.id,
-          adapterType: "codex_local",
-          startedByUserId: loginOwner,
-          status: "promoting",
-          aiConnection: { ...intent, agentIds: [] },
-          expiresAt: new Date(Date.now() + 600_000),
-        });
+      await db.insert(adapterAuthSessions).values({
+        id: sessionId,
+        publicSessionId: randomUUID(),
+        companyId,
+        environmentId: environment.id,
+        adapterType: "codex_local",
+        startedByUserId: loginOwner,
+        status: "promoting",
+        aiConnection: { ...intent, agentIds: [] },
+        expiresAt: new Date(Date.now() + 600_000),
+      });
       const started = deferredSignal(),
         release = deferredSignal();
       const request = vi
@@ -1823,15 +1781,13 @@ describe("managed AI connections", () => {
     "allows an in-flight reconnect after automatic %s credential rotation",
     async (kind) => {
       const owner = `reconnect-refresh-${kind}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const auth = (label: string, hour: number) =>
         JSON.stringify({
           tokens: {
@@ -1869,14 +1825,12 @@ describe("managed AI connections", () => {
       )[0];
       const started = new Date();
       if (kind === "quota") {
-        const request = vi
-          .spyOn(globalThis, "fetch")
-          .mockResolvedValue(
-            Response.json({
-              access_token: "access-fresh",
-              refresh_token: "refresh-fresh",
-            }),
-          );
+        const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+          Response.json({
+            access_token: "access-fresh",
+            refresh_token: "refresh-fresh",
+          }),
+        );
         try {
           await service.refreshQuotaCredential(
             row,
@@ -1966,15 +1920,13 @@ describe("managed AI connections", () => {
     "preserves replacement tokens after exhausted %s write-back and permits a later retry",
     async (failure) => {
       const owner = `retained-writeback-${failure}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const auth = (hour: string) =>
         JSON.stringify({
           tokens: {
@@ -2046,15 +1998,13 @@ describe("managed AI connections", () => {
 
   it("serializes quota exchange with a concurrent secret edit and runtime credential read", async () => {
     const owner = "quota-race-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const original = JSON.stringify({
       tokens: {
         access_token: "old-access",
@@ -2156,15 +2106,13 @@ describe("managed AI connections", () => {
 
   it("serializes quota credential refresh, persists rotation, and defers while the provider is active", async () => {
     const owner = "quota-refresh-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const original = JSON.stringify({
       tokens: {
         access_token: "expired-access",
@@ -2188,17 +2136,15 @@ describe("managed AI connections", () => {
       original,
     );
     const [row] = await service.quotaAccounts(companyId, owner);
-    const request = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(
-        async () =>
-          new Response(
-            JSON.stringify({
-              access_token: "fresh-access",
-              refresh_token: "rotated-once",
-            }),
-          ),
-      );
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            access_token: "fresh-access",
+            refresh_token: "rotated-once",
+          }),
+        ),
+    );
     const signal = new AbortController().signal;
     try {
       // A pre-existing transaction may own a secret row before asking for the
@@ -2218,16 +2164,14 @@ describe("managed AI connections", () => {
         expect(request).not.toHaveBeenCalled();
       });
       const activeId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: activeId,
-          companyId,
-          agentId,
-          invocationSource: "on_demand",
-          status: "running",
-          contextSnapshot: { aiConnection: { grantId: account.grantId } },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: activeId,
+        companyId,
+        agentId,
+        invocationSource: "on_demand",
+        status: "running",
+        contextSnapshot: { aiConnection: { grantId: account.grantId } },
+      });
       await expect(
         service.refreshQuotaCredential(row, original, signal),
       ).rejects.toThrow("provider_unavailable");
@@ -2379,18 +2323,16 @@ describe("managed AI connections", () => {
         ],
       }),
     });
-    await db
-      .insert(agentTaskSessions)
-      .values({
-        companyId,
-        agentId,
-        adapterType: "grok_local",
-        taskKey,
-        sessionParamsJson: {
-          sessionId: "history",
-          taskcoreGrokHistory: { scope, material: retained.material },
-        },
-      });
+    await db.insert(agentTaskSessions).values({
+      companyId,
+      agentId,
+      adapterType: "grok_local",
+      taskKey,
+      sessionParamsJson: {
+        sessionId: "history",
+        taskcoreGrokHistory: { scope, material: retained.material },
+      },
+    });
     const resumed = await prepareManagedAiRuntime(db, runInput);
     const peer = await prepareManagedAiRuntime(db, {
       ...runInput,
@@ -2572,24 +2514,20 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     "reports the authoritative connection-manager capability for custom grants (manager: %s)",
     async (manager) => {
       const userId = `custom-manager-${manager}`;
-      await db
-        .insert(companyMemberships)
-        .values({
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalType: "user",
+        principalId: userId,
+        status: "active",
+        membershipRole: "member",
+      });
+      if (manager)
+        await db.insert(principalPermissionGrants).values({
           companyId,
           principalType: "user",
           principalId: userId,
-          status: "active",
-          membershipRole: "member",
+          permissionKey: "tools:manage_connections",
         });
-      if (manager)
-        await db
-          .insert(principalPermissionGrants)
-          .values({
-            companyId,
-            principalType: "user",
-            principalId: userId,
-            permissionKey: "tools:manage_connections",
-          });
       const app = express();
       app.use((req, _res, next) => {
         req.actor = {
@@ -2614,15 +2552,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
 
   it("probes only the requested authorized grant using its vaulted subscription token", async () => {
     const owner = "usage-probe-owner";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: owner,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: owner,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const account = await service.save(
       companyId,
       owner,
@@ -2637,17 +2573,15 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       },
       "usage-selected-secret",
     );
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(
-        async () =>
-          new Response(
-            JSON.stringify({
-              five_hour: { utilization: 42 },
-              seven_day: { utilization: 15 },
-            }),
-          ),
-      );
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            five_hour: { utilization: 42 },
+            seven_day: { utilization: 15 },
+          }),
+        ),
+    );
     const app = express();
     app.use((req, _res, next) => {
       req.actor = req.header("x-agent")
@@ -2757,17 +2691,15 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       ["alice"],
       { userId: "alice" },
     );
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(
-        async () =>
-          new Response(
-            JSON.stringify({
-              five_hour: { utilization: 100 },
-              extra_usage: { is_enabled: false },
-            }),
-          ),
-      );
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            five_hour: { utilization: 100 },
+            extra_usage: { is_enabled: false },
+          }),
+        ),
+    );
     try {
       await expect(
         service.probeUsage(companyId, "bob", account.connectionId),
@@ -2809,15 +2741,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       }
       // Unsupported methods do not resolve or send secrets.
       const owner = "usage-api-owner";
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const apiAccount = await create(owner, "Unsupported usage method");
       fetchSpy.mockClear();
       expect(
@@ -3120,33 +3050,27 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         method: "api_key",
         mode: "responsible_user",
       } as const;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: userId,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
-      await db
-        .insert(agents)
-        .values({
-          id,
-          companyId,
-          name: "Auth recovery",
-          adapterType,
-          runtimeConfig: { aiConnection: selectedBinding },
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Fix provider login",
-          status: "in_progress",
-          assigneeAgentId: id,
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: userId,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
+      await db.insert(agents).values({
+        id,
+        companyId,
+        name: "Auth recovery",
+        adapterType,
+        runtimeConfig: { aiConnection: selectedBinding },
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Fix provider login",
+        status: "in_progress",
+        assigneeAgentId: id,
+      });
       const account = await service.save(
         companyId,
         userId,
@@ -3169,23 +3093,21 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         binding: selectedBinding,
         config: {},
       });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId: id,
-          status: "failed",
-          errorCode: "acpx_auth_required",
-          responsibleUserId: userId,
-          contextSnapshot: {
-            issueId,
-            aiConnection: {
-              ...runtime.attribution,
-              identity: runtime.identity,
-            },
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId: id,
+        status: "failed",
+        errorCode: "acpx_auth_required",
+        responsibleUserId: userId,
+        contextSnapshot: {
+          issueId,
+          aiConnection: {
+            ...runtime.attribution,
+            identity: runtime.identity,
           },
-        });
+        },
+      });
       await runtime.cleanup();
       const intents = connectionIntentService(db);
       const card = await intents.requestForRunAuthFailure(runId);
@@ -3282,15 +3204,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         userId,
       );
       const wakeup = vi.fn(async (_agentId, opts) => {
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            companyId,
-            agentId: id,
-            source: "automation",
-            status: "queued",
-            idempotencyKey: opts.idempotencyKey,
-          });
+        await db.insert(agentWakeupRequests).values({
+          companyId,
+          agentId: id,
+          source: "automation",
+          status: "queued",
+          idempotencyKey: opts.idempotencyKey,
+        });
         return null;
       });
       await connectionIntentDeliveryService(db, { wakeup } as never).deliver(
@@ -3323,36 +3243,30 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     const id = randomUUID();
     const issueId = randomUUID();
     const runId = randomUUID();
-    await db
-      .insert(agents)
-      .values({
-        id,
-        companyId,
-        name: "Legacy Codex",
-        adapterType: "taskcore_runner",
-        adapterConfig: { provider: "codex" },
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Legacy auth",
-        status: "in_progress",
-        assigneeAgentId: id,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId: id,
-        nativeIssueId: issueId,
-        status: "failed",
-        errorCode: "acpx_auth_required",
-        responsibleUserId: "alice",
-        contextSnapshot: {},
-      });
+    await db.insert(agents).values({
+      id,
+      companyId,
+      name: "Legacy Codex",
+      adapterType: "taskcore_runner",
+      adapterConfig: { provider: "codex" },
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Legacy auth",
+      status: "in_progress",
+      assigneeAgentId: id,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId: id,
+      nativeIssueId: issueId,
+      status: "failed",
+      errorCode: "acpx_auth_required",
+      responsibleUserId: "alice",
+      contextSnapshot: {},
+    });
     const intents = connectionIntentService(db);
     const card = await intents.requestForRunAuthFailure(runId);
     expect(card).toMatchObject({
@@ -3365,30 +3279,26 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     });
     const [unchanged] = await db.select().from(agents).where(eq(agents.id, id));
     expect(unchanged.runtimeConfig.aiConnection).toBeUndefined();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        companyId,
-        agentId: id,
-        status: "succeeded",
-        responsibleUserId: "alice",
-        contextSnapshot: { issueId },
-        createdAt: new Date(Date.now() + 1000),
-      });
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: id,
+      status: "succeeded",
+      responsibleUserId: "alice",
+      contextSnapshot: { issueId },
+      createdAt: new Date(Date.now() + 1000),
+    });
     expect(await intents.requestForRunAuthFailure(runId)).toBeNull();
   });
 
   it("lists quotas only for the current member's accessible subscription accounts", async () => {
     const user = `quota-${randomUUID()}`;
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: user,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: user,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const subscription = await service.save(
       companyId,
       user,
@@ -3465,15 +3375,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         },
       },
     };
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const [agent] = await db
       .insert(agents)
       .values({
@@ -3489,16 +3397,14 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       { targetType: "agent", targetId: id },
       adapterConfig.env,
     );
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Chat with Chief of Staff",
-        status: "blocked",
-        assigneeAgentId: id,
-        responsibleUserId: userId,
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Chat with Chief of Staff",
+      status: "blocked",
+      assigneeAgentId: id,
+      responsibleUserId: userId,
+    });
     const failure = await resolveExecutionRunAdapterConfig({
       companyId,
       agentId: id,
@@ -3525,18 +3431,16 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         },
       },
     });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId: id,
-        status: "failed",
-        errorCode: failure.code,
-        resultJson: failure.resultJson,
-        responsibleUserId: userId,
-        contextSnapshot: { issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId: id,
+      status: "failed",
+      errorCode: failure.code,
+      resultJson: failure.resultJson,
+      responsibleUserId: userId,
+      contextSnapshot: { issueId },
+    });
     await issueRecoveryActionService(db).upsertSourceScoped({
       companyId,
       sourceIssueId: issueId,
@@ -3575,15 +3479,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       },
     });
     const wakeup = vi.fn(async (_agentId, opts) => {
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId,
-          agentId: id,
-          source: "automation",
-          status: "queued",
-          idempotencyKey: opts.idempotencyKey,
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId,
+        agentId: id,
+        source: "automation",
+        status: "queued",
+        idempotencyKey: opts.idempotencyKey,
+      });
       return null;
     });
     const delivery = connectionIntentDeliveryService(db, { wakeup } as never);
@@ -3647,17 +3549,15 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     async (provider, adapterType, subscriptionEnv, apiEnv) => {
       const subscriptionUser = `${provider}-subscription-user`;
       const apiUser = `${provider}-api-user`;
-      await db
-        .insert(companyMemberships)
-        .values(
-          [subscriptionUser, apiUser].map((principalId) => ({
-            companyId,
-            principalId,
-            principalType: "user",
-            status: "active",
-            membershipRole: "member",
-          })),
-        );
+      await db.insert(companyMemberships).values(
+        [subscriptionUser, apiUser].map((principalId) => ({
+          companyId,
+          principalId,
+          principalType: "user",
+          status: "active",
+          membershipRole: "member",
+        })),
+      );
       const token =
         provider === "openai"
           ? JSON.stringify({
@@ -3764,15 +3664,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
 
   it("has one provider default across methods, retains unavailable defaults and honors explicit account methods", async () => {
     const userId = "provider-default-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const api = await create(userId, "Provider API");
     const subscription = await service.save(
       companyId,
@@ -3827,15 +3725,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
 
   it("backfills provider defaults repeatably without deleting old preferences or replacing an unavailable choice", async () => {
     const userId = "provider-default-migration-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const api = await create(userId, "Migration API");
     const subscription = await service.save(
       companyId,
@@ -3903,15 +3799,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("observes old-server default changes during rolling upgrades without treating new accounts as default changes", async () => {
     const userId = "rolling-upgrade-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const api = await create(userId, "Rolling API");
     const subscription = await service.save(
       companyId,
@@ -4081,14 +3975,12 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       service.select({ ...input, userId: "bob", binding: delegated }),
     ).rejects.toThrow("not shared");
     // Existing delegation records no longer confer an independent AI permission.
-    await db
-      .insert(connectionGrantDelegations)
-      .values({
-        companyId,
-        grantId: personal.grant.id,
-        agentId,
-        createdByUserId: "alice",
-      });
+    await db.insert(connectionGrantDelegations).values({
+      companyId,
+      grantId: personal.grant.id,
+      agentId,
+      createdByUserId: "alice",
+    });
     await expect(
       service.select({ ...input, userId: "bob", binding: delegated }),
     ).rejects.toThrow("not shared");
@@ -4244,18 +4136,16 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       allAgents: true,
     } as const;
     const sessionId = randomUUID();
-    await db
-      .insert(adapterAuthSessions)
-      .values({
-        companyId,
-        environmentId: environment.id,
-        adapterType: "claude_local",
-        startedByUserId: "alice",
-        publicSessionId: sessionId,
-        status: "submitting",
-        aiConnection: { ...intent, agentIds: [] },
-        expiresAt: new Date(Date.now() + 60000),
-      });
+    await db.insert(adapterAuthSessions).values({
+      companyId,
+      environmentId: environment.id,
+      adapterType: "claude_local",
+      startedByUserId: "alice",
+      publicSessionId: sessionId,
+      status: "submitting",
+      aiConnection: { ...intent, agentIds: [] },
+      expiresAt: new Date(Date.now() + 60000),
+    });
     const first = await service.save(
       companyId,
       "alice",
@@ -4273,17 +4163,15 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       ),
     ).toEqual(first);
     const cancelled = randomUUID();
-    await db
-      .insert(adapterAuthSessions)
-      .values({
-        companyId,
-        environmentId: environment.id,
-        adapterType: "claude_local",
-        startedByUserId: "alice",
-        publicSessionId: cancelled,
-        status: "cancelled",
-        expiresAt: new Date(Date.now() + 60000),
-      });
+    await db.insert(adapterAuthSessions).values({
+      companyId,
+      environmentId: environment.id,
+      adapterType: "claude_local",
+      startedByUserId: "alice",
+      publicSessionId: cancelled,
+      status: "cancelled",
+      expiresAt: new Date(Date.now() + 60000),
+    });
     await expect(
       service.save(
         companyId,
@@ -4457,15 +4345,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("runs a same-agent OpenAI subscription child alongside a still-open parent", async () => {
     const userId = "subscription-contention-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const credential = JSON.stringify({
       tokens: {
         access_token: "fixture-access",
@@ -4580,15 +4466,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("resolves two concurrent OpenAI subscription write-backs by freshness, not by order", async () => {
     const userId = "concurrent-freshness-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const auth = (marker: string, hour: number) =>
       JSON.stringify({
         tokens: {
@@ -4647,15 +4531,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("resolves two concurrent OpenAI subscription write-backs by freshness in reverse arrival order", async () => {
     const userId = "concurrent-freshness-reverse-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const auth = (marker: string, hour: number) =>
       JSON.stringify({
         tokens: {
@@ -4714,15 +4596,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("resolves two concurrent xAI subscription write-backs by freshness, not by order", async () => {
     const userId = "concurrent-freshness-xai-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const identityKey =
       "https://auth.x.ai::33333333-3333-3333-3333-333333333333";
     const auth = (marker: string, expiresAtMs: number) =>
@@ -4782,15 +4662,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("discards a credential write-back when the grant is revoked while the run is open", async () => {
     const userId = "revoked-write-back-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const auth = (marker: string, hour: number) =>
       JSON.stringify({
         tokens: {
@@ -4860,15 +4738,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   });
   it("does not let a stale write-back overwrite an authorized secret rotation that commits while cleanup waits on the credential lock", async () => {
     const userId = "credential-lock-race-user";
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
     const auth = (marker: string, hour: number) =>
       JSON.stringify({
         tokens: {
@@ -5037,14 +4913,12 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     await db
       .insert(agents)
       .values({ id: otherAgent, companyId, name: "Other" });
-    await db
-      .insert(connectionGrantDelegations)
-      .values({
-        companyId,
-        grantId: selected.grant.id,
-        agentId: otherAgent,
-        createdByUserId: "bob",
-      });
+    await db.insert(connectionGrantDelegations).values({
+      companyId,
+      grantId: selected.grant.id,
+      agentId: otherAgent,
+      createdByUserId: "bob",
+    });
     await expect(
       service.select({
         ...input,
@@ -5069,18 +4943,16 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       agentIds: [],
       allAgents: true,
     } as const;
-    await db
-      .insert(adapterAuthSessions)
-      .values({
-        companyId,
-        environmentId: environment.id,
-        adapterType: "claude_local",
-        startedByUserId: "alice",
-        publicSessionId: sessionId,
-        status: "submitting",
-        aiConnection: { ...intent, agentIds: [] },
-        expiresAt: new Date(Date.now() - 1000),
-      });
+    await db.insert(adapterAuthSessions).values({
+      companyId,
+      environmentId: environment.id,
+      adapterType: "claude_local",
+      startedByUserId: "alice",
+      publicSessionId: sessionId,
+      status: "submitting",
+      aiConnection: { ...intent, agentIds: [] },
+      expiresAt: new Date(Date.now() - 1000),
+    });
     await expect(
       service.save(
         companyId,
@@ -5207,21 +5079,18 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         allAgents: false,
         agentIds: [],
       } as const;
-      await db
-        .insert(adapterAuthSessions)
-        .values({
-          id,
-          publicSessionId: id,
-          companyId,
-          environmentId: environment.id,
-          startedByUserId: owner,
-          adapterType:
-            provider === "anthropic" ? "claude_local" : "codex_local",
-          aiConnection: { ...intent, agentIds: [] },
-          connectionMethod: "local_subscription",
-          status: "waiting_for_user",
-          expiresAt: new Date(Date.now() + 60_000),
-        });
+      await db.insert(adapterAuthSessions).values({
+        id,
+        publicSessionId: id,
+        companyId,
+        environmentId: environment.id,
+        startedByUserId: owner,
+        adapterType: provider === "anthropic" ? "claude_local" : "codex_local",
+        aiConnection: { ...intent, agentIds: [] },
+        connectionMethod: "local_subscription",
+        status: "waiting_for_user",
+        expiresAt: new Date(Date.now() + 60_000),
+      });
       const reader = vi
         .spyOn(localCredentials, "readVerifiedLocalAiCredential")
         .mockRejectedValue(new Error("No credential yet"));
@@ -5423,15 +5292,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     "lets authenticated users connect only their own isolated %s login",
     async (provider) => {
       const owner = `self-hosted-${provider}`;
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalId: owner,
-          principalType: "user",
-          status: "active",
-          membershipRole: "member",
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalId: owner,
+        principalType: "user",
+        status: "active",
+        membershipRole: "member",
+      });
       const reader = vi
         .spyOn(localCredentials, "readVerifiedLocalAiCredential")
         .mockResolvedValue("isolated-fixture-token");
@@ -5584,20 +5451,18 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
   it("protects active-run attribution with the connection human audience", async () => {
     const account = await create("alice", "Private run attribution");
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        contextSnapshot: {
-          aiConnection: {
-            connectionId: account.connectionId,
-            grantId: account.grantId,
-          },
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      contextSnapshot: {
+        aiConnection: {
+          connectionId: account.connectionId,
+          grantId: account.grantId,
         },
-      });
+      },
+    });
     const app = express();
     app.use((req, _res, next) => {
       req.actor = {
@@ -5631,25 +5496,21 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       .update(connectionGrants)
       .set({ kind: "organization", subjectUserId: null })
       .where(eq(connectionGrants.id, account.grantId));
-    await db
-      .insert(connectionGrantMembers)
-      .values({
-        companyId,
-        grantId: account.grantId,
-        subjectType: "user",
-        subjectId: "alice",
-      });
+    await db.insert(connectionGrantMembers).values({
+      companyId,
+      grantId: account.grantId,
+      subjectType: "user",
+      subjectId: "alice",
+    });
     expect((await request(app).get(url).set("x-test-user", "bob")).status).toBe(
       404,
     );
-    await db
-      .insert(connectionGrantMembers)
-      .values({
-        companyId,
-        grantId: account.grantId,
-        subjectType: "user",
-        subjectId: "bob",
-      });
+    await db.insert(connectionGrantMembers).values({
+      companyId,
+      grantId: account.grantId,
+      subjectType: "user",
+      subjectId: "bob",
+    });
     expect(
       (await request(app).get(url).set("x-test-user", "bob")).body,
     ).toEqual(own.body);
@@ -5743,37 +5604,31 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
     });
     expect(run.config.model).toBe("same-model");
     await run.cleanup();
-    await db
-      .insert(connectionGrantMembers)
-      .values({
-        companyId,
-        grantId: account.grantId,
-        subjectType: "user",
-        subjectId: "bob",
-      });
+    await db.insert(connectionGrantMembers).values({
+      companyId,
+      grantId: account.grantId,
+      subjectType: "user",
+      subjectId: "bob",
+    });
     await expect(
       service.select({ ...selectionInput, allowUninstalledShared: true }),
     ).rejects.toThrow("not shared with the responsible user");
     await db
       .delete(connectionGrantMembers)
       .where(eq(connectionGrantMembers.grantId, account.grantId));
-    await db
-      .insert(agents)
-      .values({
-        id: futureAgentId,
-        companyId,
-        name: "New shared agent",
-        adapterType: "claude_local",
-      });
-    await db
-      .insert(toolConnectionInstalls)
-      .values({
-        companyId,
-        connectionId: account.connectionId,
-        targetType: "agent",
-        targetId: futureAgentId,
-        createdByUserId: "alice",
-      });
+    await db.insert(agents).values({
+      id: futureAgentId,
+      companyId,
+      name: "New shared agent",
+      adapterType: "claude_local",
+    });
+    await db.insert(toolConnectionInstalls).values({
+      companyId,
+      connectionId: account.connectionId,
+      targetType: "agent",
+      targetId: futureAgentId,
+      createdByUserId: "alice",
+    });
     expect((await service.select(selectionInput)).grant.id).toBe(
       account.grantId,
     );
@@ -5801,15 +5656,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
         .returning();
       await settings.update({ defaultEnvironmentId: environment.id });
       const id = randomUUID();
-      await db
-        .insert(agents)
-        .values({
-          id,
-          companyId,
-          name: "Runner adoption",
-          adapterType: "taskcore_runner",
-          adapterConfig: { provider: "codex", model: "gpt-5.6-sol" },
-        });
+      await db.insert(agents).values({
+        id,
+        companyId,
+        name: "Runner adoption",
+        adapterType: "taskcore_runner",
+        adapterConfig: { provider: "codex", model: "gpt-5.6-sol" },
+      });
       const account = await service.save(
         companyId,
         "alice",
@@ -5849,26 +5702,22 @@ console.log(JSON.stringify({ type: "result", subtype: "success", result: "hello"
       if (inline) {
         const issueId = randomUUID();
         const runId = randomUUID();
-        await db
-          .insert(issues)
-          .values({
-            id: issueId,
-            companyId,
-            title: "Atomic adoption",
-            status: "in_progress",
-            assigneeAgentId: id,
-          });
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: runId,
-            companyId,
-            agentId: id,
-            status: "failed",
-            errorCode: "acpx_auth_required",
-            responsibleUserId: "alice",
-            contextSnapshot: { issueId },
-          });
+        await db.insert(issues).values({
+          id: issueId,
+          companyId,
+          title: "Atomic adoption",
+          status: "in_progress",
+          assigneeAgentId: id,
+        });
+        await db.insert(heartbeatRuns).values({
+          id: runId,
+          companyId,
+          agentId: id,
+          status: "failed",
+          errorCode: "acpx_auth_required",
+          responsibleUserId: "alice",
+          contextSnapshot: { issueId },
+        });
         interactionId = (await connectionIntentService(
           db,
         ).requestForRunAuthFailure(runId))!.interactionId!;
@@ -6220,44 +6069,36 @@ describe("AI connection recovery delivery", () => {
       const recoveringAgentId = randomUUID();
       const issueId = randomUUID();
       const failedRunId = randomUUID();
-      await db
-        .insert(companyMemberships)
-        .values({
-          companyId,
-          principalType: "user",
-          principalId: userId,
-          status: "active",
-          membershipRole: "member",
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: recoveringAgentId,
-          companyId,
-          name: "Recovery agent",
-          status: "active",
-          adapterType: "claude_local",
-          runtimeConfig: { aiConnection: binding },
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Restore selected account",
-          status: "in_progress",
-          assigneeAgentId: recoveringAgentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: failedRunId,
-          companyId,
-          agentId: recoveringAgentId,
-          status: "running",
-          responsibleUserId: userId,
-          contextSnapshot: { issueId },
-        });
+      await db.insert(companyMemberships).values({
+        companyId,
+        principalType: "user",
+        principalId: userId,
+        status: "active",
+        membershipRole: "member",
+      });
+      await db.insert(agents).values({
+        id: recoveringAgentId,
+        companyId,
+        name: "Recovery agent",
+        status: "active",
+        adapterType: "claude_local",
+        runtimeConfig: { aiConnection: binding },
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Restore selected account",
+        status: "in_progress",
+        assigneeAgentId: recoveringAgentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: failedRunId,
+        companyId,
+        agentId: recoveringAgentId,
+        status: "running",
+        responsibleUserId: userId,
+        contextSnapshot: { issueId },
+      });
       const intents = connectionIntentService(db);
       const pending = await intents.request(
         {
@@ -6322,15 +6163,13 @@ describe("AI connection recovery delivery", () => {
         userId,
       );
       if (scenario === "newer failure")
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            companyId,
-            agentId: recoveringAgentId,
-            status: "failed",
-            contextSnapshot: { issueId },
-            createdAt: new Date(Date.now() + 1000),
-          });
+        await db.insert(heartbeatRuns).values({
+          companyId,
+          agentId: recoveringAgentId,
+          status: "failed",
+          contextSnapshot: { issueId },
+          createdAt: new Date(Date.now() + 1000),
+        });
       if (scenario === "different blocker")
         await db
           .update(issueRecoveryActions)
@@ -6362,15 +6201,13 @@ describe("AI connection recovery delivery", () => {
         });
       }
       const wakeup = vi.fn(async (_agentId, opts) => {
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            companyId,
-            agentId: recoveringAgentId,
-            source: "automation",
-            status: "queued",
-            idempotencyKey: opts.idempotencyKey,
-          });
+        await db.insert(agentWakeupRequests).values({
+          companyId,
+          agentId: recoveringAgentId,
+          source: "automation",
+          status: "queued",
+          idempotencyKey: opts.idempotencyKey,
+        });
         return null;
       });
       const delivery = connectionIntentDeliveryService(db, { wakeup } as never);

@@ -287,12 +287,10 @@ export function projectRoutes(db: Db) {
         .limit(1);
       if (["owner", "admin"].includes(membership[0]?.role ?? "")) return true;
     }
-    res
-      .status(403)
-      .json({
-        error:
-          "Only the project privacy owner or an administrator can change project access",
-      });
+    res.status(403).json({
+      error:
+        "Only the project privacy owner or an administrator can change project access",
+    });
     return false;
   }
 
@@ -396,12 +394,10 @@ export function projectRoutes(db: Db) {
       resource: { type: "company", companyId },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error:
-          "Runtime service control is outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error:
+        "Runtime service control is outside this actor's authorization boundary",
+    });
     return false;
   }
 
@@ -1157,12 +1153,10 @@ export function projectRoutes(db: Db) {
 
     const workspaceCwd = workspace.cwd;
     if (!workspaceCwd) {
-      res
-        .status(422)
-        .json({
-          error:
-            "Project workspace needs a local path before Taskcore can run workspace commands",
-        });
+      res.status(422).json({
+        error:
+          "Project workspace needs a local path before Taskcore can run workspace commands",
+      });
       return;
     }
 
@@ -1182,11 +1176,9 @@ export function projectRoutes(db: Db) {
         )
       : null;
     if (target.workspaceCommandId && !workspaceCommand) {
-      res
-        .status(404)
-        .json({
-          error: "Workspace command not found for this project workspace",
-        });
+      res.status(404).json({
+        error: "Workspace command not found for this project workspace",
+      });
       return;
     }
     if (
@@ -1195,11 +1187,9 @@ export function projectRoutes(db: Db) {
         (service) => service.id === target.runtimeServiceId,
       )
     ) {
-      res
-        .status(404)
-        .json({
-          error: "Runtime service not found for this project workspace",
-        });
+      res.status(404).json({
+        error: "Runtime service not found for this project workspace",
+      });
       return;
     }
     const matchedRuntimeService =
@@ -1221,28 +1211,22 @@ export function projectRoutes(db: Db) {
       (selectedServiceIndex < 0 ||
         selectedServiceIndex >= configuredServices.length)
     ) {
-      res
-        .status(422)
-        .json({
-          error:
-            "Selected runtime service is not defined in this project workspace runtime config",
-        });
+      res.status(422).json({
+        error:
+          "Selected runtime service is not defined in this project workspace runtime config",
+      });
       return;
     }
     if (workspaceCommand?.kind === "job" && action !== "run") {
-      res
-        .status(422)
-        .json({
-          error: `Workspace job "${workspaceCommand.name}" can only be run`,
-        });
+      res.status(422).json({
+        error: `Workspace job "${workspaceCommand.name}" can only be run`,
+      });
       return;
     }
     if (workspaceCommand?.kind === "service" && action === "run") {
-      res
-        .status(422)
-        .json({
-          error: `Workspace service "${workspaceCommand.name}" should be started or restarted, not run`,
-        });
+      res.status(422).json({
+        error: `Workspace service "${workspaceCommand.name}" should be started or restarted, not run`,
+      });
       return;
     }
     if (action === "run" && !workspaceCommand) {
@@ -1250,11 +1234,9 @@ export function projectRoutes(db: Db) {
       return;
     }
     if ((action === "start" || action === "restart") && !runtimeConfig) {
-      res
-        .status(422)
-        .json({
-          error: "Project workspace has no workspace command configuration",
-        });
+      res.status(422).json({
+        error: "Project workspace has no workspace command configuration",
+      });
       return;
     }
 

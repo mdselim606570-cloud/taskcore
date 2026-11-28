@@ -49,14 +49,12 @@ describeDatabase("work product execution workspace validation", () => {
     await db
       .insert(issues)
       .values({ id: issueId, companyId, projectId, title: "Test issue" });
-    await db
-      .insert(projectWorkspaces)
-      .values({
-        id: projectWorkspaceId,
-        companyId,
-        projectId,
-        name: "Test source",
-      });
+    await db.insert(projectWorkspaces).values({
+      id: projectWorkspaceId,
+      companyId,
+      projectId,
+      name: "Test source",
+    });
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,

@@ -836,15 +836,13 @@ const support = await getEmbeddedPostgresTestSupport();
         expect((await post()).status).toBe(403);
         releaseA();
         const next = { ...input, runId: randomUUID() };
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: next.runId,
-            companyId: next.companyId,
-            agentId: next.agentId,
-            status: "running",
-            contextSnapshot: { issueId: input.issueId },
-          });
+        await db.insert(heartbeatRuns).values({
+          id: next.runId,
+          companyId: next.companyId,
+          agentId: next.agentId,
+          status: "running",
+          contextSnapshot: { issueId: input.issueId },
+        });
         await initializeRunIdentity(db, {
           companyId: input.companyId,
           runId: next.runId,

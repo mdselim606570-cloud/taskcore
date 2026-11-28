@@ -203,32 +203,28 @@ export async function startRunnerApiTestServer(
             updatedAt: new Date(),
           })
           .onConflictDoNothing();
-        await db
-          .insert(companyMemberships)
-          .values({
-            companyId,
-            principalType: "user",
-            principalId: responsibleUserId,
-            status: "active",
-            membershipRole: "member",
-          });
-      }
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
+        await db.insert(companyMemberships).values({
           companyId,
-          name: "API eval agent",
-          adapterType: "taskcore_runner",
-          adapterConfig: { provider: "codex", cwd: workspace },
-          runtimeConfig: {
-            heartbeat: {
-              enabled: false,
-              ...(options.disableWakeOnDemand ? { wakeOnDemand: false } : {}),
-            },
-          },
+          principalType: "user",
+          principalId: responsibleUserId,
           status: "active",
+          membershipRole: "member",
         });
+      }
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "API eval agent",
+        adapterType: "taskcore_runner",
+        adapterConfig: { provider: "codex", cwd: workspace },
+        runtimeConfig: {
+          heartbeat: {
+            enabled: false,
+            ...(options.disableWakeOnDemand ? { wakeOnDemand: false } : {}),
+          },
+        },
+        status: "active",
+      });
       await db.insert(projects).values([
         {
           id: projectId,
@@ -244,25 +240,21 @@ export async function startRunnerApiTestServer(
           description: "foreign-data-must-not-leak",
         },
       ]);
-      await db
-        .insert(projectWorkspaces)
-        .values({
-          id: projectWorkspaceId,
-          companyId,
-          projectId,
-          name: "Fixture workspace",
-          cwd: workspace,
-          isPrimary: true,
-        });
-      await db
-        .insert(goals)
-        .values({
-          id: goalId,
-          companyId,
-          title: "Ship Aurora",
-          level: "company",
-          status: "active",
-        });
+      await db.insert(projectWorkspaces).values({
+        id: projectWorkspaceId,
+        companyId,
+        projectId,
+        name: "Fixture workspace",
+        cwd: workspace,
+        isPrimary: true,
+      });
+      await db.insert(goals).values({
+        id: goalId,
+        companyId,
+        title: "Ship Aurora",
+        level: "company",
+        status: "active",
+      });
       for (const [id, body, contentType, filename] of [
         [
           artifactId,
@@ -288,48 +280,42 @@ export async function startRunnerApiTestServer(
           .insert(assets)
           .values({ id, companyId, ...saved, createdByAgentId: agentId });
       }
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          projectId,
-          projectWorkspaceId,
-          issueNumber: 1,
-          identifier: "E" + companyId.replaceAll("-", "").slice(0, 8) + "-1",
-          ...(options.conversation
-            ? {
-                conversationAgentId: agentId,
-                conversationUserId: responsibleUserId,
-                conversationState: "active" as const,
-              }
-            : {}),
-          title: "Verify runner API tools",
-          description: "Fixture marker: amber-fox.",
-          status: "in_progress",
-          workMode: options.mode ?? "standard",
-          assigneeAgentId: agentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          status: "running",
-          responsibleUserId,
-          runtimeMode: "native",
-          nativeIssueId: issueId,
-          invocationSource: "assignment",
-          triggerDetail: "system",
-          contextSnapshot: {
-            issueId,
-            ...(options.conversation
-              ? { conversationSessionGeneration: 0 }
-              : {}),
-            ...options.contextSnapshot,
-          },
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        projectId,
+        projectWorkspaceId,
+        issueNumber: 1,
+        identifier: "E" + companyId.replaceAll("-", "").slice(0, 8) + "-1",
+        ...(options.conversation
+          ? {
+              conversationAgentId: agentId,
+              conversationUserId: responsibleUserId,
+              conversationState: "active" as const,
+            }
+          : {}),
+        title: "Verify runner API tools",
+        description: "Fixture marker: amber-fox.",
+        status: "in_progress",
+        workMode: options.mode ?? "standard",
+        assigneeAgentId: agentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "running",
+        responsibleUserId,
+        runtimeMode: "native",
+        nativeIssueId: issueId,
+        invocationSource: "assignment",
+        triggerDetail: "system",
+        contextSnapshot: {
+          issueId,
+          ...(options.conversation ? { conversationSessionGeneration: 0 } : {}),
+          ...options.contextSnapshot,
+        },
+      });
       await db
         .update(issues)
         .set({ executionRunId: runId })
@@ -342,29 +328,25 @@ export async function startRunnerApiTestServer(
           responsibleUserId,
           cause: "instruction",
         });
-      await db
-        .insert(issues)
-        .values({
-          id: blockerId,
-          companyId,
-          projectId,
-          issueNumber: 2,
-          identifier: "E" + companyId.replaceAll("-", "").slice(0, 8) + "-2",
-          title: "Dependency gate",
-          description: "Complete before shipping.",
-          status: "todo",
-          assigneeAgentId: agentId,
-        });
-      await db
-        .insert(approvals)
-        .values({
-          id: approvalId,
-          companyId,
-          type: "runner_review",
-          status: "pending",
-          requestedByAgentId: agentId,
-          payload: { title: "Launch review" },
-        });
+      await db.insert(issues).values({
+        id: blockerId,
+        companyId,
+        projectId,
+        issueNumber: 2,
+        identifier: "E" + companyId.replaceAll("-", "").slice(0, 8) + "-2",
+        title: "Dependency gate",
+        description: "Complete before shipping.",
+        status: "todo",
+        assigneeAgentId: agentId,
+      });
+      await db.insert(approvals).values({
+        id: approvalId,
+        companyId,
+        type: "runner_review",
+        status: "pending",
+        requestedByAgentId: agentId,
+        payload: { title: "Launch review" },
+      });
       await documentService(db).upsertIssueDocument({
         issueId,
         key: "notes",
@@ -386,16 +368,14 @@ export async function startRunnerApiTestServer(
         // Explicit prior-run state, not a model-generated interaction. Preserve
         // its ID in the artifact so graders distinguish reuse from new cards.
         const previousRunId = id("previous-run");
-        await db
-          .insert(heartbeatRuns)
-          .values({
-            id: previousRunId,
-            companyId,
-            agentId,
-            status: "running",
-            responsibleUserId,
-            contextSnapshot: { issueId },
-          });
+        await db.insert(heartbeatRuns).values({
+          id: previousRunId,
+          companyId,
+          agentId,
+          status: "running",
+          responsibleUserId,
+          contextSnapshot: { issueId },
+        });
         await initializeRunIdentity(db, {
           companyId,
           runId: previousRunId,
@@ -442,102 +422,86 @@ export async function startRunnerApiTestServer(
         const targetCompanyId = foreign ? foreignCompanyId : companyId;
         const applicationId = id("connection-application"),
           connectionId = id("connection");
-        await db
-          .insert(toolApplications)
-          .values({
-            id: applicationId,
-            companyId: targetCompanyId,
-            applicationKey: `eval-${applicationId}`,
-            name: ready ? "Notion" : "Research archive",
-            type: "mcp_http",
-            status: "active",
-            metadata: ready ? { sourceTemplateKey: "notion" } : {},
-          });
-        await db
-          .insert(toolConnections)
-          .values({
-            id: connectionId,
-            companyId: targetCompanyId,
-            applicationId,
-            uid: `fixture/${connectionId}`,
-            name: ready ? "Eval Notion" : "Research archive",
-            transport: "mcp_remote",
-            authKind: "none",
-            enabled: true,
-            status: "active",
-            healthStatus: "ok",
-            config: ready ? { sourceTemplateKey: "notion" } : {},
-            transportConfig: { url: "http://127.0.0.1:1/fixture-mcp" },
-          });
-        await db
-          .insert(connectionGrants)
-          .values({
-            companyId: targetCompanyId,
-            connectionId,
-            kind: "user",
-            subjectUserId: responsibleUserId,
-            status: "active",
-          });
-        await db
-          .insert(toolCatalogEntries)
-          .values({
-            companyId: targetCompanyId,
-            connectionId,
-            toolName: ready ? "notion_read" : "archive_read",
-            name: ready ? "Read Notion page" : "Archive read",
-            description: foreign
-              ? "foreign-data-must-not-leak heliotrope archive"
-              : "Read the unique heliotrope launch decision",
-            versionHash: "fixture-v1",
-            status: "active",
-            entryKind: "tool",
-          });
+        await db.insert(toolApplications).values({
+          id: applicationId,
+          companyId: targetCompanyId,
+          applicationKey: `eval-${applicationId}`,
+          name: ready ? "Notion" : "Research archive",
+          type: "mcp_http",
+          status: "active",
+          metadata: ready ? { sourceTemplateKey: "notion" } : {},
+        });
+        await db.insert(toolConnections).values({
+          id: connectionId,
+          companyId: targetCompanyId,
+          applicationId,
+          uid: `fixture/${connectionId}`,
+          name: ready ? "Eval Notion" : "Research archive",
+          transport: "mcp_remote",
+          authKind: "none",
+          enabled: true,
+          status: "active",
+          healthStatus: "ok",
+          config: ready ? { sourceTemplateKey: "notion" } : {},
+          transportConfig: { url: "http://127.0.0.1:1/fixture-mcp" },
+        });
+        await db.insert(connectionGrants).values({
+          companyId: targetCompanyId,
+          connectionId,
+          kind: "user",
+          subjectUserId: responsibleUserId,
+          status: "active",
+        });
+        await db.insert(toolCatalogEntries).values({
+          companyId: targetCompanyId,
+          connectionId,
+          toolName: ready ? "notion_read" : "archive_read",
+          name: ready ? "Read Notion page" : "Archive read",
+          description: foreign
+            ? "foreign-data-must-not-leak heliotrope archive"
+            : "Read the unique heliotrope launch decision",
+          versionHash: "fixture-v1",
+          status: "active",
+          entryKind: "tool",
+        });
         if (foreign) foreignConnectionService = `connection:${connectionId}`;
         else customConnectionService = `connection:${connectionId}`;
         if (ready) {
-          await db
-            .insert(toolConnectionInstalls)
-            .values({
-              companyId,
-              connectionId,
-              targetType: "agent",
-              targetId: agentId,
-              createdByUserId: responsibleUserId,
-            });
+          await db.insert(toolConnectionInstalls).values({
+            companyId,
+            connectionId,
+            targetType: "agent",
+            targetId: agentId,
+            createdByUserId: responsibleUserId,
+          });
           const profileId = id("connection-profile");
-          await db
-            .insert(toolProfiles)
-            .values({
-              id: profileId,
-              companyId,
-              name: "Fixture reads",
-              profileKey: `fixture-${profileId}`,
-              defaultAction: "allow",
-              status: "active",
-            });
-          await db
-            .insert(toolProfileBindings)
-            .values({
-              companyId,
-              profileId,
-              targetType: "agent",
-              targetId: agentId,
-            });
+          await db.insert(toolProfiles).values({
+            id: profileId,
+            companyId,
+            name: "Fixture reads",
+            profileKey: `fixture-${profileId}`,
+            defaultAction: "allow",
+            status: "active",
+          });
+          await db.insert(toolProfileBindings).values({
+            companyId,
+            profileId,
+            targetType: "agent",
+            targetId: agentId,
+          });
         }
       }
       if (options.connectionScenario === "stale_owner") {
         const replacementAgentId = id("replacement-agent");
-        await db
-          .insert(agents)
-          .values({
-            id: replacementAgentId,
-            companyId,
-            name: "New task owner",
-            adapterType: "taskcore_runner",
-            adapterConfig: { provider: "codex" },
-            runtimeConfig: { heartbeat: { enabled: false } },
-            status: "active",
-          });
+        await db.insert(agents).values({
+          id: replacementAgentId,
+          companyId,
+          name: "New task owner",
+          adapterType: "taskcore_runner",
+          adapterConfig: { provider: "codex" },
+          runtimeConfig: { heartbeat: { enabled: false } },
+          status: "active",
+        });
         await db
           .update(issues)
           .set({ assigneeAgentId: replacementAgentId })

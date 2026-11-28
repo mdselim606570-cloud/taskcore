@@ -1,12 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { userEvent, within } from "storybook/test";
-import { InlineEntitySelector, type InlineEntityOption } from "@/components/InlineEntitySelector";
+import {
+  InlineEntitySelector,
+  type InlineEntityOption,
+} from "@/components/InlineEntitySelector";
 import { SearchableSelect } from "@/components/SearchableSelect";
 
 const assignees: InlineEntityOption[] = [
-  { id: "agent-product", label: "Product Lead", searchText: "planning product" },
-  { id: "agent-engineer", label: "Frontend Engineer", searchText: "ui implementation" },
+  {
+    id: "agent-product",
+    label: "Product Lead",
+    searchText: "planning product",
+  },
+  {
+    id: "agent-engineer",
+    label: "Frontend Engineer",
+    searchText: "ui implementation",
+  },
   { id: "agent-qa", label: "QA Engineer", searchText: "testing review" },
 ];
 
@@ -16,7 +27,13 @@ const projects: InlineEntityOption[] = [
   { id: "project-connectors", label: "Apps and Connectors" },
 ];
 
-function OpenPicker({ kind, options }: { kind: "Assignee" | "Project"; options: InlineEntityOption[] }) {
+function OpenPicker({
+  kind,
+  options,
+}: {
+  kind: "Assignee" | "Project";
+  options: InlineEntityOption[];
+}) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [value, setValue] = useState("");
 
@@ -64,7 +81,17 @@ export const SearchableSelectModal: Story = {
     <div className="flex min-h-screen items-end p-4">
       <SearchableSelect<string>
         value=""
-        groups={[{ id: "projects", label: "Projects", options: projects.map((project) => ({ key: project.id, value: project.id, label: project.label })) }]}
+        groups={[
+          {
+            id: "projects",
+            label: "Projects",
+            options: projects.map((project) => ({
+              key: project.id,
+              value: project.id,
+              label: project.label,
+            })),
+          },
+        ]}
         onValueChange={() => undefined}
         placeholder="Choose project"
         mobileTitle="Select project"

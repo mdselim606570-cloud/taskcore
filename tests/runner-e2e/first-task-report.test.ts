@@ -137,14 +137,12 @@ describe("first-task conversation report", () => {
         row.issueId = "task";
       Object.assign(checkpoint.interactions[0], { resolvedByUserId: "board" });
     }
-    e.checkpoints
-      .at(-1)!
-      .comments.push({
-        id: "user-scope",
-        issueId: "task",
-        authorUserId: "board",
-        body: "Invite beginners explicitly.",
-      });
+    e.checkpoints.at(-1)!.comments.push({
+      id: "user-scope",
+      issueId: "task",
+      authorUserId: "board",
+      body: "Invite beginners explicitly.",
+    });
     const request = firstTaskUserRequest(e);
     expect(request).toContain(
       "[comment:task:user-scope] Invite beginners explicitly.",

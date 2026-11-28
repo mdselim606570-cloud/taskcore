@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SecretStatus, UserSecretDefinition } from "@taskcore/shared";
-import { AlertCircle, Pencil, Plus, Trash2, UserRound, Users } from "lucide-react";
+import {
+  AlertCircle,
+  Pencil,
+  Plus,
+  Trash2,
+  UserRound,
+  Users,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -71,7 +78,9 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
   const [form, setForm] = useState<DefinitionForm>(emptyForm);
   const [keyDirty, setKeyDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<UserSecretDefinition | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<UserSecretDefinition | null>(
+    null,
+  );
 
   const definitionsQuery = useQuery({
     queryKey: queryKeys.secrets.userDefinitions(companyId),
@@ -121,7 +130,9 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
       });
     },
     onSuccess: (definition) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.secrets.userDefinitions(companyId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.secrets.userDefinitions(companyId),
+      });
       pushToast({
         title: editing ? "Definition updated" : "Definition created",
         body: definition.name,
@@ -130,14 +141,20 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
       setDialogOpen(false);
     },
     onError: (err) =>
-      setError(err instanceof ApiError || err instanceof Error ? err.message : "Failed to save"),
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Failed to save",
+      ),
   });
 
   const remove = useMutation({
     mutationFn: (definition: UserSecretDefinition) =>
       secretsApi.removeUserSecretDefinition(companyId, definition.id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.secrets.userDefinitions(companyId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.secrets.userDefinitions(companyId),
+      });
       pushToast({ title: "Definition removed", tone: "info" });
       setDeleteTarget(null);
     },
@@ -156,9 +173,13 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
       <div className="flex items-start gap-2 rounded-md border border-violet-500/30 bg-violet-500/5 px-4 py-3 text-xs text-violet-800 dark:text-violet-200">
         <UserRound className="h-4 w-4 mt-0.5 shrink-0" />
         <p>
-          Define credentials that <span className="font-medium">each member supplies for
-          themselves</span>. You set the shape here; every user enters their own value under My
-          secrets. Coverage shows how many members have set a value — never the values themselves.
+          Define credentials that{" "}
+          <span className="font-medium">
+            each member supplies for themselves
+          </span>
+          . You set the shape here; every user enters their own value under My
+          secrets. Coverage shows how many members have set a value — never the
+          values themselves.
         </p>
       </div>
 
@@ -173,7 +194,11 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
           <div className="flex items-center gap-2 py-4 text-sm text-destructive">
             <AlertCircle className="h-4 w-4" /> Failed to load definitions:{" "}
             {(definitionsQuery.error as Error).message}
-            <Button variant="ghost" size="sm" onClick={() => definitionsQuery.refetch()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => definitionsQuery.refetch()}
+            >
               Retry
             </Button>
           </div>
@@ -193,25 +218,39 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-foreground">{definition.name}</span>
+                    <span className="font-medium text-foreground">
+                      {definition.name}
+                    </span>
                     <code className="rounded bg-muted px-1.5 py-0.5 text-(length:--text-micro) text-muted-foreground">
                       {definition.key}
                     </code>
                     <UserSecretChip />
                     <Badge
                       variant="outline"
-                      className={cn("text-(length:--text-micro)", secretStatusTone(definition.status))}
+                      className={cn(
+                        "text-(length:--text-micro)",
+                        secretStatusTone(definition.status),
+                      )}
                     >
                       {definition.status}
                     </Badge>
                   </div>
                   {definition.description ? (
-                    <p className="mt-1 text-xs text-muted-foreground">{definition.description}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {definition.description}
+                    </p>
                   ) : null}
-                  <CoverageBadge companyId={companyId} definitionId={definition.id} />
+                  <CoverageBadge
+                    companyId={companyId}
+                    definitionId={definition.id}
+                  />
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button size="sm" variant="ghost" onClick={() => openEdit(definition)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openEdit(definition)}
+                  >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
                   <Button
@@ -238,13 +277,16 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
               <UserSecretChip />
             </DialogTitle>
             <DialogDescription>
-              Members supply their own value for this credential. No value is entered here.
+              Members supply their own value for this credential. No value is
+              entered here.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-foreground">Name</label>
+              <label className="text-xs font-medium text-foreground">
+                Name
+              </label>
               <Input
                 value={form.name}
                 onChange={(event) => {
@@ -265,34 +307,47 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
                 value={form.key}
                 onChange={(event) => {
                   setKeyDirty(true);
-                  setForm((current) => ({ ...current, key: event.target.value }));
+                  setForm((current) => ({
+                    ...current,
+                    key: event.target.value,
+                  }));
                 }}
                 placeholder="PERSONAL_GH_TOKEN"
                 className="font-mono text-sm"
                 disabled={Boolean(editing)}
               />
               <p className="text-(length:--text-micro) text-muted-foreground">
-                Stable identifier referenced by env bindings. {editing ? "Cannot be changed." : ""}
+                Stable identifier referenced by env bindings.{" "}
+                {editing ? "Cannot be changed." : ""}
               </p>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-foreground">Description</label>
+              <label className="text-xs font-medium text-foreground">
+                Description
+              </label>
               <Input
                 value={form.description}
                 onChange={(event) =>
-                  setForm((current) => ({ ...current, description: event.target.value }))
+                  setForm((current) => ({
+                    ...current,
+                    description: event.target.value,
+                  }))
                 }
                 placeholder="What this credential is for"
               />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">
-                Usage guidance <span className="text-muted-foreground">(optional)</span>
+                Usage guidance{" "}
+                <span className="text-muted-foreground">(optional)</span>
               </label>
               <Textarea
                 value={form.usageGuidance}
                 onChange={(event) =>
-                  setForm((current) => ({ ...current, usageGuidance: event.target.value }))
+                  setForm((current) => ({
+                    ...current,
+                    usageGuidance: event.target.value,
+                  }))
                 }
                 placeholder="Tell members how to create their token, required scopes, etc."
                 className="min-h-(--sz-70px) text-sm"
@@ -300,11 +355,16 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
             </div>
             {editing ? (
               <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">Status</label>
+                <label className="text-xs font-medium text-foreground">
+                  Status
+                </label>
                 <Select
                   value={form.status}
                   onValueChange={(status) =>
-                    setForm((current) => ({ ...current, status: status as SecretStatus }))
+                    setForm((current) => ({
+                      ...current,
+                      status: status as SecretStatus,
+                    }))
                   }
                 >
                   <SelectTrigger className="w-40">
@@ -322,10 +382,17 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setDialogOpen(false)} disabled={save.isPending}>
+            <Button
+              variant="ghost"
+              onClick={() => setDialogOpen(false)}
+              disabled={save.isPending}
+            >
               Cancel
             </Button>
-            <Button onClick={() => save.mutate()} disabled={!canSave || save.isPending}>
+            <Button
+              onClick={() => save.mutate()}
+              disabled={!canSave || save.isPending}
+            >
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create"}
             </Button>
           </DialogFooter>
@@ -333,17 +400,26 @@ export function UserSecretDefinitionsTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       {/* Delete confirm */}
-      <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Remove user secret?</DialogTitle>
             <DialogDescription>
-              This removes the definition <span className="font-mono">{deleteTarget?.key}</span> for
-              the whole company. Existing member values become unreferenced. This cannot be undone.
+              This removes the definition{" "}
+              <span className="font-mono">{deleteTarget?.key}</span> for the
+              whole company. Existing member values become unreferenced. This
+              cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={remove.isPending}>
+            <Button
+              variant="ghost"
+              onClick={() => setDeleteTarget(null)}
+              disabled={remove.isPending}
+            >
               Cancel
             </Button>
             <Button
@@ -369,7 +445,8 @@ function CoverageBadge({
 }) {
   const coverageQuery = useQuery({
     queryKey: queryKeys.secrets.userDefinitionCoverage(companyId, definitionId),
-    queryFn: () => secretsApi.userSecretDefinitionCoverage(companyId, definitionId),
+    queryFn: () =>
+      secretsApi.userSecretDefinitionCoverage(companyId, definitionId),
     staleTime: 30_000,
   });
   const summary = coverageQuery.data;
@@ -379,7 +456,9 @@ function CoverageBadge({
       <Users className="h-3 w-3" />
       Coverage: {coverageSummaryLabel(summary)}
       {summary && missing > 0 ? (
-        <span className="text-amber-600 dark:text-amber-400">· {missing} not set</span>
+        <span className="text-amber-600 dark:text-amber-400">
+          · {missing} not set
+        </span>
       ) : null}
     </p>
   );

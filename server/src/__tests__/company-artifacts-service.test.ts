@@ -137,14 +137,12 @@ describeEmbeddedPostgres("companyArtifactsService", () => {
         role: "engineer",
       },
     ]);
-    await db
-      .insert(projects)
-      .values({
-        id: projectId,
-        companyId,
-        name: "Artifacts",
-        status: "in_progress",
-      });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Artifacts",
+      status: "in_progress",
+    });
     await db.insert(issues).values([
       {
         id: issueId,

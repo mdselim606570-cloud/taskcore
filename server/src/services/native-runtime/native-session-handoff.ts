@@ -383,15 +383,13 @@ export async function buildNativeSessionHandoff(input: {
   };
   if (origin[0]) addComment(origin[0], "original_request");
   recent.slice(0, LIMIT).forEach((row) => addComment(row, "message"));
-  decisions
-    .slice(0, 8)
-    .forEach((row) =>
-      entries.push({
-        ...row,
-        kind: "resolved_interaction",
-        interactionKind: row.kind,
-      }),
-    );
+  decisions.slice(0, 8).forEach((row) =>
+    entries.push({
+      ...row,
+      kind: "resolved_interaction",
+      interactionKind: row.kind,
+    }),
+  );
   for (const row of replies.slice(0, 4)) {
     const { executionPolicy, ...entry } = row;
     const sourceTrust = historicalTrust(row.runId, executionPolicy);
@@ -400,14 +398,12 @@ export async function buildNativeSessionHandoff(input: {
       kind: "agent_reply",
     });
   }
-  savedDocuments
-    .slice(0, 3)
-    .forEach((row) =>
-      entries.push({
-        ...redactQuarantinedBodyForHigherTrust(row),
-        kind: "document",
-      }),
-    );
+  savedDocuments.slice(0, 3).forEach((row) =>
+    entries.push({
+      ...redactQuarantinedBodyForHigherTrust(row),
+      kind: "document",
+    }),
+  );
   for (const row of runSummaries.slice(0, 2)) {
     if (!row.body) continue;
     const { executionPolicy, ...entry } = row;

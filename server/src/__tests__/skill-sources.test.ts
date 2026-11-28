@@ -710,13 +710,11 @@ describe.skipIf(!support.supported)("skill source persistence", () => {
 
   it("refreshes both legacy default and explicit branch sources without losing their skill identities", async () => {
     const legacyCompany = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: legacyCompany,
-        name: "Mixed legacy imports",
-        issuePrefix: "MIX",
-      });
+    await db.insert(companies).values({
+      id: legacyCompany,
+      name: "Mixed legacy imports",
+      issuePrefix: "MIX",
+    });
     const imported = await db
       .insert(companySkills)
       .values([
@@ -820,13 +818,11 @@ describe.skipIf(!support.supported)("skill source persistence", () => {
 
   it("routes legacy folder URLs with slash-containing refs through the source importer", async () => {
     const isolatedCompany = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: isolatedCompany,
-        name: "Compatibility",
-        issuePrefix: "CMP",
-      });
+    await db.insert(companies).values({
+      id: isolatedCompany,
+      name: "Compatibility",
+      issuePrefix: "CMP",
+    });
     const fixture = githubFixture({
       "deep/SKILL.md": md("compatibility"),
       "elsewhere/SKILL.md": md("unselected"),

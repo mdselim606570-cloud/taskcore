@@ -8,18 +8,22 @@ import {
   storybookIssues,
 } from "../fixtures/taskcoreData";
 
-const issueDocumentSummaries = storybookIssueDocuments.map(({ body: _body, ...summary }) => summary);
+const issueDocumentSummaries = storybookIssueDocuments.map(
+  ({ body: _body, ...summary }) => summary,
+);
 
 const baseIssue: Issue = {
   ...storybookIssues[0]!,
-  planDocument: storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
+  planDocument:
+    storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
   documentSummaries: issueDocumentSummaries,
   currentExecutionWorkspace: storybookExecutionWorkspaces[0]!,
 };
 
 const inFifteenMinutes = () => new Date(Date.now() + 15 * 60_000).toISOString();
 const justNow = () => new Date(Date.now() + 5_000).toISOString();
-const inTwoDays = () => new Date(Date.now() + 2 * 24 * 60 * 60_000).toISOString();
+const inTwoDays = () =>
+  new Date(Date.now() + 2 * 24 * 60 * 60_000).toISOString();
 
 const transientRetry: IssueScheduledRetry = {
   runId: "run-aaaaaaaa-1111-1111-1111-111111111111",
@@ -63,21 +67,30 @@ function ScheduledRetrySurfaceStories() {
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           IssueScheduledRetryCard - transient failure, in 15m
         </div>
-        <IssueScheduledRetryCard issueId={baseIssue.id} scheduledRetry={transientRetry} />
+        <IssueScheduledRetryCard
+          issueId={baseIssue.id}
+          scheduledRetry={transientRetry}
+        />
       </section>
 
       <section className="space-y-2">
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           IssueScheduledRetryCard - max-turn continuation, in 2d
         </div>
-        <IssueScheduledRetryCard issueId={baseIssue.id} scheduledRetry={continuationRetry} />
+        <IssueScheduledRetryCard
+          issueId={baseIssue.id}
+          scheduledRetry={continuationRetry}
+        />
       </section>
 
       <section className="space-y-2">
         <div className="text-xs uppercase tracking-wide text-muted-foreground">
           IssueScheduledRetryCard - due now (overdue)
         </div>
-        <IssueScheduledRetryCard issueId={baseIssue.id} scheduledRetry={dueNowRetry} />
+        <IssueScheduledRetryCard
+          issueId={baseIssue.id}
+          scheduledRetry={dueNowRetry}
+        />
       </section>
 
       <section className="space-y-2">
@@ -85,7 +98,8 @@ function ScheduledRetrySurfaceStories() {
           IssueScheduledRetryCard - returns null with no live scheduled retry
         </div>
         <div className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-          (intentionally renders nothing for issues without a live scheduled retry)
+          (intentionally renders nothing for issues without a live scheduled
+          retry)
         </div>
         <IssueScheduledRetryCard issueId={baseIssue.id} scheduledRetry={null} />
       </section>
@@ -96,7 +110,11 @@ function ScheduledRetrySurfaceStories() {
             IssueProperties Scheduled retry row - hidden when no live retry
           </div>
           <div className="rounded-lg border border-border bg-background/70 p-4">
-            <IssueProperties issue={baseIssue} onUpdate={() => undefined} inline />
+            <IssueProperties
+              issue={baseIssue}
+              onUpdate={() => undefined}
+              inline
+            />
           </div>
         </section>
 

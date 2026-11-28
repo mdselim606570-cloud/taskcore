@@ -354,17 +354,15 @@ describeEmbeddedPostgres("issue monitor scheduler", () => {
   it("preserves a due monitor through native execution and dispatches once after release", async () => {
     const { companyId, issueId, agentId, nextCheckAt } = await seedFixture();
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        nativeIssueId: issueId,
-        runtimeMode: "native",
-        status: "running",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      nativeIssueId: issueId,
+      runtimeMode: "native",
+      status: "running",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })

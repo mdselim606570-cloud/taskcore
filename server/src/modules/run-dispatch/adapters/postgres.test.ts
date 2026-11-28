@@ -700,14 +700,12 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
           now: new Date(),
         }),
       ).toMatchObject({ allowed: true });
-      await db
-        .insert(issueRelations)
-        .values({
-          companyId,
-          issueId: blockerId,
-          relatedIssueId: issueId,
-          type: "blocks",
-        });
+      await db.insert(issueRelations).values({
+        companyId,
+        issueId: blockerId,
+        relatedIssueId: issueId,
+        type: "blocks",
+      });
       const dispatch = vi.fn(async () => undefined);
       if (mode === "queued") {
         await db
@@ -1502,40 +1500,34 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
       const { companyId, agentId } = await seedCompanyAndAgent();
       const issueId = randomUUID(),
         runId = randomUUID();
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "Uncertain email",
-          status: "in_progress",
-          assigneeAgentId: agentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          status: "queued",
-          contextSnapshot: { issueId, wakeReason: "retry_failed_run" },
-        });
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId,
-          sourceIssueId: issueId,
-          kind: "active_run_watchdog",
-          ownerType: "board",
-          cause: "uncertain_external_action",
-          status,
-          evidence:
-            status === "resolved"
-              ? { automaticRecovery: { replay: "blocked" } }
-              : {},
-          fingerprint: runId,
-          nextAction: "Verify whether email-1 was sent before continuing.",
-        });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Uncertain email",
+        status: "in_progress",
+        assigneeAgentId: agentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "queued",
+        contextSnapshot: { issueId, wakeReason: "retry_failed_run" },
+      });
+      await db.insert(issueRecoveryActions).values({
+        companyId,
+        sourceIssueId: issueId,
+        kind: "active_run_watchdog",
+        ownerType: "board",
+        cause: "uncertain_external_action",
+        status,
+        evidence:
+          status === "resolved"
+            ? { automaticRecovery: { replay: "blocked" } }
+            : {},
+        fingerprint: runId,
+        nextAction: "Verify whether email-1 was sent before continuing.",
+      });
       expect(await getExecutionBlocker(db, companyId, issueId)).toMatchObject({
         cause: "uncertain_external_action",
         nextAction: "Verify whether email-1 was sent before continuing.",
@@ -1590,16 +1582,14 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
           contextSnapshot: { issueId, wakeReason: "issue_commented" },
         },
       ]);
-      await db
-        .insert(heartbeatRunEvents)
-        .values({
-          companyId,
-          agentId,
-          runId: previousRunId,
-          seq: 1,
-          eventType: "adapter.invoke",
-          payload: { adapterType: "codex_local" },
-        });
+      await db.insert(heartbeatRunEvents).values({
+        companyId,
+        agentId,
+        runId: previousRunId,
+        seq: 1,
+        eventType: "adapter.invoke",
+        payload: { adapterType: "codex_local" },
+      });
       const [action] = await db
         .insert(issueRecoveryActions)
         .values({
@@ -1681,27 +1671,23 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
         status: "blocked",
         assigneeAgentId: agentId,
       });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: previousRunId,
+      await db.insert(heartbeatRuns).values({
+        id: previousRunId,
+        companyId,
+        agentId,
+        status: "interrupted",
+        errorCode: "server_shutdown_interrupted",
+        contextSnapshot: { issueId },
+      });
+      if (historicalAdapter)
+        await db.insert(heartbeatRunEvents).values({
           companyId,
           agentId,
-          status: "interrupted",
-          errorCode: "server_shutdown_interrupted",
-          contextSnapshot: { issueId },
+          runId: previousRunId,
+          seq: 1,
+          eventType: "adapter.invoke",
+          payload: { adapterType: historicalAdapter },
         });
-      if (historicalAdapter)
-        await db
-          .insert(heartbeatRunEvents)
-          .values({
-            companyId,
-            agentId,
-            runId: previousRunId,
-            seq: 1,
-            eventType: "adapter.invoke",
-            payload: { adapterType: historicalAdapter },
-          });
       const [action] = await db
         .insert(issueRecoveryActions)
         .values({
@@ -1749,14 +1735,12 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
       status: "in_review",
       assigneeAgentId: ownerId,
     });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId: reviewerId,
-        status: "cancelled",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId: reviewerId,
+      status: "cancelled",
+    });
     const [action] = await db
       .insert(issueRecoveryActions)
       .values({
@@ -1778,14 +1762,12 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
     });
     const other = await seedCompanyAndAgent();
     const otherRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: otherRunId,
-        companyId: other.companyId,
-        agentId: other.agentId,
-        status: "cancelled",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: otherRunId,
+      companyId: other.companyId,
+      agentId: other.agentId,
+      status: "cancelled",
+    });
     await db
       .update(issueRecoveryActions)
       .set({ evidence: { runId: otherRunId } })

@@ -63,15 +63,13 @@ describe("remote connector lifecycle", () => {
         issuePrefix: `M${randomUUID().slice(0, 5)}`,
       })
       .returning();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: row.id,
-        principalType: "user",
-        principalId: actor.actorId,
-        status: "active",
-        membershipRole: "admin",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: row.id,
+      principalType: "user",
+      principalId: actor.actorId,
+      status: "active",
+      membershipRole: "admin",
+    });
     return row;
   }
   function remoteFixture() {

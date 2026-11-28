@@ -63,7 +63,11 @@ export function SetMyUserSecretDialog({
         : { value: value.trim() };
       if (existingSecret) {
         // A stored value already exists → rotate it in place.
-        return secretsApi.rotateMyUserSecret(companyId, existingSecret.id, payload);
+        return secretsApi.rotateMyUserSecret(
+          companyId,
+          existingSecret.id,
+          payload,
+        );
       }
       return secretsApi.createMyUserSecret(companyId, {
         definitionId: definition.id,
@@ -72,8 +76,12 @@ export function SetMyUserSecretDialog({
       });
     },
     onSuccess: (secret) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.secrets.myUserSecrets(companyId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.secrets.userDefinitions(companyId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.secrets.myUserSecrets(companyId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.secrets.userDefinitions(companyId),
+      });
       pushToast({
         title: existingSecret ? "Value updated" : "Value saved",
         body: definition?.name,
@@ -93,7 +101,9 @@ export function SetMyUserSecretDialog({
     },
   });
 
-  const canSave = isExternal ? externalRef.trim().length > 0 : value.trim().length > 0;
+  const canSave = isExternal
+    ? externalRef.trim().length > 0
+    : value.trim().length > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -106,8 +116,9 @@ export function SetMyUserSecretDialog({
           <DialogDescription>
             {definition ? (
               <>
-                This value is yours only. It is used when you are the user responsible for a run that
-                needs <span className="font-mono">{definition.key}</span>.
+                This value is yours only. It is used when you are the user
+                responsible for a run that needs{" "}
+                <span className="font-mono">{definition.key}</span>.
               </>
             ) : null}
           </DialogDescription>
@@ -116,18 +127,26 @@ export function SetMyUserSecretDialog({
         {definition ? (
           <div className="space-y-3">
             <div className="rounded-md border border-border bg-muted/20 p-3 text-xs">
-              <div className="font-medium text-foreground">{definition.name}</div>
+              <div className="font-medium text-foreground">
+                {definition.name}
+              </div>
               {definition.description ? (
-                <p className="mt-1 text-muted-foreground">{definition.description}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {definition.description}
+                </p>
               ) : null}
               {definition.usageGuidance ? (
-                <p className="mt-1 text-muted-foreground">{definition.usageGuidance}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {definition.usageGuidance}
+                </p>
               ) : null}
             </div>
 
             {isExternal ? (
               <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">External reference</label>
+                <label className="text-xs font-medium text-foreground">
+                  External reference
+                </label>
                 <Input
                   value={externalRef}
                   onChange={(event) => setExternalRef(event.target.value)}
@@ -136,13 +155,15 @@ export function SetMyUserSecretDialog({
                   autoFocus
                 />
                 <p className="text-(length:--text-micro) text-muted-foreground">
-                  Points at your own credential in the configured provider. Taskcore stores the
-                  reference, not the value.
+                  Points at your own credential in the configured provider.
+                  Taskcore stores the reference, not the value.
                 </p>
               </div>
             ) : (
               <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">Your value</label>
+                <label className="text-xs font-medium text-foreground">
+                  Your value
+                </label>
                 <Textarea
                   value={value}
                   onChange={(event) => setValue(event.target.value)}
@@ -151,7 +172,8 @@ export function SetMyUserSecretDialog({
                   autoFocus
                 />
                 <p className="text-(length:--text-micro) text-muted-foreground">
-                  Stored encrypted. Never shown back to anyone, including admins.
+                  Stored encrypted. Never shown back to anyone, including
+                  admins.
                 </p>
               </div>
             )}
@@ -161,11 +183,22 @@ export function SetMyUserSecretDialog({
         ) : null}
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={save.isPending}>
+          <Button
+            variant="ghost"
+            onClick={() => onOpenChange(false)}
+            disabled={save.isPending}
+          >
             Cancel
           </Button>
-          <Button onClick={() => save.mutate()} disabled={!canSave || save.isPending}>
-            {save.isPending ? "Saving…" : existingSecret ? "Update value" : "Save value"}
+          <Button
+            onClick={() => save.mutate()}
+            disabled={!canSave || save.isPending}
+          >
+            {save.isPending
+              ? "Saving…"
+              : existingSecret
+                ? "Update value"
+                : "Save value"}
           </Button>
         </DialogFooter>
       </DialogContent>

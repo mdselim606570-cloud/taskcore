@@ -299,13 +299,11 @@ describe("TaskcoreRunnerToolAuthority", () => {
     const otherCompanyId = randomUUID();
     const foreignChildId = randomUUID();
     const hiddenChildIds = Array.from({ length: 101 }, () => randomUUID());
-    await db
-      .insert(companies)
-      .values({
-        id: otherCompanyId,
-        name: "Other company",
-        issuePrefix: "OTHER",
-      });
+    await db.insert(companies).values({
+      id: otherCompanyId,
+      name: "Other company",
+      issuePrefix: "OTHER",
+    });
     await db.insert(issues).values([
       {
         id: completedChildId,
@@ -558,14 +556,12 @@ describe("TaskcoreRunnerToolAuthority", () => {
   it("dispatches cross-task Markdown documents that pass route validation and persist revisions", async () => {
     vi.stubEnv("TASKCORE_AGENT_JWT_SECRET", "document-test-secret");
     const taskId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: taskId,
-        companyId,
-        title: "Cross-task document target",
-        status: "todo",
-      });
+    await db.insert(issues).values({
+      id: taskId,
+      companyId,
+      title: "Cross-task document target",
+      status: "todo",
+    });
     const service = documentService(db);
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -1753,54 +1749,46 @@ describe("TaskcoreRunnerToolAuthority", () => {
     const issueId = "00000000-0000-4000-8000-000000000120";
     const runId = "00000000-0000-4000-8000-000000000121";
 
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Identity delegation",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        invocationSource: "assignment",
-        triggerDetail: "system",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Identity delegation",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
       .where(eq(issues.id, issueId));
-    await db
-      .insert(authUsers)
-      .values(
-        ["person-a", "person-b"].map((id) => ({
-          id,
-          name: id,
-          email: `${id}@example.test`,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })),
-      );
-    await db
-      .insert(companyMemberships)
-      .values(
-        ["person-a", "person-b"].map((principalId) => ({
-          companyId,
-          principalType: "user",
-          principalId,
-          status: "active",
-          membershipRole: "operator",
-        })),
-      );
+    await db.insert(authUsers).values(
+      ["person-a", "person-b"].map((id) => ({
+        id,
+        name: id,
+        email: `${id}@example.test`,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
+    );
+    await db.insert(companyMemberships).values(
+      ["person-a", "person-b"].map((principalId) => ({
+        companyId,
+        principalType: "user",
+        principalId,
+        status: "active",
+        membershipRole: "operator",
+      })),
+    );
     const origin = await initializeRunIdentity(db, {
       companyId,
       runId,

@@ -126,18 +126,14 @@ function instanceSettingsSeam(
   return {
     get:
       overrides.get ??
-      (vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: null,
-        }) as InstanceSettingsSeam["get"]),
+      (vi.fn().mockResolvedValue({
+        defaultEnvironmentId: null,
+      }) as InstanceSettingsSeam["get"]),
     update:
       overrides.update ??
-      (vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: "env-1",
-        }) as InstanceSettingsSeam["update"]),
+      (vi.fn().mockResolvedValue({
+        defaultEnvironmentId: "env-1",
+      }) as InstanceSettingsSeam["update"]),
   };
 }
 
@@ -580,11 +576,9 @@ describe("applyManagedEnvironments", () => {
 
   it("moves a local (or dangling) instance default onto the managed sandbox environment", async () => {
     const localDefault = instanceSettingsSeam({
-      get: vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: "env-local",
-        }) as InstanceSettingsSeam["get"],
+      get: vi.fn().mockResolvedValue({
+        defaultEnvironmentId: "env-local",
+      }) as InstanceSettingsSeam["get"],
     });
     const config = parsedConfig({
       features: { enableManagedSandboxOnly: true },
@@ -610,11 +604,9 @@ describe("applyManagedEnvironments", () => {
 
     // A default pointing at a deleted row is repaired the same way.
     const danglingDefault = instanceSettingsSeam({
-      get: vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: "env-gone",
-        }) as InstanceSettingsSeam["get"],
+      get: vi.fn().mockResolvedValue({
+        defaultEnvironmentId: "env-gone",
+      }) as InstanceSettingsSeam["get"],
     });
     await applyManagedEnvironments(noDb, config, {
       env: {},
@@ -660,11 +652,9 @@ describe("applyManagedEnvironments", () => {
       metadata: { managedByTaskcore: true, managedDefaultStamped: true },
     });
     const stamped = instanceSettingsSeam({
-      get: vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: "env-1",
-        }) as InstanceSettingsSeam["get"],
+      get: vi.fn().mockResolvedValue({
+        defaultEnvironmentId: "env-1",
+      }) as InstanceSettingsSeam["get"],
     });
     const stampedEnvironments = environmentsSeam({
       findManagedSandboxEnvironment: vi.fn().mockResolvedValue(stampedRow),
@@ -694,11 +684,9 @@ describe("applyManagedEnvironments", () => {
     // The tenant's own deliberate managed-row default (no stamp marker)
     // survives the mode turning off.
     const tenantManagedDefault = instanceSettingsSeam({
-      get: vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: "env-1",
-        }) as InstanceSettingsSeam["get"],
+      get: vi.fn().mockResolvedValue({
+        defaultEnvironmentId: "env-1",
+      }) as InstanceSettingsSeam["get"],
     });
     const unmarkedEnvironments = environmentsSeam({
       findManagedSandboxEnvironment: vi
@@ -719,11 +707,9 @@ describe("applyManagedEnvironments", () => {
 
   it("never overrides a tenant-chosen custom default environment", async () => {
     const instanceSettings = instanceSettingsSeam({
-      get: vi
-        .fn()
-        .mockResolvedValue({
-          defaultEnvironmentId: "env-ssh",
-        }) as InstanceSettingsSeam["get"],
+      get: vi.fn().mockResolvedValue({
+        defaultEnvironmentId: "env-ssh",
+      }) as InstanceSettingsSeam["get"],
     });
     const config = parsedConfig({
       features: { enableManagedSandboxOnly: true },

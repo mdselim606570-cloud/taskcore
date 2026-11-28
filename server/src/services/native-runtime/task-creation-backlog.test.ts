@@ -35,48 +35,40 @@ describe("runner backlog task creation", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Backlog",
-        issuePrefix: `B${companyId.slice(0, 6)}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Planner",
-        role: "ceo",
-        status: "active",
-        adapterType: "taskcore_runner",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Coordinate",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-        conversationAgentId: conversation ? agentId : null,
-        conversationUserId: conversation ? "operator" : null,
-        conversationState: conversation ? "active" : null,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        invocationSource: "assignment",
-        triggerDetail: "system",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Backlog",
+      issuePrefix: `B${companyId.slice(0, 6)}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Planner",
+      role: "ceo",
+      status: "active",
+      adapterType: "taskcore_runner",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Coordinate",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+      conversationAgentId: conversation ? agentId : null,
+      conversationUserId: conversation ? "operator" : null,
+      conversationState: conversation ? "active" : null,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -186,24 +178,20 @@ describe("runner backlog task creation", () => {
   it("creates and reassigns human tasks with company membership and retry checks", async () => {
     const f = await fixture(false),
       userId = randomUUID();
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Owner",
-        email: userId + "@test.example",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: f.companyId,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: "owner",
-        status: "active",
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Owner",
+      email: userId + "@test.example",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.insert(companyMemberships).values({
+      companyId: f.companyId,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: "owner",
+      status: "active",
+    });
     const call = {
       tool: "create_task",
       callId: "hello-owner",
@@ -333,18 +321,16 @@ describe("runner backlog task creation", () => {
       ).resolves.toEqual(receipt);
 
       const replacement = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: replacement,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-          runtimeMode: "native",
-          nativeIssueId: f.issueId,
-          invocationSource: "assignment",
-          triggerDetail: "system",
-        });
+      await db.insert(heartbeatRuns).values({
+        id: replacement,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+        runtimeMode: "native",
+        nativeIssueId: f.issueId,
+        invocationSource: "assignment",
+        triggerDetail: "system",
+      });
       await db
         .update(issues)
         .set({ executionRunId: replacement })
@@ -378,14 +364,12 @@ describe("runner backlog task creation", () => {
     async (status) => {
       const f = await fixture(true);
       const blockerId = randomUUID();
-      await db
-        .insert(issues)
-        .values({
-          id: blockerId,
-          companyId: f.companyId,
-          title: "Prerequisite",
-          status,
-        });
+      await db.insert(issues).values({
+        id: blockerId,
+        companyId: f.companyId,
+        title: "Prerequisite",
+        status,
+      });
       const receipt = (await f.authority.execute({
         tool: "create_task",
         callId: "held",

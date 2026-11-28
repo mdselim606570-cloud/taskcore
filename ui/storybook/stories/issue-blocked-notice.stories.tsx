@@ -13,7 +13,8 @@ import {
 // notice copy can be reviewed at a glance.
 
 function blocker(
-  overrides: Partial<IssueRelationIssueSummary> & Pick<IssueRelationIssueSummary, "id" | "identifier" | "title" | "status">,
+  overrides: Partial<IssueRelationIssueSummary> &
+    Pick<IssueRelationIssueSummary, "id" | "identifier" | "title" | "status">,
 ): IssueRelationIssueSummary {
   return {
     priority: "medium",
@@ -23,10 +24,18 @@ function blocker(
   } as IssueRelationIssueSummary;
 }
 
-function Frame({ label, children }: { label: string; children: React.ReactNode }) {
+function Frame({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="mx-auto max-w-[640px] space-y-2 p-6">
-      <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-xs uppercase tracking-wide text-muted-foreground">
+        {label}
+      </div>
       {children}
     </div>
   );
@@ -137,22 +146,38 @@ export const TaskChatLiveWorkRows: Story = {
       status: "in_progress",
       assigneeAgentId: "agent-3",
     });
-    const liveWork = resolveTaskChatLiveWork([
-      blocker({ id: "b1", identifier: "PAP-601", title: "Run the guarded cutover", status: "done" }),
-      blocker({
-        id: "b2",
-        identifier: "PAP-602",
-        title: "Verify the live projection",
-        status: "in_progress",
-        assigneeAgentId: "agent-2",
-        terminalBlockers: [terminal],
-      }),
-      blocker({ id: "b3", identifier: "PAP-604", title: "Complete final QA", status: "todo" }),
-    ], new Set(["b2", "t1"]), terminal);
+    const liveWork = resolveTaskChatLiveWork(
+      [
+        blocker({
+          id: "b1",
+          identifier: "PAP-601",
+          title: "Run the guarded cutover",
+          status: "done",
+        }),
+        blocker({
+          id: "b2",
+          identifier: "PAP-602",
+          title: "Verify the live projection",
+          status: "in_progress",
+          assigneeAgentId: "agent-2",
+          terminalBlockers: [terminal],
+        }),
+        blocker({
+          id: "b3",
+          identifier: "PAP-604",
+          title: "Complete final QA",
+          status: "todo",
+        }),
+      ],
+      new Set(["b2", "t1"]),
+      terminal,
+    );
 
     return (
       <Frame label="Task chat · compact ordered live-work links">
-        {liveWork ? <TaskChatLiveWorkLinks placement="top" liveWork={liveWork} /> : null}
+        {liveWork ? (
+          <TaskChatLiveWorkLinks placement="top" liveWork={liveWork} />
+        ) : null}
       </Frame>
     );
   },
@@ -167,8 +192,18 @@ export const RuleCMultipleBlockers: Story = {
         issueStatus="blocked"
         agentName="CodexCoder"
         blockers={[
-          blocker({ id: "b1", identifier: "PAP-501", title: "First dependency", status: "in_progress" }),
-          blocker({ id: "b2", identifier: "PAP-502", title: "Second dependency", status: "todo" }),
+          blocker({
+            id: "b1",
+            identifier: "PAP-501",
+            title: "First dependency",
+            status: "in_progress",
+          }),
+          blocker({
+            id: "b2",
+            identifier: "PAP-502",
+            title: "Second dependency",
+            status: "todo",
+          }),
         ]}
       />
     </Frame>
@@ -179,7 +214,12 @@ export const BlockedNoUnresolvedBlockers: Story = {
   name: "Rule B path · blocked, no unresolved blockers",
   render: () => (
     <Frame label="Blocked · all blocker edges done/absent — a message WILL move it back to todo">
-      <IssueBlockedNotice issueId="issue-4" issueStatus="blocked" agentName="CodexCoder" blockers={[]} />
+      <IssueBlockedNotice
+        issueId="issue-4"
+        issueStatus="blocked"
+        agentName="CodexCoder"
+        blockers={[]}
+      />
     </Frame>
   ),
 };
@@ -193,7 +233,12 @@ export const InProgressWithBlocker: Story = {
         issueStatus="in_progress"
         agentName="CodexCoder"
         blockers={[
-          blocker({ id: "b1", identifier: "PAP-800", title: "Dependency", status: "in_progress" }),
+          blocker({
+            id: "b1",
+            identifier: "PAP-800",
+            title: "Dependency",
+            status: "in_progress",
+          }),
         ]}
       />
     </Frame>

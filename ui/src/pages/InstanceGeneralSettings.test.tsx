@@ -17,8 +17,12 @@ const mockNavigateTopLevel = vi.hoisted(() => vi.fn());
 
 vi.mock("@/api/auth", () => ({ authApi: mockAuthApi }));
 vi.mock("@/api/health", () => ({ healthApi: mockHealthApi }));
-vi.mock("@/api/instanceSettings", () => ({ instanceSettingsApi: mockInstanceSettingsApi }));
-vi.mock("@/lib/browserNavigation", () => ({ navigateTopLevel: mockNavigateTopLevel }));
+vi.mock("@/api/instanceSettings", () => ({
+  instanceSettingsApi: mockInstanceSettingsApi,
+}));
+vi.mock("@/lib/browserNavigation", () => ({
+  navigateTopLevel: mockNavigateTopLevel,
+}));
 vi.mock("../context/BreadcrumbContext", () => ({
   useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }),
 }));
@@ -54,7 +58,9 @@ describe("InstanceGeneralSettings sign-out", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = null;
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     mockInstanceSettingsApi.getGeneral.mockResolvedValue({
       censorUsernameInLogs: false,
       feedbackDataSharingPreference: "not_allowed",
@@ -71,7 +77,9 @@ describe("InstanceGeneralSettings sign-out", () => {
     vi.clearAllMocks();
   });
 
-  async function renderPage(health: typeof SELF_HOSTED_HEALTH | typeof CLOUD_HEALTH) {
+  async function renderPage(
+    health: typeof SELF_HOSTED_HEALTH | typeof CLOUD_HEALTH,
+  ) {
     mockHealthApi.get.mockResolvedValue(health);
     queryClient.setQueryData(queryKeys.health, health);
     root = createRoot(container);
@@ -82,13 +90,16 @@ describe("InstanceGeneralSettings sign-out", () => {
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.textContent).toContain("Deployment and auth"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Deployment and auth"),
+    );
     expect(container.querySelector('[data-slot="card"]')).toBeNull();
   }
 
   function signOutButton() {
-    return Array.from(container.querySelectorAll("button"))
-      .find((button) => button.textContent?.trim() === "Sign out");
+    return Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Sign out",
+    );
   }
 
   it("uses the Cloud-managed top-level logout without calling local auth", async () => {
@@ -104,7 +115,9 @@ describe("InstanceGeneralSettings sign-out", () => {
   it("keeps authenticated self-hosted sign-out local and drops the account caches", async () => {
     const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
     await renderPage(SELF_HOSTED_HEALTH);
-    queryClient.setQueryData(queryKeys.auth.session, { session: { id: "session-1" } });
+    queryClient.setQueryData(queryKeys.auth.session, {
+      session: { id: "session-1" },
+    });
     queryClient.setQueryData(queryKeys.companies.all, {
       companies: [{ id: "company-a", name: "Account A Co" }],
       unauthorized: false,
@@ -120,13 +133,19 @@ describe("InstanceGeneralSettings sign-out", () => {
     );
     expect(queryClient.getQueryData(queryKeys.companies.all)).toBeUndefined();
     // Health describes the instance, so it is refreshed rather than dropped.
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.health });
-    expect(queryClient.getQueryData(queryKeys.health)).toEqual(SELF_HOSTED_HEALTH);
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: queryKeys.health,
+    });
+    expect(queryClient.getQueryData(queryKeys.health)).toEqual(
+      SELF_HOSTED_HEALTH,
+    );
     expect(mockNavigateTopLevel).not.toHaveBeenCalled();
   });
 
   it("shows a current sign-out failure instead of a stale settings error", async () => {
-    mockInstanceSettingsApi.updateGeneral.mockRejectedValue(new Error("Settings update failed"));
+    mockInstanceSettingsApi.updateGeneral.mockRejectedValue(
+      new Error("Settings update failed"),
+    );
     mockAuthApi.signOut.mockRejectedValue(new Error("Sign-out request failed"));
     await renderPage(SELF_HOSTED_HEALTH);
 
@@ -134,11 +153,15 @@ describe("InstanceGeneralSettings sign-out", () => {
       '[aria-label="Toggle username log censoring"]',
     );
     flushSync(() => censorToggle?.click());
-    await vi.waitFor(() => expect(container.textContent).toContain("Settings update failed"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Settings update failed"),
+    );
 
     flushSync(() => signOutButton()?.click());
 
-    await vi.waitFor(() => expect(container.textContent).toContain("Sign-out request failed"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Sign-out request failed"),
+    );
     expect(container.textContent).not.toContain("Settings update failed");
   });
 
@@ -147,23 +170,30 @@ describe("InstanceGeneralSettings sign-out", () => {
     await renderPage(SELF_HOSTED_HEALTH);
 
     flushSync(() => signOutButton()?.click());
-    await vi.waitFor(() => expect(container.textContent).toContain("Sign-out request failed"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Sign-out request failed"),
+    );
 
     const censorToggle = container.querySelector<HTMLButtonElement>(
       '[aria-label="Toggle username log censoring"]',
     );
     flushSync(() => censorToggle?.click());
 
-    await vi.waitFor(() => expect(mockInstanceSettingsApi.updateGeneral).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(container.textContent).not.toContain("Sign-out request failed"));
+    await vi.waitFor(() =>
+      expect(mockInstanceSettingsApi.updateGeneral).toHaveBeenCalledOnce(),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).not.toContain("Sign-out request failed"),
+    );
   });
 
   it("disables settings changes while sign-out is pending", async () => {
     let resolveSignOut: ((result: { success: boolean }) => void) | undefined;
     mockAuthApi.signOut.mockImplementation(
-      () => new Promise<{ success: boolean }>((resolve) => {
-        resolveSignOut = resolve;
-      }),
+      () =>
+        new Promise<{ success: boolean }>((resolve) => {
+          resolveSignOut = resolve;
+        }),
     );
     await renderPage(SELF_HOSTED_HEALTH);
 
@@ -184,9 +214,10 @@ describe("InstanceGeneralSettings sign-out", () => {
   it("disables sign-out while a settings update is pending", async () => {
     let resolveSettings: (() => void) | undefined;
     mockInstanceSettingsApi.updateGeneral.mockImplementation(
-      () => new Promise<void>((resolve) => {
-        resolveSettings = resolve;
-      }),
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSettings = resolve;
+        }),
     );
     await renderPage(SELF_HOSTED_HEALTH);
 
@@ -194,7 +225,9 @@ describe("InstanceGeneralSettings sign-out", () => {
       '[aria-label="Toggle username log censoring"]',
     );
     flushSync(() => censorToggle?.click());
-    await vi.waitFor(() => expect(mockInstanceSettingsApi.updateGeneral).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(mockInstanceSettingsApi.updateGeneral).toHaveBeenCalledOnce(),
+    );
 
     expect(signOutButton()?.disabled).toBe(true);
     flushSync(() => signOutButton()?.click());
@@ -214,7 +247,9 @@ describe("InstanceGeneralSettings operator-hidden sections", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = null;
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     mockInstanceSettingsApi.getGeneral.mockResolvedValue({
       censorUsernameInLogs: false,
       feedbackDataSharingPreference: "not_allowed",
@@ -240,7 +275,9 @@ describe("InstanceGeneralSettings operator-hidden sections", () => {
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.textContent).toContain("Backup retention"));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Backup retention"),
+    );
   }
 
   it("hides an operator-hidden field-backed section and a UI-only section", async () => {

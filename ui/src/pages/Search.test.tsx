@@ -79,7 +79,10 @@ vi.mock("../api/auth", () => ({
 }));
 
 vi.mock("@/lib/router", async () => {
-  const actual = await vi.importActual<typeof import("react-router-dom")>("react-router-dom");
+  const actual =
+    await vi.importActual<typeof import("react-router-dom")>(
+      "react-router-dom",
+    );
   return {
     ...actual,
     useNavigate: () => navigateMock,
@@ -91,7 +94,9 @@ vi.mock("../components/StatusIcon", () => ({
 }));
 
 vi.mock("../components/StatusBadge", () => ({
-  StatusBadge: ({ status }: { status: string }) => <span data-status-badge={status}>{status}</span>,
+  StatusBadge: ({ status }: { status: string }) => (
+    <span data-status-badge={status}>{status}</span>
+  ),
 }));
 
 vi.mock("../components/Identity", () => ({
@@ -120,7 +125,11 @@ async function waitForAssertion(assertion: () => void, attempts = 50) {
   throw lastError;
 }
 
-function renderSearch(initialPath: string, container: HTMLDivElement, node?: ReactNode) {
+function renderSearch(
+  initialPath: string,
+  container: HTMLDivElement,
+  node?: ReactNode,
+) {
   const root = createRoot(container);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -147,13 +156,15 @@ describe("buildSearchUrl", () => {
   });
 
   it("clears q when empty and omits scope when scope=all", () => {
-    expect(buildSearchUrl("http://x/search?q=stale&scope=issues", "", "all")).toBe("/search");
+    expect(
+      buildSearchUrl("http://x/search?q=stale&scope=issues", "", "all"),
+    ).toBe("/search");
   });
 
   it("preserves the existing pathname and hash", () => {
-    expect(buildSearchUrl("http://x/PAP/search?q=x#anchor", "y", "issues")).toBe(
-      "/PAP/search?q=y&scope=issues#anchor",
-    );
+    expect(
+      buildSearchUrl("http://x/PAP/search?q=x#anchor", "y", "issues"),
+    ).toBe("/PAP/search?q=y&scope=issues#anchor");
   });
 });
 
@@ -174,7 +185,10 @@ describe("Search page", () => {
     agentsApiMock.list.mockResolvedValue([]);
     projectsApiMock.list.mockResolvedValue([]);
     issuesApiMock.listLabels.mockResolvedValue([]);
-    authApiMock.getSession.mockResolvedValue({ user: { id: "user-1" }, session: { userId: "user-1" } });
+    authApiMock.getSession.mockResolvedValue({
+      user: { id: "user-1" },
+      session: { userId: "user-1" },
+    });
     window.localStorage.clear();
   });
 
@@ -190,7 +204,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 1, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 1,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -263,29 +284,74 @@ describe("Search page", () => {
     });
   });
 
-  it.each(["relevance", "updated"])("preserves server %s order across result sources", async (sort) => {
-    const results = ["document", "title", "comment"].map((field, index) => ({
-      id: `rank-${index}`, type: "issue", score: 300 - index,
-      title: `Rank ${index}`, href: `/PAP/issues/rank-${index}`,
-      matchedFields: [field], sourceLabel: field, snippet: field,
-      snippets: [{ field, label: field, text: field, highlights: [] }],
-      updatedAt: "2026-01-01T00:00:00.000Z",
-      issue: { id: `rank-${index}`, identifier: `RANK-${index}`, title: `Rank ${index}`,
-        status: "todo", priority: "medium", assigneeAgentId: null, assigneeUserId: null,
-        projectId: null, updatedAt: "2026-01-01T00:00:00.000Z" },
-    }));
-    searchApiMock.search.mockResolvedValue({ query: "rank", normalizedQuery: "rank", scope: "all",
-      sort, limit: 20, offset: 0, hasMore: false, zeroResults: null, results,
-      countsByType: { issue: 1, comment: 1, document: 1, artifact: 0, agent: 0, project: 0 },
-      filterOptionCounts: { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} },
-    });
-    const { root } = renderSearch(`/search?q=rank&sort=${sort}`, container);
-    await waitForAssertion(() => {
-      const links = Array.from(container.querySelectorAll('[data-testid="search-results"] a[data-result-type]'));
-      expect(links.map((link) => link.getAttribute("href"))).toEqual(results.map((result) => result.href));
-    });
-    flushSync(() => root.unmount());
-  });
+  it.each(["relevance", "updated"])(
+    "preserves server %s order across result sources",
+    async (sort) => {
+      const results = ["document", "title", "comment"].map((field, index) => ({
+        id: `rank-${index}`,
+        type: "issue",
+        score: 300 - index,
+        title: `Rank ${index}`,
+        href: `/PAP/issues/rank-${index}`,
+        matchedFields: [field],
+        sourceLabel: field,
+        snippet: field,
+        snippets: [{ field, label: field, text: field, highlights: [] }],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        issue: {
+          id: `rank-${index}`,
+          identifier: `RANK-${index}`,
+          title: `Rank ${index}`,
+          status: "todo",
+          priority: "medium",
+          assigneeAgentId: null,
+          assigneeUserId: null,
+          projectId: null,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      }));
+      searchApiMock.search.mockResolvedValue({
+        query: "rank",
+        normalizedQuery: "rank",
+        scope: "all",
+        sort,
+        limit: 20,
+        offset: 0,
+        hasMore: false,
+        zeroResults: null,
+        results,
+        countsByType: {
+          issue: 1,
+          comment: 1,
+          document: 1,
+          artifact: 0,
+          agent: 0,
+          project: 0,
+        },
+        filterOptionCounts: {
+          status: {},
+          priority: {},
+          assigneeAgentId: {},
+          assigneeUserId: {},
+          projectId: {},
+          labelId: {},
+          updatedWithin: {},
+        },
+      });
+      const { root } = renderSearch(`/search?q=rank&sort=${sort}`, container);
+      await waitForAssertion(() => {
+        const links = Array.from(
+          container.querySelectorAll(
+            '[data-testid="search-results"] a[data-result-type]',
+          ),
+        );
+        expect(links.map((link) => link.getAttribute("href"))).toEqual(
+          results.map((result) => result.href),
+        );
+      });
+      flushSync(() => root.unmount());
+    },
+  );
 
   it("renders artifact search results in the company search surface", async () => {
     searchApiMock.search.mockResolvedValueOnce({
@@ -295,7 +361,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 1, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 1,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -342,7 +415,10 @@ describe("Search page", () => {
       ],
     });
 
-    const { root } = renderSearch("/search?q=launch+brief&scope=artifacts", container);
+    const { root } = renderSearch(
+      "/search?q=launch+brief&scope=artifacts",
+      container,
+    );
 
     await waitForAssertion(() => {
       expect(searchApiMock.search).toHaveBeenCalledWith("company-1", {
@@ -371,7 +447,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 1, document: 1, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 1,
+        document: 1,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -452,8 +535,14 @@ describe("Search page", () => {
     const { root } = renderSearch("/search?q=needle", container);
 
     await waitForAssertion(() => {
-      expect(container.querySelector('a[href="/PAP/issues/PAP-77#comment-comment-77"]')).not.toBeNull();
-      expect(container.querySelector('a[href="/PAP/issues/PAP-78#document-plan"]')).not.toBeNull();
+      expect(
+        container.querySelector(
+          'a[href="/PAP/issues/PAP-77#comment-comment-77"]',
+        ),
+      ).not.toBeNull();
+      expect(
+        container.querySelector('a[href="/PAP/issues/PAP-78#document-plan"]'),
+      ).not.toBeNull();
       expect(container.textContent).toContain("Comment");
       expect(container.textContent).toContain("Doc");
       expect(container.querySelectorAll("mark")).toHaveLength(2);
@@ -470,7 +559,9 @@ describe("Search page", () => {
     const { root } = renderSearch("/search?q=slow", container);
 
     await waitForAssertion(() => {
-      expect(container.querySelector('[data-testid="search-loading"]')?.textContent).toContain("slow");
+      expect(
+        container.querySelector('[data-testid="search-loading"]')?.textContent,
+      ).toContain("slow");
     });
 
     flushSync(() => {
@@ -479,7 +570,9 @@ describe("Search page", () => {
   });
 
   it("renders the explicit error state with retry and fallback actions", async () => {
-    searchApiMock.search.mockRejectedValueOnce(Object.assign(new Error("Search failed"), { status: 500 }));
+    searchApiMock.search.mockRejectedValueOnce(
+      Object.assign(new Error("Search failed"), { status: 500 }),
+    );
 
     const { root } = renderSearch("/search?q=broken", container);
 
@@ -503,7 +596,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -520,7 +620,9 @@ describe("Search page", () => {
 
     const { root } = renderSearch("/search", container);
 
-    const input = container.querySelector('input[aria-label="Search query"]') as HTMLInputElement;
+    const input = container.querySelector(
+      'input[aria-label="Search query"]',
+    ) as HTMLInputElement;
     expect(input).not.toBeNull();
 
     flushSync(() => {
@@ -558,7 +660,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 1, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 1,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -607,7 +716,9 @@ describe("Search page", () => {
     const { root } = renderSearch("/search?q=PAP-3366", container);
 
     await waitForAssertion(() => {
-      expect(navigateMock).toHaveBeenCalledWith("/PAP/issues/PAP-3366", { replace: true });
+      expect(navigateMock).toHaveBeenCalledWith("/PAP/issues/PAP-3366", {
+        replace: true,
+      });
     });
 
     flushSync(() => {
@@ -623,7 +734,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -659,7 +777,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -674,7 +799,10 @@ describe("Search page", () => {
       results: [],
     });
 
-    const { root } = renderSearch("/search?q=auth&status=todo&updatedWithin=7d", container);
+    const { root } = renderSearch(
+      "/search?q=auth&status=todo&updatedWithin=7d",
+      container,
+    );
 
     await waitForAssertion(() => {
       expect(searchApiMock.search).toHaveBeenCalledWith("company-1", {
@@ -704,7 +832,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -720,10 +855,15 @@ describe("Search page", () => {
     });
 
     const { root } = renderSearch("/search", container);
-    const input = container.querySelector('input[aria-label="Search query"]') as HTMLInputElement;
+    const input = container.querySelector(
+      'input[aria-label="Search query"]',
+    ) as HTMLInputElement;
 
     flushSync(() => {
-      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const nativeSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
       nativeSetter.call(input, "auth status:blocked");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -752,8 +892,13 @@ describe("Search page", () => {
     searchApiMock.search.mockResolvedValue(emptyResponse());
 
     const { root } = renderSearch("/search", container);
-    const input = container.querySelector('input[aria-label="Search query"]') as HTMLInputElement;
-    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const input = container.querySelector(
+      'input[aria-label="Search query"]',
+    ) as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
 
     flushSync(() => {
       nativeSetter.call(input, "auth status:blocked");
@@ -791,8 +936,13 @@ describe("Search page", () => {
     searchApiMock.search.mockResolvedValue(emptyResponse());
 
     const { root } = renderSearch("/search", container);
-    const input = container.querySelector('input[aria-label="Search query"]') as HTMLInputElement;
-    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const input = container.querySelector(
+      'input[aria-label="Search query"]',
+    ) as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
 
     flushSync(() => {
       nativeSetter.call(input, "auth status:blocked");
@@ -812,7 +962,9 @@ describe("Search page", () => {
     const removeButton = await (async () => {
       let button: HTMLButtonElement | null = null;
       await waitForAssertion(() => {
-        button = container.querySelector<HTMLButtonElement>('button[aria-label="Remove filter Status: Blocked"]');
+        button = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove filter Status: Blocked"]',
+        );
         expect(button).not.toBeNull();
       });
       return button!;
@@ -843,7 +995,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -859,30 +1018,43 @@ describe("Search page", () => {
     });
 
     const { root } = renderSearch("/search", container);
-    const input = container.querySelector('input[aria-label="Search query"]') as HTMLInputElement;
+    const input = container.querySelector(
+      'input[aria-label="Search query"]',
+    ) as HTMLInputElement;
     expect(input).not.toBeNull();
 
     flushSync(() => {
       input.focus();
-      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const nativeSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
       nativeSetter.call(input, "auth sta");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
     let suggestionButton: HTMLButtonElement | null = null;
     await waitForAssertion(() => {
-      const suggestions = container.querySelector('[data-testid="search-operator-suggestions"]');
+      const suggestions = container.querySelector(
+        '[data-testid="search-operator-suggestions"]',
+      );
       expect(suggestions).not.toBeNull();
       expect(suggestions!.textContent).toContain("status:todo");
       expect(suggestions!.textContent).toContain("status:blocked");
       expect(suggestions!.textContent).not.toContain("assignee:me");
-      suggestionButton = container.querySelector('button[aria-label="Insert operator status:todo"]');
+      suggestionButton = container.querySelector(
+        'button[aria-label="Insert operator status:todo"]',
+      );
       expect(suggestionButton).not.toBeNull();
     });
 
     flushSync(() => {
-      suggestionButton!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      suggestionButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      suggestionButton!.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true }),
+      );
+      suggestionButton!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
 
     await waitForAssertion(() => {
@@ -902,7 +1074,14 @@ describe("Search page", () => {
       limit: 20,
       offset: 0,
       sort: "relevance",
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
+      countsByType: {
+        issue: 0,
+        comment: 0,
+        document: 0,
+        artifact: 0,
+        agent: 0,
+        project: 0,
+      },
       filterOptionCounts: {
         status: {},
         priority: {},
@@ -962,7 +1141,9 @@ describe("Search page", () => {
     const removeButton = await (async () => {
       let button: HTMLButtonElement | null = null;
       await waitForAssertion(() => {
-        button = container.querySelector<HTMLButtonElement>('button[aria-label="Remove filter Status: Todo"]');
+        button = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove filter Status: Todo"]',
+        );
         expect(button).not.toBeNull();
       });
       return button!;
@@ -989,7 +1170,12 @@ describe("Search page", () => {
         zeroResults: {
           unfilteredTotal: 12,
           loosenSuggestions: [
-            { filter: "status", values: ["done"], resultCount: 12, additionalCount: 12 },
+            {
+              filter: "status",
+              values: ["done"],
+              resultCount: 12,
+              additionalCount: 12,
+            },
           ],
         },
       }),
@@ -998,7 +1184,9 @@ describe("Search page", () => {
     const { root } = renderSearch("/search?q=auth&status=done", container);
 
     await waitForAssertion(() => {
-      expect(container.querySelector('[data-testid="search-zero-results-recovery"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="search-zero-results-recovery"]'),
+      ).not.toBeNull();
       expect(container.textContent).toContain("No results with these filters");
       expect(container.textContent).toContain("12 results match");
       expect(container.textContent).toContain("Loosen a filter");
@@ -1010,5 +1198,4 @@ describe("Search page", () => {
       root.unmount();
     });
   });
-
 });

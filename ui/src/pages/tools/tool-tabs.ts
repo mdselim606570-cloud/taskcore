@@ -1,9 +1,4 @@
-import {
-  ClipboardPaste,
-  FlaskConical,
-  Layers,
-  Network,
-} from "lucide-react";
+import { ClipboardPaste, FlaskConical, Layers, Network } from "lucide-react";
 
 /**
  * The Advanced door is mounted under `/apps/advanced` (PAP-10862, plan D8).

@@ -6,10 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolsAccess } from "./ToolsAccess";
 
 const mockParams = vi.hoisted(() => ({ tab: undefined as string | undefined }));
-const navigateMock = vi.hoisted(() => vi.fn(({ to }: { to: string }) => <div data-navigate={to} />));
+const navigateMock = vi.hoisted(() =>
+  vi.fn(({ to }: { to: string }) => <div data-navigate={to} />),
+);
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ children, to }: { children: React.ReactNode; to: string }) => <a href={to}>{children}</a>,
+  Link: ({ children, to }: { children: React.ReactNode; to: string }) => (
+    <a href={to}>{children}</a>
+  ),
   Navigate: (props: { to: string; replace?: boolean }) => navigateMock(props),
   useParams: () => mockParams,
 }));
@@ -80,7 +84,9 @@ describe("ToolsAccess", () => {
       mockParams.tab = tab;
       await render();
 
-      expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/apps", replace: true }));
+      expect(navigateMock).toHaveBeenCalledWith(
+        expect.objectContaining({ to: "/apps", replace: true }),
+      );
     },
   );
 
@@ -92,7 +98,9 @@ describe("ToolsAccess", () => {
     mockParams.tab = tab;
     await render();
 
-    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: target, replace: true }));
+    expect(navigateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ to: target, replace: true }),
+    );
   });
 
   it("uses Paste a config as the only advanced setup page", async () => {
@@ -100,21 +108,25 @@ describe("ToolsAccess", () => {
 
     expect(container.textContent).toContain("Paste tab");
     expect(container.textContent).not.toContain("Run your own");
-    expect(container.querySelector('a[href="/apps/advanced/paste-config"]')).toBeTruthy();
+    expect(
+      container.querySelector('a[href="/apps/advanced/paste-config"]'),
+    ).toBeTruthy();
   });
 
   it("uses Profiles as the developer entry point without a second page shell", async () => {
     await render();
 
-    expect(container.querySelector('a[href="/apps/advanced/profiles"]')?.textContent).toContain(
-      "Open developer tools",
-    );
+    expect(
+      container.querySelector('a[href="/apps/advanced/profiles"]')?.textContent,
+    ).toContain("Open developer tools");
 
     mockParams.tab = "profiles";
     await render();
 
     expect(container.textContent).not.toContain("Developer tools");
     expect(container.textContent).toContain("Tool profiles");
-    expect(container.firstElementChild?.classList.contains("max-w-5xl")).toBe(true);
+    expect(container.firstElementChild?.classList.contains("max-w-5xl")).toBe(
+      true,
+    );
   });
 });

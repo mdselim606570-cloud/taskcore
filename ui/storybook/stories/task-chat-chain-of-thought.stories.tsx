@@ -4,7 +4,10 @@ import { TaskChatBubble } from "@/components/task-chat/TaskChatBubble";
 import { TaskChatRunnerTurn } from "@/components/task-chat/TaskChatRunnerTurn";
 import { TaskChatStatusPill } from "@/components/task-chat/TaskChatStatusPill";
 import { commentsToTaskChatItems } from "@/components/task-chat/task-chat-adapter";
-import type { TaskChatItem, TaskChatMessageItem } from "@/components/task-chat/task-chat-model";
+import type {
+  TaskChatItem,
+  TaskChatMessageItem,
+} from "@/components/task-chat/task-chat-model";
 import type { IssueChatComment } from "@/lib/issue-chat-messages";
 
 const runningItemSteps: TaskChatItem[][] = [
@@ -58,7 +61,8 @@ const runningItemSteps: TaskChatItem[][] = [
       kind: "tool",
       name: "Bash",
       rawName: "bash",
-      target: "pnpm exec vitest run ui/src/components/task-chat/TaskChatRunnerTurn.test.tsx --runInBand",
+      target:
+        "pnpm exec vitest run ui/src/components/task-chat/TaskChatRunnerTurn.test.tsx --runInBand",
       status: "in_progress",
     },
   ],

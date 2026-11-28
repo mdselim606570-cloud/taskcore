@@ -35,7 +35,9 @@ describe("InviteUxLab", () => {
       root.render(<InviteUxLab />);
     });
 
-    expect(container.textContent).toContain("Invite and signup UX review surface");
+    expect(container.textContent).toContain(
+      "Invite and signup UX review surface",
+    );
     expect(container.textContent).toContain("/tests/ux/invites");
     expect(container.textContent).toContain("Landing state coverage");
     expect(container.textContent).toContain("Split-screen invite flows");

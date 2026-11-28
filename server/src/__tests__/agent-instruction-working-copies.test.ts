@@ -53,15 +53,13 @@ describe("registered run instruction copies", () => {
   });
   async function run() {
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     return (await copies.prepare({
       legacy: true,
       ...target(),
@@ -99,40 +97,34 @@ describe("registered run instruction copies", () => {
     companyId = randomUUID();
     agentId = randomUUID();
     userId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Instruction tests",
-        issuePrefix: randomUUID().slice(0, 8),
-      });
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Editor",
-        email: `${userId}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Instruction tests",
+      issuePrefix: randomUUID().slice(0, 8),
+    });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Editor",
+      email: `${userId}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     root = resolveManagedInstructionsRoot({
       ...target(),
       id: agentId,
       name: "Target",
       adapterConfig: {},
     });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Target",
-        adapterConfig: {
-          instructionsBundleMode: "managed",
-          instructionsRootPath: root,
-          instructionsEntryFile: entryFile,
-        },
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Target",
+      adapterConfig: {
+        instructionsBundleMode: "managed",
+        instructionsRootPath: root,
+        instructionsEntryFile: entryFile,
+      },
+    });
     await db.insert(companyMemberships).values([
       {
         companyId,
@@ -147,15 +139,13 @@ describe("registered run instruction copies", () => {
         membershipRole: "member",
       },
     ]);
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId,
-        principalType: "user",
-        principalId: userId,
-        permissionKey: "agents:configure",
-        scope: { agentIds: [agentId] },
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId,
+      principalType: "user",
+      principalId: userId,
+      permissionKey: "agents:configure",
+      scope: { agentIds: [agentId] },
+    });
     await fs.mkdir(path.dirname(path.join(root, entryFile)), {
       recursive: true,
     });
@@ -780,15 +770,13 @@ describe("registered run instruction copies", () => {
       "fixture",
     ]);
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     const copy = (await copies.prepare({
       legacy: true,
       ...target(),

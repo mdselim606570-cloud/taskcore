@@ -62,53 +62,43 @@ describeEmbeddedPostgres("agent service clearError", () => {
       instructionsFilePath: "/tmp/runner-conversion/AGENTS.md",
       env: { TEST_KEY: { type: "plain", value: "kept" } },
     };
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Conversion",
-        issuePrefix: `T${companyId.slice(0, 6).toUpperCase()}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Claude QA",
-        role: "engineer",
-        adapterType: "claude_local",
-        adapterConfig: config,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        status: "succeeded",
-        resultJson: { summary: "history stays" },
-      });
-    await db
-      .insert(agentTaskSessions)
-      .values({
-        companyId,
-        agentId,
-        adapterType: "claude_local",
-        taskKey: "issue:test",
-        sessionDisplayId: "old-session",
-        lastRunId: runId,
-      });
-    await db
-      .insert(agentRuntimeState)
-      .values({
-        companyId,
-        agentId,
-        adapterType: "claude_local",
-        sessionId: "old-session",
-        stateJson: { old: true },
-        lastRunId: runId,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Conversion",
+      issuePrefix: `T${companyId.slice(0, 6).toUpperCase()}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Claude QA",
+      role: "engineer",
+      adapterType: "claude_local",
+      adapterConfig: config,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      status: "succeeded",
+      resultJson: { summary: "history stays" },
+    });
+    await db.insert(agentTaskSessions).values({
+      companyId,
+      agentId,
+      adapterType: "claude_local",
+      taskKey: "issue:test",
+      sessionDisplayId: "old-session",
+      lastRunId: runId,
+    });
+    await db.insert(agentRuntimeState).values({
+      companyId,
+      agentId,
+      adapterType: "claude_local",
+      sessionId: "old-session",
+      stateJson: { old: true },
+      lastRunId: runId,
+    });
     const updated = await agentService(db).update(agentId, {
       adapterType: "taskcore_runner",
       adapterConfig: {

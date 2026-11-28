@@ -89,23 +89,19 @@ describeEmbeddedPostgres("activity service", () => {
     async (workMode) => {
       const companyId = randomUUID();
       const agentId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Mode fixture",
-          issuePrefix: `M${companyId.slice(0, 6)}`,
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Writer",
-          role: "engineer",
-          status: "idle",
-          adapterType: "codex_local",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Mode fixture",
+        issuePrefix: `M${companyId.slice(0, 6)}`,
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Writer",
+        role: "engineer",
+        status: "idle",
+        adapterType: "codex_local",
+      });
       const service = issueService(db);
       const task = await service.create(companyId, {
         title: "Making a plan",
@@ -126,16 +122,14 @@ describeEmbeddedPostgres("activity service", () => {
         expect((await service.getById(task.id))?.workMode).toBe(workMode);
       }
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          status: "succeeded",
-          contextSnapshot: { issueId: task.id },
-          resultJson: { summary: "I will inspect the repository next." },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "succeeded",
+        contextSnapshot: { issueId: task.id },
+        resultJson: { summary: "I will inspect the repository next." },
+      });
       const expected = workMode === "planning" ? "advanced" : "plan_only";
       await waitForIssueRun(
         activityService(db),

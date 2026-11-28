@@ -224,14 +224,12 @@ try {
           .update(heartbeatRuns)
           .set({ runnerProfileJson: { nativeExecutionInput: execution } })
           .where(eq(heartbeatRuns.id, f.runId));
-        await server.db
-          .insert(nativeRunFinalizations)
-          .values({
-            companyId: f.companyId,
-            issueId: f.issueId,
-            runId: f.runId,
-            phase: "observed",
-          });
+        await server.db.insert(nativeRunFinalizations).values({
+          companyId: f.companyId,
+          issueId: f.issueId,
+          runId: f.runId,
+          phase: "observed",
+        });
         result = await executeTaskcoreNativeSession({
           db: server.db,
           execution,

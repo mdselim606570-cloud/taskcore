@@ -56,9 +56,15 @@ const mockIssuesApi = vi.hoisted(() => ({
 
 vi.mock("@/lib/router", () => ({
   Link: ({ children, to, ...props }: { children: ReactNode; to: string }) => (
-    <a href={to} {...props}>{children}</a>
+    <a href={to} {...props}>
+      {children}
+    </a>
   ),
-  useLocation: () => ({ pathname: routeState.pathname, search: routeState.search, hash: "" }),
+  useLocation: () => ({
+    pathname: routeState.pathname,
+    search: routeState.search,
+    hash: "",
+  }),
   useNavigate: () => mockNavigate,
   useParams: () => ({ skillId: routeState.skillId }),
   useSearchParams: () => [new URLSearchParams(routeState.search), vi.fn()],
@@ -91,7 +97,11 @@ vi.mock("@/components/SearchableSelect", () => ({
   }: {
     placeholder: string;
     renderValue?: (option: null) => ReactNode;
-  }) => <button type="button">{renderValue ? renderValue(null) : placeholder}</button>,
+  }) => (
+    <button type="button">
+      {renderValue ? renderValue(null) : placeholder}
+    </button>
+  ),
 }));
 
 vi.mock("@/components/MarkdownEditor", () => ({
@@ -121,12 +131,18 @@ vi.mock("@/components/MarkdownEditor", () => ({
 }));
 
 vi.mock("@/components/MarkdownBody", () => ({
-  MarkdownBody: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  MarkdownBody: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
 }));
 
 vi.mock("@/components/ui/resizable-panels", () => ({
-  ResizablePanelGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  ResizablePanel: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ResizablePanelGroup: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  ResizablePanel: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
   ResizableHandle: () => <div />,
 }));
 
@@ -186,9 +202,15 @@ async function renderStudio() {
   return container;
 }
 
-async function inputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+async function inputValue(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
   await act(async () => {
-    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const proto =
+      input instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     setter?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -207,7 +229,9 @@ async function keyDown(element: HTMLElement, key: string) {
   });
 }
 
-function makeSkill(overrides: Partial<CompanySkillDetail> = {}): CompanySkillDetail {
+function makeSkill(
+  overrides: Partial<CompanySkillDetail> = {},
+): CompanySkillDetail {
   return {
     id: "source-skill",
     companyId: "company-1",
@@ -215,7 +239,8 @@ function makeSkill(overrides: Partial<CompanySkillDetail> = {}): CompanySkillDet
     slug: "demo-skill",
     name: "Demo Skill",
     description: "A demo skill.",
-    markdown: "---\nname: Demo Skill\ndescription: Existing\n---\n\n# Demo Skill\n",
+    markdown:
+      "---\nname: Demo Skill\ndescription: Existing\n---\n\n# Demo Skill\n",
     sourceType: "local_path",
     sourceLocator: null,
     sourceRef: null,
@@ -254,8 +279,8 @@ function makeSkill(overrides: Partial<CompanySkillDetail> = {}): CompanySkillDet
 }
 
 function buttonsNamed(node: ParentNode, name: string) {
-  return Array.from(node.querySelectorAll("button")).filter((button) =>
-    button.textContent?.trim() === name,
+  return Array.from(node.querySelectorAll("button")).filter(
+    (button) => button.textContent?.trim() === name,
   );
 }
 
@@ -274,31 +299,56 @@ beforeEach(() => {
   });
   mockCompanySkillsApi.file.mockResolvedValue({
     path: "SKILL.md",
-    content: "---\nname: Demo Skill\ndescription: Existing\n---\n\n# Demo Skill\n",
+    content:
+      "---\nname: Demo Skill\ndescription: Existing\n---\n\n# Demo Skill\n",
     markdown: true,
     editable: true,
     editableReason: null,
   });
   mockCompanySkillsApi.updateFile.mockResolvedValue({
     path: "SKILL.md",
-    content: "---\nname: Demo Skill\ndescription: Existing\n---\n\n# Demo Skill\n",
+    content:
+      "---\nname: Demo Skill\ndescription: Existing\n---\n\n# Demo Skill\n",
     markdown: true,
     editable: true,
     editableReason: null,
   });
   mockCompanySkillsApi.deleteFile.mockResolvedValue({ deletedPaths: [] });
   mockCompanySkillsApi.testInputs.mockResolvedValue([]);
-  mockCompanySkillsApi.updateTestInput.mockResolvedValue({ id: "input-1", name: "input.md", content: "" });
+  mockCompanySkillsApi.updateTestInput.mockResolvedValue({
+    id: "input-1",
+    name: "input.md",
+    content: "",
+  });
   mockCompanySkillsApi.deleteTestInput.mockResolvedValue({ id: "input-1" });
-  mockCompanySkillsApi.createTestInput.mockResolvedValue({ id: "input-1", name: "input.md", content: "" });
+  mockCompanySkillsApi.createTestInput.mockResolvedValue({
+    id: "input-1",
+    name: "input.md",
+    content: "",
+  });
   mockCompanySkillsApi.testRunTemplates.mockResolvedValue([]);
   mockCompanySkillsApi.testRuns.mockResolvedValue([]);
-  mockCompanySkillsApi.createTestRunTemplate.mockResolvedValue({ id: "template-1", name: "Template" });
-  mockCompanySkillsApi.updateTestRunTemplate.mockResolvedValue({ id: "template-1", name: "Template" });
-  mockCompanySkillsApi.deleteTestRunTemplate.mockResolvedValue({ id: "template-1", name: "Template" });
-  mockCompanySkillsApi.createTestRun.mockResolvedValue({ id: "run-1", status: "queued" });
+  mockCompanySkillsApi.createTestRunTemplate.mockResolvedValue({
+    id: "template-1",
+    name: "Template",
+  });
+  mockCompanySkillsApi.updateTestRunTemplate.mockResolvedValue({
+    id: "template-1",
+    name: "Template",
+  });
+  mockCompanySkillsApi.deleteTestRunTemplate.mockResolvedValue({
+    id: "template-1",
+    name: "Template",
+  });
+  mockCompanySkillsApi.createTestRun.mockResolvedValue({
+    id: "run-1",
+    status: "queued",
+  });
   mockCompanySkillsApi.testRunDetail.mockResolvedValue(null);
-  mockCompanySkillsApi.cancelTestRun.mockResolvedValue({ id: "run-1", status: "cancelled" });
+  mockCompanySkillsApi.cancelTestRun.mockResolvedValue({
+    id: "run-1",
+    status: "cancelled",
+  });
   mockCompanySkillsApi.deleteTestRun.mockResolvedValue({ id: "run-1" });
   mockCompanySkillsApi.versions.mockResolvedValue([]);
   mockCompanySkillsApi.createVersion.mockResolvedValue({ id: "version-1" });
@@ -322,10 +372,15 @@ describe("SkillStudio create mode", () => {
   it("renders /skills/studio/new as create mode instead of loading skill id new", async () => {
     const node = await renderStudio();
 
-    await waitFor(() => expect(node.textContent).toContain("Create a new skill"));
+    await waitFor(() =>
+      expect(node.textContent).toContain("Create a new skill"),
+    );
 
     expect(node.textContent).not.toContain("Skill not found.");
-    expect(mockCompanySkillsApi.detail).not.toHaveBeenCalledWith("company-1", "new");
+    expect(mockCompanySkillsApi.detail).not.toHaveBeenCalledWith(
+      "company-1",
+      "new",
+    );
     expect(mockSetBreadcrumbs).toHaveBeenCalledWith([
       { label: "Skills", href: "/skills" },
       { label: "Studio", href: "/skills/studio" },
@@ -338,18 +393,30 @@ describe("SkillStudio create mode", () => {
 
     const node = await renderStudio();
 
-    await waitFor(() => expect(node.textContent).toContain("Forking Demo Skill"));
+    await waitFor(() =>
+      expect(node.textContent).toContain("Forking Demo Skill"),
+    );
 
-    expect(mockCompanySkillsApi.detail).toHaveBeenCalledWith("company-1", "source-skill");
-    expect((node.querySelector("#skill-name") as HTMLInputElement).value).toBe("Demo Skill Fork");
-    expect((node.querySelector("#skill-slug") as HTMLInputElement).value).toBe("demo-skill-fork");
+    expect(mockCompanySkillsApi.detail).toHaveBeenCalledWith(
+      "company-1",
+      "source-skill",
+    );
+    expect((node.querySelector("#skill-name") as HTMLInputElement).value).toBe(
+      "Demo Skill Fork",
+    );
+    expect((node.querySelector("#skill-slug") as HTMLInputElement).value).toBe(
+      "demo-skill-fork",
+    );
   });
 
   it("creates a skill and navigates to the Studio editor for the new id", async () => {
     const node = await renderStudio();
 
     await waitFor(() => expect(node.querySelector("#skill-name")).toBeTruthy());
-    await inputValue(node.querySelector("#skill-name") as HTMLInputElement, "Code Review");
+    await inputValue(
+      node.querySelector("#skill-name") as HTMLInputElement,
+      "Code Review",
+    );
     await click(buttonsNamed(node, "Create skill")[0] as HTMLButtonElement);
 
     await waitFor(() => expect(mockCompanySkillsApi.create).toHaveBeenCalled());
@@ -363,7 +430,9 @@ describe("SkillStudio create mode", () => {
         forkedFromSkillId: null,
       }),
     );
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/skills/studio/created-skill"));
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith("/skills/studio/created-skill"),
+    );
   });
 
   it("forwards the folderId query param so the new skill is filed there (PAP-14086)", async () => {
@@ -372,7 +441,10 @@ describe("SkillStudio create mode", () => {
     const node = await renderStudio();
 
     await waitFor(() => expect(node.querySelector("#skill-name")).toBeTruthy());
-    await inputValue(node.querySelector("#skill-name") as HTMLInputElement, "Code Review");
+    await inputValue(
+      node.querySelector("#skill-name") as HTMLInputElement,
+      "Code Review",
+    );
     await click(buttonsNamed(node, "Create skill")[0] as HTMLButtonElement);
 
     await waitFor(() => expect(mockCompanySkillsApi.create).toHaveBeenCalled());
@@ -389,11 +461,21 @@ describe("SkillStudio create mode", () => {
   it("keeps category commas and spaces editable while creating a skill", async () => {
     const node = await renderStudio();
 
-    await waitFor(() => expect(node.querySelector("#skill-categories")).toBeTruthy());
-    await inputValue(node.querySelector("#skill-name") as HTMLInputElement, "Code Review");
-    await inputValue(node.querySelector("#skill-categories") as HTMLInputElement, "AI Tools, Developer Experience, ");
+    await waitFor(() =>
+      expect(node.querySelector("#skill-categories")).toBeTruthy(),
+    );
+    await inputValue(
+      node.querySelector("#skill-name") as HTMLInputElement,
+      "Code Review",
+    );
+    await inputValue(
+      node.querySelector("#skill-categories") as HTMLInputElement,
+      "AI Tools, Developer Experience, ",
+    );
 
-    expect((node.querySelector("#skill-categories") as HTMLInputElement).value).toBe("AI Tools, Developer Experience, ");
+    expect(
+      (node.querySelector("#skill-categories") as HTMLInputElement).value,
+    ).toBe("AI Tools, Developer Experience, ");
 
     await click(buttonsNamed(node, "Create skill")[0] as HTMLButtonElement);
     await waitFor(() => expect(mockCompanySkillsApi.create).toHaveBeenCalled());
@@ -465,7 +547,10 @@ const agentEditor: CompanySkillLastEditor = {
   imageUrl: null,
 };
 
-function findRowButton(node: ParentNode, name: string): HTMLButtonElement | undefined {
+function findRowButton(
+  node: ParentNode,
+  name: string,
+): HTMLButtonElement | undefined {
   return Array.from(node.querySelectorAll("button")).find((button) =>
     button.textContent?.includes(name),
   ) as HTMLButtonElement | undefined;
@@ -480,7 +565,10 @@ describe("SkillStudio landing", () => {
   });
 
   it("renders recently-visited and recently-updated sections, gating avatars to humans", async () => {
-    localStorage.setItem("taskcore:recent-studio-skills", JSON.stringify(["visited-1"]));
+    localStorage.setItem(
+      "taskcore:recent-studio-skills",
+      JSON.stringify(["visited-1"]),
+    );
     mockCompanySkillsApi.list.mockResolvedValue([
       makeListItem({
         id: "visited-1",
@@ -508,11 +596,11 @@ describe("SkillStudio landing", () => {
     expect(node.textContent).toContain("Recently updated");
 
     // Visited section surfaces the visited skill; updated section excludes it.
-    const visitedSection = Array.from(node.querySelectorAll("section")).find((s) =>
-      s.querySelector("h2")?.textContent === "Recently visited",
+    const visitedSection = Array.from(node.querySelectorAll("section")).find(
+      (s) => s.querySelector("h2")?.textContent === "Recently visited",
     )!;
-    const updatedSection = Array.from(node.querySelectorAll("section")).find((s) =>
-      s.querySelector("h2")?.textContent === "Recently updated",
+    const updatedSection = Array.from(node.querySelectorAll("section")).find(
+      (s) => s.querySelector("h2")?.textContent === "Recently updated",
     )!;
     expect(visitedSection.textContent).toContain("Visited One");
     expect(updatedSection.textContent).not.toContain("Visited One");
@@ -521,15 +609,19 @@ describe("SkillStudio landing", () => {
 
     // Only the two human-edited rows render an avatar (initials fallback); the
     // agent-edited row renders none.
-    const initials = Array.from(node.querySelectorAll('[data-slot="avatar-fallback"]')).map(
-      (el) => el.textContent,
-    );
+    const initials = Array.from(
+      node.querySelectorAll('[data-slot="avatar-fallback"]'),
+    ).map((el) => el.textContent);
     expect(initials).toEqual(["AL", "GH"]);
   });
 
   it("opens the clicked skill in Studio", async () => {
     mockCompanySkillsApi.list.mockResolvedValue([
-      makeListItem({ id: "user-updated", name: "User Updated", lastEditor: userEditor("Grace Hopper") }),
+      makeListItem({
+        id: "user-updated",
+        name: "User Updated",
+        lastEditor: userEditor("Grace Hopper"),
+      }),
     ]);
 
     const node = await renderStudio();
@@ -538,7 +630,9 @@ describe("SkillStudio landing", () => {
     const row = findRowButton(node, "User Updated")!;
     await click(row);
 
-    expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("user-updated"));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.stringContaining("user-updated"),
+    );
   });
 
   it("falls back to the empty state when there are no skills", async () => {
@@ -546,7 +640,9 @@ describe("SkillStudio landing", () => {
 
     const node = await renderStudio();
 
-    await waitFor(() => expect(node.textContent).toContain("Select a skill to open Studio."));
+    await waitFor(() =>
+      expect(node.textContent).toContain("Select a skill to open Studio."),
+    );
     expect(node.textContent).toContain("Create a new skill");
     expect(node.textContent).not.toContain("Recently updated");
   });
@@ -556,7 +652,9 @@ describe("SkillStudio landing", () => {
 
     const node = await renderStudio();
 
-    await waitFor(() => expect(node.textContent).toContain("Loading skills..."));
+    await waitFor(() =>
+      expect(node.textContent).toContain("Loading skills..."),
+    );
   });
 });
 
@@ -579,11 +677,19 @@ describe("SkillStudio editor frontmatter", () => {
     const node = await renderStudio();
 
     await waitFor(() => {
-      expect(mockCompanySkillsApi.file).toHaveBeenCalledWith("company-1", "source-skill", "SKILL.md");
+      expect(mockCompanySkillsApi.file).toHaveBeenCalledWith(
+        "company-1",
+        "source-skill",
+        "SKILL.md",
+      );
     });
     await waitFor(() => {
       const textareas = Array.from(node.querySelectorAll("textarea"));
-      expect(textareas.some((textarea) => textarea.value.includes("No YAML block here."))).toBe(true);
+      expect(
+        textareas.some((textarea) =>
+          textarea.value.includes("No YAML block here."),
+        ),
+      ).toBe(true);
     });
 
     expect(node.querySelector('[data-testid="frontmatter-panel"]')).toBeNull();
@@ -594,35 +700,39 @@ describe("SkillStudio editor frontmatter", () => {
     const node = await renderStudio();
 
     await waitFor(() => {
-      expect(node.querySelector('[data-testid="frontmatter-panel"]')).toBeTruthy();
+      expect(
+        node.querySelector('[data-testid="frontmatter-panel"]'),
+      ).toBeTruthy();
     });
 
-    const toggle = node.querySelector<HTMLButtonElement>('button[aria-controls="frontmatter-panel-body"]');
+    const toggle = node.querySelector<HTMLButtonElement>(
+      'button[aria-controls="frontmatter-panel-body"]',
+    );
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     expect(node.querySelector("#fm-name")).toBeNull();
   });
 
   it("marks rich markdown body edits dirty and saves the edited markdown", async () => {
-    mockCompanySkillsApi.updateFile.mockImplementationOnce((
-      _companyId: string,
-      _skillId: string,
-      path: string,
-      content: string,
-    ) => Promise.resolve({
-      path,
-      content,
-      markdown: true,
-      editable: true,
-      editableReason: null,
-    }));
+    mockCompanySkillsApi.updateFile.mockImplementationOnce(
+      (_companyId: string, _skillId: string, path: string, content: string) =>
+        Promise.resolve({
+          path,
+          content,
+          markdown: true,
+          editable: true,
+          editableReason: null,
+        }),
+    );
 
     const node = await renderStudio();
 
     let bodyEditor: HTMLTextAreaElement | undefined;
     await waitFor(() => {
-      bodyEditor = Array.from(node.querySelectorAll<HTMLTextAreaElement>('[data-testid="markdown-editor"]')).find(
-        (editor) => editor.value.includes("# Demo Skill"),
-      );
+      bodyEditor = Array.from(
+        node.querySelectorAll<HTMLTextAreaElement>(
+          '[data-testid="markdown-editor"]',
+        ),
+      ).find((editor) => editor.value.includes("# Demo Skill"));
       expect(bodyEditor).toBeTruthy();
     });
 
@@ -630,7 +740,9 @@ describe("SkillStudio editor frontmatter", () => {
 
     await waitFor(() => expect(node.textContent).toContain("Unsaved"));
 
-    const saveButton = buttonsNamed(node, "Save").find((button) => !button.disabled);
+    const saveButton = buttonsNamed(node, "Save").find(
+      (button) => !button.disabled,
+    );
     expect(saveButton).toBeTruthy();
     await click(saveButton as HTMLButtonElement);
 
@@ -651,10 +763,12 @@ describe("SkillStudio editor frontmatter", () => {
   });
 
   it("offers a 'Make a copy' CTA on the read-only banner (PAP-13112)", async () => {
-    mockCompanySkillsApi.detail.mockResolvedValueOnce(makeSkill({
-      editable: false,
-      editableReason: "Bundled skill.",
-    }));
+    mockCompanySkillsApi.detail.mockResolvedValueOnce(
+      makeSkill({
+        editable: false,
+        editableReason: "Bundled skill.",
+      }),
+    );
 
     const node = await renderStudio();
 

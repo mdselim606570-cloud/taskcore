@@ -23,7 +23,9 @@ type ProjectWorkspaceGroup = {
   runningServiceCount: number;
 };
 
-function overviewItemToSummary(item: WorkspaceOverviewItem): ProjectWorkspaceSummary {
+function overviewItemToSummary(
+  item: WorkspaceOverviewItem,
+): ProjectWorkspaceSummary {
   return {
     key: item.key,
     kind: item.kind,
@@ -45,7 +47,9 @@ function overviewItemToSummary(item: WorkspaceOverviewItem): ProjectWorkspaceSum
   };
 }
 
-function buildProjectWorkspaceGroups(items: WorkspaceOverviewItem[]): ProjectWorkspaceGroup[] {
+function buildProjectWorkspaceGroups(
+  items: WorkspaceOverviewItem[],
+): ProjectWorkspaceGroup[] {
   const groups = new Map<string, ProjectWorkspaceGroup>();
   for (const item of items) {
     const existing = groups.get(item.projectId);
@@ -61,7 +65,11 @@ function buildProjectWorkspaceGroups(items: WorkspaceOverviewItem[]): ProjectWor
     groups.set(item.projectId, {
       projectId: item.projectId,
       projectName: item.projectName,
-      projectRef: projectRouteRef({ id: item.projectId, name: item.projectName, urlKey: item.projectUrlKey }),
+      projectRef: projectRouteRef({
+        id: item.projectId,
+        name: item.projectName,
+        urlKey: item.projectUrlKey,
+      }),
       summaries: [summary],
       lastUpdatedAt: summary.lastUpdatedAt,
       runningServiceCount: summary.runningServiceCount,
@@ -72,7 +80,9 @@ function buildProjectWorkspaceGroups(items: WorkspaceOverviewItem[]): ProjectWor
     const runningDiff = b.runningServiceCount - a.runningServiceCount;
     if (runningDiff !== 0) return runningDiff;
     const updatedDiff = b.lastUpdatedAt.getTime() - a.lastUpdatedAt.getTime();
-    return updatedDiff !== 0 ? updatedDiff : a.projectName.localeCompare(b.projectName);
+    return updatedDiff !== 0
+      ? updatedDiff
+      : a.projectName.localeCompare(b.projectName);
   });
 }
 
@@ -83,13 +93,17 @@ export function Workspaces() {
     queryKey: queryKeys.instance.experimentalSettings,
     queryFn: () => instanceSettingsApi.getExperimental(),
   });
-  const isolatedWorkspacesEnabled = experimentalSettingsQuery.data?.enableIsolatedWorkspaces === true;
+  const isolatedWorkspacesEnabled =
+    experimentalSettingsQuery.data?.enableIsolatedWorkspaces === true;
 
   const overviewQuery = useInfiniteQuery({
     queryKey: selectedCompanyId
       ? queryKeys.executionWorkspaces.overview(selectedCompanyId)
       : ["execution-workspaces", "__workspaces-overview__", "disabled"],
-    queryFn: ({ pageParam }) => executionWorkspacesApi.listOverview(selectedCompanyId!, { offset: pageParam as number }),
+    queryFn: ({ pageParam }) =>
+      executionWorkspacesApi.listOverview(selectedCompanyId!, {
+        offset: pageParam as number,
+      }),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => lastPage.nextOffset ?? undefined,
     enabled: Boolean(selectedCompanyId && isolatedWorkspacesEnabled),
@@ -104,13 +118,17 @@ export function Workspaces() {
     () => overviewPages.flatMap((page) => page.items),
     [overviewPages],
   );
-  const groups = useMemo(() => buildProjectWorkspaceGroups(overviewItems), [overviewItems]);
+  const groups = useMemo(
+    () => buildProjectWorkspaceGroups(overviewItems),
+    [overviewItems],
+  );
   const firstPage = overviewPages[0] ?? null;
   const totalWorkspaceCount = firstPage?.total ?? overviewItems.length;
   const dataLoading = overviewQuery.isLoading;
   const error = overviewQuery.error as Error | null;
 
-  if (experimentalSettingsQuery.isLoading) return <PageSkeleton variant="detail" />;
+  if (experimentalSettingsQuery.isLoading)
+    return <PageSkeleton variant="detail" />;
   if (!isolatedWorkspacesEnabled) return <Navigate to="/issues" replace />;
   if (dataLoading) return <PageSkeleton variant="list" />;
   if (error) return <p className="text-sm text-destructive">{error.message}</p>;
@@ -129,7 +147,9 @@ export function Workspaces() {
       />
 
       {groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No workspace activity yet.</p>
+        <p className="text-sm text-muted-foreground">
+          No workspace activity yet.
+        </p>
       ) : (
         <div className="space-y-8">
           {groups.map((group) => (
@@ -144,7 +164,8 @@ export function Workspaces() {
                   </Link>
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  {group.summaries.length} workspace{group.summaries.length === 1 ? "" : "s"}
+                  {group.summaries.length} workspace
+                  {group.summaries.length === 1 ? "" : "s"}
                 </span>
               </div>
               <ProjectWorkspacesContent
@@ -158,7 +179,8 @@ export function Workspaces() {
           {overviewQuery.hasNextPage ? (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
               <p className="text-sm text-muted-foreground">
-                Showing {overviewItems.length} of {totalWorkspaceCount} workspaces.
+                Showing {overviewItems.length} of {totalWorkspaceCount}{" "}
+                workspaces.
               </p>
               <Button
                 type="button"

@@ -49,7 +49,11 @@ import { EmptyState } from "../../components/EmptyState";
 import { cn } from "../../lib/utils";
 
 type Step = "pick" | "scanning" | "select" | "result";
-export type SkillSelection = { workspaceId: string; path: string; slug?: string };
+export type SkillSelection = {
+  workspaceId: string;
+  path: string;
+  slug?: string;
+};
 
 interface ImportSkillsFromProjectDialogProps {
   open: boolean;
@@ -87,7 +91,9 @@ export function scannableWorkspaces(project: Project): ProjectWorkspace[] {
   return project.workspaces.filter(isScannableWorkspace);
 }
 
-function workspaceKindLabel(sourceType: ProjectWorkspace["sourceType"]): string {
+function workspaceKindLabel(
+  sourceType: ProjectWorkspace["sourceType"],
+): string {
   switch (sourceType) {
     case "git_repo":
       return "git";
@@ -103,7 +109,9 @@ function workspaceKindLabel(sourceType: ProjectWorkspace["sourceType"]): string 
 }
 
 function summarizeWorkspaceKinds(workspaces: ProjectWorkspace[]): string {
-  const kinds = Array.from(new Set(workspaces.map((ws) => workspaceKindLabel(ws.sourceType))));
+  const kinds = Array.from(
+    new Set(workspaces.map((ws) => workspaceKindLabel(ws.sourceType))),
+  );
   return kinds.join(", ");
 }
 
@@ -111,7 +119,9 @@ function summarizeWorkspaceKinds(workspaces: ProjectWorkspace[]): string {
  * New skills and conflicts can be checked. Conflicts remain unchecked by
  * default and require an alternate slug before import.
  */
-export function isSelectableCandidate(candidate: CompanySkillProjectScanCandidate): boolean {
+export function isSelectableCandidate(
+  candidate: CompanySkillProjectScanCandidate,
+): boolean {
   return candidate.status === "new" || candidate.status === "conflict";
 }
 
@@ -121,15 +131,17 @@ export function filterCandidates(
 ): CompanySkillProjectScanCandidate[] {
   const query = filter.trim().toLowerCase();
   if (!query) return candidates;
-  return candidates.filter((candidate) => [
-    candidate.name,
-    candidate.slug,
-    candidate.description,
-    candidate.relativePath,
-    candidate.workspaceName,
-    candidate.directoryRoot,
-    candidate.status,
-  ].some((value) => value?.toLowerCase().includes(query)));
+  return candidates.filter((candidate) =>
+    [
+      candidate.name,
+      candidate.slug,
+      candidate.description,
+      candidate.relativePath,
+      candidate.workspaceName,
+      candidate.directoryRoot,
+      candidate.status,
+    ].some((value) => value?.toLowerCase().includes(query)),
+  );
 }
 
 export interface CandidateDirectoryGroup {
@@ -150,7 +162,9 @@ export function groupCandidates(
   candidates: CompanySkillProjectScanCandidate[],
   workspaces: ProjectWorkspace[] = [],
 ): CandidateWorkspaceGroup[] {
-  const workspaceMetadata = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  const workspaceMetadata = new Map(
+    workspaces.map((workspace) => [workspace.id, workspace]),
+  );
   const groups = new Map<string, CandidateWorkspaceGroup>();
   for (const candidate of candidates) {
     let group = groups.get(candidate.workspaceId);
@@ -159,12 +173,15 @@ export function groupCandidates(
         key: candidate.workspaceId,
         workspaceId: candidate.workspaceId,
         workspaceName: candidate.workspaceName,
-        isPrimary: workspaceMetadata.get(candidate.workspaceId)?.isPrimary ?? false,
+        isPrimary:
+          workspaceMetadata.get(candidate.workspaceId)?.isPrimary ?? false,
         directories: [],
       };
       groups.set(candidate.workspaceId, group);
     }
-    let directory = group.directories.find((entry) => entry.directoryRoot === candidate.directoryRoot);
+    let directory = group.directories.find(
+      (entry) => entry.directoryRoot === candidate.directoryRoot,
+    );
     if (!directory) {
       directory = {
         key: `${candidate.workspaceId} ${candidate.directoryRoot}`,
@@ -178,7 +195,9 @@ export function groupCandidates(
   return Array.from(groups.values())
     .map((group) => ({
       ...group,
-      directories: group.directories.sort((a, b) => a.directoryRoot.localeCompare(b.directoryRoot)),
+      directories: group.directories.sort((a, b) =>
+        a.directoryRoot.localeCompare(b.directoryRoot),
+      ),
     }))
     .sort((a, b) => {
       if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
@@ -206,7 +225,9 @@ export function selectAllSelection(
   return next;
 }
 
-export function suggestedConflictSlug(candidate: CompanySkillProjectScanCandidate): string {
+export function suggestedConflictSlug(
+  candidate: CompanySkillProjectScanCandidate,
+): string {
   return `${candidate.slug}-copy`;
 }
 
@@ -288,10 +309,14 @@ export function ImportSkillsFromProjectDialog({
   const [projectFilter, setProjectFilter] = useState("");
   const [candidateFilter, setCandidateFilter] = useState("");
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [scanResult, setScanResult] = useState<CompanySkillProjectScanResult | null>(null);
+  const [scanResult, setScanResult] =
+    useState<CompanySkillProjectScanResult | null>(null);
   const [scanError, setScanError] = useState<unknown>(null);
-  const [selection, setSelection] = useState<Map<string, SkillSelection>>(new Map());
-  const [importResult, setImportResult] = useState<CompanySkillProjectScanResult | null>(null);
+  const [selection, setSelection] = useState<Map<string, SkillSelection>>(
+    new Map(),
+  );
+  const [importResult, setImportResult] =
+    useState<CompanySkillProjectScanResult | null>(null);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseAddingKey, setBrowseAddingKey] = useState<string | null>(null);
   const scanTokenRef = useRef(0);
@@ -323,7 +348,9 @@ export function ImportSkillsFromProjectDialog({
     const query = projectFilter.trim().toLowerCase();
     const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name));
     if (!query) return sorted;
-    return sorted.filter((project) => project.name.toLowerCase().includes(query));
+    return sorted.filter((project) =>
+      project.name.toLowerCase().includes(query),
+    );
   }, [projects, projectFilter]);
 
   function startScan(project: Project) {
@@ -393,7 +420,8 @@ export function ImportSkillsFromProjectDialog({
     [candidateFilter, candidates],
   );
   const groups = useMemo(
-    () => groupCandidates(filteredCandidates, selectedProject?.workspaces ?? []),
+    () =>
+      groupCandidates(filteredCandidates, selectedProject?.workspaces ?? []),
     [filteredCandidates, selectedProject],
   );
   const selectedCount = selection.size;
@@ -412,14 +440,19 @@ export function ImportSkillsFromProjectDialog({
         next.set(key, {
           workspaceId: candidate.workspaceId,
           path: candidate.relativePath,
-          ...(candidate.status === "conflict" ? { slug: suggestedConflictSlug(candidate) } : {}),
+          ...(candidate.status === "conflict"
+            ? { slug: suggestedConflictSlug(candidate) }
+            : {}),
         });
       }
       return next;
     });
   }
 
-  function renameCandidate(candidate: CompanySkillProjectScanCandidate, slug: string) {
+  function renameCandidate(
+    candidate: CompanySkillProjectScanCandidate,
+    slug: string,
+  ) {
     setSelection((prev) => {
       const next = new Map(prev);
       const key = selectionKey(candidate.workspaceId, candidate.relativePath);
@@ -446,16 +479,19 @@ export function ImportSkillsFromProjectDialog({
         selection: [{ workspaceId, path: skillPath }],
       });
       setScanResult(result);
-      const candidate = result.candidates.find((entry) => (
-        entry.workspaceId === workspaceId && entry.relativePath === skillPath
-      ));
+      const candidate = result.candidates.find(
+        (entry) =>
+          entry.workspaceId === workspaceId && entry.relativePath === skillPath,
+      );
       if (candidate && isSelectableCandidate(candidate)) {
         setSelection((previous) => {
           const next = new Map(previous);
           next.set(key, {
             workspaceId,
             path: skillPath,
-            ...(candidate.status === "conflict" ? { slug: suggestedConflictSlug(candidate) } : {}),
+            ...(candidate.status === "conflict"
+              ? { slug: suggestedConflictSlug(candidate) }
+              : {}),
           });
           return next;
         });
@@ -463,12 +499,21 @@ export function ImportSkillsFromProjectDialog({
       } else {
         toast.pushToast({
           tone: "warn",
-          title: candidate?.status === "already_imported" ? "Skill already imported" : "Skill could not be added",
-          body: candidate?.reason ?? "The selected folder does not contain a valid SKILL.md file.",
+          title:
+            candidate?.status === "already_imported"
+              ? "Skill already imported"
+              : "Skill could not be added",
+          body:
+            candidate?.reason ??
+            "The selected folder does not contain a valid SKILL.md file.",
         });
       }
     } catch (error) {
-      toast.pushToast({ tone: "error", title: "Could not inspect skill", body: readableErrorMessage(error) });
+      toast.pushToast({
+        tone: "error",
+        title: "Could not inspect skill",
+        body: readableErrorMessage(error),
+      });
     } finally {
       setBrowseAddingKey(null);
     }
@@ -516,7 +561,8 @@ export function ImportSkillsFromProjectDialog({
               Import skills from project
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Pick a project, scan its workspaces for skills, and import them as references.
+              Pick a project, scan its workspaces for skills, and import them as
+              references.
             </DialogDescription>
           </div>
           <button
@@ -529,7 +575,10 @@ export function ImportSkillsFromProjectDialog({
           </button>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-live="polite">
+        <div
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          aria-live="polite"
+        >
           {step === "pick" && (
             <PickProjectStep
               loading={projectsQuery.isLoading}
@@ -541,7 +590,9 @@ export function ImportSkillsFromProjectDialog({
               onPick={startScan}
             />
           )}
-          {step === "scanning" && <ScanningStep projectName={selectedProject?.name ?? ""} />}
+          {step === "scanning" && (
+            <ScanningStep projectName={selectedProject?.name ?? ""} />
+          )}
           {step === "select" && (
             <SelectStep
               scanError={scanError}
@@ -562,7 +613,9 @@ export function ImportSkillsFromProjectDialog({
               browseAddingKey={browseAddingKey}
             />
           )}
-          {step === "result" && importResult && <ResultStep result={importResult} />}
+          {step === "result" && importResult && (
+            <ResultStep result={importResult} />
+          )}
         </div>
 
         <footer className="flex shrink-0 flex-col gap-2 border-t border-border/60 bg-muted/20 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
@@ -608,12 +661,17 @@ export function ImportSkillsFromProjectDialog({
                   <Button
                     size="sm"
                     onClick={() => importMutation.mutate()}
-                    disabled={selectedCount === 0 || hasInvalidSelection || importMutation.isPending}
+                    disabled={
+                      selectedCount === 0 ||
+                      hasInvalidSelection ||
+                      importMutation.isPending
+                    }
                     data-testid="import-skills"
                   >
                     {importMutation.isPending ? (
                       <>
-                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Importing…
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />{" "}
+                        Importing…
                       </>
                     ) : (
                       `Import ${selectedCount} skill${selectedCount === 1 ? "" : "s"}`
@@ -675,7 +733,9 @@ function PickProjectStep({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loading ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">Loading projects…</div>
+          <div className="p-6 text-center text-sm text-muted-foreground">
+            Loading projects…
+          </div>
         ) : error ? (
           <div
             className="m-5 flex items-start gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
@@ -685,9 +745,15 @@ function PickProjectStep({
             <div>{readableErrorMessage(error)}</div>
           </div>
         ) : totalProjects === 0 ? (
-          <EmptyState icon={Layers} message="This organization has no projects yet." />
+          <EmptyState
+            icon={Layers}
+            message="This organization has no projects yet."
+          />
         ) : projects.length === 0 ? (
-          <EmptyState icon={Search} message={`No projects match "${filter}".`} />
+          <EmptyState
+            icon={Search}
+            message={`No projects match "${filter}".`}
+          />
         ) : (
           <ul className="divide-y divide-border/60" data-testid="project-list">
             {projects.map((project) => {
@@ -711,7 +777,9 @@ function PickProjectStep({
                     data-disabled={disabled ? "true" : "false"}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{project.name}</div>
+                      <div className="truncate text-sm font-medium">
+                        {project.name}
+                      </div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
                         {project.workspaces.length} workspace
                         {project.workspaces.length === 1 ? "" : "s"}
@@ -719,12 +787,16 @@ function PickProjectStep({
                       </div>
                       {disabled && (
                         <div className="mt-1 text-(length:--text-micro) text-muted-foreground">
-                          Remote-only project — no locally scannable workspaces to import from.
+                          Remote-only project — no locally scannable workspaces
+                          to import from.
                         </div>
                       )}
                     </div>
                     {!disabled && (
-                      <Badge variant="outline" className="shrink-0 px-1.5 py-0 font-normal">
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 px-1.5 py-0 font-normal"
+                      >
                         {scannable.length} scannable
                       </Badge>
                     )}
@@ -750,7 +822,9 @@ function ScanningStep({ projectName }: { projectName: string }) {
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
       </div>
       <div>
-        <p className="text-sm font-medium">Scanning {projectName || "project"} for skills…</p>
+        <p className="text-sm font-medium">
+          Scanning {projectName || "project"} for skills…
+        </p>
         <p className="mt-1 text-xs text-muted-foreground">
           Looking in well-known skill folders across each workspace.
         </p>
@@ -776,7 +850,6 @@ function ScanningStep({ projectName }: { projectName: string }) {
   );
 }
 
-
 function ProjectSkillBrowser({
   companyId,
   project,
@@ -791,16 +864,27 @@ function ProjectSkillBrowser({
   addingKey: string | null;
 }) {
   const workspaces = scannableWorkspaces(project);
-  const initialWorkspace = workspaces.find((workspace) => workspace.isPrimary) ?? workspaces[0] ?? null;
+  const initialWorkspace =
+    workspaces.find((workspace) => workspace.isPrimary) ??
+    workspaces[0] ??
+    null;
   const [workspaceId, setWorkspaceId] = useState(initialWorkspace?.id ?? "");
   const [folderPath, setFolderPath] = useState(".");
   const browseQuery = useQuery({
-    queryKey: ["company-skills", "browse-project", companyId, project.id, workspaceId, folderPath],
-    queryFn: () => companySkillsApi.browseProject(companyId, {
-      projectId: project.id,
+    queryKey: [
+      "company-skills",
+      "browse-project",
+      companyId,
+      project.id,
       workspaceId,
-      path: folderPath,
-    }),
+      folderPath,
+    ],
+    queryFn: () =>
+      companySkillsApi.browseProject(companyId, {
+        projectId: project.id,
+        workspaceId,
+        path: folderPath,
+      }),
     enabled: Boolean(workspaceId),
   });
   const result = browseQuery.data;
@@ -811,19 +895,27 @@ function ProjectSkillBrowser({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="project-skill-browser">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-testid="project-skill-browser"
+    >
       <div className="shrink-0 border-b border-border/60 px-5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm font-medium">Browse project folders</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Open any folder and add directories or individual SKILL.md files.</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Open any folder and add directories or individual SKILL.md files.
+            </p>
           </div>
           <Button variant="outline" size="sm" onClick={onBack}>
             <ArrowLeft className="mr-1 h-3.5 w-3.5" /> Discovered skills
           </Button>
         </div>
         {workspaces.length > 1 && (
-          <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Project workspace">
+          <div
+            className="mt-3 flex flex-wrap gap-1.5"
+            aria-label="Project workspace"
+          >
             {workspaces.map((workspace) => (
               <Button
                 key={workspace.id}
@@ -848,7 +940,9 @@ function ProjectSkillBrowser({
         >
           <ArrowLeft className="h-3.5 w-3.5" />
         </Button>
-        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{result?.path ?? folderPath}</span>
+        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+          {result?.path ?? folderPath}
+        </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {browseQuery.isLoading ? (
@@ -856,16 +950,24 @@ function ProjectSkillBrowser({
             <Loader2 className="h-4 w-4 animate-spin" /> Loading folder…
           </div>
         ) : browseQuery.error ? (
-          <div className="p-6 text-sm text-destructive">{readableErrorMessage(browseQuery.error)}</div>
+          <div className="p-6 text-sm text-destructive">
+            {readableErrorMessage(browseQuery.error)}
+          </div>
         ) : result?.entries.length ? (
           <ul className="divide-y divide-border/60">
             {result.entries.map((entry: CompanySkillProjectBrowseEntry) => {
-              const selectablePath = entry.kind === "file"
-                ? entry.path.toLowerCase() === "skill.md" ? "." : entry.path.slice(0, -"/SKILL.md".length)
-                : entry.path;
+              const selectablePath =
+                entry.kind === "file"
+                  ? entry.path.toLowerCase() === "skill.md"
+                    ? "."
+                    : entry.path.slice(0, -"/SKILL.md".length)
+                  : entry.path;
               const key = selectionKey(workspaceId, selectablePath);
               return (
-                <li key={entry.path} className="flex items-center gap-3 px-5 py-2.5">
+                <li
+                  key={entry.path}
+                  className="flex items-center gap-3 px-5 py-2.5"
+                >
                   {entry.kind === "directory" ? (
                     <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
                   ) : (
@@ -873,15 +975,29 @@ function ProjectSkillBrowser({
                   )}
                   <button
                     type="button"
-                    className={cn("min-w-0 flex-1 truncate text-left text-sm", entry.kind === "directory" && "font-medium hover:underline")}
-                    onClick={() => entry.kind === "directory" && setFolderPath(entry.path)}
+                    className={cn(
+                      "min-w-0 flex-1 truncate text-left text-sm",
+                      entry.kind === "directory" &&
+                        "font-medium hover:underline",
+                    )}
+                    onClick={() =>
+                      entry.kind === "directory" && setFolderPath(entry.path)
+                    }
                     disabled={entry.kind === "file"}
                   >
                     {entry.name}
                   </button>
                   {entry.isSkill ? (
-                    <Button size="sm" onClick={() => onAddSkill(workspaceId, entry.path)} disabled={addingKey === key}>
-                      {addingKey === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Add skill"}
+                    <Button
+                      size="sm"
+                      onClick={() => onAddSkill(workspaceId, entry.path)}
+                      disabled={addingKey === key}
+                    >
+                      {addingKey === key ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        "Add skill"
+                      )}
                     </Button>
                   ) : entry.kind === "directory" ? (
                     <ChevronRight className="h-4 w-4 text-muted-foreground" />
@@ -891,10 +1007,14 @@ function ProjectSkillBrowser({
             })}
           </ul>
         ) : (
-          <div className="p-8 text-center text-sm text-muted-foreground">This folder is empty.</div>
+          <div className="p-8 text-center text-sm text-muted-foreground">
+            This folder is empty.
+          </div>
         )}
         {result?.truncated && (
-          <p className="border-t border-border/60 px-5 py-2 text-xs text-muted-foreground">Showing the first 250 entries.</p>
+          <p className="border-t border-border/60 px-5 py-2 text-xs text-muted-foreground">
+            Showing the first 250 entries.
+          </p>
         )}
       </div>
     </div>
@@ -911,7 +1031,10 @@ interface SelectStepProps {
   onFilterChange: (value: string) => void;
   selection: Map<string, SkillSelection>;
   toggleCandidate: (candidate: CompanySkillProjectScanCandidate) => void;
-  renameCandidate: (candidate: CompanySkillProjectScanCandidate, slug: string) => void;
+  renameCandidate: (
+    candidate: CompanySkillProjectScanCandidate,
+    slug: string,
+  ) => void;
   project: Project | null;
   companyId: string;
   browseOpen: boolean;
@@ -941,7 +1064,10 @@ function SelectStep({
   if (scanError) {
     const grant = isGrantError(scanError);
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center p-6" data-testid="scan-error">
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center p-6"
+        data-testid="scan-error"
+      >
         <div className="max-w-md text-center">
           <div className="mx-auto mb-4 w-fit bg-muted/50 p-4">
             {grant ? (
@@ -959,7 +1085,12 @@ function SelectStep({
               : readableErrorMessage(scanError)}
           </p>
           {!grant && (
-            <Button variant="outline" size="sm" className="mt-4" onClick={onRetry}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              onClick={onRetry}
+            >
               Try again
             </Button>
           )}
@@ -992,11 +1123,14 @@ function SelectStep({
           </div>
           <p className="text-base font-semibold">No skills found</p>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            None of the well-known skill folders in this project's workspaces contain a{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-xs">SKILL.md</code>. We searched{" "}
-            {HIGHLIGHTED_SCAN_FOLDERS.join(", ")} and {APPROX_TOTAL_SCAN_FOLDERS -
-              HIGHLIGHTED_SCAN_FOLDERS.length}{" "}
-            other agent-harness folders.
+            None of the well-known skill folders in this project's workspaces
+            contain a{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-xs">
+              SKILL.md
+            </code>
+            . We searched {HIGHLIGHTED_SCAN_FOLDERS.join(", ")} and{" "}
+            {APPROX_TOTAL_SCAN_FOLDERS - HIGHLIGHTED_SCAN_FOLDERS.length} other
+            agent-harness folders.
           </p>
           <Button
             variant="outline"
@@ -1028,8 +1162,15 @@ function SelectStep({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="candidate-list">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-5 py-2.5">
-        <p className="text-xs text-muted-foreground">Choose discovered skills, or browse any workspace folder.</p>
-        <Button variant="outline" size="sm" onClick={() => onBrowseOpenChange(true)} data-testid="browse-project-folders">
+        <p className="text-xs text-muted-foreground">
+          Choose discovered skills, or browse any workspace folder.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onBrowseOpenChange(true)}
+          data-testid="browse-project-folders"
+        >
           <FolderOpen className="mr-1.5 h-3.5 w-3.5" /> Browse folders
         </Button>
       </div>
@@ -1053,11 +1194,13 @@ function SelectStep({
         ) : (
           groups.map((group, groupIndex) => (
             <section key={group.key}>
-              {groupIndex > 0 && !group.isPrimary && groups[groupIndex - 1]?.isPrimary && (
-                <header className="border-y border-border/60 bg-muted/30 px-5 py-2 text-xs uppercase tracking-wide text-muted-foreground">
-                  Other Workspaces
-                </header>
-              )}
+              {groupIndex > 0 &&
+                !group.isPrimary &&
+                groups[groupIndex - 1]?.isPrimary && (
+                  <header className="border-y border-border/60 bg-muted/30 px-5 py-2 text-xs uppercase tracking-wide text-muted-foreground">
+                    Other Workspaces
+                  </header>
+                )}
               <header className="sticky top-0 z-10 border-b border-border/60 bg-background px-5 py-2 text-sm font-medium text-foreground">
                 {group.workspaceName}
               </header>
@@ -1069,7 +1212,10 @@ function SelectStep({
                   <ul className="divide-y divide-border/60">
                     {directory.candidates.map((candidate) => {
                       const selectable = isSelectableCandidate(candidate);
-                      const key = selectionKey(candidate.workspaceId, candidate.relativePath);
+                      const key = selectionKey(
+                        candidate.workspaceId,
+                        candidate.relativePath,
+                      );
                       const isSelected = selection.has(key);
                       const selectedValue = selection.get(key);
                       return (
@@ -1077,7 +1223,9 @@ function SelectStep({
                           key={`${candidate.workspaceId} ${candidate.relativePath}`}
                           className={cn(
                             "flex items-start gap-3 px-5 py-2.5 transition-colors",
-                            selectable ? "cursor-pointer hover:bg-accent/40" : "opacity-70",
+                            selectable
+                              ? "cursor-pointer hover:bg-accent/40"
+                              : "opacity-70",
                             isSelected && "bg-accent/50",
                           )}
                           onClick={() => toggleCandidate(candidate)}
@@ -1085,7 +1233,10 @@ function SelectStep({
                           data-status={candidate.status}
                           data-selected={isSelected ? "true" : "false"}
                         >
-                          <div className="pt-0.5" onClick={(event) => event.stopPropagation()}>
+                          <div
+                            className="pt-0.5"
+                            onClick={(event) => event.stopPropagation()}
+                          >
                             <Checkbox
                               checked={isSelected}
                               onCheckedChange={() => toggleCandidate(candidate)}
@@ -1135,7 +1286,10 @@ function SelectStep({
                                   id={`rename-${candidate.workspaceId}-${candidate.slug}`}
                                   value={selectedValue?.slug ?? ""}
                                   onChange={(event) =>
-                                    renameCandidate(candidate, event.target.value)
+                                    renameCandidate(
+                                      candidate,
+                                      event.target.value,
+                                    )
                                   }
                                   className="h-7 max-w-xs font-mono text-xs"
                                   aria-label={`Rename ${candidate.name}`}
@@ -1145,11 +1299,12 @@ function SelectStep({
                                       : undefined
                                   }
                                 />
-                                {selectedValue && !isValidSelectionSlug(selectedValue) && (
-                                  <span className="text-xs text-destructive">
-                                    Use a lowercase URL-safe slug.
-                                  </span>
-                                )}
+                                {selectedValue &&
+                                  !isValidSelectionSlug(selectedValue) && (
+                                    <span className="text-xs text-destructive">
+                                      Use a lowercase URL-safe slug.
+                                    </span>
+                                  )}
                               </div>
                             )}
                           </div>
@@ -1179,21 +1334,30 @@ function ResultStep({ result }: ResultStepProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b border-border/60 px-5 py-4" data-testid="result-summary">
+      <div
+        className="border-b border-border/60 px-5 py-4"
+        data-testid="result-summary"
+      >
         <div className="flex items-start gap-3 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
           <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <div className="text-xs leading-relaxed text-muted-foreground">
-            <span className="font-medium text-foreground">No files were copied.</span> These skills
-            reference the files in the project workspace — editing them in Skill Studio saves
-            directly back to those files.
+            <span className="font-medium text-foreground">
+              No files were copied.
+            </span>{" "}
+            These skills reference the files in the project workspace — editing
+            them in Skill Studio saves directly back to those files.
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           <span className="text-emerald-600 dark:text-emerald-400">
             ✓ {result.imported.length} imported
           </span>
-          {result.updated.length > 0 && <span>↻ {result.updated.length} updated</span>}
-          {result.skipped.length > 0 && <span>⊘ {result.skipped.length} skipped</span>}
+          {result.updated.length > 0 && (
+            <span>↻ {result.updated.length} updated</span>
+          )}
+          {result.skipped.length > 0 && (
+            <span>⊘ {result.skipped.length} skipped</span>
+          )}
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -1202,7 +1366,10 @@ function ResultStep({ result }: ResultStepProps) {
             <header className="bg-muted/30 px-5 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
               Imported · {importedSkills.length}
             </header>
-            <ul className="divide-y divide-border/60" data-testid="result-imported">
+            <ul
+              className="divide-y divide-border/60"
+              data-testid="result-imported"
+            >
               {importedSkills.map((skill) => (
                 <li
                   key={skill.id}
@@ -1232,7 +1399,10 @@ function ResultStep({ result }: ResultStepProps) {
             <header className="bg-muted/30 px-5 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
               Skipped · {result.skipped.length}
             </header>
-            <ul className="divide-y divide-border/60" data-testid="result-skipped">
+            <ul
+              className="divide-y divide-border/60"
+              data-testid="result-skipped"
+            >
               {result.skipped.map((row, index) => (
                 <li
                   key={`${row.workspaceId ?? "?"}-${row.path ?? index}`}
@@ -1240,9 +1410,13 @@ function ResultStep({ result }: ResultStepProps) {
                 >
                   <FileWarning className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
-                    <span className="font-mono text-muted-foreground">{row.path ?? "—"}</span>
+                    <span className="font-mono text-muted-foreground">
+                      {row.path ?? "—"}
+                    </span>
                     {row.reason && (
-                      <span className="ml-2 text-muted-foreground">{row.reason}</span>
+                      <span className="ml-2 text-muted-foreground">
+                        {row.reason}
+                      </span>
                     )}
                   </div>
                 </li>
@@ -1255,9 +1429,15 @@ function ResultStep({ result }: ResultStepProps) {
             <header className="bg-muted/30 px-5 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
               Warnings · {result.warnings.length}
             </header>
-            <ul className="divide-y divide-border/60" data-testid="result-warnings">
+            <ul
+              className="divide-y divide-border/60"
+              data-testid="result-warnings"
+            >
               {result.warnings.map((warning, index) => (
-                <li key={index} className="flex items-start gap-2 px-5 py-2.5 text-xs">
+                <li
+                  key={index}
+                  className="flex items-start gap-2 px-5 py-2.5 text-xs"
+                >
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
                   <span className="text-muted-foreground">{warning}</span>
                 </li>

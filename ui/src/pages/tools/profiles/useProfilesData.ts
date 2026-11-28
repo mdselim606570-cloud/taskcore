@@ -50,21 +50,31 @@ export function useProfilesData(companyId: string) {
     () => catalogQueries.flatMap((q) => q.data?.catalog ?? []),
     [catalogQueries],
   );
-  const catalogLoading = connections.isLoading || catalogQueries.some((q) => q.isLoading);
+  const catalogLoading =
+    connections.isLoading || catalogQueries.some((q) => q.isLoading);
 
   const maps = useMemo(
     () => ({
-      applicationsById: new Map((applications.data?.applications ?? []).map((a) => [a.id, a.name])),
+      applicationsById: new Map(
+        (applications.data?.applications ?? []).map((a) => [a.id, a.name]),
+      ),
       connectionsById: new Map(connectionList.map((c) => [c.id, c.name])),
       agentsById: new Map((agents.data ?? []).map((a) => [a.id, a.name])),
       projectsById: new Map((projects.data ?? []).map((p) => [p.id, p.name])),
       routinesById: new Map((routines.data ?? []).map((r) => [r.id, r.title])),
     }),
-    [applications.data, connectionList, agents.data, projects.data, routines.data],
+    [
+      applications.data,
+      connectionList,
+      agents.data,
+      projects.data,
+      routines.data,
+    ],
   );
 
   const appGroups = useMemo(
-    () => groupCatalogByApp(catalog, maps.applicationsById, maps.connectionsById),
+    () =>
+      groupCatalogByApp(catalog, maps.applicationsById, maps.connectionsById),
     [catalog, maps.applicationsById, maps.connectionsById],
   );
 

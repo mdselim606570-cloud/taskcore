@@ -263,7 +263,9 @@ function makeRemoteImportPreview(
   };
 }
 
-function makeCompanySecret(overrides: Partial<CompanySecret> = {}): CompanySecret {
+function makeCompanySecret(
+  overrides: Partial<CompanySecret> = {},
+): CompanySecret {
   return {
     id: "secret-openai",
     companyId: "company-1",
@@ -292,7 +294,9 @@ function makeCompanySecret(overrides: Partial<CompanySecret> = {}): CompanySecre
   };
 }
 
-function makeUserSecretDefinition(overrides: Partial<UserSecretDefinition> = {}): UserSecretDefinition {
+function makeUserSecretDefinition(
+  overrides: Partial<UserSecretDefinition> = {},
+): UserSecretDefinition {
   return {
     id: "def-github",
     companyId: "company-1",
@@ -324,19 +328,28 @@ const userSecretCoverage: UserSecretCoverageSummary = {
 };
 
 function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value",
+  )?.set;
   setter?.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
   setter?.call(textarea, value);
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function setSelectValue(select: HTMLSelectElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLSelectElement.prototype,
+    "value",
+  )?.set;
   setter?.call(select, value);
   select.dispatchEvent(new Event("change", { bubbles: true }));
 }
@@ -346,8 +359,12 @@ async function openAwsVaultDialog() {
     (button) => button.textContent?.includes("Provider vaults"),
   ) as HTMLButtonElement | undefined;
   await act(async () => {
-    vaultTabButton?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    vaultTabButton?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+    vaultTabButton?.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true }),
+    );
+    vaultTabButton?.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
     vaultTabButton?.click();
   });
   await flushReact();
@@ -381,10 +398,16 @@ describe("Secrets page layout", () => {
       ],
     });
     mockSecretsApi.providerConfigs.mockResolvedValue(providerConfigs);
-    mockSecretsApi.providerConfigDiscoveryPreview.mockResolvedValue(makeDiscoveryPreview());
-    mockSecretsApi.remoteImportPreview.mockResolvedValue(makeRemoteImportPreview());
+    mockSecretsApi.providerConfigDiscoveryPreview.mockResolvedValue(
+      makeDiscoveryPreview(),
+    );
+    mockSecretsApi.remoteImportPreview.mockResolvedValue(
+      makeRemoteImportPreview(),
+    );
     mockSecretsApi.listUserSecretDefinitions.mockResolvedValue([]);
-    mockSecretsApi.userSecretDefinitionCoverage.mockResolvedValue(userSecretCoverage);
+    mockSecretsApi.userSecretDefinitionCoverage.mockResolvedValue(
+      userSecretCoverage,
+    );
     mockSecretsApi.listMyUserSecrets.mockResolvedValue([]);
     mockSecretsApi.listProposals.mockResolvedValue([]);
     mockAgentsApi.list.mockResolvedValue([]);
@@ -415,8 +438,14 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    expect(container.querySelector('input[data-page-search-target="true"][aria-label="Search secrets"]')).not.toBeNull();
-    expect(container.textContent).toContain("Use secrets by binding them to runtime environment variables.");
+    expect(
+      container.querySelector(
+        'input[data-page-search-target="true"][aria-label="Search secrets"]',
+      ),
+    ).not.toBeNull();
+    expect(container.textContent).toContain(
+      "Use secrets by binding them to runtime environment variables.",
+    );
     expect(container.textContent).toContain("GH_TOKEN");
     expect(container.querySelectorAll("select")).toHaveLength(0);
     expect(container.textContent).not.toContain("Provider warnings detected");
@@ -448,7 +477,9 @@ describe("Secrets page layout", () => {
     });
     await flushReact();
 
-    expect(container.querySelector('a[href="#provider-vaults-local_encrypted"]')).not.toBeNull();
+    expect(
+      container.querySelector('a[href="#provider-vaults-local_encrypted"]'),
+    ).not.toBeNull();
     expect(container.textContent).toContain("AWS production");
     expect(container.textContent).not.toContain("Managed writes");
     expect(container.textContent).not.toContain("External refs");
@@ -480,8 +511,12 @@ describe("Secrets page layout", () => {
       (button) => button.textContent?.includes("Provider vaults"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
-      vaultTabButton?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      vaultTabButton?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      vaultTabButton?.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true }),
+      );
+      vaultTabButton?.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+      );
       vaultTabButton?.click();
     });
     await flushReact();
@@ -497,13 +532,18 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    expect(document.body.textContent).toContain("Import from AWS Secrets Manager");
-    expect(mockSecretsApi.remoteImportPreview).toHaveBeenCalledWith("company-1", {
-      providerConfigId: "vault-aws",
-      query: null,
-      nextToken: null,
-      pageSize: 50,
-    });
+    expect(document.body.textContent).toContain(
+      "Import from AWS Secrets Manager",
+    );
+    expect(mockSecretsApi.remoteImportPreview).toHaveBeenCalledWith(
+      "company-1",
+      {
+        providerConfigId: "vault-aws",
+        query: null,
+        nextToken: null,
+        pageSize: 50,
+      },
+    );
 
     await act(async () => {
       root.unmount();
@@ -511,7 +551,9 @@ describe("Secrets page layout", () => {
   });
 
   it("warns that removing a provider vault only removes Taskcore config", async () => {
-    mockSecretsApi.removeProviderConfig.mockResolvedValueOnce(providerConfigs[1]);
+    mockSecretsApi.removeProviderConfig.mockResolvedValueOnce(
+      providerConfigs[1],
+    );
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -533,8 +575,12 @@ describe("Secrets page layout", () => {
       (button) => button.textContent?.includes("Provider vaults"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
-      vaultTabButton?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      vaultTabButton?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      vaultTabButton?.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true }),
+      );
+      vaultTabButton?.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+      );
       vaultTabButton?.click();
     });
     await flushReact();
@@ -560,7 +606,9 @@ describe("Secrets page layout", () => {
     });
     await flushReact();
 
-    expect(mockSecretsApi.removeProviderConfig).toHaveBeenCalledWith("vault-aws");
+    expect(mockSecretsApi.removeProviderConfig).toHaveBeenCalledWith(
+      "vault-aws",
+    );
     expect(mockSecretsApi.disableProviderConfig).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -618,18 +666,22 @@ describe("Secrets page layout", () => {
     ) as HTMLButtonElement | null;
     expect(referencesButton).not.toBeNull();
 
-    const companyRow = Array.from(container.querySelectorAll("[role='row']")).find(
-      (row) => row.textContent?.includes("OPENAI_API_KEY"),
-    ) as HTMLElement | undefined;
+    const companyRow = Array.from(
+      container.querySelectorAll("[role='row']"),
+    ).find((row) => row.textContent?.includes("OPENAI_API_KEY")) as
+      HTMLElement | undefined;
     await act(async () => {
       companyRow?.click();
     });
     await flushReact();
 
-    await waitForReact(() => document.body.textContent?.includes("View in Usage") ?? false);
-    const viewUsageButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("View in Usage"),
-    ) as HTMLButtonElement | undefined;
+    await waitForReact(
+      () => document.body.textContent?.includes("View in Usage") ?? false,
+    );
+    const viewUsageButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("View in Usage")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       viewUsageButton?.click();
     });
@@ -646,7 +698,10 @@ describe("Secrets page layout", () => {
 
   it("opens the secret detail sheet from a ?secret= deep link", async () => {
     mockSecretsApi.list.mockResolvedValue([makeCompanySecret()]);
-    mockSecretsApi.usage.mockResolvedValue({ secretId: "secret-openai", bindings: [] });
+    mockSecretsApi.usage.mockResolvedValue({
+      secretId: "secret-openai",
+      bindings: [],
+    });
     mockSecretsApi.accessEvents.mockResolvedValue([]);
 
     const root = createRoot(container);
@@ -656,7 +711,9 @@ describe("Secrets page layout", () => {
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/company/settings/secrets?secret=secret-openai"]}>
+        <MemoryRouter
+          initialEntries={["/company/settings/secrets?secret=secret-openai"]}
+        >
           <QueryClientProvider client={queryClient}>
             <Secrets />
           </QueryClientProvider>
@@ -667,9 +724,9 @@ describe("Secrets page layout", () => {
     await flushReact();
 
     // The detail sheet is open without any clicks: the deep link drives selection.
-    const copyLinkButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("Copy link"),
-    );
+    const copyLinkButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("Copy link"));
     expect(copyLinkButton).not.toBeUndefined();
     const sheet = copyLinkButton?.closest("[role='dialog']");
     expect(sheet?.textContent).toContain("OPENAI_API_KEY");
@@ -686,13 +743,20 @@ describe("Secrets page layout", () => {
       name: "taskcore-cloud/prod/provider/neon/admin-api-key",
       provider: "aws_secrets_manager",
       managedMode: "external_reference",
-      externalRef: "arn:aws:secretsmanager:us-east-1:123456789012:secret:taskcore-cloud/prod/provider/neon/admin-api-key",
+      externalRef:
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:taskcore-cloud/prod/provider/neon/admin-api-key",
       providerConfigId: "vault-aws",
     });
     mockSecretsApi.list.mockResolvedValue([externalSecret]);
-    mockSecretsApi.usage.mockResolvedValue({ secretId: "secret-neon", bindings: [] });
+    mockSecretsApi.usage.mockResolvedValue({
+      secretId: "secret-neon",
+      bindings: [],
+    });
     mockSecretsApi.accessEvents.mockResolvedValue([]);
-    mockSecretsApi.rotate.mockResolvedValue({ ...externalSecret, latestVersion: 2 });
+    mockSecretsApi.rotate.mockResolvedValue({
+      ...externalSecret,
+      latestVersion: 2,
+    });
 
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -701,7 +765,9 @@ describe("Secrets page layout", () => {
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/company/settings/secrets?secret=secret-neon"]}>
+        <MemoryRouter
+          initialEntries={["/company/settings/secrets?secret=secret-neon"]}
+        >
           <QueryClientProvider client={queryClient}>
             <Secrets />
           </QueryClientProvider>
@@ -712,9 +778,10 @@ describe("Secrets page layout", () => {
     await flushReact();
 
     // AWS supports write-through, so the primary action is a value update.
-    const updateValueButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Update value",
-    ) as HTMLButtonElement | undefined;
+    const updateValueButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.trim() === "Update value") as
+      HTMLButtonElement | undefined;
     expect(updateValueButton).not.toBeUndefined();
     await act(async () => {
       updateValueButton?.click();
@@ -725,7 +792,9 @@ describe("Secrets page layout", () => {
     expect(document.body.textContent).toContain("Write new value");
     expect(document.body.textContent).toContain("Change reference");
 
-    const valueTextarea = document.getElementById("rotate-value") as HTMLTextAreaElement | null;
+    const valueTextarea = document.getElementById(
+      "rotate-value",
+    ) as HTMLTextAreaElement | null;
     expect(valueTextarea).not.toBeNull();
     setTextareaValue(valueTextarea!, "rotated-neon-admin-key");
     await flushReact();
@@ -752,7 +821,9 @@ describe("Secrets page layout", () => {
 
   it("merges company secrets and each-user definitions into the Secrets list", async () => {
     mockSecretsApi.list.mockResolvedValue([makeCompanySecret()]);
-    mockSecretsApi.listUserSecretDefinitions.mockResolvedValue([makeUserSecretDefinition()]);
+    mockSecretsApi.listUserSecretDefinitions.mockResolvedValue([
+      makeUserSecretDefinition(),
+    ]);
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -777,21 +848,33 @@ describe("Secrets page layout", () => {
     expect(container.textContent).toContain("3/5 set");
     expect(container.textContent).not.toContain("User secret definitions");
 
-    const listContainer = container.querySelector('[data-testid="secrets-list-container"]');
-    const tableView = container.querySelector('[data-testid="secrets-table-view"]');
-    expect(listContainer?.parentElement?.className).not.toContain("overflow-y-auto");
-    const cardView = container.querySelector('[data-testid="secrets-card-view"]');
+    const listContainer = container.querySelector(
+      '[data-testid="secrets-list-container"]',
+    );
+    const tableView = container.querySelector(
+      '[data-testid="secrets-table-view"]',
+    );
+    expect(listContainer?.parentElement?.className).not.toContain(
+      "overflow-y-auto",
+    );
+    const cardView = container.querySelector(
+      '[data-testid="secrets-card-view"]',
+    );
     expect(listContainer?.className).toContain("@container");
     expect(tableView?.className).toContain("@min-[40rem]:block");
     expect(tableView?.className).not.toContain("md:block");
     // Grid template lives in the token layer: --gtc-54 in ui/src/index.css
     // carries the original minmax(12rem,2.4fr)... template verbatim.
-    expect(tableView?.querySelector("[role='row']")?.className).toContain("grid-cols-(--gtc-54)");
+    expect(tableView?.querySelector("[role='row']")?.className).toContain(
+      "grid-cols-(--gtc-54)",
+    );
     expect(cardView?.className).toContain("@min-[40rem]:hidden");
     expect(cardView?.className).not.toContain("md:hidden");
 
     expect(mockSecretsApi.list).toHaveBeenCalledWith("company-1");
-    expect(mockSecretsApi.listUserSecretDefinitions).toHaveBeenCalledWith("company-1");
+    expect(mockSecretsApi.listUserSecretDefinitions).toHaveBeenCalledWith(
+      "company-1",
+    );
 
     await act(async () => {
       root.unmount();
@@ -799,7 +882,9 @@ describe("Secrets page layout", () => {
   });
 
   it("creates an each-user secret from the unified New secret dialog", async () => {
-    const definition = makeUserSecretDefinition({ name: "Personal GitHub token" });
+    const definition = makeUserSecretDefinition({
+      name: "Personal GitHub token",
+    });
     mockSecretsApi.createUserSecretDefinition.mockResolvedValueOnce(definition);
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -818,39 +903,54 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const newSecretButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("New secret"),
-    ) as HTMLButtonElement | undefined;
+    const newSecretButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("New secret")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       newSecretButton?.click();
     });
     await flushReact();
 
-    const companyKeyInput = document.getElementById("new-secret-key") as HTMLInputElement;
+    const companyKeyInput = document.getElementById(
+      "new-secret-key",
+    ) as HTMLInputElement;
     expect(companyKeyInput.readOnly).toBe(true);
 
-    const editKeyButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Edit",
-    ) as HTMLButtonElement | undefined;
+    const editKeyButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.trim() === "Edit") as
+      HTMLButtonElement | undefined;
     await act(async () => {
       editKeyButton?.click();
     });
     await flushReact();
     expect(companyKeyInput.readOnly).toBe(false);
 
-    const eachUserButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Each user",
-    ) as HTMLButtonElement | undefined;
+    const eachUserButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.trim() === "Each user") as
+      HTMLButtonElement | undefined;
     await act(async () => {
-      eachUserButton?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      eachUserButton?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      eachUserButton?.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true }),
+      );
+      eachUserButton?.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+      );
       eachUserButton?.click();
     });
     await flushReact();
 
-    const nameInput = document.getElementById("new-secret-name") as HTMLInputElement;
-    const keyInput = document.getElementById("new-secret-key") as HTMLInputElement;
-    const usageGuidance = document.getElementById("new-secret-usage-guidance") as HTMLTextAreaElement;
+    const nameInput = document.getElementById(
+      "new-secret-name",
+    ) as HTMLInputElement;
+    const keyInput = document.getElementById(
+      "new-secret-key",
+    ) as HTMLInputElement;
+    const usageGuidance = document.getElementById(
+      "new-secret-usage-guidance",
+    ) as HTMLTextAreaElement;
     expect(keyInput.readOnly).toBe(true);
     expect(
       Array.from(document.body.querySelectorAll("button")).some(
@@ -863,27 +963,35 @@ describe("Secrets page layout", () => {
 
     await act(async () => {
       setInputValue(nameInput, "Personal GitHub token");
-      setTextareaValue(usageGuidance, "Create a fine-grained PAT with repo read access.");
+      setTextareaValue(
+        usageGuidance,
+        "Create a fine-grained PAT with repo read access.",
+      );
     });
     await flushReact();
 
     expect(keyInput.value).toBe("PERSONAL_GITHUB_TOKEN");
 
-    const createButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("Create user-provided secret"),
+    const createButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) =>
+      button.textContent?.includes("Create user-provided secret"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       createButton?.click();
     });
     await flushReact();
 
-    expect(mockSecretsApi.createUserSecretDefinition).toHaveBeenCalledWith("company-1", {
-      name: "Personal GitHub token",
-      description: null,
-      usageGuidance: "Create a fine-grained PAT with repo read access.",
-      key: "PERSONAL_GITHUB_TOKEN",
-      status: "active",
-    });
+    expect(mockSecretsApi.createUserSecretDefinition).toHaveBeenCalledWith(
+      "company-1",
+      {
+        name: "Personal GitHub token",
+        description: null,
+        usageGuidance: "Create a fine-grained PAT with repo read access.",
+        key: "PERSONAL_GITHUB_TOKEN",
+        status: "active",
+      },
+    );
     expect(mockSecretsApi.create).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -892,8 +1000,12 @@ describe("Secrets page layout", () => {
   });
 
   it("opens the New secret dialog when provider queries fail", async () => {
-    mockSecretsApi.providers.mockRejectedValueOnce(new ApiError("Providers unavailable", 403, null));
-    mockSecretsApi.providerConfigs.mockRejectedValueOnce(new ApiError("Provider vaults unavailable", 403, null));
+    mockSecretsApi.providers.mockRejectedValueOnce(
+      new ApiError("Providers unavailable", 403, null),
+    );
+    mockSecretsApi.providerConfigs.mockRejectedValueOnce(
+      new ApiError("Provider vaults unavailable", 403, null),
+    );
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -911,9 +1023,10 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const newSecretButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("New secret"),
-    ) as HTMLButtonElement | undefined;
+    const newSecretButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("New secret")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       newSecretButton?.click();
     });
@@ -930,7 +1043,9 @@ describe("Secrets page layout", () => {
   it("opens the each-user detail sheet with coverage and set-my-value actions", async () => {
     const definition = makeUserSecretDefinition();
     mockSecretsApi.listUserSecretDefinitions.mockResolvedValue([definition]);
-    mockSecretsApi.listMyUserSecrets.mockResolvedValue([{ definition, secret: null }]);
+    mockSecretsApi.listMyUserSecrets.mockResolvedValue([
+      { definition, secret: null },
+    ]);
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -948,13 +1063,16 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const definitionRow = Array.from(container.querySelectorAll("[role='row']")).find(
-      (row) => row.textContent?.includes("Personal GitHub token"),
-    ) as HTMLElement | undefined;
+    const definitionRow = Array.from(
+      container.querySelectorAll("[role='row']"),
+    ).find((row) => row.textContent?.includes("Personal GitHub token")) as
+      HTMLElement | undefined;
     await act(async () => {
       definitionRow?.click();
     });
-    await waitForReact(() => document.body.textContent?.includes("Details") ?? false);
+    await waitForReact(
+      () => document.body.textContent?.includes("Details") ?? false,
+    );
 
     expect(document.body.textContent).toContain("Personal GitHub token");
     expect(document.body.textContent).toContain("Details");
@@ -962,20 +1080,24 @@ describe("Secrets page layout", () => {
     expect(document.body.textContent).toContain("Usage");
     expect(document.body.textContent).toContain("Access events");
 
-    const viewCoverageButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("View in Coverage"),
-    ) as HTMLButtonElement | undefined;
+    const viewCoverageButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("View in Coverage")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       viewCoverageButton?.click();
     });
     await flushReact();
 
     expect(document.body.textContent).toContain("3 of 5 set");
-    expect(document.body.textContent).toContain("Secret values are never shown here");
+    expect(document.body.textContent).toContain(
+      "Secret values are never shown here",
+    );
 
-    const setValueButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("Set my value"),
-    ) as HTMLButtonElement | undefined;
+    const setValueButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("Set my value")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       setValueButton?.click();
     });
@@ -1007,9 +1129,10 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const newSecretButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("New secret"),
-    ) as HTMLButtonElement | undefined;
+    const newSecretButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("New secret")) as
+      HTMLButtonElement | undefined;
     expect(newSecretButton).toBeDefined();
 
     await act(async () => {
@@ -1017,7 +1140,9 @@ describe("Secrets page layout", () => {
     });
     await flushReact();
 
-    const secretValueTextarea = document.body.querySelector("#new-secret-value") as HTMLTextAreaElement | null;
+    const secretValueTextarea = document.body.querySelector(
+      "#new-secret-value",
+    ) as HTMLTextAreaElement | null;
     expect(secretValueTextarea).not.toBeNull();
     expect(secretValueTextarea?.className).toContain("min-w-0");
     expect(secretValueTextarea?.className).toContain("overflow-x-hidden");
@@ -1032,21 +1157,25 @@ describe("Secrets page layout", () => {
     const rawProviderMessage =
       "AccessDeniedException: arn:aws:sts::123456789012:assumed-role/prod/Taskcore is not authorized";
     mockSecretsApi.create.mockRejectedValueOnce(
-      new ApiError("AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.", 403, {
-        details: {
-          code: "access_denied",
-          provider: "aws_secrets_manager",
-          operation: "secret.create",
-          providerConfigId: "vault-aws",
-          region: "us-east-1",
-          credentialPath: "Taskcore server runtime/provider credential path",
-          requiredCapability: "secretsmanager:CreateSecret",
-          actionableMessage:
-            "AWS managed secret creation needs secretsmanager:CreateSecret in the selected region for this provider vault.",
-          safeAlternative:
-            "If the secret already exists in AWS, link it as an external reference instead of creating a Taskcore-managed value.",
+      new ApiError(
+        "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.",
+        403,
+        {
+          details: {
+            code: "access_denied",
+            provider: "aws_secrets_manager",
+            operation: "secret.create",
+            providerConfigId: "vault-aws",
+            region: "us-east-1",
+            credentialPath: "Taskcore server runtime/provider credential path",
+            requiredCapability: "secretsmanager:CreateSecret",
+            actionableMessage:
+              "AWS managed secret creation needs secretsmanager:CreateSecret in the selected region for this provider vault.",
+            safeAlternative:
+              "If the secret already exists in AWS, link it as an external reference instead of creating a Taskcore-managed value.",
+          },
         },
-      }),
+      ),
     );
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -1065,35 +1194,52 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const newSecretButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("New secret"),
-    ) as HTMLButtonElement | undefined;
+    const newSecretButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("New secret")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       newSecretButton?.click();
     });
     await flushReact();
 
     await act(async () => {
-      setInputValue(document.getElementById("new-secret-name") as HTMLInputElement, "AWS test token");
-      setSelectValue(document.getElementById("new-secret-provider") as HTMLSelectElement, "aws_secrets_manager");
-      setTextareaValue(document.getElementById("new-secret-value") as HTMLTextAreaElement, "secret-value");
+      setInputValue(
+        document.getElementById("new-secret-name") as HTMLInputElement,
+        "AWS test token",
+      );
+      setSelectValue(
+        document.getElementById("new-secret-provider") as HTMLSelectElement,
+        "aws_secrets_manager",
+      );
+      setTextareaValue(
+        document.getElementById("new-secret-value") as HTMLTextAreaElement,
+        "secret-value",
+      );
     });
     await flushReact();
 
-    const createButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Create secret",
-    ) as HTMLButtonElement | undefined;
+    const createButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.trim() === "Create secret") as
+      HTMLButtonElement | undefined;
     await act(async () => {
       createButton?.click();
     });
     await flushReact();
     await flushReact();
 
-    const errorBanner = document.querySelector('[data-testid="secret-create-error"]');
-    expect(errorBanner?.textContent).toContain("AWS secret creation needs CreateSecret permission");
+    const errorBanner = document.querySelector(
+      '[data-testid="secret-create-error"]',
+    );
+    expect(errorBanner?.textContent).toContain(
+      "AWS secret creation needs CreateSecret permission",
+    );
     expect(errorBanner?.textContent).toContain("secretsmanager:CreateSecret");
     expect(errorBanner?.textContent).toContain("us-east-1");
-    expect(errorBanner?.textContent).toContain("link it as an external reference");
+    expect(errorBanner?.textContent).toContain(
+      "link it as an external reference",
+    );
     expect(errorBanner?.textContent).toContain("vault-aws");
     expect(errorBanner?.textContent).not.toContain(rawProviderMessage);
     expect(errorBanner?.textContent).not.toContain("123456789012");
@@ -1104,7 +1250,9 @@ describe("Secrets page layout", () => {
   });
 
   it("renders generic secret creation failures with a stable selector", async () => {
-    mockSecretsApi.create.mockRejectedValueOnce(new ApiError("Secret creation failed", 500, null));
+    mockSecretsApi.create.mockRejectedValueOnce(
+      new ApiError("Secret creation failed", 500, null),
+    );
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -1122,30 +1270,40 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const newSecretButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("New secret"),
-    ) as HTMLButtonElement | undefined;
+    const newSecretButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("New secret")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       newSecretButton?.click();
     });
     await flushReact();
 
     await act(async () => {
-      setInputValue(document.getElementById("new-secret-name") as HTMLInputElement, "Failed token");
-      setTextareaValue(document.getElementById("new-secret-value") as HTMLTextAreaElement, "secret-value");
+      setInputValue(
+        document.getElementById("new-secret-name") as HTMLInputElement,
+        "Failed token",
+      );
+      setTextareaValue(
+        document.getElementById("new-secret-value") as HTMLTextAreaElement,
+        "secret-value",
+      );
     });
     await flushReact();
 
-    const createButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Create secret",
-    ) as HTMLButtonElement | undefined;
+    const createButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.trim() === "Create secret") as
+      HTMLButtonElement | undefined;
     await act(async () => {
       createButton?.click();
     });
     await flushReact();
     await flushReact();
 
-    const errorBanner = document.querySelector('[data-testid="secret-create-error"]');
+    const errorBanner = document.querySelector(
+      '[data-testid="secret-create-error"]',
+    );
     expect(errorBanner?.textContent).toBe("Secret creation failed");
 
     await act(async () => {
@@ -1154,7 +1312,9 @@ describe("Secrets page layout", () => {
   });
 
   it("discovers AWS provider vault candidates and applies selected values as prefill", async () => {
-    mockSecretsApi.providerConfigDiscoveryPreview.mockResolvedValueOnce(makeDiscoveryPreview());
+    mockSecretsApi.providerConfigDiscoveryPreview.mockResolvedValueOnce(
+      makeDiscoveryPreview(),
+    );
     const root = createRoot(container);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -1179,8 +1339,12 @@ describe("Secrets page layout", () => {
     expect(discoveryButton).not.toBeNull();
     expect(discoveryButton?.disabled).toBe(true);
 
-    const regionInput = document.getElementById("provider-vault-aws-region") as HTMLInputElement | null;
-    const prefixInput = document.getElementById("provider-vault-secret-name-prefix") as HTMLInputElement | null;
+    const regionInput = document.getElementById(
+      "provider-vault-aws-region",
+    ) as HTMLInputElement | null;
+    const prefixInput = document.getElementById(
+      "provider-vault-secret-name-prefix",
+    ) as HTMLInputElement | null;
     expect(regionInput).not.toBeNull();
     await act(async () => {
       setInputValue(regionInput!, "us-east-1");
@@ -1195,19 +1359,22 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    expect(mockSecretsApi.providerConfigDiscoveryPreview).toHaveBeenCalledWith("company-1", {
-      provider: "aws_secrets_manager",
-      config: {
-        region: "us-east-1",
-        namespace: null,
-        secretNamePrefix: "taskcore",
-        kmsKeyId: null,
-        ownerTag: null,
-        environmentTag: null,
+    expect(mockSecretsApi.providerConfigDiscoveryPreview).toHaveBeenCalledWith(
+      "company-1",
+      {
+        provider: "aws_secrets_manager",
+        config: {
+          region: "us-east-1",
+          namespace: null,
+          secretNamePrefix: "taskcore",
+          kmsKeyId: null,
+          ownerTag: null,
+          environmentTag: null,
+        },
+        query: "taskcore",
+        pageSize: 25,
       },
-      query: "taskcore",
-      pageSize: 25,
-    });
+    );
     expect(document.body.textContent).toContain("AWS production");
 
     const useValuesButton = [...document.querySelectorAll("button")].find(
@@ -1218,12 +1385,35 @@ describe("Secrets page layout", () => {
     });
     await flushReact();
 
-    expect((document.getElementById("vault-name") as HTMLInputElement).value).toBe("AWS production");
-    expect((document.getElementById("provider-vault-namespace") as HTMLInputElement).value).toBe("prod-use1");
-    expect((document.getElementById("provider-vault-secret-name-prefix") as HTMLInputElement).value).toBe("taskcore");
-    expect((document.getElementById("provider-vault-kms-key-id") as HTMLInputElement).value).toBe("alias/taskcore-secrets");
-    expect((document.getElementById("provider-vault-owner-tag") as HTMLInputElement).value).toBe("platform");
-    expect((document.getElementById("provider-vault-environment-tag") as HTMLInputElement).value).toBe("production");
+    expect(
+      (document.getElementById("vault-name") as HTMLInputElement).value,
+    ).toBe("AWS production");
+    expect(
+      (document.getElementById("provider-vault-namespace") as HTMLInputElement)
+        .value,
+    ).toBe("prod-use1");
+    expect(
+      (
+        document.getElementById(
+          "provider-vault-secret-name-prefix",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("taskcore");
+    expect(
+      (document.getElementById("provider-vault-kms-key-id") as HTMLInputElement)
+        .value,
+    ).toBe("alias/taskcore-secrets");
+    expect(
+      (document.getElementById("provider-vault-owner-tag") as HTMLInputElement)
+        .value,
+    ).toBe("platform");
+    expect(
+      (
+        document.getElementById(
+          "provider-vault-environment-tag",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("production");
     expect(mockSecretsApi.createProviderConfig).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -1235,22 +1425,26 @@ describe("Secrets page layout", () => {
     const rawProviderMessage =
       "AccessDeniedException: User: arn:aws:sts::123456789012:assumed-role/prod/Taskcore is not authorized";
     mockSecretsApi.providerConfigDiscoveryPreview.mockRejectedValueOnce(
-      new ApiError("AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.", 403, {
-        details: {
-          code: "access_denied",
-          provider: "aws_secrets_manager",
-          operation: "secret_provider_config.discovery.preview",
-          providerConfigId: "discovery-preview",
-          providerVaultContext: "draft_config",
-          region: "us-west-2",
-          credentialPath: "Taskcore server runtime/provider credential path",
-          requiredCapability: "secretsmanager:ListSecrets",
-          actionableMessage:
-            "AWS discovery preview needs secretsmanager:ListSecrets in the selected region for the Taskcore server runtime/provider credential path.",
-          safeAlternative:
-            "If the operator already knows the exact AWS Secrets Manager ARN, paste/link that ARN instead of using discovery. Exact-resource DescribeSecret and runtime read permissions are still required.",
+      new ApiError(
+        "AWS Secrets Manager denied the request. Check IAM permissions for this provider vault.",
+        403,
+        {
+          details: {
+            code: "access_denied",
+            provider: "aws_secrets_manager",
+            operation: "secret_provider_config.discovery.preview",
+            providerConfigId: "discovery-preview",
+            providerVaultContext: "draft_config",
+            region: "us-west-2",
+            credentialPath: "Taskcore server runtime/provider credential path",
+            requiredCapability: "secretsmanager:ListSecrets",
+            actionableMessage:
+              "AWS discovery preview needs secretsmanager:ListSecrets in the selected region for the Taskcore server runtime/provider credential path.",
+            safeAlternative:
+              "If the operator already knows the exact AWS Secrets Manager ARN, paste/link that ARN instead of using discovery. Exact-resource DescribeSecret and runtime read permissions are still required.",
+          },
         },
-      }),
+      ),
     );
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -1270,8 +1464,12 @@ describe("Secrets page layout", () => {
     await flushReact();
     await openAwsVaultDialog();
 
-    const regionInput = document.getElementById("provider-vault-aws-region") as HTMLInputElement;
-    const namespaceInput = document.getElementById("provider-vault-namespace") as HTMLInputElement;
+    const regionInput = document.getElementById(
+      "provider-vault-aws-region",
+    ) as HTMLInputElement;
+    const namespaceInput = document.getElementById(
+      "provider-vault-namespace",
+    ) as HTMLInputElement;
     await act(async () => {
       setInputValue(regionInput, "us-west-2");
       setInputValue(namespaceInput, "manual-prod");
@@ -1287,15 +1485,23 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const errorBanner = document.querySelector('[data-testid="aws-vault-discovery-error"]');
+    const errorBanner = document.querySelector(
+      '[data-testid="aws-vault-discovery-error"]',
+    );
     expect(errorBanner).not.toBeNull();
-    expect(errorBanner?.textContent).toContain("AWS discovery needs ListSecrets permission");
+    expect(errorBanner?.textContent).toContain(
+      "AWS discovery needs ListSecrets permission",
+    );
     expect(errorBanner?.textContent).toContain("secretsmanager:ListSecrets");
-    expect(errorBanner?.textContent).toContain("Taskcore server runtime/provider credential path");
+    expect(errorBanner?.textContent).toContain(
+      "Taskcore server runtime/provider credential path",
+    );
     expect(errorBanner?.textContent).toContain("paste/link that ARN");
     expect(errorBanner?.textContent).toContain("DescribeSecret");
     expect(errorBanner?.textContent).toContain("us-west-2");
-    expect(errorBanner?.textContent).toContain("secret_provider_config.discovery.preview");
+    expect(errorBanner?.textContent).toContain(
+      "secret_provider_config.discovery.preview",
+    );
     expect(errorBanner?.textContent).toContain("aws_secrets_manager");
     expect(errorBanner?.textContent).toContain("Safe request/error details");
     expect(errorBanner?.textContent).not.toContain(rawProviderMessage);
@@ -1338,24 +1544,36 @@ describe("Secrets page layout", () => {
     await flushReact();
     await openAwsVaultDialog();
 
-    const regionInput = document.getElementById("provider-vault-aws-region") as HTMLInputElement;
+    const regionInput = document.getElementById(
+      "provider-vault-aws-region",
+    ) as HTMLInputElement;
     await act(async () => {
       setInputValue(regionInput, "us-west-1");
     });
     await flushReact();
 
     await act(async () => {
-      (document.querySelector('[data-testid="aws-vault-discovery-button"]') as HTMLButtonElement | null)?.click();
+      (
+        document.querySelector(
+          '[data-testid="aws-vault-discovery-button"]',
+        ) as HTMLButtonElement | null
+      )?.click();
     });
     await flushReact();
     await flushReact();
 
-    const errorBanner = document.querySelector('[data-testid="aws-vault-discovery-error"]');
+    const errorBanner = document.querySelector(
+      '[data-testid="aws-vault-discovery-error"]',
+    );
     expect(errorBanner).not.toBeNull();
     expect(errorBanner?.textContent).toContain("AWS discovery failed");
-    expect(errorBanner?.textContent).toContain("AWS discovery request failed before IAM evaluation.");
+    expect(errorBanner?.textContent).toContain(
+      "AWS discovery request failed before IAM evaluation.",
+    );
     expect(errorBanner?.textContent).toContain("proxy_forbidden");
-    expect(errorBanner?.textContent).not.toContain("AWS discovery needs ListSecrets permission");
+    expect(errorBanner?.textContent).not.toContain(
+      "AWS discovery needs ListSecrets permission",
+    );
 
     await act(async () => {
       root.unmount();
@@ -1380,25 +1598,34 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const newSecretButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("New secret"),
-    ) as HTMLButtonElement | undefined;
+    const newSecretButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent?.includes("New secret")) as
+      HTMLButtonElement | undefined;
     await act(async () => {
       newSecretButton?.click();
     });
     await flushReact();
 
-    const nameInput = document.getElementById("new-secret-name") as HTMLInputElement;
-    const keyInput = document.getElementById("new-secret-key") as HTMLInputElement;
-    const valueTextarea = document.getElementById("new-secret-value") as HTMLTextAreaElement;
+    const nameInput = document.getElementById(
+      "new-secret-name",
+    ) as HTMLInputElement;
+    const keyInput = document.getElementById(
+      "new-secret-key",
+    ) as HTMLInputElement;
+    const valueTextarea = document.getElementById(
+      "new-secret-value",
+    ) as HTMLTextAreaElement;
 
     // Path-style placeholder and value directly after name for natural tab order.
     expect(nameInput.placeholder).toBe("/dev/foo/bar");
     expect(
-      nameInput.compareDocumentPosition(valueTextarea) & Node.DOCUMENT_POSITION_FOLLOWING,
+      nameInput.compareDocumentPosition(valueTextarea) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      valueTextarea.compareDocumentPosition(keyInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+      valueTextarea.compareDocumentPosition(keyInput) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     expect(keyInput.readOnly).toBe(true);
@@ -1408,25 +1635,33 @@ describe("Secrets page layout", () => {
     await flushReact();
     expect(keyInput.value).toBe("openai-api-key");
 
-    const editKeyButton = Array.from(document.body.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Edit",
-    ) as HTMLButtonElement | undefined;
+    const editKeyButton = Array.from(
+      document.body.querySelectorAll("button"),
+    ).find((button) => button.textContent?.trim() === "Edit") as
+      HTMLButtonElement | undefined;
     expect(editKeyButton).toBeDefined();
     await act(async () => {
       editKeyButton?.click();
     });
     await flushReact();
 
-    expect((document.getElementById("new-secret-key") as HTMLInputElement).readOnly).toBe(false);
+    expect(
+      (document.getElementById("new-secret-key") as HTMLInputElement).readOnly,
+    ).toBe(false);
 
     await act(async () => {
-      setInputValue(document.getElementById("new-secret-key") as HTMLInputElement, "custom-key");
+      setInputValue(
+        document.getElementById("new-secret-key") as HTMLInputElement,
+        "custom-key",
+      );
       setInputValue(nameInput, "OpenAI API Key v2");
     });
     await flushReact();
 
     // Once edited, the key stops following the name.
-    expect((document.getElementById("new-secret-key") as HTMLInputElement).value).toBe("custom-key");
+    expect(
+      (document.getElementById("new-secret-key") as HTMLInputElement).value,
+    ).toBe("custom-key");
 
     await act(async () => {
       root.unmount();
@@ -1435,7 +1670,10 @@ describe("Secrets page layout", () => {
 
   it("grants and revokes agent access from the secret detail sheet", async () => {
     mockSecretsApi.list.mockResolvedValue([makeCompanySecret()]);
-    mockSecretsApi.usage.mockResolvedValue({ secretId: "secret-openai", bindings: [] });
+    mockSecretsApi.usage.mockResolvedValue({
+      secretId: "secret-openai",
+      bindings: [],
+    });
     mockSecretsApi.accessEvents.mockResolvedValue([]);
     const coder = {
       id: "agent-coder",
@@ -1448,7 +1686,9 @@ describe("Secrets page layout", () => {
       name: "Reviewer",
       status: "active",
       adapterConfig: {
-        env: { OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai" } },
+        env: {
+          OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai" },
+        },
       },
     };
     mockAgentsApi.list.mockResolvedValue([coder, reviewer]);
@@ -1476,20 +1716,27 @@ describe("Secrets page layout", () => {
     await flushReact();
     await flushReact();
 
-    const companyRow = Array.from(container.querySelectorAll("[role='row']")).find(
-      (row) => row.textContent?.includes("OPENAI_API_KEY"),
-    ) as HTMLElement | undefined;
+    const companyRow = Array.from(
+      container.querySelectorAll("[role='row']"),
+    ).find((row) => row.textContent?.includes("OPENAI_API_KEY")) as
+      HTMLElement | undefined;
     await act(async () => {
       companyRow?.click();
     });
-    await waitForReact(() => document.body.textContent?.includes("Reviewer") ?? false);
+    await waitForReact(
+      () => document.body.textContent?.includes("Reviewer") ?? false,
+    );
 
     // Existing access is listed right in the Details tab.
     expect(document.body.textContent).toContain("Agent access");
     expect(document.body.textContent).toContain("Reviewer");
 
-    const agentSelect = document.getElementById("agent-access-agent") as HTMLButtonElement;
-    const envKeyInput = document.getElementById("agent-access-env-key") as HTMLInputElement;
+    const agentSelect = document.getElementById(
+      "agent-access-agent",
+    ) as HTMLButtonElement;
+    const envKeyInput = document.getElementById(
+      "agent-access-env-key",
+    ) as HTMLInputElement;
     expect(envKeyInput.value).toBe("OPENAI_API_KEY");
 
     await act(async () => {
@@ -1499,10 +1746,16 @@ describe("Secrets page layout", () => {
 
     // Agents that already have access are not offered again.
     expect(document.body.textContent).toContain("CodexCoder");
-    expect(document.body.querySelector('[aria-label="Select Reviewer"]')).toBeNull();
+    expect(
+      document.body.querySelector('[aria-label="Select Reviewer"]'),
+    ).toBeNull();
 
     await act(async () => {
-      (document.body.querySelector('[aria-label="Select CodexCoder"]') as HTMLButtonElement | null)?.click();
+      (
+        document.body.querySelector(
+          '[aria-label="Select CodexCoder"]',
+        ) as HTMLButtonElement | null
+      )?.click();
     });
     await flushReact();
 
@@ -1519,7 +1772,9 @@ describe("Secrets page layout", () => {
       "agent-coder",
       {
         adapterConfig: {
-          env: { OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai" } },
+          env: {
+            OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai" },
+          },
         },
         replaceAdapterConfig: true,
       },
@@ -1569,18 +1824,26 @@ describe("Secrets page layout", () => {
     await flushReact();
     await openAwsVaultDialog();
 
-    const regionInput = document.getElementById("provider-vault-aws-region") as HTMLInputElement;
+    const regionInput = document.getElementById(
+      "provider-vault-aws-region",
+    ) as HTMLInputElement;
     await act(async () => {
       setInputValue(regionInput, "us-east-2");
     });
     await flushReact();
     await act(async () => {
-      (document.querySelector('[data-testid="aws-vault-discovery-button"]') as HTMLButtonElement | null)?.click();
+      (
+        document.querySelector(
+          '[data-testid="aws-vault-discovery-button"]',
+        ) as HTMLButtonElement | null
+      )?.click();
     });
     await flushReact();
     await flushReact();
 
-    expect(document.body.textContent).toContain("No AWS vault metadata candidates found");
+    expect(document.body.textContent).toContain(
+      "No AWS vault metadata candidates found",
+    );
     expect(regionInput.value).toBe("us-east-2");
 
     await act(async () => {
@@ -1594,23 +1857,39 @@ describe("Secrets folder view (PAP-14698)", () => {
 
   function seedFolderSecrets() {
     mockSecretsApi.list.mockResolvedValue([
-      makeCompanySecret({ id: "s1", key: "dev_github_oauth_clientid", name: "dev/github/oauth/clientid" }),
-      makeCompanySecret({ id: "s2", key: "dev_github_oauth_clientsecret", name: "dev/github/oauth/clientsecret" }),
-      makeCompanySecret({ id: "s3", key: "prod_api_token", name: "prod/api/token" }),
+      makeCompanySecret({
+        id: "s1",
+        key: "dev_github_oauth_clientid",
+        name: "dev/github/oauth/clientid",
+      }),
+      makeCompanySecret({
+        id: "s2",
+        key: "dev_github_oauth_clientsecret",
+        name: "dev/github/oauth/clientsecret",
+      }),
+      makeCompanySecret({
+        id: "s3",
+        key: "prod_api_token",
+        name: "prod/api/token",
+      }),
       makeCompanySecret({ id: "s4", key: "standalone", name: "standalone" }),
     ]);
     mockSecretsApi.providers.mockResolvedValue(providers);
     mockSecretsApi.providerHealth.mockResolvedValue({ providers: [] });
     mockSecretsApi.providerConfigs.mockResolvedValue(providerConfigs);
     mockSecretsApi.listUserSecretDefinitions.mockResolvedValue([]);
-    mockSecretsApi.userSecretDefinitionCoverage.mockResolvedValue(userSecretCoverage);
+    mockSecretsApi.userSecretDefinitionCoverage.mockResolvedValue(
+      userSecretCoverage,
+    );
     mockSecretsApi.listMyUserSecrets.mockResolvedValue([]);
     mockAgentsApi.list.mockResolvedValue([]);
   }
 
   async function renderAt(path: string) {
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={[path]}>
@@ -1646,7 +1925,9 @@ describe("Secrets folder view (PAP-14698)", () => {
   it("derives folders at the root with filtered counts and a flat standalone secret", async () => {
     const root = await renderAt("/");
 
-    const table = container.querySelector('[data-testid="secrets-table-view"]')!;
+    const table = container.querySelector(
+      '[data-testid="secrets-table-view"]',
+    )!;
     expect(table.textContent).toContain("dev");
     expect(table.textContent).toContain("prod");
     expect(table.textContent).toContain("standalone");
@@ -1654,7 +1935,9 @@ describe("Secrets folder view (PAP-14698)", () => {
     expect(table.textContent).toContain("2 secrets · 2 folders");
     expect(table.textContent).toContain("1 secret · 1 folder");
     // Folder rows are real links carrying ?path=.
-    const links = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
+    const links = [...container.querySelectorAll("a")].map(
+      (a) => a.getAttribute("href") ?? "",
+    );
     expect(links.some((href) => href.includes("path=dev"))).toBe(true);
 
     await act(async () => root.unmount());
@@ -1668,7 +1951,9 @@ describe("Secrets folder view (PAP-14698)", () => {
     const current = container.querySelector('[aria-current="page"]');
     expect(current?.textContent).toContain("oauth");
 
-    const table = container.querySelector('[data-testid="secrets-table-view"]')!;
+    const table = container.querySelector(
+      '[data-testid="secrets-table-view"]',
+    )!;
     expect(table.textContent).toContain("clientid");
     expect(table.textContent).toContain("clientsecret");
     expect(table.textContent).toContain("Up to github");
@@ -1681,7 +1966,9 @@ describe("Secrets folder view (PAP-14698)", () => {
   it("renders the empty-folder state (breadcrumb intact) for an unknown path", async () => {
     const root = await renderAt("/?path=does/not/exist");
 
-    expect(container.querySelector('nav[aria-label="Breadcrumb"]')).not.toBeNull();
+    expect(
+      container.querySelector('nav[aria-label="Breadcrumb"]'),
+    ).not.toBeNull();
     expect(container.textContent).toContain("No secrets in this folder yet.");
     const cta = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("New secret here"),
@@ -1691,15 +1978,21 @@ describe("Secrets folder view (PAP-14698)", () => {
     await flushReact();
 
     expect(document.body.textContent).toContain("does/not/exist/");
-    expect((document.getElementById("new-secret-name") as HTMLInputElement).value).toBe("");
-    expect(document.querySelector('button[aria-label="Remove folder prefix"]')).not.toBeNull();
+    expect(
+      (document.getElementById("new-secret-name") as HTMLInputElement).value,
+    ).toBe("");
+    expect(
+      document.querySelector('button[aria-label="Remove folder prefix"]'),
+    ).not.toBeNull();
 
     await act(async () => root.unmount());
   });
 
   it("distinguishes a filtered-empty folder from a genuinely empty folder", async () => {
     const root = await renderAt("/?path=dev/github/oauth");
-    const filterButton = document.querySelector('button[title="Filter"]') as HTMLButtonElement;
+    const filterButton = document.querySelector(
+      'button[title="Filter"]',
+    ) as HTMLButtonElement;
     await act(async () => filterButton.click());
     await flushReact();
 
@@ -1707,7 +2000,11 @@ describe("Secrets folder view (PAP-14698)", () => {
       (label) => label.textContent?.trim() === "Archived",
     ) as HTMLLabelElement;
     await act(async () => archivedLabel.click());
-    await waitForReact(() => container.textContent?.includes("No secrets match your filters.") ?? false);
+    await waitForReact(
+      () =>
+        container.textContent?.includes("No secrets match your filters.") ??
+        false,
+    );
 
     expect(container.textContent).toContain("No secrets match your filters.");
     expect(container.textContent).not.toContain("New secret here");
@@ -1717,7 +2014,10 @@ describe("Secrets folder view (PAP-14698)", () => {
 
   it("creates a company secret from a folder prefix and derives the key from the full name", async () => {
     mockSecretsApi.create.mockResolvedValue(
-      makeCompanySecret({ id: "created", name: "dev/github/oauth/clientsecret/deeper" }),
+      makeCompanySecret({
+        id: "created",
+        name: "dev/github/oauth/clientsecret/deeper",
+      }),
     );
     const root = await renderAt("/?path=dev/github/oauth");
 
@@ -1728,17 +2028,22 @@ describe("Secrets folder view (PAP-14698)", () => {
     await flushReact();
 
     expect(document.body.textContent).toContain("dev/github/oauth/");
-    const nameInput = document.getElementById("new-secret-name") as HTMLInputElement;
+    const nameInput = document.getElementById(
+      "new-secret-name",
+    ) as HTMLInputElement;
     expect(nameInput.placeholder).toBe("clientsecret");
     expect(nameInput.value).toBe("");
     await act(async () => setInputValue(nameInput, "clientsecret/deeper"));
     await flushReact();
 
-    expect((document.getElementById("new-secret-key") as HTMLInputElement).value).toBe(
-      "dev-github-oauth-clientsecret-deeper",
-    );
+    expect(
+      (document.getElementById("new-secret-key") as HTMLInputElement).value,
+    ).toBe("dev-github-oauth-clientsecret-deeper");
     await act(async () =>
-      setTextareaValue(document.getElementById("new-secret-value") as HTMLTextAreaElement, "secret-value"),
+      setTextareaValue(
+        document.getElementById("new-secret-value") as HTMLTextAreaElement,
+        "secret-value",
+      ),
     );
     const createButton = [...document.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Create secret",
@@ -1766,28 +2071,36 @@ describe("Secrets folder view (PAP-14698)", () => {
       (button) => button.textContent?.trim() === "Each user",
     ) as HTMLButtonElement;
     await act(async () => {
-      eachUserTab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      eachUserTab.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      eachUserTab.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true }),
+      );
+      eachUserTab.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+      );
       eachUserTab.click();
     });
     await flushReact();
 
-    const nameInput = document.getElementById("new-secret-name") as HTMLInputElement;
+    const nameInput = document.getElementById(
+      "new-secret-name",
+    ) as HTMLInputElement;
     await act(async () => setInputValue(nameInput, "personal-token"));
     await flushReact();
-    expect((document.getElementById("new-secret-key") as HTMLInputElement).value).toBe(
-      "DEV_GITHUB_OAUTH_PERSONAL_TOKEN",
-    );
+    expect(
+      (document.getElementById("new-secret-key") as HTMLInputElement).value,
+    ).toBe("DEV_GITHUB_OAUTH_PERSONAL_TOKEN");
 
     const removePrefix = document.querySelector(
       'button[aria-label="Remove folder prefix"]',
     ) as HTMLButtonElement;
     await act(async () => removePrefix.click());
     await flushReact();
-    expect((document.getElementById("new-secret-name") as HTMLInputElement).value).toBe(
-      "dev/github/oauth/personal-token",
-    );
-    expect(document.querySelector('button[aria-label="Remove folder prefix"]')).toBeNull();
+    expect(
+      (document.getElementById("new-secret-name") as HTMLInputElement).value,
+    ).toBe("dev/github/oauth/personal-token");
+    expect(
+      document.querySelector('button[aria-label="Remove folder prefix"]'),
+    ).toBeNull();
 
     await act(async () => root.unmount());
   });
@@ -1800,7 +2113,9 @@ describe("Secrets folder view (PAP-14698)", () => {
     await act(async () => newFolderButton.click());
     await flushReact();
 
-    const folderInput = container.querySelector('input[aria-label="Folder name"]') as HTMLInputElement;
+    const folderInput = container.querySelector(
+      'input[aria-label="Folder name"]',
+    ) as HTMLInputElement;
     await act(async () => setInputValue(folderInput, "bad/name"));
     const createFolderButton = [...container.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Create folder",
@@ -1826,14 +2141,19 @@ describe("Secrets folder view (PAP-14698)", () => {
       ),
     ).toBe(true);
     expect(container.textContent).toContain("No secrets in this folder yet.");
-    expect(container.querySelector('input[aria-label="Folder name"]')).toBeNull();
+    expect(
+      container.querySelector('input[aria-label="Folder name"]'),
+    ).toBeNull();
 
     await act(async () => root.unmount());
   });
 
   it("creates a company secret from a folder prefix and derives the key from the full name", async () => {
     mockSecretsApi.create.mockResolvedValue(
-      makeCompanySecret({ id: "created", name: "dev/github/oauth/clientsecret/deeper" }),
+      makeCompanySecret({
+        id: "created",
+        name: "dev/github/oauth/clientsecret/deeper",
+      }),
     );
     const root = await renderAt("/?path=dev/github/oauth");
 
@@ -1844,17 +2164,22 @@ describe("Secrets folder view (PAP-14698)", () => {
     await flushReact();
 
     expect(document.body.textContent).toContain("dev/github/oauth/");
-    const nameInput = document.getElementById("new-secret-name") as HTMLInputElement;
+    const nameInput = document.getElementById(
+      "new-secret-name",
+    ) as HTMLInputElement;
     expect(nameInput.placeholder).toBe("clientsecret");
     expect(nameInput.value).toBe("");
     await act(async () => setInputValue(nameInput, "clientsecret/deeper"));
     await flushReact();
 
-    expect((document.getElementById("new-secret-key") as HTMLInputElement).value).toBe(
-      "dev-github-oauth-clientsecret-deeper",
-    );
+    expect(
+      (document.getElementById("new-secret-key") as HTMLInputElement).value,
+    ).toBe("dev-github-oauth-clientsecret-deeper");
     await act(async () =>
-      setTextareaValue(document.getElementById("new-secret-value") as HTMLTextAreaElement, "secret-value"),
+      setTextareaValue(
+        document.getElementById("new-secret-value") as HTMLTextAreaElement,
+        "secret-value",
+      ),
     );
     const createButton = [...document.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Create secret",
@@ -1882,28 +2207,36 @@ describe("Secrets folder view (PAP-14698)", () => {
       (button) => button.textContent?.trim() === "Each user",
     ) as HTMLButtonElement;
     await act(async () => {
-      eachUserTab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      eachUserTab.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      eachUserTab.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true }),
+      );
+      eachUserTab.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+      );
       eachUserTab.click();
     });
     await flushReact();
 
-    const nameInput = document.getElementById("new-secret-name") as HTMLInputElement;
+    const nameInput = document.getElementById(
+      "new-secret-name",
+    ) as HTMLInputElement;
     await act(async () => setInputValue(nameInput, "personal-token"));
     await flushReact();
-    expect((document.getElementById("new-secret-key") as HTMLInputElement).value).toBe(
-      "DEV_GITHUB_OAUTH_PERSONAL_TOKEN",
-    );
+    expect(
+      (document.getElementById("new-secret-key") as HTMLInputElement).value,
+    ).toBe("DEV_GITHUB_OAUTH_PERSONAL_TOKEN");
 
     const removePrefix = document.querySelector(
       'button[aria-label="Remove folder prefix"]',
     ) as HTMLButtonElement;
     await act(async () => removePrefix.click());
     await flushReact();
-    expect((document.getElementById("new-secret-name") as HTMLInputElement).value).toBe(
-      "dev/github/oauth/personal-token",
-    );
-    expect(document.querySelector('button[aria-label="Remove folder prefix"]')).toBeNull();
+    expect(
+      (document.getElementById("new-secret-name") as HTMLInputElement).value,
+    ).toBe("dev/github/oauth/personal-token");
+    expect(
+      document.querySelector('button[aria-label="Remove folder prefix"]'),
+    ).toBeNull();
 
     await act(async () => root.unmount());
   });
@@ -1916,7 +2249,9 @@ describe("Secrets folder view (PAP-14698)", () => {
     await act(async () => newFolderButton.click());
     await flushReact();
 
-    const folderInput = container.querySelector('input[aria-label="Folder name"]') as HTMLInputElement;
+    const folderInput = container.querySelector(
+      'input[aria-label="Folder name"]',
+    ) as HTMLInputElement;
     await act(async () => setInputValue(folderInput, "bad/name"));
     const createFolderButton = [...container.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Create folder",
@@ -1942,7 +2277,9 @@ describe("Secrets folder view (PAP-14698)", () => {
       ),
     ).toBe(true);
     expect(container.textContent).toContain("No secrets in this folder yet.");
-    expect(container.querySelector('input[aria-label="Folder name"]')).toBeNull();
+    expect(
+      container.querySelector('input[aria-label="Folder name"]'),
+    ).toBeNull();
 
     await act(async () => root.unmount());
   });
@@ -1957,7 +2294,9 @@ describe("Secrets folder view (PAP-14698)", () => {
     await act(async () => flatButton!.click());
     await flushReact();
 
-    const table = container.querySelector('[data-testid="secrets-table-view"]')!;
+    const table = container.querySelector(
+      '[data-testid="secrets-table-view"]',
+    )!;
     expect(table.textContent).toContain("dev/github/oauth/clientid");
     expect(table.textContent).not.toContain("2 secrets · 1 folder");
 
@@ -1975,7 +2314,9 @@ describe("Secrets folder view (PAP-14698)", () => {
 
     expect(container.textContent).toContain("Search results");
     expect(container.textContent).toContain("across all folders");
-    const table = container.querySelector('[data-testid="secrets-table-view"]')!;
+    const table = container.querySelector(
+      '[data-testid="secrets-table-view"]',
+    )!;
     // prod/api/token lives outside the current folder yet still matches.
     expect(table.textContent).toContain("prod/api/");
     expect(table.textContent).toContain("token");
@@ -1988,12 +2329,16 @@ describe("Secrets operator-hidden tabs", () => {
   let container: HTMLDivElement;
 
   function seedSecrets() {
-    mockSecretsApi.list.mockResolvedValue([makeCompanySecret({ id: "s1", key: "api_key", name: "api_key" })]);
+    mockSecretsApi.list.mockResolvedValue([
+      makeCompanySecret({ id: "s1", key: "api_key", name: "api_key" }),
+    ]);
     mockSecretsApi.providers.mockResolvedValue(providers);
     mockSecretsApi.providerHealth.mockResolvedValue({ providers: [] });
     mockSecretsApi.providerConfigs.mockResolvedValue(providerConfigs);
     mockSecretsApi.listUserSecretDefinitions.mockResolvedValue([]);
-    mockSecretsApi.userSecretDefinitionCoverage.mockResolvedValue(userSecretCoverage);
+    mockSecretsApi.userSecretDefinitionCoverage.mockResolvedValue(
+      userSecretCoverage,
+    );
     mockSecretsApi.listMyUserSecrets.mockResolvedValue([]);
     mockSecretsApi.listProposals.mockResolvedValue([]);
     mockAgentsApi.list.mockResolvedValue([]);
@@ -2001,7 +2346,9 @@ describe("Secrets operator-hidden tabs", () => {
 
   async function renderWithHiddenSettings(hiddenSettings: string[]) {
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     queryClient.setQueryData(queryKeys.health, { hiddenSettings } as never);
     await act(async () => {
       root.render(
@@ -2036,7 +2383,9 @@ describe("Secrets operator-hidden tabs", () => {
       "company.secrets.proposals",
     ]);
 
-    const tabLabels = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+    const tabLabels = [...container.querySelectorAll('[role="tab"]')].map(
+      (tab) => tab.textContent,
+    );
     expect(tabLabels.join(" ")).toContain("Secrets");
     expect(tabLabels.join(" ")).toContain("My secrets");
     expect(tabLabels.join(" ")).not.toContain("Provider vaults");
@@ -2049,7 +2398,9 @@ describe("Secrets operator-hidden tabs", () => {
   it("keeps both tabs when nothing is hidden", async () => {
     const root = await renderWithHiddenSettings([]);
 
-    const tabLabels = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+    const tabLabels = [...container.querySelectorAll('[role="tab"]')].map(
+      (tab) => tab.textContent,
+    );
     expect(tabLabels.join(" ")).toContain("Provider vaults");
     expect(tabLabels.join(" ")).toContain("Proposals");
     expect(mockSecretsApi.listProposals).toHaveBeenCalled();

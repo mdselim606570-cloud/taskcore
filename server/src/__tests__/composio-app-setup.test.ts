@@ -198,15 +198,13 @@ const support = await getEmbeddedPostgresTestSupport();
       })
       .returning();
     const userId = randomUUID();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: company.id,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: "admin",
-        status: "active",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: company.id,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: "admin",
+      status: "active",
+    });
     const [agent, otherAgent] = await db
       .insert(agents)
       .values(
@@ -247,15 +245,13 @@ const support = await getEmbeddedPostgresTestSupport();
         },
       })
       .returning();
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: company.id,
-        connectionId: connection.id,
-        kind: "organization",
-        isDefault: true,
-        status: "active",
-      });
+    await db.insert(connectionGrants).values({
+      companyId: company.id,
+      connectionId: connection.id,
+      kind: "organization",
+      isDefault: true,
+      status: "active",
+    });
     const catalog = await db
       .insert(toolCatalogEntries)
       .values(
@@ -594,15 +590,13 @@ const support = await getEmbeddedPostgresTestSupport();
   it("rejects agents, non-managers, and other companies before calling Composio", async () => {
     const f = await fixture();
     const userId = randomUUID();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: f.company.id,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: "member",
-        status: "active",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: f.company.id,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: "member",
+      status: "active",
+    });
     let providerCalls = 0;
     const member: Express.Request["actor"] = {
       type: "board",

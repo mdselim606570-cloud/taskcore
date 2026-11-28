@@ -187,13 +187,11 @@ describeEmbeddedPostgres("environmentCustomImageService", () => {
   async function seed() {
     const companyId = randomUUID();
     const environmentId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Acme",
-        issuePrefix: `A${companyId.slice(0, 4)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Acme",
+      issuePrefix: `A${companyId.slice(0, 4)}`,
+    });
     await db.insert(environments).values({
       id: environmentId,
       name: `Fake ${environmentId.slice(0, 8)}`,
@@ -1001,13 +999,11 @@ describeEmbeddedPostgres("environmentCustomImageService reconciliation", () => {
   async function seed() {
     const companyId = randomUUID();
     const environmentId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Acme",
-        issuePrefix: `A${companyId.slice(0, 4)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Acme",
+      issuePrefix: `A${companyId.slice(0, 4)}`,
+    });
     await db.insert(environments).values({
       id: environmentId,
       name: `Fake ${environmentId.slice(0, 8)}`,
@@ -1427,13 +1423,11 @@ describeEmbeddedPostgres("environmentCustomImageService relink", () => {
     const provider = manifest.environmentDrivers[0]!.driverKey;
     const companyId = randomUUID();
     const environmentId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Acme",
-        issuePrefix: `A${companyId.slice(0, 4)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Acme",
+      issuePrefix: `A${companyId.slice(0, 4)}`,
+    });
     await db.insert(environments).values({
       id: environmentId,
       name: `Fake ${environmentId.slice(0, 8)}`,

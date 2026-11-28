@@ -6,7 +6,15 @@ const meta = {
   title: "Apps/Connections/Arcade",
   component: RemoteMcpConnectionReview,
   args: { provider: "arcade", scenario: "journey" },
-  parameters: { layout: "fullscreen", docs: { description: { component: "Interactive design review using application views with in-memory provider responses. No real authentication, tool calls, or credential persistence. Representative catalogs are examples; production discovery supplies the actual tools." } } },
+  parameters: {
+    layout: "fullscreen",
+    docs: {
+      description: {
+        component:
+          "Interactive design review using application views with in-memory provider responses. No real authentication, tool calls, or credential persistence. Representative catalogs are examples; production discovery supplies the actual tools.",
+      },
+    },
+  },
   argTypes: { provider: { control: false } },
 } satisfies Meta<typeof RemoteMcpConnectionReview>;
 export default meta;
@@ -21,27 +29,52 @@ export const Connecting: Story = { args: { scenario: "connecting" } };
 export const BrowserSignInPending: Story = { args: { scenario: "sign_in" } };
 export const ReturnedFromSignIn: Story = { args: { scenario: "returned" } };
 export const SignInCancelled: Story = { args: { scenario: "cancelled" } };
-export const AuthorizationFailed: Story = { args: { scenario: "oauth_failed" } };
+export const AuthorizationFailed: Story = {
+  args: { scenario: "oauth_failed" },
+};
 export const InvalidUrl: Story = { args: { scenario: "invalid_url" } };
 export const RejectedCredentials: Story = { args: { scenario: "rejected" } };
 export const UnreachableEndpoint: Story = { args: { scenario: "unreachable" } };
-export const ManageToolPermissions: Story = { args: { scenario: "permissions" } };
+export const ManageToolPermissions: Story = {
+  args: { scenario: "permissions" },
+};
 export const CompletedConnection: Story = { args: { scenario: "completed" } };
 export const Reconnect: Story = { args: { scenario: "reconnect" } };
 export const SavedDraftResume: Story = { args: { scenario: "draft" } };
 export const NewToolsAllowed: Story = { args: { scenario: "new_tools" } };
 export const GatewayWithExecutionTool: Story = { args: { scenario: "broad" } };
-export const NarrowSetup: Story = { args: { scenario: "initial" }, globals: { viewport: { value: "mobile", isRotated: false } } };
-export const NarrowToolManagement: Story = { args: { scenario: "permissions" }, globals: { viewport: { value: "mobile", isRotated: false } } };
+export const NarrowSetup: Story = {
+  args: { scenario: "initial" },
+  globals: { viewport: { value: "mobile", isRotated: false } },
+};
+export const NarrowToolManagement: Story = {
+  args: { scenario: "permissions" },
+  globals: { viewport: { value: "mobile", isRotated: false } },
+};
 
-export const NarrowConnectionDetails: Story = { args: { scenario: "connect" }, globals: { viewport: { value: "mobile", isRotated: false } } };
+export const NarrowConnectionDetails: Story = {
+  args: { scenario: "connect" },
+  globals: { viewport: { value: "mobile", isRotated: false } },
+};
 
-export const ProviderHandoffAfterSetup: Story = { args: { scenario: "provider_pending" }, play: async ({ canvasElement }) => {
-  await userEvent.click(within(canvasElement).getAllByRole("button", { name: "Test" })[0]);
-  const dialog = await within(document.body).findByRole("dialog");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Run" }));
-} };
+export const ProviderHandoffAfterSetup: Story = {
+  args: { scenario: "provider_pending" },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getAllByRole("button", { name: "Test" })[0],
+    );
+    const dialog = await within(document.body).findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+  },
+};
 
-export const InlineCardAccess: Story = { args: { scenario: "initial", inline: true } };
-export const InlineCardConfiguration: Story = { args: { scenario: "connect", inline: true } };
-export const NarrowInlineCard: Story = { args: { scenario: "connect", inline: true }, globals: { viewport: { value: "mobile", isRotated: false } } };
+export const InlineCardAccess: Story = {
+  args: { scenario: "initial", inline: true },
+};
+export const InlineCardConfiguration: Story = {
+  args: { scenario: "connect", inline: true },
+};
+export const NarrowInlineCard: Story = {
+  args: { scenario: "connect", inline: true },
+  globals: { viewport: { value: "mobile", isRotated: false } },
+};

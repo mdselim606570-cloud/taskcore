@@ -895,52 +895,46 @@ const support = await getEmbeddedPostgresTestSupport();
           expect(generations).toEqual([0]);
           // Stop leaves a pause and a no-replay recovery disposition. /new must
           // get through dispatch, release the chat pause, and reset in queue order.
-          await db
-            .insert(issueTreeHolds)
-            .values({
-              companyId: runtimeCompany,
-              rootIssueId: chat.id,
-              mode: "pause",
-              status: "active",
-              createdByActorType: "user",
-              createdByUserId: "local-board",
-              releasePolicy: { strategy: "manual", note: "leaf_pause" },
-            });
-          await db
-            .insert(issueRecoveryActions)
-            .values({
-              companyId: runtimeCompany,
-              sourceIssueId: chat.id,
-              kind: "active_run_watchdog",
-              ownerType: "board",
-              cause: "uncertain_provider_action",
-              status: "resolved",
-              fingerprint: randomUUID(),
-              evidence: { automaticRecovery: { replay: "blocked" } },
-              nextAction: "Do not replay the stopped turn.",
-            });
-          await db
-            .insert(issueThreadInteractions)
-            .values({
-              companyId: runtimeCompany,
-              issueId: chat.id,
-              kind: "ask_user_questions",
-              status: "pending",
-              title: "Old topic",
-              payload: {
-                version: 1,
-                questions: [
-                  {
-                    id: "old",
-                    prompt: "Old topic?",
-                    options: [{ id: "yes", label: "Yes" }],
-                    selectionMode: "single",
-                    required: true,
-                  },
-                ],
-                supersedeOnUserComment: false,
-              },
-            });
+          await db.insert(issueTreeHolds).values({
+            companyId: runtimeCompany,
+            rootIssueId: chat.id,
+            mode: "pause",
+            status: "active",
+            createdByActorType: "user",
+            createdByUserId: "local-board",
+            releasePolicy: { strategy: "manual", note: "leaf_pause" },
+          });
+          await db.insert(issueRecoveryActions).values({
+            companyId: runtimeCompany,
+            sourceIssueId: chat.id,
+            kind: "active_run_watchdog",
+            ownerType: "board",
+            cause: "uncertain_provider_action",
+            status: "resolved",
+            fingerprint: randomUUID(),
+            evidence: { automaticRecovery: { replay: "blocked" } },
+            nextAction: "Do not replay the stopped turn.",
+          });
+          await db.insert(issueThreadInteractions).values({
+            companyId: runtimeCompany,
+            issueId: chat.id,
+            kind: "ask_user_questions",
+            status: "pending",
+            title: "Old topic",
+            payload: {
+              version: 1,
+              questions: [
+                {
+                  id: "old",
+                  prompt: "Old topic?",
+                  options: [{ id: "yes", label: "Yes" }],
+                  selectionMode: "single",
+                  required: true,
+                },
+              ],
+              supersedeOnUserComment: false,
+            },
+          });
           let stoppedQueuedWakeId: string | null = null;
           if (queuedBeforeStop) {
             const [pending] = await db

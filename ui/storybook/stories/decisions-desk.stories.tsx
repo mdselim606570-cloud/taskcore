@@ -115,7 +115,12 @@ function item(
 }
 
 /** Approval-shaped item (symmetric accept/reject → bulk-eligible on a queue). */
-function approval(id: string, title: string, whyNow: string, overrides: Partial<AttentionItem> = {}) {
+function approval(
+  id: string,
+  title: string,
+  whyNow: string,
+  overrides: Partial<AttentionItem> = {},
+) {
   return item(id, "approval", "high", title, whyNow, {
     inlineResolvable: true,
     subject: {
@@ -146,7 +151,8 @@ function feed(items: AttentionItem[]): AttentionFeed {
   const deskBadgeCount = items.filter(
     (it) =>
       !it.shelf &&
-      (it.decideBy === "today" || new Date(it.createdAt).getTime() >= startOfToday),
+      (it.decideBy === "today" ||
+        new Date(it.createdAt).getTime() >= startOfToday),
   ).length;
   return {
     companyId,
@@ -173,7 +179,8 @@ const PRS_QUEUE: DecisionQueueDto = {
   seedRules: [
     {
       key: "pr-work-product",
-      description: "Issues that reach in-review with a pull-request work product",
+      description:
+        "Issues that reach in-review with a pull-request work product",
       signal: "issue_has_pull_request_work_product",
     },
   ],
@@ -225,14 +232,25 @@ const PRS_QUEUE_REF = { key: "prs", title: "PRs to review" };
 // --- desk items -------------------------------------------------------------
 
 const DESK_ITEMS: AttentionItem[] = [
-  approval("pr-1", "Merge PR #10664: decisions desk data layer", "PR passed CI and is waiting on a merge decision.", {
-    decideBy: "today",
-    decideByAttribution: attribution("Prioritizer"),
-    queues: [PRS_QUEUE_REF],
-    expiresAt: iso(NOW + 5 * HOUR),
-    activityAt: iso(NOW - 40 * 60 * 1000),
-    project: { id: "proj-desk", name: "Decisions", urlKey: "decisions", color: "#7c3aed", icon: "layers" },
-  }),
+  approval(
+    "pr-1",
+    "Merge PR #10664: decisions desk data layer",
+    "PR passed CI and is waiting on a merge decision.",
+    {
+      decideBy: "today",
+      decideByAttribution: attribution("Prioritizer"),
+      queues: [PRS_QUEUE_REF],
+      expiresAt: iso(NOW + 5 * HOUR),
+      activityAt: iso(NOW - 40 * 60 * 1000),
+      project: {
+        id: "proj-desk",
+        name: "Decisions",
+        urlKey: "decisions",
+        color: "#7c3aed",
+        icon: "layers",
+      },
+    },
+  ),
   item(
     "conf-1",
     "issue_thread_interaction",
@@ -259,16 +277,27 @@ const DESK_ITEMS: AttentionItem[] = [
         { id: "request_changes", label: "Request changes", description: null },
       ],
       activityAt: iso(NOW - 90 * 60 * 1000),
-      detail: { kind: "plan_approval", issueTitle: "heartbeat split", planTitle: "Coverage-first, 5 phases", summaryExcerpt: null, images: [] },
+      detail: {
+        kind: "plan_approval",
+        issueTitle: "heartbeat split",
+        planTitle: "Coverage-first, 5 phases",
+        summaryExcerpt: null,
+        images: [],
+      },
     },
   ),
-  approval("pr-2", "Merge PR #10651: prioritized attention feed", "Second review approved; ready to merge.", {
-    decideBy: "this_week",
-    decideByAttribution: attribution("Prioritizer"),
-    queues: [PRS_QUEUE_REF],
-    createdAt: iso(NOW - 3 * HOUR),
-    activityAt: iso(NOW - 5 * HOUR),
-  }),
+  approval(
+    "pr-2",
+    "Merge PR #10651: prioritized attention feed",
+    "Second review approved; ready to merge.",
+    {
+      decideBy: "this_week",
+      decideByAttribution: attribution("Prioritizer"),
+      queues: [PRS_QUEUE_REF],
+      createdAt: iso(NOW - 3 * HOUR),
+      activityAt: iso(NOW - 5 * HOUR),
+    },
+  ),
   item(
     "review-1",
     "review",
@@ -279,7 +308,13 @@ const DESK_ITEMS: AttentionItem[] = [
       decideBy: "whenever",
       createdAt: iso(NOW - 2 * HOUR),
       activityAt: iso(NOW - 26 * HOUR),
-      project: { id: "proj-beta", name: "Beta", urlKey: "beta", color: "#0f766e", icon: "rocket" },
+      project: {
+        id: "proj-beta",
+        name: "Beta",
+        urlKey: "beta",
+        color: "#0f766e",
+        icon: "rocket",
+      },
     },
   ),
   item(
@@ -288,14 +323,21 @@ const DESK_ITEMS: AttentionItem[] = [
     "low",
     "Company budget crossed 85%",
     "Budget crossed the 85% threshold.",
-    { relatedIssue: null, inlineResolvable: false, createdAt: iso(NOW - 2 * DAY), activityAt: iso(NOW - 2 * DAY) },
+    {
+      relatedIssue: null,
+      inlineResolvable: false,
+      createdAt: iso(NOW - 2 * DAY),
+      activityAt: iso(NOW - 2 * DAY),
+    },
   ),
 ];
 
 // The desk when nothing has a due decide-by — every item is deferred
 // ("whenever"), so there is no "Decide now" shelf and no "can wait" claim; the
 // desk is purely the arrival groups "New today" / "Earlier".
-const CLEAR_TODAY_ITEMS: AttentionItem[] = DESK_ITEMS.filter((it) => it.decideBy !== "today").map((it) => ({
+const CLEAR_TODAY_ITEMS: AttentionItem[] = DESK_ITEMS.filter(
+  (it) => it.decideBy !== "today",
+).map((it) => ({
   ...it,
   decideBy: "whenever",
   decideByAttribution: null,
@@ -306,28 +348,42 @@ const CLEAR_TODAY_ITEMS: AttentionItem[] = DESK_ITEMS.filter((it) => it.decideBy
 // the shelf renders alongside a populated desk.
 const AGING_ITEMS: AttentionItem[] = [
   ...DESK_ITEMS.slice(0, 2),
-  item("aging-1", "review", "low", "Old PR review: legacy exporter", "No activity in over a month.", {
-    shelf: true,
-    decideBy: null,
-    activityAt: iso(NOW - 47 * DAY),
-    relatedIssue: {
-      kind: "issue",
-      id: "issue-legacy",
-      companyId,
-      title: "Legacy exporter cleanup",
-      identifier: "PAP-812",
-      status: "backlog",
-      href: "/PAP/issues/PAP-812",
-      metadata: {},
+  item(
+    "aging-1",
+    "review",
+    "low",
+    "Old PR review: legacy exporter",
+    "No activity in over a month.",
+    {
+      shelf: true,
+      decideBy: null,
+      activityAt: iso(NOW - 47 * DAY),
+      relatedIssue: {
+        kind: "issue",
+        id: "issue-legacy",
+        companyId,
+        title: "Legacy exporter cleanup",
+        identifier: "PAP-812",
+        status: "backlog",
+        href: "/PAP/issues/PAP-812",
+        metadata: {},
+      },
     },
-  }),
-  item("aging-2", "budget_alert", "low", "Budget alert from last quarter", "Idle 63 days.", {
-    shelf: true,
-    decideBy: null,
-    relatedIssue: null,
-    inlineResolvable: false,
-    activityAt: iso(NOW - 63 * DAY),
-  }),
+  ),
+  item(
+    "aging-2",
+    "budget_alert",
+    "low",
+    "Budget alert from last quarter",
+    "Idle 63 days.",
+    {
+      shelf: true,
+      decideBy: null,
+      relatedIssue: null,
+      inlineResolvable: false,
+      activityAt: iso(NOW - 63 * DAY),
+    },
+  ),
 ];
 
 // A single fully-triaged card, to show the per-card triage strip (wireframe
@@ -342,7 +398,13 @@ const TRIAGE_ITEM = approval(
     decideByAttribution: attribution("Prioritizer"),
     queues: [PRS_QUEUE_REF, { key: "plan-approvals", title: "Plan approvals" }],
     expiresAt: iso(NOW + 4 * HOUR),
-    project: { id: "proj-desk", name: "Decisions", urlKey: "decisions", color: "#7c3aed", icon: "layers" },
+    project: {
+      id: "proj-desk",
+      name: "Decisions",
+      urlKey: "decisions",
+      color: "#7c3aed",
+      icon: "layers",
+    },
   },
 );
 
@@ -392,24 +454,31 @@ function interactionRow(
   title: string,
   audience: AttentionItem["resolverAudience"],
 ): AttentionItem {
-  return item(id, "issue_thread_interaction", "medium", title, "Confirmation requested on an issue thread.", {
-    inlineResolvable: true,
-    subject: {
-      kind: "interaction",
-      id,
-      companyId,
-      title,
-      identifier: null,
-      status: "pending",
-      href: `/PAP/issues/PAP-1000#interaction-${id}`,
-      metadata: { kind: "request_confirmation", issueId: "issue-1000" },
+  return item(
+    id,
+    "issue_thread_interaction",
+    "medium",
+    title,
+    "Confirmation requested on an issue thread.",
+    {
+      inlineResolvable: true,
+      subject: {
+        kind: "interaction",
+        id,
+        companyId,
+        title,
+        identifier: null,
+        status: "pending",
+        href: `/PAP/issues/PAP-1000#interaction-${id}`,
+        metadata: { kind: "request_confirmation", issueId: "issue-1000" },
+      },
+      decisionVerbs: [
+        { id: "accept", label: "Accept", description: null },
+        { id: "reject", label: "Reject", description: null },
+      ],
+      resolverAudience: audience,
     },
-    decisionVerbs: [
-      { id: "accept", label: "Accept", description: null },
-      { id: "reject", label: "Reject", description: null },
-    ],
-    resolverAudience: audience,
-  });
+  );
 }
 
 const OPEN_AUDIENCE = {
@@ -424,7 +493,9 @@ const OPEN_AUDIENCE = {
 } as const;
 
 const INTERACTION_AUDIENCE_ITEMS: AttentionItem[] = [
-  interactionRow("interaction-open", "Close the stale watchdog confirmation?", { ...OPEN_AUDIENCE }),
+  interactionRow("interaction-open", "Close the stale watchdog confirmation?", {
+    ...OPEN_AUDIENCE,
+  }),
   interactionRow("interaction-addressed", "Confirm the migration renumber", {
     ...OPEN_AUDIENCE,
     addresseeAgentId: "agent-qa",
@@ -505,34 +576,62 @@ export const QueuePage: Story = {
   render: () => (
     <PrimeDeskFixtures
       queueItems={[
-        approval("q-pr-1", "Merge PR #10664: decisions desk data layer", "CI green; ready to merge.", {
-          queues: [PRS_QUEUE_REF],
-          decideBy: "today",
-          decideByAttribution: attribution("Prioritizer"),
-          expiresAt: iso(NOW + 5 * HOUR),
-        }),
-        approval("q-pr-2", "Merge PR #10651: prioritized attention feed", "Second review approved.", {
-          queues: [PRS_QUEUE_REF],
-          createdAt: iso(NOW - 2 * HOUR),
-        }),
-        approval("q-pr-3", "Merge PR #10636: quieter workspace-ready", "Reviewed and passing.", {
-          queues: [PRS_QUEUE_REF],
-          createdAt: iso(NOW - 4 * DAY),
-        }),
-        approval("q-pr-4", "Merge PR #10623: inbox sort pinning", "Awaiting a merge decision.", {
-          queues: [PRS_QUEUE_REF],
-          createdAt: iso(NOW - 5 * DAY),
-        }),
-        approval("q-pr-5", "Merge PR #9744: legacy exporter cleanup", "No activity in over a month.", {
-          queues: [PRS_QUEUE_REF],
-          shelf: true,
-          activityAt: iso(NOW - 44 * DAY),
-        }),
+        approval(
+          "q-pr-1",
+          "Merge PR #10664: decisions desk data layer",
+          "CI green; ready to merge.",
+          {
+            queues: [PRS_QUEUE_REF],
+            decideBy: "today",
+            decideByAttribution: attribution("Prioritizer"),
+            expiresAt: iso(NOW + 5 * HOUR),
+          },
+        ),
+        approval(
+          "q-pr-2",
+          "Merge PR #10651: prioritized attention feed",
+          "Second review approved.",
+          {
+            queues: [PRS_QUEUE_REF],
+            createdAt: iso(NOW - 2 * HOUR),
+          },
+        ),
+        approval(
+          "q-pr-3",
+          "Merge PR #10636: quieter workspace-ready",
+          "Reviewed and passing.",
+          {
+            queues: [PRS_QUEUE_REF],
+            createdAt: iso(NOW - 4 * DAY),
+          },
+        ),
+        approval(
+          "q-pr-4",
+          "Merge PR #10623: inbox sort pinning",
+          "Awaiting a merge decision.",
+          {
+            queues: [PRS_QUEUE_REF],
+            createdAt: iso(NOW - 5 * DAY),
+          },
+        ),
+        approval(
+          "q-pr-5",
+          "Merge PR #9744: legacy exporter cleanup",
+          "No activity in over a month.",
+          {
+            queues: [PRS_QUEUE_REF],
+            shelf: true,
+            activityAt: iso(NOW - 44 * DAY),
+          },
+        ),
       ]}
     >
       <div className="p-6">
         <Routes location="/decisions/queues/prs">
-          <Route path="/decisions/queues/:key" element={<DecisionQueuePage />} />
+          <Route
+            path="/decisions/queues/:key"
+            element={<DecisionQueuePage />}
+          />
         </Routes>
       </div>
     </PrimeDeskFixtures>

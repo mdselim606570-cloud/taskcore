@@ -526,13 +526,11 @@ describe("P6-31 Section 18.13 executable status-authority corpus", () => {
     await db
       .insert(companies)
       .values({ id: companyId, name: "Status corpus", issuePrefix: "PSC" });
-    await db
-      .insert(companies)
-      .values({
-        id: outsideCompanyId,
-        name: "Outside corpus",
-        issuePrefix: "OUT",
-      });
+    await db.insert(companies).values({
+      id: outsideCompanyId,
+      name: "Outside corpus",
+      issuePrefix: "OUT",
+    });
     await db.insert(agents).values([
       {
         id: agentId,
@@ -3478,32 +3476,26 @@ describe("P6-31 Section 18.13 executable status-authority corpus", () => {
       .where(eq(nativeRunResults.id, seeded.resultId!));
     const runId = randomUUID(),
       resultId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        ...sourceRun!,
-        id: runId,
-        status: "running",
-        finishedAt: null,
-      });
-    await db
-      .insert(nativeRunResults)
-      .values({
-        ...sourceResult!,
-        id: resultId,
-        runId,
-        serverFingerprint: randomUUID(),
-        canonicalSha256: randomUUID(),
-      });
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId,
-        companyId,
-        issueId: seeded.issueId,
-        phase: "workspace_finalizing",
-        resultId,
-      });
+    await db.insert(heartbeatRuns).values({
+      ...sourceRun!,
+      id: runId,
+      status: "running",
+      finishedAt: null,
+    });
+    await db.insert(nativeRunResults).values({
+      ...sourceResult!,
+      id: resultId,
+      runId,
+      serverFingerprint: randomUUID(),
+      canonicalSha256: randomUUID(),
+    });
+    await db.insert(nativeRunFinalizations).values({
+      runId,
+      companyId,
+      issueId: seeded.issueId,
+      phase: "workspace_finalizing",
+      resultId,
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -3713,14 +3705,12 @@ describe("P6-31 Section 18.13 executable status-authority corpus", () => {
           .select()
           .from(completionContracts)
           .where(eq(completionContracts.id, seeded.contractId!));
-        await db
-          .insert(completionContracts)
-          .values({
-            ...contract!,
-            id: randomUUID(),
-            revision: 2,
-            canonicalSha256: randomUUID(),
-          });
+        await db.insert(completionContracts).values({
+          ...contract!,
+          id: randomUUID(),
+          revision: 2,
+          canonicalSha256: randomUUID(),
+        });
       }
       await reconcileNativeFinalizations(db, [seeded.runId]);
       expect((await issueService(db).getById(seeded.issueId))!.status).toBe(
@@ -4463,15 +4453,13 @@ describe("P6-31 Section 18.13 executable status-authority corpus", () => {
             .from(workAssessments)
             .where(eq(workAssessments.id, seeded.assessmentId));
           priorAssessmentId = randomUUID();
-          await db
-            .insert(workAssessments)
-            .values({
-              ...assessment,
-              id: priorAssessmentId,
-              runId: priorRunId,
-              resultId,
-              inputDigest: `later-run:${priorRunId}`,
-            });
+          await db.insert(workAssessments).values({
+            ...assessment,
+            id: priorAssessmentId,
+            runId: priorRunId,
+            resultId,
+            inputDigest: `later-run:${priorRunId}`,
+          });
         }
         const [prior] = await db
           .insert(statusDecisions)

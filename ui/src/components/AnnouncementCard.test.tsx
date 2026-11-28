@@ -49,13 +49,11 @@ describe("AnnouncementCard", () => {
   it("renders isolated animated media with only the announcement controls", async () => {
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response("<div>Animated hero</div>", {
-            headers: { "Content-Type": "text/html" },
-          }),
-        ),
+      vi.fn().mockResolvedValue(
+        new Response("<div>Animated hero</div>", {
+          headers: { "Content-Type": "text/html" },
+        }),
+      ),
     );
     const { div, dismiss, cleanup } = await animatedCard();
     const frame = div.querySelector("iframe")!;

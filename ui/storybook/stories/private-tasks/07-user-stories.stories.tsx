@@ -1,4 +1,7 @@
-import { OwnerMovesOutOfPrivateParent, OwnerMovesOutOfPrivateProject } from "./06-full-product-pages.stories";
+import {
+  OwnerMovesOutOfPrivateParent,
+  OwnerMovesOutOfPrivateProject,
+} from "./06-full-product-pages.stories";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within, waitFor } from "storybook/test";
 import creation from "./01-creation.stories";
@@ -9,7 +12,10 @@ import sharing, {
 } from "./02-sharing.stories";
 import actions from "./03-task-actions.stories";
 import { RemovablePrivateBlocker } from "./04-references-and-blockers.stories";
-import projects, { MembershipUpdatesTaskAudience, OpenProjectAudienceCopy } from "./05-projects.stories";
+import projects, {
+  MembershipUpdatesTaskAudience,
+  OpenProjectAudienceCopy,
+} from "./05-projects.stories";
 import {
   openProjectMemberPicker,
   choosePrivateTask,
@@ -34,11 +40,15 @@ export const CeoCreatesPrivateTask: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await step("Choose privacy before saving", async () => {
       await choosePrivateTask(page);
-      await expect(await page.findByRole("button", { name: "Remove private task" })).toBeVisible();
+      await expect(
+        await page.findByRole("button", { name: "Remove private task" }),
+      ).toBeVisible();
     });
     await step("Create the private briefing", async () => {
       await userEvent.click(page.getByRole("button", { name: "Create task" }));
-      await waitFor(() => expect(page.getByText("Created PAP-414")).toBeVisible());
+      await waitFor(() =>
+        expect(page.getByText("Created PAP-414")).toBeVisible(),
+      );
       await expect(
         page.queryByTestId("composer-private-chip"),
       ).not.toBeInTheDocument();
@@ -49,7 +59,14 @@ export const MobileCeoCreatesPrivateTask: Story = {
   ...CeoCreatesPrivateTask,
   name: "CEO · Create a private task on mobile",
   globals: mobile,
-  parameters: { docs: { description: { story: "Use the actual new-task composer in the mobile shell: choose Private task from +, review the lock chip, and save the private briefing." } } },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Use the actual new-task composer in the mobile shell: choose Private task from +, review the lock chip, and save the private briefing.",
+      },
+    },
+  },
 };
 export const CeoSharesOnlyChild: Story = {
   name: "CEO · Share only a child",
@@ -58,7 +75,9 @@ export const CeoSharesOnlyChild: Story = {
   play: async ({ canvasElement, step }) => {
     const page = within(canvasElement.ownerDocument.body);
     await step("Review the selected person", async () => {
-      const dialog = await page.findByRole("dialog", { name: "Who can access this task" });
+      const dialog = await page.findByRole("dialog", {
+        name: "Who can access this task",
+      });
       await waitFor(() => expect(dialog).toHaveTextContent("Morgan Reed"));
     });
     await step("Share the research child with Morgan", async () => {
@@ -125,7 +144,9 @@ export const OwnerMakesTaskPublic: Story = {
   play: async ({ canvasElement, step }) => {
     const page = within(canvasElement.ownerDocument.body);
     await step("Review disclosure before changing the audience", async () => {
-      await waitFor(() => expect(page.getByRole("button", { name: "Make public" })).toBeEnabled());
+      await waitFor(() =>
+        expect(page.getByRole("button", { name: "Make public" })).toBeEnabled(),
+      );
       await userEvent.click(page.getByRole("button", { name: "Make public" }));
       await expect(await page.findByRole("alertdialog")).toHaveTextContent(
         "Existing private subtasks keep their privacy",
@@ -196,9 +217,18 @@ export const OwnerAddsProjectMember: Story = {
   },
 };
 
-export const OwnerKeepsChildAccessIndependent: Story = { ...AddDirectGrantAlongsideInheritedAccess, name: "Owner · Add a child grant before removing parent access" };
-export const OwnerRemovesProjectOnlyTaskAccess: Story = { ...MembershipUpdatesTaskAudience, name: "Project owner · Remove a member and check the task audience" };
-export const OwnerOpensProjectWithPrivateTasks: Story = { ...OpenProjectAudienceCopy, name: "Project owner · Review access loss before opening the project" };
+export const OwnerKeepsChildAccessIndependent: Story = {
+  ...AddDirectGrantAlongsideInheritedAccess,
+  name: "Owner · Add a child grant before removing parent access",
+};
+export const OwnerRemovesProjectOnlyTaskAccess: Story = {
+  ...MembershipUpdatesTaskAudience,
+  name: "Project owner · Remove a member and check the task audience",
+};
+export const OwnerOpensProjectWithPrivateTasks: Story = {
+  ...OpenProjectAudienceCopy,
+  name: "Project owner · Review access loss before opening the project",
+};
 
 export const OwnerMovesChildThenReviewsPublishing: Story = {
   ...OwnerMovesOutOfPrivateParent,

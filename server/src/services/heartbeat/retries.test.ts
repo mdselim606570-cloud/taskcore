@@ -359,13 +359,11 @@ describePostgres("heartbeat retry module database wiring", () => {
 
   async function fixture() {
     const companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Retries",
-        issuePrefix: `R${companyId.slice(0, 8)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Retries",
+      issuePrefix: `R${companyId.slice(0, 8)}`,
+    });
     const [agent] = await db
       .insert(agents)
       .values({

@@ -4,7 +4,15 @@ import { SourceResolvedFoldCallout } from "@/components/SourceResolvedFoldCallou
 import { SourceResolvedFoldBadge } from "@/components/SourceResolvedFoldBadge";
 import type { SourceResolvedWatchdogFold } from "@/lib/source-resolved-watchdog-fold";
 
-function StoryFrame({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+function StoryFrame({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
     <main className="min-h-screen bg-background p-4 text-foreground sm:p-8">
       <div className="mx-auto max-w-3xl space-y-5">
@@ -14,7 +22,9 @@ function StoryFrame({ title, description, children }: { title: string; descripti
           </div>
           <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
           {description ? (
-            <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{description}</p>
+            <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
+              {description}
+            </p>
           ) : null}
         </header>
         {children}
@@ -23,7 +33,9 @@ function StoryFrame({ title, description, children }: { title: string; descripti
   );
 }
 
-function buildFold(overrides: Partial<SourceResolvedWatchdogFold> = {}): SourceResolvedWatchdogFold {
+function buildFold(
+  overrides: Partial<SourceResolvedWatchdogFold> = {},
+): SourceResolvedWatchdogFold {
   return {
     sourceIssueId: "00000000-0000-0000-0000-000093220000",
     sourceIssueIdentifier: "PAP-9322",
@@ -50,7 +62,9 @@ function buildFold(overrides: Partial<SourceResolvedWatchdogFold> = {}): SourceR
 const finalizedAt = "2026-05-12T18:48:11.000Z";
 
 function DefaultPanel() {
-  return <SourceResolvedFoldCallout fold={buildFold()} finalizedAt={finalizedAt} />;
+  return (
+    <SourceResolvedFoldCallout fold={buildFold()} finalizedAt={finalizedAt} />
+  );
 }
 
 const meta = {
@@ -155,9 +169,13 @@ export const RunRowBadgeContext: Story = {
       <div className="space-y-3 rounded-lg border border-border/60 bg-background/60 p-4 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium text-foreground">Run</span>
-          <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-foreground">7accd7a4</code>
+          <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-foreground">
+            7accd7a4
+          </code>
           <span className="text-muted-foreground">by ClaudeCoder</span>
-          <span className="rounded-md border border-border px-1.5 py-0.5 capitalize text-muted-foreground">succeeded</span>
+          <span className="rounded-md border border-border px-1.5 py-0.5 capitalize text-muted-foreground">
+            succeeded
+          </span>
           <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
             Completed
           </span>
@@ -166,9 +184,13 @@ export const RunRowBadgeContext: Story = {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium text-foreground">Run</span>
-          <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-foreground">2606404d</code>
+          <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-foreground">
+            2606404d
+          </code>
           <span className="text-muted-foreground">by ClaudeCoder</span>
-          <span className="rounded-md border border-border px-1.5 py-0.5 capitalize text-muted-foreground">succeeded</span>
+          <span className="rounded-md border border-border px-1.5 py-0.5 capitalize text-muted-foreground">
+            succeeded
+          </span>
           <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
             Completed
           </span>

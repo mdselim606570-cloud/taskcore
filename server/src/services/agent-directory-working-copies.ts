@@ -407,15 +407,13 @@ export function agentDirectoryWorkingCopyService(
     };
     if (row) row = await patch(row, preparing);
     else {
-      await db
-        .insert(copies)
-        .values({
-          runId: input.runId,
-          companyId: input.companyId,
-          agentId: input.agentId,
-          responsibleUserId: bound.onBehalfOfUserId!,
-          ...preparing,
-        });
+      await db.insert(copies).values({
+        runId: input.runId,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        responsibleUserId: bound.onBehalfOfUserId!,
+        ...preparing,
+      });
       row = (await get(input.companyId, input.runId))!;
     }
     const { snapshot, storageWarning } = await store

@@ -327,19 +327,17 @@ describeEmbeddedPostgres("issue wake diagnostics route", () => {
         title: "Completion target",
         assigneeAgentId: agent.id,
       });
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId: company.id,
-          agentId: agent.id,
-          source: "automation",
-          reason,
-          status: "deferred_issue_execution",
-          payload: {
-            issueId: issue.id,
-            chatCompletionDeliveryIds: ["PRIVATE_DELIVERY_ID"],
-          },
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId: company.id,
+        agentId: agent.id,
+        source: "automation",
+        reason,
+        status: "deferred_issue_execution",
+        payload: {
+          issueId: issue.id,
+          chatCompletionDeliveryIds: ["PRIVATE_DELIVERY_ID"],
+        },
+      });
       const res = await request(createApp(db, boardActor(company))).get(
         `/api/issues/${issue.id}/diagnostics/wakes`,
       );

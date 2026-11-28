@@ -63,9 +63,7 @@ function isPlainObj(
   );
 }
 
-function isUserSecretRef(
-  binding: unknown,
-): binding is {
+function isUserSecretRef(binding: unknown): binding is {
   type: "user_secret_ref";
   key?: unknown;
   version?: unknown;

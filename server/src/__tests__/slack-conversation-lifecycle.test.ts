@@ -69,151 +69,127 @@ const support = await getEmbeddedPostgresTestSupport();
       const applicationId = randomUUID();
       const connectionId = randomUUID();
       const start = new Date(Date.now() - 10000);
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Slack",
-          issuePrefix: companyId.slice(0, 8),
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Carl",
-          role: "general",
-          adapterType: "codex_local",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId,
-          title: "you there?",
-          status: "in_progress",
-          assigneeAgentId: agentId,
-          originKind: "chat_channel",
-        });
-      await db
-        .insert(toolApplications)
-        .values({
-          id: applicationId,
-          companyId,
-          name: "Slack",
-          type: "native",
-        });
-      await db
-        .insert(toolConnections)
-        .values({
-          id: connectionId,
-          companyId,
-          applicationId,
-          name: "Slack",
-          uid: connectionId,
-          transport: "chat_sdk",
-          connectionPurpose: "channel",
-        });
-      await db
-        .insert(chatEndpoints)
-        .values({
-          id: endpointId,
-          companyId,
-          connectionId,
-          provider: "slack",
-          publicId: endpointId,
-          assignedAgentId: agentId,
-          status: "active",
-        });
-      await db
-        .insert(chatConversations)
-        .values({
-          id: conversationId,
-          companyId,
-          endpointId,
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Slack",
+        issuePrefix: companyId.slice(0, 8),
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Carl",
+        role: "general",
+        adapterType: "codex_local",
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "you there?",
+        status: "in_progress",
+        assigneeAgentId: agentId,
+        originKind: "chat_channel",
+      });
+      await db.insert(toolApplications).values({
+        id: applicationId,
+        companyId,
+        name: "Slack",
+        type: "native",
+      });
+      await db.insert(toolConnections).values({
+        id: connectionId,
+        companyId,
+        applicationId,
+        name: "Slack",
+        uid: connectionId,
+        transport: "chat_sdk",
+        connectionPurpose: "channel",
+      });
+      await db.insert(chatEndpoints).values({
+        id: endpointId,
+        companyId,
+        connectionId,
+        provider: "slack",
+        publicId: endpointId,
+        assignedAgentId: agentId,
+        status: "active",
+      });
+      await db.insert(chatConversations).values({
+        id: conversationId,
+        companyId,
+        endpointId,
+        issueId,
+        externalConversationId: "channel",
+        externalThreadId: runId,
+        externalLabel: "#test",
+      });
+      await db.insert(issueComments).values({
+        id: wakeId,
+        companyId,
+        issueId,
+        authorType: "user",
+        authorUserId: "local-board",
+        body: "you there?",
+        createdAt: start,
+      });
+      await db.insert(chatMessageLinks).values({
+        companyId,
+        endpointId,
+        conversationId,
+        commentId: wakeId,
+        providerMessageId: wakeId,
+        direction: "inbound",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "succeeded",
+        runtimeMode: native ? "native" : "legacy",
+        nativeIssueId: native ? issueId : null,
+        resultJson: native
+          ? { finalizationReasonCode: "external_chat_response_waiting" }
+          : null,
+        createdAt: new Date(start.getTime() + 1),
+        startedAt: start,
+        finishedAt: new Date(),
+        contextSnapshot: {
           issueId,
-          externalConversationId: "channel",
-          externalThreadId: runId,
-          externalLabel: "#test",
-        });
-      await db
-        .insert(issueComments)
-        .values({
-          id: wakeId,
-          companyId,
-          issueId,
-          authorType: "user",
-          authorUserId: "local-board",
-          body: "you there?",
-          createdAt: start,
-        });
-      await db
-        .insert(chatMessageLinks)
-        .values({
-          companyId,
-          endpointId,
-          conversationId,
-          commentId: wakeId,
-          providerMessageId: wakeId,
-          direction: "inbound",
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          status: "succeeded",
-          runtimeMode: native ? "native" : "legacy",
-          nativeIssueId: native ? issueId : null,
-          resultJson: native
-            ? { finalizationReasonCode: "external_chat_response_waiting" }
-            : null,
-          createdAt: new Date(start.getTime() + 1),
-          startedAt: start,
-          finishedAt: new Date(),
-          contextSnapshot: {
-            issueId,
-            source: "chat:slack",
-            wakeCommentId: wakeId,
-            wakeCommentIds: [wakeId],
-          },
-        });
+          source: "chat:slack",
+          wakeCommentId: wakeId,
+          wakeCommentIds: [wakeId],
+        },
+      });
       if (native)
         await db
           .insert(nativeRunFinalizations)
           .values({ companyId, issueId, runId, phase: "committed" });
-      await db
-        .insert(issueComments)
-        .values({
-          id: responseId,
-          companyId,
-          issueId,
-          authorType: "agent",
-          authorAgentId: agentId,
-          createdByRunId: runId,
-          body: "Yes, I’m here.",
-          metadata: {
-            version: 1,
-            authorizationReason: "allow_chat_run_presentation",
-            sections: [],
-          },
-        });
-      await db
-        .insert(chatPublications)
-        .values({
-          id: publicationId,
-          companyId,
-          endpointId,
-          conversationId,
-          issueId,
-          commentId: responseId,
-          idempotencyKey: `comment:${responseId}:${endpointId}`,
-          payload: { text: "Yes, I’m here." },
-          state: "published",
-          providerMessageId: responseId,
-          publishedAt: new Date(),
-        });
+      await db.insert(issueComments).values({
+        id: responseId,
+        companyId,
+        issueId,
+        authorType: "agent",
+        authorAgentId: agentId,
+        createdByRunId: runId,
+        body: "Yes, I’m here.",
+        metadata: {
+          version: 1,
+          authorizationReason: "allow_chat_run_presentation",
+          sections: [],
+        },
+      });
+      await db.insert(chatPublications).values({
+        id: publicationId,
+        companyId,
+        endpointId,
+        conversationId,
+        issueId,
+        commentId: responseId,
+        idempotencyKey: `comment:${responseId}:${endpointId}`,
+        payload: { text: "Yes, I’m here." },
+        state: "published",
+        providerMessageId: responseId,
+        publishedAt: new Date(),
+      });
       return {
         companyId,
         agentId,
@@ -394,31 +370,27 @@ const support = await getEmbeddedPostgresTestSupport();
       );
       expect((await state(f))?.status).toBe("in_progress");
       const nextRun = randomUUID();
-      await db
-        .insert(chatMessageLinks)
-        .values({
-          companyId: f.companyId,
-          endpointId: f.endpointId,
-          conversationId: f.conversationId,
-          commentId: followup.id,
-          providerMessageId: followup.id,
-          direction: "inbound",
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: nextRun,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          runtimeMode: "legacy",
-          status: "succeeded",
-          finishedAt: new Date(),
-          contextSnapshot: {
-            issueId: f.issueId,
-            source: "chat:slack",
-            wakeCommentId: followup.id,
-          },
-        });
+      await db.insert(chatMessageLinks).values({
+        companyId: f.companyId,
+        endpointId: f.endpointId,
+        conversationId: f.conversationId,
+        commentId: followup.id,
+        providerMessageId: followup.id,
+        direction: "inbound",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: nextRun,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        runtimeMode: "legacy",
+        status: "succeeded",
+        finishedAt: new Date(),
+        contextSnapshot: {
+          issueId: f.issueId,
+          source: "chat:slack",
+          wakeCommentId: followup.id,
+        },
+      });
       const [response] = await db
         .insert(issueComments)
         .values({
@@ -434,19 +406,17 @@ const support = await getEmbeddedPostgresTestSupport();
           },
         })
         .returning();
-      await db
-        .insert(chatPublications)
-        .values({
-          companyId: f.companyId,
-          endpointId: f.endpointId,
-          conversationId: f.conversationId,
-          issueId: f.issueId,
-          commentId: response.id,
-          idempotencyKey: nextRun,
-          payload: { text: "Carl" },
-          state: "published",
-          providerMessageId: nextRun,
-        });
+      await db.insert(chatPublications).values({
+        companyId: f.companyId,
+        endpointId: f.endpointId,
+        conversationId: f.conversationId,
+        issueId: f.issueId,
+        commentId: response.id,
+        idempotencyKey: nextRun,
+        payload: { text: "Carl" },
+        state: "published",
+        providerMessageId: nextRun,
+      });
       expect(await settle(f)).toBe(true);
       expect((await state(f))?.externalConversationState).toBe("waiting");
     });
@@ -523,16 +493,14 @@ const support = await getEmbeddedPostgresTestSupport();
           body: "one more thing",
         })
         .returning();
-      await db
-        .insert(chatMessageLinks)
-        .values({
-          companyId: f.companyId,
-          endpointId: f.endpointId,
-          conversationId: f.conversationId,
-          commentId: message.id,
-          providerMessageId: message.id,
-          direction: "inbound",
-        });
+      await db.insert(chatMessageLinks).values({
+        companyId: f.companyId,
+        endpointId: f.endpointId,
+        conversationId: f.conversationId,
+        commentId: message.id,
+        providerMessageId: message.id,
+        direction: "inbound",
+      });
       expect(await settle(f)).toBe(false);
     });
 
@@ -618,14 +586,12 @@ const support = await getEmbeddedPostgresTestSupport();
     it("preserves pending interactions and removes Idle if a real review is requested later", async () => {
       const f = await fixture();
       await settle(f);
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          companyId: f.companyId,
-          issueId: f.issueId,
-          kind: "request_confirmation",
-          payload: { version: 1, prompt: "Approve?" },
-        });
+      await db.insert(issueThreadInteractions).values({
+        companyId: f.companyId,
+        issueId: f.issueId,
+        kind: "request_confirmation",
+        payload: { version: 1, prompt: "Approve?" },
+      });
       expect((await state(f))?.externalConversationState).toBe("active");
       await db
         .update(issues)
@@ -711,25 +677,21 @@ const support = await getEmbeddedPostgresTestSupport();
         .where(eq(issues.id, monitor.issueId));
       expect(await settle(monitor)).toBe(false);
       const queued = await fixture();
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId: queued.companyId,
-          agentId: queued.agentId,
-          source: "automation",
-          status: "deferred_issue_execution",
-          payload: { issueId: queued.issueId },
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId: queued.companyId,
+        agentId: queued.agentId,
+        source: "automation",
+        status: "deferred_issue_execution",
+        payload: { issueId: queued.issueId },
+      });
       expect(await settle(queued)).toBe(false);
       const newer = await fixture();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          companyId: newer.companyId,
-          agentId: newer.agentId,
-          status: "scheduled_retry",
-          contextSnapshot: { issueId: newer.issueId },
-        });
+      await db.insert(heartbeatRuns).values({
+        companyId: newer.companyId,
+        agentId: newer.agentId,
+        status: "scheduled_retry",
+        contextSnapshot: { issueId: newer.issueId },
+      });
       expect(await settle(newer)).toBe(false);
       const blocked = await fixture();
       const [blocker] = await db
@@ -740,14 +702,12 @@ const support = await getEmbeddedPostgresTestSupport();
           status: "todo",
         })
         .returning();
-      await db
-        .insert(issueRelations)
-        .values({
-          companyId: blocked.companyId,
-          issueId: blocker.id,
-          relatedIssueId: blocked.issueId,
-          type: "blocks",
-        });
+      await db.insert(issueRelations).values({
+        companyId: blocked.companyId,
+        issueId: blocker.id,
+        relatedIssueId: blocked.issueId,
+        type: "blocks",
+      });
       expect(await settle(blocked)).toBe(false);
       const review = await fixture();
       const [approval] = await db
@@ -759,13 +719,11 @@ const support = await getEmbeddedPostgresTestSupport();
           payload: {},
         })
         .returning();
-      await db
-        .insert(issueApprovals)
-        .values({
-          companyId: review.companyId,
-          issueId: review.issueId,
-          approvalId: approval.id,
-        });
+      await db.insert(issueApprovals).values({
+        companyId: review.companyId,
+        issueId: review.issueId,
+        approvalId: approval.id,
+      });
       expect(await settle(review)).toBe(false);
     });
   },

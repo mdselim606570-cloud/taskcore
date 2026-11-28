@@ -1,9 +1,27 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 const surfaces = [
-  ["ComposerAddMenu · ComposerPrivacyChip · TaskChatComposer", "Changed", "01 Creation", "mobile-plus-menu", "Private task under +; a mobile menu bounded by the visible viewport; selected lock chip and removal; inherited parent/project explanations on hover, focus, and tap; small-phone, short-viewport, and landscape layouts."],
-  ["Identity · AccessSelectIdentity", "Added", "02 Sharing", "search-people-and-agents", "Shared rendering of human pictures or initials and agent character avatars in task and project sharing results and selected values."],
-  ["SidebarProjects · SidebarStarredProjects · production variant · Projects", "Changed", "06 Full product pages", "private-projects-in-navigation", "Right-side locks in actual navigation and project rows, current and classic shells, mobile."],
+  [
+    "ComposerAddMenu · ComposerPrivacyChip · TaskChatComposer",
+    "Changed",
+    "01 Creation",
+    "mobile-plus-menu",
+    "Private task under +; a mobile menu bounded by the visible viewport; selected lock chip and removal; inherited parent/project explanations on hover, focus, and tap; small-phone, short-viewport, and landscape layouts.",
+  ],
+  [
+    "Identity · AccessSelectIdentity",
+    "Added",
+    "02 Sharing",
+    "search-people-and-agents",
+    "Shared rendering of human pictures or initials and agent character avatars in task and project sharing results and selected values.",
+  ],
+  [
+    "SidebarProjects · SidebarStarredProjects · production variant · Projects",
+    "Changed",
+    "06 Full product pages",
+    "private-projects-in-navigation",
+    "Right-side locks in actual navigation and project rows, current and classic shells, mobile.",
+  ],
 
   [
     "NewIssueDialog",
@@ -108,17 +126,41 @@ function storyLink(group: string, story: string) {
   return `./?path=/story/private-tasks-${group.toLowerCase().replaceAll(" ", "-")}--${story}`;
 }
 const journeys = [
-  ["Owner · Keep child access independent", "owner-keeps-child-access-independent", "Add a direct child grant before removing an inherited source of access."],
-  ["Project owner · Remove a member", "owner-removes-project-only-task-access", "Remove project-only task access and inspect the refreshed task audience."],
-  ["Project owner · Open the project", "owner-opens-project-with-private-tasks", "Review the loss of project-only access before opening the project."],
-  ["Owner · Move out of a private parent", "owner-moves-child-then-reviews-publishing", "Use the actual task properties picker, then review publishing without reloading."],
-  ["Owner · Move out of a private project", "owner-moves-task-then-reviews-publishing", "Remove a private project through the actual task page and see publishing become available."],
+  [
+    "Owner · Keep child access independent",
+    "owner-keeps-child-access-independent",
+    "Add a direct child grant before removing an inherited source of access.",
+  ],
+  [
+    "Project owner · Remove a member",
+    "owner-removes-project-only-task-access",
+    "Remove project-only task access and inspect the refreshed task audience.",
+  ],
+  [
+    "Project owner · Open the project",
+    "owner-opens-project-with-private-tasks",
+    "Review the loss of project-only access before opening the project.",
+  ],
+  [
+    "Owner · Move out of a private parent",
+    "owner-moves-child-then-reviews-publishing",
+    "Use the actual task properties picker, then review publishing without reloading.",
+  ],
+  [
+    "Owner · Move out of a private project",
+    "owner-moves-task-then-reviews-publishing",
+    "Remove a private project through the actual task page and see publishing become available.",
+  ],
   [
     "CEO · Create a private task",
     "ceo-creates-private-task",
     "Choose Private task before saving a personal briefing.",
   ],
-  ["CEO · Create a private task on mobile", "mobile-ceo-creates-private-task", "Choose privacy from the mobile Add menu, review the lock chip, and create the briefing."],
+  [
+    "CEO · Create a private task on mobile",
+    "mobile-ceo-creates-private-task",
+    "Choose privacy from the mobile Add menu, review the lock chip, and create the briefing.",
+  ],
   [
     "CEO · Share only a child",
     "ceo-shares-only-child",
@@ -162,10 +204,9 @@ function Overview() {
             Every changed surface, in context
           </h1>
           <p className="text-sm text-muted-foreground">
-            This review covers all changed components and pages changed by
-            the private-task feature.
-            Each canvas uses the production component with fictional, isolated
-            API fixtures.
+            This review covers all changed components and pages changed by the
+            private-task feature. Each canvas uses the production component with
+            fictional, isolated API fixtures.
           </p>
           <p className="rounded-lg border border-border bg-muted p-4 text-sm">
             Privacy flows down the task tree. Sharing a child grants access to
@@ -176,10 +217,10 @@ function Overview() {
         <section className="space-y-3">
           <h2 className="text-xl font-semibold">Start with the user stories</h2>
           <p className="text-sm text-muted-foreground">
-            These {journeys.length} journeys run their interactions automatically and leave
-            the resulting screen visible. Use the Storybook interactions panel
-            to inspect each named step, or reload a component story to explore
-            manually.
+            These {journeys.length} journeys run their interactions
+            automatically and leave the resulting screen visible. Use the
+            Storybook interactions panel to inspect each named step, or reload a
+            component story to explore manually.
           </p>
           <div className="grid gap-3 md:grid-cols-2">
             {journeys.map(([name, id, description]) => (
@@ -236,8 +277,8 @@ function Overview() {
           </h2>
           <ol className="list-decimal space-y-2 pl-5">
             <li>
-              Walk the {journeys.length} user stories, then use the inventory to inspect
-              every component's individual states.
+              Walk the {journeys.length} user stories, then use the inventory to
+              inspect every component's individual states.
             </li>
             <li>
               Use the theme and viewport toolbar for any canvas. Explicit

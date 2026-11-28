@@ -88,13 +88,11 @@ describePostgres("saved Slack invitation command in heartbeat prompts", () => {
       connectionId = randomUUID(),
       principalId = randomUUID();
     const userId = `invitation-user-${randomUUID()}`;
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Invitation fixture",
-        issuePrefix: `I${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Invitation fixture",
+      issuePrefix: `I${companyId.slice(0, 6)}`,
+    });
     await db.insert(agents).values({
       id: agentId,
       companyId,
@@ -102,38 +100,32 @@ describePostgres("saved Slack invitation command in heartbeat prompts", () => {
       adapterType,
       status: "idle",
     });
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalId: userId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "member",
-      });
-    await db
-      .insert(toolApplications)
-      .values({
-        id: applicationId,
-        companyId,
-        applicationKey: `chat:slack:${endpointId}`,
-        name: "Slack",
-        type: "chat",
-        status: "active",
-      });
-    await db
-      .insert(toolConnections)
-      .values({
-        id: connectionId,
-        companyId,
-        applicationId,
-        name: "Slack",
-        uid: endpointId,
-        connectionPurpose: "channel",
-        transport: "chat_sdk",
-        status: "active",
-        enabled: true,
-      });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalId: userId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "member",
+    });
+    await db.insert(toolApplications).values({
+      id: applicationId,
+      companyId,
+      applicationKey: `chat:slack:${endpointId}`,
+      name: "Slack",
+      type: "chat",
+      status: "active",
+    });
+    await db.insert(toolConnections).values({
+      id: connectionId,
+      companyId,
+      applicationId,
+      name: "Slack",
+      uid: endpointId,
+      connectionPurpose: "channel",
+      transport: "chat_sdk",
+      status: "active",
+      enabled: true,
+    });
     await db.insert(chatEndpoints).values({
       id: endpointId,
       companyId,
@@ -151,65 +143,55 @@ describePostgres("saved Slack invitation command in heartbeat prompts", () => {
       allowDirectMessages: true,
       allowUnlinkedPeople: false,
     });
-    await db
-      .insert(chatEndpointResources)
-      .values({
-        id: resourceId,
-        companyId,
-        endpointId,
-        type: "direct_message",
-        providerResourceId: "D-INVITE",
-        label: "DM",
-        availability: "available",
-        enabled: true,
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Invite a teammate",
-        description: "Help teammates connect their own Slack accounts.",
-        status: "todo",
-        assigneeAgentId: agentId,
-        responsibleUserId: userId,
-        issueNumber: 1,
-        originKind: "chat_channel",
-      });
-    await db
-      .insert(chatConversations)
-      .values({
-        id: conversationId,
-        companyId,
-        endpointId,
-        resourceId,
-        issueId,
-        externalConversationId: "D-INVITE",
-        externalThreadId: "slack:D-INVITE:1",
-        externalLabel: "DM",
-        sessionGeneration: 1,
-        isDirectMessage: true,
-        state: "active",
-      });
-    await db
-      .insert(chatExternalPrincipals)
-      .values({
-        id: principalId,
-        companyId,
-        provider: "slack",
-        providerAccountId: "T-INVITE",
-        externalId: "U-INVITE",
-        kind: "user",
-      });
-    await db
-      .insert(chatIdentityLinks)
-      .values({
-        companyId,
-        endpointId,
-        principalId,
-        taskcoreUserId: userId,
-        status: "linked",
-      });
+    await db.insert(chatEndpointResources).values({
+      id: resourceId,
+      companyId,
+      endpointId,
+      type: "direct_message",
+      providerResourceId: "D-INVITE",
+      label: "DM",
+      availability: "available",
+      enabled: true,
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Invite a teammate",
+      description: "Help teammates connect their own Slack accounts.",
+      status: "todo",
+      assigneeAgentId: agentId,
+      responsibleUserId: userId,
+      issueNumber: 1,
+      originKind: "chat_channel",
+    });
+    await db.insert(chatConversations).values({
+      id: conversationId,
+      companyId,
+      endpointId,
+      resourceId,
+      issueId,
+      externalConversationId: "D-INVITE",
+      externalThreadId: "slack:D-INVITE:1",
+      externalLabel: "DM",
+      sessionGeneration: 1,
+      isDirectMessage: true,
+      state: "active",
+    });
+    await db.insert(chatExternalPrincipals).values({
+      id: principalId,
+      companyId,
+      provider: "slack",
+      providerAccountId: "T-INVITE",
+      externalId: "U-INVITE",
+      kind: "user",
+    });
+    await db.insert(chatIdentityLinks).values({
+      companyId,
+      endpointId,
+      principalId,
+      taskcoreUserId: userId,
+      status: "linked",
+    });
     // Renaming must not change the provider's registered command.
     await db
       .update(agents)
@@ -229,43 +211,37 @@ describePostgres("saved Slack invitation command in heartbeat prompts", () => {
   async function turn(f: Awaited<ReturnType<typeof seed>>) {
     const commentId = randomUUID(),
       deliveryId = randomUUID();
-    await db
-      .insert(issueComments)
-      .values({
-        id: commentId,
-        companyId: f.companyId,
-        issueId: f.issueId,
-        authorType: "user",
-        authorUserId: f.userId,
-        body: "How can a teammate talk to you?",
-      });
-    await db
-      .insert(chatDeliveries)
-      .values({
-        id: deliveryId,
-        companyId: f.companyId,
-        endpointId: f.endpointId,
-        conversationId: f.conversationId,
-        principalId: f.principalId,
-        providerEventId: commentId,
-        deduplicationKey: commentId,
-        eventKind: "message",
-        normalizedEvent: {},
-        state: "processed",
-        attempts: 1,
-        processedAt: new Date(),
-      });
-    await db
-      .insert(chatMessageLinks)
-      .values({
-        companyId: f.companyId,
-        endpointId: f.endpointId,
-        conversationId: f.conversationId,
-        deliveryId,
-        commentId,
-        providerMessageId: commentId,
-        direction: "inbound",
-      });
+    await db.insert(issueComments).values({
+      id: commentId,
+      companyId: f.companyId,
+      issueId: f.issueId,
+      authorType: "user",
+      authorUserId: f.userId,
+      body: "How can a teammate talk to you?",
+    });
+    await db.insert(chatDeliveries).values({
+      id: deliveryId,
+      companyId: f.companyId,
+      endpointId: f.endpointId,
+      conversationId: f.conversationId,
+      principalId: f.principalId,
+      providerEventId: commentId,
+      deduplicationKey: commentId,
+      eventKind: "message",
+      normalizedEvent: {},
+      state: "processed",
+      attempts: 1,
+      processedAt: new Date(),
+    });
+    await db.insert(chatMessageLinks).values({
+      companyId: f.companyId,
+      endpointId: f.endpointId,
+      conversationId: f.conversationId,
+      deliveryId,
+      commentId,
+      providerMessageId: commentId,
+      direction: "inbound",
+    });
     const run = await heartbeat.wakeup(f.agentId, {
       source: "automation",
       triggerDetail: "system",
@@ -342,15 +318,13 @@ describePostgres("saved Slack invitation command in heartbeat prompts", () => {
           .where(eq(chatEndpoints.id, f.endpointId));
       } else {
         const otherId = randomUUID();
-        await db
-          .insert(agents)
-          .values({
-            id: otherId,
-            companyId: f.companyId,
-            name: "Other agent",
-            adapterType,
-            status: "idle",
-          });
+        await db.insert(agents).values({
+          id: otherId,
+          companyId: f.companyId,
+          name: "Other agent",
+          adapterType,
+          status: "idle",
+        });
         await db
           .update(chatEndpoints)
           .set({ assignedAgentId: otherId })

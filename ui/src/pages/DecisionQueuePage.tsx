@@ -42,10 +42,17 @@ import { AttentionQueueRow } from "../components/AttentionQueueRow";
 import { DecisionsToolbar } from "../components/DecisionsToolbar";
 import { Curtain, AgingItemRow } from "../components/DecisionShelf";
 import { DecisionQueueRail } from "../components/DecisionQueueRail";
-import { DecisionDateChips, type AttentionCustomRange } from "../components/DecisionDateChips";
+import {
+  DecisionDateChips,
+  type AttentionCustomRange,
+} from "../components/DecisionDateChips";
 import { IssueGroupHeader } from "../components/IssueGroupHeader";
 import { Button } from "../components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../components/ui/popover";
 
 /**
  * Queue page. A single queue's pending
@@ -69,15 +76,26 @@ export function DecisionQueuePage() {
   const { dismiss, snooze } = useInboxDismissals(selectedCompanyId);
 
   // Toolbar preferences (persisted to localStorage, shared with the desk).
-  const [groupBy, setGroupBy] = useState<AttentionGroupBy>(() => loadAttentionGroupBy());
-  const [sortOrder, setSortOrder] = useState<AttentionSortOrder>(() => loadAttentionSortOrder());
-  const [filters, setFilters] = useState<AttentionFilterState>(() => defaultAttentionFilterState);
-  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Set<string>>(() => new Set());
+  const [groupBy, setGroupBy] = useState<AttentionGroupBy>(() =>
+    loadAttentionGroupBy(),
+  );
+  const [sortOrder, setSortOrder] = useState<AttentionSortOrder>(() =>
+    loadAttentionSortOrder(),
+  );
+  const [filters, setFilters] = useState<AttentionFilterState>(
+    () => defaultAttentionFilterState,
+  );
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [agingOpen, setAgingOpen] = useState(false);
 
   // Date-range chips (§4.2) — resolve to server-side activity bounds.
   const [dateRange, setDateRange] = useState<AttentionDateRangeId>("all");
-  const [customRange, setCustomRange] = useState<AttentionCustomRange>({ from: null, to: null });
+  const [customRange, setCustomRange] = useState<AttentionCustomRange>({
+    from: null,
+    to: null,
+  });
 
   const activityBounds = useMemo(
     () => resolveAttentionDateRange(dateRange, Date.now(), customRange),
@@ -89,7 +107,10 @@ export function DecisionQueuePage() {
     queryFn: () => decisionQueuesApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
-  const queue = useMemo(() => queues?.find((q) => q.key === queueKey) ?? null, [queues, queueKey]);
+  const queue = useMemo(
+    () => queues?.find((q) => q.key === queueKey) ?? null,
+    [queues, queueKey],
+  );
 
   const {
     data: feed,
@@ -103,7 +124,12 @@ export function DecisionQueuePage() {
       activityBounds.activitySince ?? null,
       activityBounds.activityUntil ?? null,
     ],
-    queryFn: () => attentionApi.list(selectedCompanyId!, { queue: queueKey, all: true, ...activityBounds }),
+    queryFn: () =>
+      attentionApi.list(selectedCompanyId!, {
+        queue: queueKey,
+        all: true,
+        ...activityBounds,
+      }),
     enabled: !!selectedCompanyId && !!queueKey,
     refetchOnWindowFocus: true,
   });
@@ -126,7 +152,10 @@ export function DecisionQueuePage() {
   }, [agents]);
 
   useEffect(() => {
-    setBreadcrumbs([{ label: "Decisions", href: "/decisions" }, { label: queue?.title ?? queueKey }]);
+    setBreadcrumbs([
+      { label: "Decisions", href: "/decisions" },
+      { label: queue?.title ?? queueKey },
+    ]);
   }, [setBreadcrumbs, queue?.title, queueKey]);
 
   // Re-hydrate per-company preferences when the company changes.
@@ -138,21 +167,34 @@ export function DecisionQueuePage() {
   // The server's clock at feed time — used for the arrival/decide-by shelves and
   // the aging idle labels so they match the desk exactly.
   const now = useMemo(
-    () => (feed?.generatedAt ? new Date(feed.generatedAt).getTime() : Date.now()),
+    () =>
+      feed?.generatedAt ? new Date(feed.generatedAt).getTime() : Date.now(),
     [feed?.generatedAt],
   );
 
   const activeItems = useMemo(
-    () => (feed?.items ?? []).filter((item) => !(item.dismissal?.isActive ?? false)),
+    () =>
+      (feed?.items ?? []).filter(
+        (item) => !(item.dismissal?.isActive ?? false),
+      ),
     [feed],
   );
 
   // Aging shelf (§4.4): items the server flags as idle past retention leave the
   // live list for their own curtain, mirroring the desk.
-  const agingItems = useMemo(() => activeItems.filter(attentionIsAging), [activeItems]);
-  const listItems = useMemo(() => activeItems.filter((item) => !attentionIsAging(item)), [activeItems]);
+  const agingItems = useMemo(
+    () => activeItems.filter(attentionIsAging),
+    [activeItems],
+  );
+  const listItems = useMemo(
+    () => activeItems.filter((item) => !attentionIsAging(item)),
+    [activeItems],
+  );
 
-  const filterOptions = useMemo(() => buildAttentionFilterOptions(listItems), [listItems]);
+  const filterOptions = useMemo(
+    () => buildAttentionFilterOptions(listItems),
+    [listItems],
+  );
 
   // Filter → sort → group, matching the desk. In the default (ungrouped) view the
   // list groups by arrival ("New today" / "Earlier", plus a "Decide now" shelf
@@ -167,7 +209,10 @@ export function DecisionQueuePage() {
     return groupAttentionItems(sorted, groupBy);
   }, [listItems, filters, sortOrder, groupBy, now]);
 
-  const visibleCount = useMemo(() => groups.reduce((sum, group) => sum + group.items.length, 0), [groups]);
+  const visibleCount = useMemo(
+    () => groups.reduce((sum, group) => sum + group.items.length, 0),
+    [groups],
+  );
 
   const updateGroupBy = (next: AttentionGroupBy) => {
     setGroupBy(next);
@@ -195,14 +240,23 @@ export function DecisionQueuePage() {
     setExpandedId((prev) => (prev === item.id ? null : item.id));
   }, []);
   const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.attention(selectedCompanyId!) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.decisionQueues.list(selectedCompanyId!) });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.attention(selectedCompanyId!),
+    });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.decisionQueues.list(selectedCompanyId!),
+    });
   };
 
   const toggleSeedRules = useMutation({
     mutationFn: (enabled: boolean) =>
-      decisionQueuesApi.update(selectedCompanyId!, queueKey, { seedRulesEnabled: enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.decisionQueues.list(selectedCompanyId!) }),
+      decisionQueuesApi.update(selectedCompanyId!, queueKey, {
+        seedRulesEnabled: enabled,
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.decisionQueues.list(selectedCompanyId!),
+      }),
     onError: (err) =>
       pushToast({
         title: "Could not update seeding",
@@ -212,7 +266,11 @@ export function DecisionQueuePage() {
   });
 
   if (!selectedCompanyId) {
-    return <p className="text-sm text-muted-foreground">Select an organization first.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        Select an organization first.
+      </p>
+    );
   }
   if (isLoading) {
     return <PageSkeleton variant="approvals" />;
@@ -225,7 +283,11 @@ export function DecisionQueuePage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="text-xl font-bold">{queue?.title ?? queueKey}</h1>
-          {queue?.description && <p className="mt-0.5 text-sm text-muted-foreground">{queue.description}</p>}
+          {queue?.description && (
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              {queue.description}
+            </p>
+          )}
         </div>
         <DecisionsToolbar
           visibleCount={visibleCount}
@@ -240,7 +302,10 @@ export function DecisionQueuePage() {
       </div>
 
       <div className="space-y-2">
-        <DecisionQueueRail companyId={selectedCompanyId} activeQueueKey={queueKey} />
+        <DecisionQueueRail
+          companyId={selectedCompanyId}
+          activeQueueKey={queueKey}
+        />
         <DecisionDateChips
           value={dateRange}
           custom={customRange}
@@ -260,26 +325,36 @@ export function DecisionQueuePage() {
         />
       )}
 
-      {error && <p className="text-sm text-destructive">{(error as Error).message}</p>}
+      {error && (
+        <p className="text-sm text-destructive">{(error as Error).message}</p>
+      )}
 
       {isEmpty ? (
         <div className="rounded-xl border border-dashed border-border py-14 text-center">
-          <p className="text-sm font-medium text-foreground">This queue is empty.</p>
+          <p className="text-sm font-medium text-foreground">
+            This queue is empty.
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Decisions land here when they match the queue's rules or an agent adds them.
+            Decisions land here when they match the queue's rules or an agent
+            adds them.
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           {visibleCount === 0 ? (
             <div className="rounded-xl border border-dashed border-border py-10 text-center">
-              <p className="text-sm font-medium text-foreground">No decisions match your filters.</p>
-              <p className="mt-1 text-xs text-muted-foreground">Adjust or clear the filters to see the rest.</p>
+              <p className="text-sm font-medium text-foreground">
+                No decisions match your filters.
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Adjust or clear the filters to see the rest.
+              </p>
             </div>
           ) : (
             groups.map((group) => {
               const groupLabel = group.label;
-              const collapsed = groupLabel !== null && collapsedGroupKeys.has(group.key);
+              const collapsed =
+                groupLabel !== null && collapsedGroupKeys.has(group.key);
               return (
                 <section key={group.key} className="space-y-2">
                   {groupLabel !== null && (
@@ -289,7 +364,9 @@ export function DecisionQueuePage() {
                       collapsed={collapsed}
                       onToggle={() => toggleGroupCollapse(group.key)}
                       trailing={
-                        <span className="text-xs tabular-nums text-muted-foreground">{group.items.length}</span>
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          {group.items.length}
+                        </span>
                       }
                     />
                   )}
@@ -307,7 +384,9 @@ export function DecisionQueuePage() {
                           expanded={expandedId === item.id}
                           onToggleExpand={handleToggleExpand}
                           onDismiss={(next) => dismiss(next.dismissalKey)}
-                          onSnooze={(next, until) => snooze(next.dismissalKey, until)}
+                          onSnooze={(next, until) =>
+                            snooze(next.dismissalKey, until)
+                          }
                           onExcluded={invalidate}
                         />
                       ))}
@@ -326,7 +405,8 @@ export function DecisionQueuePage() {
               onToggle={() => setAgingOpen((prev) => !prev)}
             >
               <p className="text-xs text-muted-foreground">
-                Idle past {ATTENTION_AGING_DAYS} days — kept off the queue. Keep any you still want surfaced.
+                Idle past {ATTENTION_AGING_DAYS} days — kept off the queue. Keep
+                any you still want surfaced.
               </p>
               {agingItems.map((item) => (
                 <AgingItemRow
@@ -374,7 +454,9 @@ function SeedRulesCard({
         <div className="flex min-w-0 items-start gap-2">
           <Settings2 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 space-y-1">
-            <p className="text-sm font-medium text-foreground">Auto-seeding is {enabled ? "on" : "off"}</p>
+            <p className="text-sm font-medium text-foreground">
+              Auto-seeding is {enabled ? "on" : "off"}
+            </p>
             <p className="text-xs text-muted-foreground">
               {enabled
                 ? "This queue fills itself automatically. Decisions are added the moment they match any of its rules:"
@@ -382,7 +464,10 @@ function SeedRulesCard({
             </p>
             <ul className="mt-0.5 space-y-0.5">
               {rules.map((rule) => (
-                <li key={rule} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <li
+                  key={rule}
+                  className="flex items-start gap-1.5 text-xs text-muted-foreground"
+                >
                   <Check className="mt-0.5 h-3 w-3 shrink-0" />
                   {rule}
                 </li>
@@ -395,7 +480,14 @@ function SeedRulesCard({
             </p>
           </div>
         </div>
-        <Button type="button" variant="outline" size="xs" className="h-7 shrink-0" disabled={pending} onClick={onToggle}>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="h-7 shrink-0"
+          disabled={pending}
+          onClick={onToggle}
+        >
           {pending && <Loader2 className="h-3 w-3 animate-spin" />}
           {enabled ? "Disable" : "Enable"}
         </Button>
@@ -445,7 +537,11 @@ function QueueItemRow({
     onSuccess: () => {
       setOpen(false);
       setReason("");
-      pushToast({ title: "Removed from queue", body: item.subject.title ?? undefined, tone: "info" });
+      pushToast({
+        title: "Removed from queue",
+        body: item.subject.title ?? undefined,
+        tone: "info",
+      });
       onExcluded();
     },
     onError: (err) =>
@@ -461,13 +557,20 @@ function QueueItemRow({
       <div className="flex items-center justify-end px-1">
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="xs" className="h-7 gap-1 text-muted-foreground">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-7 gap-1 text-muted-foreground"
+            >
               <X className="h-3.5 w-3.5" />
               Exclude
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-64 space-y-2 p-3">
-            <p className="text-xs font-medium text-foreground">Remove from this queue</p>
+            <p className="text-xs font-medium text-foreground">
+              Remove from this queue
+            </p>
             <textarea
               value={reason}
               onChange={(event) => setReason(event.target.value)}
@@ -475,7 +578,12 @@ function QueueItemRow({
               className="min-h-16 w-full rounded-sm border border-border bg-background px-2 py-1 text-xs"
             />
             <div className="flex justify-end gap-1">
-              <Button type="button" variant="ghost" size="xs" onClick={() => setOpen(false)}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setOpen(false)}
+              >
                 Cancel
               </Button>
               <Button
@@ -485,7 +593,9 @@ function QueueItemRow({
                 disabled={exclude.isPending}
                 onClick={() => exclude.mutate()}
               >
-                {exclude.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+                {exclude.isPending && (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                )}
                 Exclude
               </Button>
             </div>

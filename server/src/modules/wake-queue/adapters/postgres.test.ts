@@ -891,27 +891,23 @@ describeEmbeddedPostgres("wake-queue postgres adapter", () => {
         })
         .where(eq(heartbeatRuns.id, runId));
       if (evidence === "launch")
-        await db
-          .insert(heartbeatRunEvents)
-          .values({
-            companyId,
-            runId,
-            agentId,
-            seq: 1,
-            eventType: "native.process_start_requested",
-            stream: "system",
-            level: "info",
-          });
+        await db.insert(heartbeatRunEvents).values({
+          companyId,
+          runId,
+          agentId,
+          seq: 1,
+          eventType: "native.process_start_requested",
+          stream: "system",
+          level: "info",
+        });
       if (evidence === "cleanup")
-        await db
-          .insert(environmentLeases)
-          .values({
-            companyId,
-            heartbeatRunId: runId,
-            provider: "local",
-            status: "pending_cleanup",
-            cleanupStatus: "failed",
-          });
+        await db.insert(environmentLeases).values({
+          companyId,
+          heartbeatRunId: runId,
+          provider: "local",
+          status: "pending_cleanup",
+          cleanupStatus: "failed",
+        });
       const [comment] = await db
         .insert(issueComments)
         .values({

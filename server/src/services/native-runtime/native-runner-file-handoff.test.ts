@@ -453,14 +453,12 @@ describe("native runner file handoff", () => {
         .where(eq(issues.id, issueId));
     }
     const otherIssueId = "00000000-0000-4000-8000-000000009111";
-    await db
-      .insert(issues)
-      .values({
-        id: otherIssueId,
-        companyId,
-        title: "Unrelated file",
-        status: "in_progress",
-      });
+    await db.insert(issues).values({
+      id: otherIssueId,
+      companyId,
+      title: "Unrelated file",
+      status: "in_progress",
+    });
     await db
       .update(issueAttachments)
       .set({ issueId: otherIssueId })
@@ -1369,19 +1367,17 @@ describe("native runner file handoff", () => {
         })
         .returning();
       const nextRunId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: nextRunId,
-          companyId,
-          agentId,
-          status: "running",
-          runtimeMode: "native",
-          nativeIssueId: issueId,
-          invocationSource: "assignment",
-          triggerDetail: "system",
-          contextSnapshot: { issueId },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: nextRunId,
+        companyId,
+        agentId,
+        status: "running",
+        runtimeMode: "native",
+        nativeIssueId: issueId,
+        invocationSource: "assignment",
+        triggerDetail: "system",
+        contextSnapshot: { issueId },
+      });
       await db
         .update(issues)
         .set({ executionRunId: nextRunId })

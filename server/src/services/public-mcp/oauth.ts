@@ -272,29 +272,27 @@ export function createPublicMcpOAuth(
     const refresh = grant.scopes.includes("offline_access")
       ? secret("pcmcp_rt_")
       : null;
-    await tx
-      .insert(mcpOauthTokens)
-      .values([
-        {
-          grantId: grant.id,
-          tokenHash: hashMcpSecret(access),
-          kind: "access",
-          expiresAt: new Date(Date.now() + accessLifetime),
-        },
-        ...(refresh
-          ? [
-              {
-                grantId: grant.id,
-                tokenHash: hashMcpSecret(refresh),
-                kind: "refresh" as const,
-                expiresAt:
-                  agentConnection && grant.purpose === "agent"
-                    ? null
-                    : new Date(Date.now() + refreshLifetime),
-              },
-            ]
-          : []),
-      ]);
+    await tx.insert(mcpOauthTokens).values([
+      {
+        grantId: grant.id,
+        tokenHash: hashMcpSecret(access),
+        kind: "access",
+        expiresAt: new Date(Date.now() + accessLifetime),
+      },
+      ...(refresh
+        ? [
+            {
+              grantId: grant.id,
+              tokenHash: hashMcpSecret(refresh),
+              kind: "refresh" as const,
+              expiresAt:
+                agentConnection && grant.purpose === "agent"
+                  ? null
+                  : new Date(Date.now() + refreshLifetime),
+            },
+          ]
+        : []),
+    ]);
     return {
       access_token: access,
       token_type: "Bearer",
@@ -329,12 +327,10 @@ export function createPublicMcpOAuth(
             429,
           );
         }
-        await tx
-          .insert(mcpOauthMetadataAdmissions)
-          .values({
-            sourceHash,
-            expiresAt: sql`clock_timestamp() + interval '1 minute'`,
-          });
+        await tx.insert(mcpOauthMetadataAdmissions).values({
+          sourceHash,
+          expiresAt: sql`clock_timestamp() + interval '1 minute'`,
+        });
       })
       .catch((error) => {
         if (error instanceof McpOAuthError) throw error;
@@ -594,17 +590,15 @@ export function createPublicMcpOAuth(
         purpose: agentConnection ? "agent" : "personal",
       })
       .returning();
-    await tx
-      .insert(activityLog)
-      .values({
-        companyId: grant!.companyId,
-        actorType: "user",
-        actorId: actor.userId,
-        action: "mcp.connection_authorized",
-        entityType: "mcp_connection",
-        entityId: grant!.id,
-        details: { clientId: grant!.clientId, scopes },
-      });
+    await tx.insert(activityLog).values({
+      companyId: grant!.companyId,
+      actorType: "user",
+      actorId: actor.userId,
+      action: "mcp.connection_authorized",
+      entityType: "mcp_connection",
+      entityId: grant!.id,
+      details: { clientId: grant!.clientId, scopes },
+    });
     return grant!;
   }
 
@@ -816,18 +810,16 @@ export function createPublicMcpOAuth(
             429,
           );
         await retainMetadataClient(tx as unknown as Db, client, source);
-        await tx
-          .insert(mcpOauthDeviceRequests)
-          .values({
-            clientId: client.id,
-            deviceCodeHash: hashMcpSecret(deviceCode),
-            userCodeHash: deviceHash(userCode),
-            resource: config.resource,
-            scopes,
-            requestedCompanyId: p.data.company_id ?? null,
-            sourceHash,
-            expiresAt: new Date(now.getTime() + 10 * minute),
-          });
+        await tx.insert(mcpOauthDeviceRequests).values({
+          clientId: client.id,
+          deviceCodeHash: hashMcpSecret(deviceCode),
+          userCodeHash: deviceHash(userCode),
+          resource: config.resource,
+          scopes,
+          requestedCompanyId: p.data.company_id ?? null,
+          sourceHash,
+          expiresAt: new Date(now.getTime() + 10 * minute),
+        });
       });
       return {
         device_code: deviceCode,

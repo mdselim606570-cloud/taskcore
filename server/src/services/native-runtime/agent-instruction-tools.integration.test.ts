@@ -62,22 +62,18 @@ describe("canonical instruction tools through native authority", () => {
       { length: 6 },
       () => randomUUID(),
     );
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Tool scope",
-        issuePrefix: randomUUID().slice(0, 8),
-      });
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Editor",
-        email: `${userId}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Tool scope",
+      issuePrefix: randomUUID().slice(0, 8),
+    });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Editor",
+      email: `${userId}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     root = resolveManagedInstructionsRoot({
       id: targetAgentId,
       companyId,
@@ -127,28 +123,24 @@ describe("canonical instruction tools through native authority", () => {
         scope: { agentIds: [targetAgentId] },
       },
     ]);
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Maintain instructions",
-        status: "in_progress",
-        workMode: "standard",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Maintain instructions",
+      status: "in_progress",
+      workMode: "standard",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -654,20 +646,16 @@ describe("canonical instruction tools through native authority", () => {
     ).rejects.toMatchObject({ status: 403 });
     const foreignCompanyId = randomUUID(),
       foreignAgentId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: foreignCompanyId,
-        name: "Foreign",
-        issuePrefix: randomUUID().slice(0, 8),
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: foreignAgentId,
-        companyId: foreignCompanyId,
-        name: "Foreign",
-      });
+    await db.insert(companies).values({
+      id: foreignCompanyId,
+      name: "Foreign",
+      issuePrefix: randomUUID().slice(0, 8),
+    });
+    await db.insert(agents).values({
+      id: foreignAgentId,
+      companyId: foreignCompanyId,
+      name: "Foreign",
+    });
     await expect(
       call("read_agent_instructions", { targetAgentId: foreignAgentId }),
     ).rejects.toMatchObject({ status: 404 });

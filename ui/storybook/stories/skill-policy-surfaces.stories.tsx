@@ -9,7 +9,8 @@ function policyDenial() {
     new ApiError("denied", 403, {
       code: "skill_policy_denied",
       reason: "explicit_rule",
-      remediation: "A company administrator can change the skill policy to allow this.",
+      remediation:
+        "A company administrator can change the skill policy to allow this.",
     }),
     "Installing external skills",
   )!;
@@ -24,10 +25,20 @@ function platformDenial() {
   )!;
 }
 
-function Frame({ label, width, children }: { label: string; width: number; children: React.ReactNode }) {
+function Frame({
+  label,
+  width,
+  children,
+}: {
+  label: string;
+  width: number;
+  children: React.ReactNode;
+}) {
   return (
     <div className="space-y-2 p-6" style={{ maxWidth: `${width}px` }}>
-      <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-xs uppercase tracking-wide text-muted-foreground">
+        {label}
+      </div>
       {children}
     </div>
   );
@@ -55,7 +66,10 @@ export const Desktop: Story = {
     <Frame label="Skill policy surfaces — desktop" width={720}>
       <div className="space-y-6">
         <SkillPolicyDenialNotice denial={policyDenial()} onDismiss={() => {}} />
-        <SkillPolicyDenialNotice denial={platformDenial()} onDismiss={() => {}} />
+        <SkillPolicyDenialNotice
+          denial={platformDenial()}
+          onDismiss={() => {}}
+        />
       </div>
     </Frame>
   ),
@@ -66,7 +80,10 @@ export const Narrow: Story = {
     <Frame label="Skill policy surfaces — narrow" width={360}>
       <div className="space-y-6">
         <SkillPolicyDenialNotice denial={policyDenial()} onDismiss={() => {}} />
-        <SkillPolicyDenialNotice denial={platformDenial()} onDismiss={() => {}} />
+        <SkillPolicyDenialNotice
+          denial={platformDenial()}
+          onDismiss={() => {}}
+        />
       </div>
     </Frame>
   ),

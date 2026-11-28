@@ -164,11 +164,7 @@ const scenarios: Array<{
       search,
       edit,
       web,
-      tool(
-        "mcp",
-        "mcp__github__get_pull_request",
-        "taskcore/taskcore #13255",
-      ),
+      tool("mcp", "mcp__github__get_pull_request", "taskcore/taskcore #13255"),
     ],
   },
   {

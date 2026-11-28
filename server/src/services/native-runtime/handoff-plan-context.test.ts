@@ -41,75 +41,61 @@ const support = await getEmbeddedPostgresTestSupport();
       const documentId = randomUUID(),
         revisionId = randomUUID(),
         interactionId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Handoff",
-          issuePrefix: companyId.slice(0, 8),
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Planner",
-          adapterType: "taskcore_runner",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: sourceId,
-          companyId,
-          title: "Source chat",
-          conversationAgentId: agentId,
-          assigneeAgentId: agentId,
-          conversationUserId: "operator",
-          conversationState: "active",
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          nativeIssueId: sourceId,
-          status: "succeeded",
-        });
-      await db
-        .insert(documents)
-        .values({
-          id: documentId,
-          companyId,
-          latestBody: "A newer unapproved plan",
-        });
-      await db
-        .insert(documentRevisions)
-        .values({
-          id: revisionId,
-          documentId,
-          companyId,
-          revisionNumber: 1,
-          body: "Write the approved note.",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Handoff",
+        issuePrefix: companyId.slice(0, 8),
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Planner",
+        adapterType: "taskcore_runner",
+      });
+      await db.insert(issues).values({
+        id: sourceId,
+        companyId,
+        title: "Source chat",
+        conversationAgentId: agentId,
+        assigneeAgentId: agentId,
+        conversationUserId: "operator",
+        conversationState: "active",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        nativeIssueId: sourceId,
+        status: "succeeded",
+      });
+      await db.insert(documents).values({
+        id: documentId,
+        companyId,
+        latestBody: "A newer unapproved plan",
+      });
+      await db.insert(documentRevisions).values({
+        id: revisionId,
+        documentId,
+        companyId,
+        revisionNumber: 1,
+        body: "Write the approved note.",
+      });
       await db
         .insert(issueDocuments)
         .values({ companyId, issueId: sourceId, documentId, key: "plan" });
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: interactionId,
-          companyId,
-          issueId: sourceId,
-          kind: "request_confirmation",
-          status: "accepted",
-          resolvedAt: new Date("2026-09-01"),
-          payload: {
-            version: 1,
-            prompt: "Approve the plan",
-            target: { type: "issue_document", key: "plan", revisionId },
-          },
-        });
+      await db.insert(issueThreadInteractions).values({
+        id: interactionId,
+        companyId,
+        issueId: sourceId,
+        kind: "request_confirmation",
+        status: "accepted",
+        resolvedAt: new Date("2026-09-01"),
+        payload: {
+          version: 1,
+          prompt: "Approve the plan",
+          target: { type: "issue_document", key: "plan", revisionId },
+        },
+      });
       const [task] = await db
         .insert(issues)
         .values({

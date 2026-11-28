@@ -50,42 +50,34 @@ describeEmbeddedPostgres("native task monitors", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Monitors",
-        issuePrefix: `M${companyId.slice(0, 7)}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Worker",
-        adapterType: "taskcore_runner",
-        status: "active",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Deferred check",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        nativeIssueId: issueId,
-        runtimeMode: "native",
-        status: "running",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Monitors",
+      issuePrefix: `M${companyId.slice(0, 7)}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Worker",
+      adapterType: "taskcore_runner",
+      status: "active",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Deferred check",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      nativeIssueId: issueId,
+      runtimeMode: "native",
+      status: "running",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -177,23 +169,19 @@ describeEmbeddedPostgres("native task monitors", () => {
   it("rechecks the responsible user's permissions before mutation and replay", async () => {
     const value = await fixture(),
       userId = randomUUID();
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Owner",
-        email: `${userId}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: value.companyId,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: "owner",
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Owner",
+      email: `${userId}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.insert(companyMemberships).values({
+      companyId: value.companyId,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: "owner",
+    });
     await db
       .update(heartbeatRuns)
       .set({ responsibleUserId: userId })
@@ -348,17 +336,15 @@ describeEmbeddedPostgres("native task monitors", () => {
       .set({ status: "succeeded" })
       .where(eq(heartbeatRuns.id, value.runId));
     const nextRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: nextRunId,
-        companyId: value.companyId,
-        agentId: value.agentId,
-        nativeIssueId: value.issueId,
-        runtimeMode: "native",
-        status: "running",
-        contextSnapshot: { issueId: value.issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: nextRunId,
+      companyId: value.companyId,
+      agentId: value.agentId,
+      nativeIssueId: value.issueId,
+      runtimeMode: "native",
+      status: "running",
+      contextSnapshot: { issueId: value.issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: nextRunId })
@@ -385,15 +371,13 @@ describeEmbeddedPostgres("native task monitors", () => {
     const value = await fixture(),
       other = await fixture(),
       targetId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: targetId,
-        companyId: value.companyId,
-        title: "Another owned check",
-        status: "in_review",
-        assigneeAgentId: value.agentId,
-      });
+    await db.insert(issues).values({
+      id: targetId,
+      companyId: value.companyId,
+      title: "Another owned check",
+      status: "in_review",
+      assigneeAgentId: value.agentId,
+    });
     expect(
       await value.call({
         taskId: targetId,
@@ -409,14 +393,12 @@ describeEmbeddedPostgres("native task monitors", () => {
       }),
     ).rejects.toThrow("Task not found");
     const otherAgent = randomUUID();
-    await db
-      .insert(agents)
-      .values({
-        id: otherAgent,
-        companyId: value.companyId,
-        name: "Other",
-        adapterType: "taskcore_runner",
-      });
+    await db.insert(agents).values({
+      id: otherAgent,
+      companyId: value.companyId,
+      name: "Other",
+      adapterType: "taskcore_runner",
+    });
     await db
       .update(issues)
       .set({ assigneeAgentId: otherAgent })
@@ -492,15 +474,13 @@ describeEmbeddedPostgres("native task monitors", () => {
       nativeCompletionFeedback(db, value.runId, result),
     ).rejects.toThrow("persisted, eligible monitor");
     const otherId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: otherId,
-        companyId: value.companyId,
-        title: "Other",
-        status: "in_progress",
-        assigneeAgentId: value.agentId,
-      });
+    await db.insert(issues).values({
+      id: otherId,
+      companyId: value.companyId,
+      title: "Other",
+      status: "in_progress",
+      assigneeAgentId: value.agentId,
+    });
     await value.call({
       taskId: otherId,
       idempotencyKey: "other",

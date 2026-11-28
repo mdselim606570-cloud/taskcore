@@ -9,7 +9,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectDetail } from "./ProjectDetail";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockProjectsApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -22,9 +24,14 @@ const mockIssuesApi = vi.hoisted(() => ({
 }));
 const mockAgentsApi = vi.hoisted(() => ({ list: vi.fn() }));
 const mockHeartbeatsApi = vi.hoisted(() => ({ liveRunsForCompany: vi.fn() }));
-const mockBudgetsApi = vi.hoisted(() => ({ overview: vi.fn(), upsertPolicy: vi.fn() }));
+const mockBudgetsApi = vi.hoisted(() => ({
+  overview: vi.fn(),
+  upsertPolicy: vi.fn(),
+}));
 const mockExecutionWorkspacesApi = vi.hoisted(() => ({ list: vi.fn() }));
-const mockInstanceSettingsApi = vi.hoisted(() => ({ getExperimental: vi.fn() }));
+const mockInstanceSettingsApi = vi.hoisted(() => ({
+  getExperimental: vi.fn(),
+}));
 const mockAssetsApi = vi.hoisted(() => ({ uploadImage: vi.fn() }));
 const mockResourceMembershipsApi = vi.hoisted(() => ({
   listMine: vi.fn(),
@@ -40,10 +47,15 @@ const mockLocation = vi.hoisted(() => ({
   search: "",
 }));
 const mockCompanyContext = vi.hoisted(() => ({
-  companies: [{ id: "company-1", issuePrefix: "PAP" }] as Array<{ id: string; issuePrefix: string }>,
+  companies: [{ id: "company-1", issuePrefix: "PAP" }] as Array<{
+    id: string;
+    issuePrefix: string;
+  }>,
   selectedCompanyId: "company-1" as string | null,
 }));
-const mockUsePluginSlots = vi.hoisted(() => vi.fn(() => ({ slots: [] as unknown[], isLoading: false })));
+const mockUsePluginSlots = vi.hoisted(() =>
+  vi.fn(() => ({ slots: [] as unknown[], isLoading: false })),
+);
 const mockPluginSlotMount = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/projects", () => ({ projectsApi: mockProjectsApi }));
@@ -51,15 +63,28 @@ vi.mock("../api/issues", () => ({ issuesApi: mockIssuesApi }));
 vi.mock("../api/agents", () => ({ agentsApi: mockAgentsApi }));
 vi.mock("../api/heartbeats", () => ({ heartbeatsApi: mockHeartbeatsApi }));
 vi.mock("../api/budgets", () => ({ budgetsApi: mockBudgetsApi }));
-vi.mock("../api/execution-workspaces", () => ({ executionWorkspacesApi: mockExecutionWorkspacesApi }));
-vi.mock("../api/instanceSettings", () => ({ instanceSettingsApi: mockInstanceSettingsApi }));
+vi.mock("../api/execution-workspaces", () => ({
+  executionWorkspacesApi: mockExecutionWorkspacesApi,
+}));
+vi.mock("../api/instanceSettings", () => ({
+  instanceSettingsApi: mockInstanceSettingsApi,
+}));
 vi.mock("../api/assets", () => ({ assetsApi: mockAssetsApi }));
-vi.mock("../api/resourceMemberships", () => ({ resourceMembershipsApi: mockResourceMembershipsApi }));
+vi.mock("../api/resourceMemberships", () => ({
+  resourceMembershipsApi: mockResourceMembershipsApi,
+}));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ children, to }: { children?: ReactNode; to: string }) => <a href={to}>{children}</a>,
+  Link: ({ children, to }: { children?: ReactNode; to: string }) => (
+    <a href={to}>{children}</a>
+  ),
   Navigate: ({ to }: { to: string }) => <div data-testid="navigate">{to}</div>,
-  useLocation: () => ({ pathname: mockLocation.pathname, search: mockLocation.search, hash: "", state: null }),
+  useLocation: () => ({
+    pathname: mockLocation.pathname,
+    search: mockLocation.search,
+    hash: "",
+    state: null,
+  }),
   useNavigate: () => mockNavigate,
   useParams: () => mockParams,
 }));
@@ -71,9 +96,15 @@ vi.mock("../context/CompanyContext", () => ({
     setSelectedCompanyId: vi.fn(),
   }),
 }));
-vi.mock("../context/PanelContext", () => ({ usePanel: () => ({ closePanel: vi.fn() }) }));
-vi.mock("../context/ToastContext", () => ({ useToastActions: () => ({ pushToast: vi.fn() }) }));
-vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: mockSetBreadcrumbs }) }));
+vi.mock("../context/PanelContext", () => ({
+  usePanel: () => ({ closePanel: vi.fn() }),
+}));
+vi.mock("../context/ToastContext", () => ({
+  useToastActions: () => ({ pushToast: vi.fn() }),
+}));
+vi.mock("../context/BreadcrumbContext", () => ({
+  useBreadcrumbs: () => ({ setBreadcrumbs: mockSetBreadcrumbs }),
+}));
 vi.mock("@/plugins/slots", () => ({
   PluginSlotMount: (props: unknown) => {
     mockPluginSlotMount(props);
@@ -84,15 +115,32 @@ vi.mock("@/plugins/slots", () => ({
 }));
 vi.mock("@/plugins/launchers", () => ({ PluginLauncherOutlet: () => null }));
 vi.mock("../components/ProjectProperties", () => ({
-  ProjectProperties: ({ onFieldUpdate }: { onFieldUpdate: (field: string, data: Record<string, unknown>) => void }) => <div data-testid="project-properties"><input aria-label="Unsaved project field" /><button onClick={() => onFieldUpdate("visibility", { visibility: "open" })}>Open project through autosave</button></div>,
+  ProjectProperties: ({
+    onFieldUpdate,
+  }: {
+    onFieldUpdate: (field: string, data: Record<string, unknown>) => void;
+  }) => (
+    <div data-testid="project-properties">
+      <input aria-label="Unsaved project field" />
+      <button
+        onClick={() => onFieldUpdate("visibility", { visibility: "open" })}
+      >
+        Open project through autosave
+      </button>
+    </div>
+  ),
 }));
 vi.mock("../components/BudgetPolicyCard", () => ({
   BudgetPolicyCard: () => <div data-testid="budget-policy-card" />,
 }));
 vi.mock("../components/InlineEditor", () => ({
-  InlineEditor: ({ value, placeholder }: { value?: string; placeholder?: string }) => (
-    <span>{value || placeholder || null}</span>
-  ),
+  InlineEditor: ({
+    value,
+    placeholder,
+  }: {
+    value?: string;
+    placeholder?: string;
+  }) => <span>{value || placeholder || null}</span>,
 }));
 vi.mock("../components/ProjectWorkspacesContent", () => ({
   ProjectWorkspacesContent: () => <div data-testid="project-workspaces" />,
@@ -104,8 +152,16 @@ vi.mock("../components/SummarySlotCard", () => ({
   },
 }));
 vi.mock("../components/PageTabBar", () => ({
-  PageTabBar: ({ items }: { items: Array<{ value: string; label: string }> }) => (
-    <div>{items.map((item) => <button key={item.value}>{item.label}</button>)}</div>
+  PageTabBar: ({
+    items,
+  }: {
+    items: Array<{ value: string; label: string }>;
+  }) => (
+    <div>
+      {items.map((item) => (
+        <button key={item.value}>{item.label}</button>
+      ))}
+    </div>
   ),
 }));
 vi.mock("../components/IssuesList", () => ({
@@ -116,7 +172,10 @@ vi.mock("../components/IssuesList", () => ({
 }));
 
 async function settle() {
-  for (let i = 0; i < 8; i++) { await new Promise(resolve => setTimeout(resolve, 0)); flushSync(() => {}); }
+  for (let i = 0; i < 8; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync(() => {});
+  }
 }
 
 async function act(callback: () => void | Promise<void>) {
@@ -197,7 +256,9 @@ describe("ProjectDetail", () => {
     mockAgentsApi.list.mockResolvedValue([]);
     mockHeartbeatsApi.liveRunsForCompany.mockResolvedValue([]);
     mockBudgetsApi.overview.mockResolvedValue({ policies: [] });
-    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableIsolatedWorkspaces: false });
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableIsolatedWorkspaces: false,
+    });
     mockExecutionWorkspacesApi.list.mockResolvedValue([]);
     mockResourceMembershipsApi.listMine.mockResolvedValue({
       projectMemberships: {},
@@ -219,51 +280,90 @@ describe("ProjectDetail", () => {
     vi.clearAllMocks();
   });
 
-  it.each(["alias", "other project", "other company"])("preserves a draft only for a same-project route alias (%s)", async target => {
-    const loaded = project({ urlKey: "managed-project" });
-    mockLocation.pathname = "/projects/project-1/configuration";
-    mockProjectsApi.get.mockResolvedValueOnce(loaded);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const render = () => root!.render(<QueryClientProvider client={queryClient}><ProjectDetail /></QueryClientProvider>);
-    root = createRoot(container);
-    await act(render);
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)); });
-    const draft = container.querySelector<HTMLInputElement>('input[aria-label="Unsaved project field"]');
-    expect(draft).not.toBeNull();
-    draft!.value = "Unsaved repository removal";
-    mockProjectsApi.get.mockImplementation(() => new Promise(() => {}));
-    mockParams.projectId = target === "other project" ? "different-project" : "managed-project";
-    if (target === "other company") mockCompanyContext.selectedCompanyId = "company-2";
-    mockLocation.pathname = `/projects/${mockParams.projectId}/configuration`;
-    await act(render);
-    const after = container.querySelector<HTMLInputElement>('input[aria-label="Unsaved project field"]');
-    if (target === "alias") {
-      expect(after).toBe(draft);
-      expect(after!.value).toBe("Unsaved repository removal");
-    } else {
-      expect(after).toBeNull();
-    }
-    await act(() => queryClient.clear());
-  });
+  it.each(["alias", "other project", "other company"])(
+    "preserves a draft only for a same-project route alias (%s)",
+    async (target) => {
+      const loaded = project({ urlKey: "managed-project" });
+      mockLocation.pathname = "/projects/project-1/configuration";
+      mockProjectsApi.get.mockResolvedValueOnce(loaded);
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+      });
+      const render = () =>
+        root!.render(
+          <QueryClientProvider client={queryClient}>
+            <ProjectDetail />
+          </QueryClientProvider>,
+        );
+      root = createRoot(container);
+      await act(render);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const draft = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Unsaved project field"]',
+      );
+      expect(draft).not.toBeNull();
+      draft!.value = "Unsaved repository removal";
+      mockProjectsApi.get.mockImplementation(() => new Promise(() => {}));
+      mockParams.projectId =
+        target === "other project" ? "different-project" : "managed-project";
+      if (target === "other company")
+        mockCompanyContext.selectedCompanyId = "company-2";
+      mockLocation.pathname = `/projects/${mockParams.projectId}/configuration`;
+      await act(render);
+      const after = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Unsaved project field"]',
+      );
+      if (target === "alias") {
+        expect(after).toBe(draft);
+        expect(after!.value).toBe("Unsaved repository removal");
+      } else {
+        expect(after).toBeNull();
+      }
+      await act(() => queryClient.clear());
+    },
+  );
 
   it("refreshes cached task audiences when visibility is saved through the field autosave path", async () => {
     mockLocation.pathname = "/projects/project-1/configuration";
     mockProjectsApi.update.mockResolvedValue(project({ visibility: "open" }));
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const key = queryKeys.issues.accessGrants("cached-task");
     queryClient.setQueryData(key, [{ source: "project" }]);
     root = createRoot(container);
-    await act(() => root!.render(<QueryClientProvider client={queryClient}><ProjectDetail /></QueryClientProvider>));
+    await act(() =>
+      root!.render(
+        <QueryClientProvider client={queryClient}>
+          <ProjectDetail />
+        </QueryClientProvider>,
+      ),
+    );
     await settle();
-    await act(() => [...container.querySelectorAll("button")].find(button => button.textContent === "Open project through autosave")!.click());
+    await act(() =>
+      [...container.querySelectorAll("button")]
+        .find(
+          (button) => button.textContent === "Open project through autosave",
+        )!
+        .click(),
+    );
     await settle();
-    expect(mockProjectsApi.update).toHaveBeenCalledWith("project-1", { visibility: "open" }, "company-1");
+    expect(mockProjectsApi.update).toHaveBeenCalledWith(
+      "project-1",
+      { visibility: "open" },
+      "company-1",
+    );
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
     queryClient.clear();
   });
 
   it("shows managed plugin affordances and filters the operations tab by plugin origin", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
     await act(async () => {
       root = createRoot(container);
@@ -280,15 +380,28 @@ describe("ProjectDetail", () => {
 
     expect(container.textContent).toContain("Managed by Missions");
     expect(container.textContent).toContain("Project summary card");
-    expect(mockSummarySlotCard).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: "company-1",
-      scopeKind: "project",
-      scopeId: "project-1",
-      title: "Project summary",
-    }));
-    const titleEditor = Array.from(container.querySelectorAll("span")).find((node) => node.textContent === "Managed Project");
-    const summaryCard = container.querySelector('[data-testid="summary-slot-card"]');
-    expect(titleEditor && summaryCard ? Boolean(titleEditor.compareDocumentPosition(summaryCard) & Node.DOCUMENT_POSITION_FOLLOWING) : false).toBe(true);
+    expect(mockSummarySlotCard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: "company-1",
+        scopeKind: "project",
+        scopeId: "project-1",
+        title: "Project summary",
+      }),
+    );
+    const titleEditor = Array.from(container.querySelectorAll("span")).find(
+      (node) => node.textContent === "Managed Project",
+    );
+    const summaryCard = container.querySelector(
+      '[data-testid="summary-slot-card"]',
+    );
+    expect(
+      titleEditor && summaryCard
+        ? Boolean(
+            titleEditor.compareDocumentPosition(summaryCard) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+          )
+        : false,
+    ).toBe(true);
     expect(container.textContent).toContain("Plugin operations");
     expect(mockIssuesApi.list).toHaveBeenCalledWith("company-1", {
       projectId: "project-1",
@@ -298,7 +411,9 @@ describe("ProjectDetail", () => {
 
   it("keeps Timeline out of the project task-list controls", async () => {
     mockLocation.pathname = "/projects/project-1/issues";
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
     await act(async () => {
       root = createRoot(container);
@@ -332,7 +447,9 @@ describe("ProjectDetail", () => {
     };
 
     async function renderDetail() {
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
       await act(async () => {
         root = createRoot(container);
         root.render(
@@ -355,7 +472,9 @@ describe("ProjectDetail", () => {
       await renderDetail();
 
       expect(container.querySelector('[data-testid="navigate"]')).toBeNull();
-      expect(container.querySelector('[data-testid="plugin-slot-mount"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="plugin-slot-mount"]'),
+      ).toBeNull();
     });
 
     it("does not bounce to the issues tab before the company for the slots query resolves", async () => {
@@ -375,15 +494,25 @@ describe("ProjectDetail", () => {
     it("renders the registered plugin tab for a direct deep link", async () => {
       mockLocation.pathname = "/projects/project-1";
       mockLocation.search = `?tab=${encodeURIComponent(PLUGIN_TAB)}`;
-      mockUsePluginSlots.mockReturnValue({ slots: [knowledgeSlot], isLoading: false });
+      mockUsePluginSlots.mockReturnValue({
+        slots: [knowledgeSlot],
+        isLoading: false,
+      });
 
       await renderDetail();
 
       expect(container.querySelector('[data-testid="navigate"]')).toBeNull();
-      expect(container.querySelector('[data-testid="plugin-slot-mount"]')).not.toBeNull();
-      expect(mockPluginSlotMount).toHaveBeenCalledWith(expect.objectContaining({
-        slot: expect.objectContaining({ id: "project-knowledge", pluginKey: "taskcore.plugin-llm-wiki" }),
-      }));
+      expect(
+        container.querySelector('[data-testid="plugin-slot-mount"]'),
+      ).not.toBeNull();
+      expect(mockPluginSlotMount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          slot: expect.objectContaining({
+            id: "project-knowledge",
+            pluginKey: "taskcore.plugin-llm-wiki",
+          }),
+        }),
+      );
       expect(container.textContent).toContain("Knowledge");
     });
 
@@ -394,8 +523,9 @@ describe("ProjectDetail", () => {
 
       await renderDetail();
 
-      expect(container.querySelector('[data-testid="navigate"]')?.textContent)
-        .toBe("/projects/project-1/issues");
+      expect(
+        container.querySelector('[data-testid="navigate"]')?.textContent,
+      ).toBe("/projects/project-1/issues");
     });
   });
 });

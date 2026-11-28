@@ -57,8 +57,10 @@ function respond(pathname: string, method: string): Response {
     substring test for the registry answers those with a list of adapters, and
     the step then tries to sort model ids that are not there.
   */
-  if (has("/instance/settings/experimental")) return json({ enableConferenceRoomChat: true });
-  if (has("/instance/settings")) return json({ defaultEnvironmentId: "env-sandbox" });
+  if (has("/instance/settings/experimental"))
+    return json({ enableConferenceRoomChat: true });
+  if (has("/instance/settings"))
+    return json({ defaultEnvironmentId: "env-sandbox" });
 
   // No credential anywhere, which is what makes the step offer a sign-in.
   if (has("/auth-signal")) return json({ status: "absent" });
@@ -127,7 +129,9 @@ function respond(pathname: string, method: string): Response {
   if (has("/setup-token-login-sessions")) {
     if (has("/prompt")) {
       const ready = Date.now() - sessionStartedAt > PROMPT_LATENCY_MS;
-      return ready ? json({ authorizationUrl: AUTH_URL, transportAdvisory: null }) : json({}, 404);
+      return ready
+        ? json({ authorizationUrl: AUTH_URL, transportAdvisory: null })
+        : json({}, 404);
     }
     if (has("/completion")) return json({ storedSessionId: "stored-preview" });
     if (has("/code")) {
@@ -174,17 +178,22 @@ function respond(pathname: string, method: string): Response {
       checks: [],
       testedAt: new Date().toISOString(),
     });
-  if (has("/agent-hires")) return json({ agent: { id: "agent-preview" }, approval: null });
+  if (has("/agent-hires"))
+    return json({ agent: { id: "agent-preview" }, approval: null });
   if (has("/goals")) return json([]);
   if (has("/companies")) return json(method === "POST" ? COMPANY : [COMPANY]);
 
   return json({});
 }
 
-
 const realFetch = window.fetch.bind(window);
 window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
   const method = (init?.method ?? "GET").toUpperCase();
   // Only the app's own API is stood in for; anything else (fonts, assets) goes
   // to the network as normal.
@@ -204,7 +213,9 @@ function OpenOnConnectStep() {
   return null;
 }
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

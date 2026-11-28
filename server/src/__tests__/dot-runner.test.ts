@@ -199,15 +199,13 @@ describe("durable Dot Runner integration", () => {
 
   async function fixture() {
     const userId = randomUUID();
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Dot operator",
-        email: userId + "@example.test",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Dot operator",
+      email: userId + "@example.test",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     const [company] = await db
       .insert(companies)
       .values({
@@ -215,15 +213,13 @@ describe("durable Dot Runner integration", () => {
         issuePrefix: "DT" + randomBytes(3).toString("hex"),
       })
       .returning();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: company!.id,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: "owner",
-        status: "active",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: company!.id,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: "owner",
+      status: "active",
+    });
     const [agent] = await db
       .insert(agents)
       .values({
@@ -421,21 +417,19 @@ describe("durable Dot Runner integration", () => {
         expiresAt: new Date(Date.now() + 2 * 60 * 60_000),
       })
       .returning();
-    await db
-      .insert(dotMailboxItems)
-      .values({
-        companyId: f.company.id,
-        bindingId: f.snapshot.bindingId,
-        bindingGeneration: f.snapshot.bindingGeneration,
+    await db.insert(dotMailboxItems).values({
+      companyId: f.company.id,
+      bindingId: f.snapshot.bindingId,
+      bindingGeneration: f.snapshot.bindingGeneration,
+      assignmentId: assignment!.id,
+      kind: "assignment",
+      sourceEventId: randomUUID(),
+      references: {
         assignmentId: assignment!.id,
-        kind: "assignment",
-        sourceEventId: randomUUID(),
-        references: {
-          assignmentId: assignment!.id,
-          runId: run!.id,
-          revision: 1,
-        },
-      });
+        runId: run!.id,
+        revision: 1,
+      },
+    });
     return { run: run!, assignment: assignment! };
   }
 
@@ -749,14 +743,12 @@ describe("durable Dot Runner integration", () => {
         body: "Synthetic comment body must not be in webhook data",
       })
       .returning();
-    await db
-      .insert(issueComments)
-      .values({
-        companyId: f.company.id,
-        issueId: task!.id,
-        authorAgentId: f.agent.id,
-        body: "Dot's own output",
-      });
+    await db.insert(issueComments).values({
+      companyId: f.company.id,
+      issueId: task!.id,
+      authorAgentId: f.agent.id,
+      body: "Dot's own output",
+    });
     try {
       await f.events.tick();
       await f.events.tick();
@@ -784,14 +776,12 @@ describe("durable Dot Runner integration", () => {
         .update(dotRunnerAssignments)
         .set({ status: "fenced" })
         .where(eq(dotRunnerAssignments.id, assignment.id));
-      await db
-        .insert(issueComments)
-        .values({
-          companyId: f.company.id,
-          issueId: task!.id,
-          authorUserId: f.userId,
-          body: "Too late",
-        });
+      await db.insert(issueComments).values({
+        companyId: f.company.id,
+        issueId: task!.id,
+        authorUserId: f.userId,
+        body: "Too late",
+      });
       await f.events.tick();
       expect(
         await db
@@ -814,16 +804,14 @@ describe("durable Dot Runner integration", () => {
     const f = await fixture();
     const { run, assignment } = await offeredWork(f);
     const requestId = randomUUID();
-    await db
-      .insert(dotRunnerOperations)
-      .values({
-        companyId: f.company.id,
-        assignmentId: assignment.id,
-        requestId,
-        digest: "test",
-        command: { action: "tool" },
-        status: "admitted",
-      });
+    await db.insert(dotRunnerOperations).values({
+      companyId: f.company.id,
+      assignmentId: assignment.id,
+      requestId,
+      digest: "test",
+      command: { action: "tool" },
+      status: "admitted",
+    });
     let release!: () => void;
     let held!: () => void;
     const locked = new Promise<void>((resolve) => {
@@ -839,16 +827,14 @@ describe("durable Dot Runner integration", () => {
         .from(dotAgentBindings)
         .where(eq(dotAgentBindings.id, f.snapshot.bindingId))
         .for("update");
-      await tx
-        .insert(dotMailboxItems)
-        .values({
-          companyId: f.company.id,
-          bindingId: f.snapshot.bindingId,
-          bindingGeneration: f.snapshot.bindingGeneration,
-          kind: "operation_result",
-          sourceEventId: firstEvent,
-          references: {},
-        });
+      await tx.insert(dotMailboxItems).values({
+        companyId: f.company.id,
+        bindingId: f.snapshot.bindingId,
+        bindingGeneration: f.snapshot.bindingGeneration,
+        kind: "operation_result",
+        sourceEventId: firstEvent,
+        references: {},
+      });
       held();
       await gate;
     });
@@ -914,14 +900,12 @@ describe("durable Dot Runner integration", () => {
       .update(heartbeatRuns)
       .set({ nativeIssueId: issue!.id })
       .where(eq(heartbeatRuns.id, run.id));
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId: run.id,
-        companyId: f.company.id,
-        issueId: issue!.id,
-        phase: "observed",
-      });
+    await db.insert(nativeRunFinalizations).values({
+      runId: run.id,
+      companyId: f.company.id,
+      issueId: issue!.id,
+      phase: "observed",
+    });
     const port = f.broker.port({
       binding: { companyId: f.company.id, agentId: f.agent.id, runId: run.id },
       provider: { binding: f.snapshot },
@@ -1136,16 +1120,14 @@ describe("durable Dot Runner integration", () => {
         checkoutRunId: source!.id,
       })
       .where(eq(issues.id, issueId));
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId: run.id,
-        companyId,
-        issueId,
-        phase: "observed",
-        controllerGeneration: assignment.controllerGeneration,
-        leaseExpiresAt: new Date(Date.now() + 60_000),
-      });
+    await db.insert(nativeRunFinalizations).values({
+      runId: run.id,
+      companyId,
+      issueId,
+      phase: "observed",
+      controllerGeneration: assignment.controllerGeneration,
+      leaseExpiresAt: new Date(Date.now() + 60_000),
+    });
     await expect(
       f.broker.read(f.principal, assignment.id),
     ).resolves.toMatchObject({ assignmentId: assignment.id });
@@ -1284,12 +1266,10 @@ describe("durable Dot Runner integration", () => {
       if (reason === "OAuth revocation") {
         expect(
           (
-            await request(app)
-              .post("/mcp/runner/oauth/revoke")
-              .send({
-                token: f.tokens.access_token,
-                client_id: f.client.client_id,
-              })
+            await request(app).post("/mcp/runner/oauth/revoke").send({
+              token: f.tokens.access_token,
+              client_id: f.client.client_id,
+            })
           ).status,
         ).toBe(200);
       } else {
@@ -1596,14 +1576,12 @@ describe("durable Dot Runner integration", () => {
       issue: issue!,
       environmentLeaseId: randomUUID(),
     });
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId: run!.id,
-        companyId: f.company.id,
-        issueId: issue!.id,
-        phase: "observed",
-      });
+    await db.insert(nativeRunFinalizations).values({
+      runId: run!.id,
+      companyId: f.company.id,
+      issueId: issue!.id,
+      phase: "observed",
+    });
     const [boundRun] = await db
       .select()
       .from(heartbeatRuns)
@@ -1658,14 +1636,12 @@ describe("durable Dot Runner integration", () => {
       apiUrl: `http://127.0.0.1:${address.port}`,
     });
     const observed: Array<Record<string, any>> = [];
-    const appCall = vi
-      .fn()
-      .mockResolvedValue({
-        status: "completed",
-        result: {
-          content: [{ type: "text", text: "synthetic gateway result" }],
-        },
-      });
+    const appCall = vi.fn().mockResolvedValue({
+      status: "completed",
+      result: {
+        content: [{ type: "text", text: "synthetic gateway result" }],
+      },
+    });
     const gatewayTools = [
       {
         name: "fixture:read_status",
@@ -1994,18 +1970,16 @@ describe("durable Dot Runner integration", () => {
       await resultPromise;
       // The heartbeat records its controller workspace settlement before the
       // ordinary status finalizer commits the task disposition.
-      await db
-        .insert(workspaceOperations)
-        .values({
-          companyId: f.company.id,
-          heartbeatRunId: run!.id,
-          issueId: issue!.id,
-          phase: "workspace_finalize",
-          status: "succeeded",
-          exitCode: 0,
-          cwd: root,
-          finishedAt: new Date(),
-        });
+      await db.insert(workspaceOperations).values({
+        companyId: f.company.id,
+        heartbeatRunId: run!.id,
+        issueId: issue!.id,
+        phase: "workspace_finalize",
+        status: "succeeded",
+        exitCode: 0,
+        cwd: root,
+        finishedAt: new Date(),
+      });
       await finalizeNativeRun({
         db,
         runId: run!.id,

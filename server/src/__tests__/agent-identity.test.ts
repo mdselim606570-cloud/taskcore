@@ -55,14 +55,12 @@ describe("agent cryptographic identity", () => {
     database = await startEmbeddedPostgresTestDatabase("taskcore-identity-");
     db = createDb(database.connectionString);
     companyId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Identity test",
-        issuePrefix: "KEY",
-        defaultResponsibleUserId: "identity-test-owner",
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Identity test",
+      issuePrefix: "KEY",
+      defaultResponsibleUserId: "identity-test-owner",
+    });
   });
   afterAll(async () => {
     await database?.cleanup();

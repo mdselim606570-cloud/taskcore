@@ -684,13 +684,11 @@ describeEmbeddedPostgres("hired agent provider credential inheritance", () => {
     const companyId = await seedCompany();
     const parent = await seedParentAgent(companyId, "taskcore_runner", {});
     const environmentId = randomUUID();
-    await db
-      .insert(environments)
-      .values({
-        id: environmentId,
-        name: `Local ${environmentId}`,
-        driver: "local",
-      });
+    await db.insert(environments).values({
+      id: environmentId,
+      name: `Local ${environmentId}`,
+      driver: "local",
+    });
     await db
       .update(agents)
       .set({ defaultEnvironmentId: environmentId })

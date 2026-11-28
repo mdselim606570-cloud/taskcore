@@ -233,7 +233,10 @@ const MOCK_CARDS: DiscoveryCard[] = [
   },
 ];
 
-function cardsForTab(cards: DiscoveryCard[], tab: DiscoveryTab): DiscoveryCard[] {
+function cardsForTab(
+  cards: DiscoveryCard[],
+  tab: DiscoveryTab,
+): DiscoveryCard[] {
   return tab === "installed" ? cards.filter((card) => card.installed) : cards;
 }
 
@@ -252,7 +255,8 @@ function DiscoveryGridHarness({
   const tabCards = useMemo(() => cardsForTab(cards, tab), [cards, tab]);
   const categories = useMemo<DiscoveryCategory[]>(() => {
     const counts = new Map<string, number>();
-    for (const card of tabCards) for (const c of card.categories) counts.set(c, (counts.get(c) ?? 0) + 1);
+    for (const card of tabCards)
+      for (const c of card.categories) counts.set(c, (counts.get(c) ?? 0) + 1);
     return Array.from(counts.entries())
       .map(([slug, count]) => ({ slug, count }))
       .sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
@@ -262,7 +266,9 @@ function DiscoveryGridHarness({
     const filtered = tabCards.filter((card) => {
       if (category && !card.categories.includes(category)) return false;
       if (!q) return true;
-      return `${card.name} ${card.author} ${card.categories.join(" ")}`.toLowerCase().includes(q);
+      return `${card.name} ${card.author} ${card.categories.join(" ")}`
+        .toLowerCase()
+        .includes(q);
     });
     const demote = tab === "discover";
     return [...filtered].sort((a, b) => {
@@ -317,4 +323,6 @@ type Story = StoryObj<typeof DiscoveryGridHarness>;
 
 export const Installed: Story = { args: { initialTab: "installed" } };
 export const Discover: Story = { args: { initialTab: "discover" } };
-export const EmptyInstalledLibrary: Story = { args: { initialTab: "installed", cards: [] } };
+export const EmptyInstalledLibrary: Story = {
+  args: { initialTab: "installed", cards: [] },
+};

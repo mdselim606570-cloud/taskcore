@@ -452,14 +452,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("commits one human decision and delivers once after the original run yields, including after service restart", async () => {
     const { company, agent, issue, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const wakeup = vi.fn(async (agentId: string, input: any) => {
       const [wake] = await db
         .insert(agentWakeupRequests)
@@ -583,14 +581,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("waits for all reviews, then delivers both outcomes in one durable continuation", async () => {
     const { company, agent, issue, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const wakeup = vi.fn(
       async (agentId: string, input: any) =>
         (
@@ -697,14 +693,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
         contextSnapshot: { issueId: issue.id },
       })
       .returning();
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const gateway = createTestToolGatewayService(db);
     for (const sourceRun of [run, secondRun]) {
       const session = await gateway.createSession({
@@ -766,14 +760,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("bounds many outcomes and recovers their full-result reference after wake commit", async () => {
     const { company, agent, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const gateway = createTestToolGatewayService(db);
     const session = await gateway.createSession({
       companyId: company.id,
@@ -802,15 +794,13 @@ describeEmbeddedPostgres("tool gateway service", () => {
       .set({ status: "succeeded" })
       .where(eq(heartbeatRuns.id, run.id));
     const wakeup = vi.fn(async (agentId: string, input: any) => {
-      await db
-        .insert(agentWakeupRequests)
-        .values({
-          companyId: company.id,
-          agentId,
-          source: input.source,
-          idempotencyKey: input.idempotencyKey,
-          payload: input.payload,
-        });
+      await db.insert(agentWakeupRequests).values({
+        companyId: company.id,
+        agentId,
+        source: input.source,
+        idempotencyKey: input.idempotencyKey,
+        payload: input.payload,
+      });
       throw new Error("crash after durable wake commit");
     });
     const delivery = toolActionDeliveryService(db, { wakeup });
@@ -844,14 +834,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("retires a former assignee's continuation after reassignment", async () => {
     const { company, agent, issue, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const gateway = createTestToolGatewayService(db);
     const session = await gateway.createSession({
       companyId: company.id,
@@ -896,14 +884,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("recovers expired reviews beyond a full batch of approvals that cannot recover", async () => {
     const { company, agent, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const gateway = createTestToolGatewayService(db);
     const session = await gateway.createSession({
       companyId: company.id,
@@ -944,14 +930,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("settles expired reviews and interrupted execution without replaying an uncertain external action", async () => {
     const { company, agent, issue, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const gateway = createTestToolGatewayService(db);
     const session = await gateway.createSession({
       companyId: company.id,
@@ -1075,14 +1059,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
       db,
       company.id,
     );
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask about reads",
-        policyType: "require_approval",
-        selectors: { connectionId: connection.id },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask about reads",
+      policyType: "require_approval",
+      selectors: { connectionId: connection.id },
+    });
     let calls = 0;
     const gateway = createTestToolGatewayService(db, {
       remoteHttpRequest: async (_url, init) => {
@@ -1222,14 +1204,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
 
   it("rolls back approval when remembered permission cannot be saved", async () => {
     const { company, agent, run } = await createRunFixture(db);
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Ask first",
-        policyType: "require_approval",
-        selectors: { toolName: "mcp-remote-fixture:update_note" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Ask first",
+      policyType: "require_approval",
+      selectors: { toolName: "mcp-remote-fixture:update_note" },
+    });
     const gateway = createTestToolGatewayService(db);
     const session = await gateway.createSession({
       companyId: company.id,
@@ -2563,25 +2543,21 @@ describeEmbeddedPostgres("tool gateway service", () => {
         config: { ...connection.config, sourceTemplateKey: "github" },
       })
       .where(eq(toolConnections.id, connection.id));
-    await db
-      .insert(toolConnectionInstalls)
-      .values({
+    await db.insert(toolConnectionInstalls).values({
+      companyId: company.id,
+      connectionId: connection.id,
+      targetType: "agent",
+      targetId: agent.id,
+    });
+    await db.insert(companyMemberships).values(
+      ["A", "B"].map((principalId) => ({
         companyId: company.id,
-        connectionId: connection.id,
-        targetType: "agent",
-        targetId: agent.id,
-      });
-    await db
-      .insert(companyMemberships)
-      .values(
-        ["A", "B"].map((principalId) => ({
-          companyId: company.id,
-          principalType: "user",
-          principalId,
-          status: "active",
-          membershipRole: "member",
-        })),
-      );
+        principalType: "user",
+        principalId,
+        status: "active",
+        membershipRole: "member",
+      })),
+    );
     const grants = await db
       .insert(connectionGrants)
       .values(
@@ -2602,14 +2578,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
       responsibleUserId: "A",
       cause: "instruction",
     });
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: company.id,
-        name: "Allow reads",
-        policyType: "allow",
-        selectors: { riskLevel: "read" },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Allow reads",
+      policyType: "allow",
+      selectors: { riskLevel: "read" },
+    });
     const resolvedGrants: string[] = [];
     const gateway = createTestToolGatewayService(db, {
       oauthGrantRefresher: async ({ grantId }) => {
@@ -2702,15 +2676,13 @@ describeEmbeddedPostgres("tool gateway service", () => {
           key: `github.${randomUUID()}`,
           value: `token-${index}`,
         });
-        await db
-          .insert(companySecretBindings)
-          .values({
-            companyId: company.id,
-            secretId: secret.id,
-            targetType: "tool_connection",
-            targetId: connection.id,
-            configPath: "oauth.access_token",
-          });
+        await db.insert(companySecretBindings).values({
+          companyId: company.id,
+          secretId: secret.id,
+          targetType: "tool_connection",
+          targetId: connection.id,
+          configPath: "oauth.access_token",
+        });
         await db
           .update(toolConnections)
           .set({
@@ -2719,14 +2691,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
             config: { ...connection.config, sourceTemplateKey: "github" },
           })
           .where(eq(toolConnections.id, connection.id));
-        await db
-          .insert(toolConnectionInstalls)
-          .values({
-            companyId: company.id,
-            connectionId: connection.id,
-            targetType: "agent",
-            targetId: agent.id,
-          });
+        await db.insert(toolConnectionInstalls).values({
+          companyId: company.id,
+          connectionId: connection.id,
+          targetType: "agent",
+          targetId: agent.id,
+        });
         const [grant] = await db
           .insert(connectionGrants)
           .values({
@@ -2764,14 +2734,12 @@ describeEmbeddedPostgres("tool gateway service", () => {
         responsibleUserId: "A",
         cause: "instruction",
       });
-      await db
-        .insert(toolPolicies)
-        .values({
-          companyId: company.id,
-          name: "Allow reads",
-          policyType: "allow",
-          selectors: { riskLevel: "read" },
-        });
+      await db.insert(toolPolicies).values({
+        companyId: company.id,
+        name: "Allow reads",
+        policyType: "allow",
+        selectors: { riskLevel: "read" },
+      });
       const refreshed: string[] = [];
       const dispatched = vi.fn(async (_url: string, init: RequestInit) => {
         expect(new Headers(init.headers).get("authorization")).toBe(

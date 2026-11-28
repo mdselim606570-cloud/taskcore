@@ -592,30 +592,26 @@ describeEmbeddedPostgres("tool connection removal", () => {
         .where(eq(toolConnections.id, connectionId));
       const secretId = connection!.credentialRefs[0]!.secretId;
       if (consumer === "managed-profile") {
-        await db
-          .insert(managedAgentProfiles)
-          .values({
-            companyId: company.id,
-            profileKey: "shared",
-            displayName: "Shared",
-            anthropicAgentId: "fixture",
-            agentVersion: "1",
-            environmentId: "fixture",
-            apiKeySecretId: secretId,
-          });
+        await db.insert(managedAgentProfiles).values({
+          companyId: company.id,
+          profileKey: "shared",
+          displayName: "Shared",
+          anthropicAgentId: "fixture",
+          agentVersion: "1",
+          environmentId: "fixture",
+          apiKeySecretId: secretId,
+        });
       } else {
         const [routine] = await db
           .insert(routines)
           .values({ companyId: company.id, title: "Shared" })
           .returning();
-        await db
-          .insert(routineTriggers)
-          .values({
-            companyId: company.id,
-            routineId: routine!.id,
-            kind: "webhook",
-            secretId,
-          });
+        await db.insert(routineTriggers).values({
+          companyId: company.id,
+          routineId: routine!.id,
+          kind: "webhook",
+          secretId,
+        });
       }
       const removed = await service.archiveConnection(connectionId, company.id);
       expect(removed.removal.secretsRetainedShared).toBe(1);

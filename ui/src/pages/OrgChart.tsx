@@ -11,7 +11,14 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
-import { Download, Maximize2, Minus, Network, Plus, Upload } from "lucide-react";
+import {
+  Download,
+  Maximize2,
+  Minus,
+  Network,
+  Plus,
+  Upload,
+} from "lucide-react";
 import { AGENT_ROLE_LABELS, type Agent } from "@taskcore/shared";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { useHiddenSettings } from "@/hooks/useHiddenSettings";
@@ -124,7 +131,9 @@ function flattenLayout(nodes: LayoutNode[]): LayoutNode[] {
 }
 
 /** Collect all parent→child edges. */
-function collectEdges(nodes: LayoutNode[]): Array<{ parent: LayoutNode; child: LayoutNode }> {
+function collectEdges(
+  nodes: LayoutNode[],
+): Array<{ parent: LayoutNode; child: LayoutNode }> {
   const edges: Array<{ parent: LayoutNode; child: LayoutNode }> = [];
   function walk(n: LayoutNode) {
     for (const c of n.children) {
@@ -145,7 +154,8 @@ function fitChartToViewport(
   containerHeight: number,
   bounds: { width: number; height: number },
 ): { zoom: number; pan: Point } | null {
-  if (containerWidth <= FIT_PADDING || containerHeight <= FIT_PADDING) return null;
+  if (containerWidth <= FIT_PADDING || containerHeight <= FIT_PADDING)
+    return null;
 
   const scaleX = (containerWidth - FIT_PADDING) / bounds.width;
   const scaleY = (containerHeight - FIT_PADDING) / bounds.height;
@@ -172,7 +182,11 @@ function touchDistance(a: React.Touch, b: React.Touch): number {
   return Math.hypot(dx, dy);
 }
 
-function touchCenter(a: React.Touch, b: React.Touch, container: HTMLDivElement): Point {
+function touchCenter(
+  a: React.Touch,
+  b: React.Touch,
+  container: HTMLDivElement,
+): Point {
   const rect = container.getBoundingClientRect();
   return {
     x: (a.clientX + b.clientX) / 2 - rect.left,
@@ -205,7 +219,11 @@ export interface OrgChartProps {
   embedded?: boolean;
 }
 
-export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, embedded = false }: OrgChartProps = {}) {
+export function OrgChart({
+  orgTree: providedOrgTree,
+  agents: providedAgents,
+  embedded = false,
+}: OrgChartProps = {}) {
   const { selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
   const navigate = useNavigate();
@@ -249,7 +267,8 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
   // Compute SVG bounds
   const bounds = useMemo(() => {
     if (allNodes.length === 0) return { width: 800, height: 600 };
-    let maxX = 0, maxY = 0;
+    let maxX = 0,
+      maxY = 0;
     for (const n of allNodes) {
       maxX = Math.max(maxX, n.x + CARD_W);
       maxY = Math.max(maxY, n.y + CARD_H);
@@ -290,9 +309,18 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
   }, [orgTree]);
 
   useEffect(() => {
-    if (hasInitialized.current || allNodes.length === 0 || !containerRef.current) return;
+    if (
+      hasInitialized.current ||
+      allNodes.length === 0 ||
+      !containerRef.current
+    )
+      return;
     const container = containerRef.current;
-    const fitted = fitChartToViewport(container.clientWidth, container.clientHeight, bounds);
+    const fitted = fitChartToViewport(
+      container.clientWidth,
+      container.clientHeight,
+      bounds,
+    );
     if (!fitted) return;
 
     hasInitialized.current = true;
@@ -300,56 +328,76 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
     setPan(fitted.pan);
   }, [allNodes, bounds]);
 
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    // Don't drag if clicking a card
-    const target = e.target as HTMLElement;
-    if (target.closest("[data-org-card]")) return;
-    setDragging(true);
-    dragStart.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-  }, [pan]);
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      // Don't drag if clicking a card
+      const target = e.target as HTMLElement;
+      if (target.closest("[data-org-card]")) return;
+      setDragging(true);
+      dragStart.current = {
+        x: e.clientX,
+        y: e.clientY,
+        panX: pan.x,
+        panY: pan.y,
+      };
+    },
+    [pan],
+  );
 
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!dragging) return;
-    const dx = e.clientX - dragStart.current.x;
-    const dy = e.clientY - dragStart.current.y;
-    setPan({ x: dragStart.current.panX + dx, y: dragStart.current.panY + dy });
-  }, [dragging]);
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent) => {
+      if (!dragging) return;
+      const dx = e.clientX - dragStart.current.x;
+      const dy = e.clientY - dragStart.current.y;
+      setPan({
+        x: dragStart.current.panX + dx,
+        y: dragStart.current.panY + dy,
+      });
+    },
+    [dragging],
+  );
 
   const handleMouseUp = useCallback(() => {
     setDragging(false);
   }, []);
 
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault();
-    const container = containerRef.current;
-    if (!container) return;
+  const handleWheel = useCallback(
+    (e: React.WheelEvent) => {
+      e.preventDefault();
+      const container = containerRef.current;
+      if (!container) return;
 
-    const rect = container.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
+      const rect = container.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
 
-    const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    const newZoom = clampZoom(zoom * factor);
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const newZoom = clampZoom(zoom * factor);
 
-    // Zoom toward mouse position
-    const scale = newZoom / zoom;
-    setPan({
-      x: mouseX - scale * (mouseX - pan.x),
-      y: mouseY - scale * (mouseY - pan.y),
-    });
-    setZoom(newZoom);
-  }, [zoom, pan]);
+      // Zoom toward mouse position
+      const scale = newZoom / zoom;
+      setPan({
+        x: mouseX - scale * (mouseX - pan.x),
+        y: mouseY - scale * (mouseY - pan.y),
+      });
+      setZoom(newZoom);
+    },
+    [zoom, pan],
+  );
 
-  const zoomTowardPoint = useCallback((newZoom: number, point: Point) => {
-    const clampedZoom = clampZoom(newZoom);
-    const scale = clampedZoom / zoom;
-    setPan({
-      x: point.x - scale * (point.x - pan.x),
-      y: point.y - scale * (point.y - pan.y),
-    });
-    setZoom(clampedZoom);
-  }, [zoom, pan]);
+  const zoomTowardPoint = useCallback(
+    (newZoom: number, point: Point) => {
+      const clampedZoom = clampZoom(newZoom);
+      const scale = clampedZoom / zoom;
+      setPan({
+        x: point.x - scale * (point.x - pan.x),
+        y: point.y - scale * (point.y - pan.y),
+      });
+      setZoom(clampedZoom);
+    },
+    [zoom, pan],
+  );
 
   const fitToScreen = useCallback(() => {
     if (!containerRef.current) return;
@@ -364,83 +412,95 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
     setPan(fitted.pan);
   }, [bounds]);
 
-  const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length >= 2 && containerRef.current) {
-      const [first, second] = [e.touches[0]!, e.touches[1]!];
-      touchGesture.current = {
-        mode: "pinch",
-        startPoint: { x: 0, y: 0 },
-        startPan: pan,
-        startZoom: zoom,
-        startDistance: touchDistance(first, second),
-        startCenter: touchCenter(first, second, containerRef.current),
-        moved: false,
-      };
-      return;
-    }
-
-    const touch = e.touches[0];
-    if (!touch) return;
-    touchGesture.current = {
-      mode: "pan",
-      startPoint: touchPoint(touch),
-      startPan: pan,
-      startZoom: zoom,
-      startDistance: 0,
-      startCenter: { x: 0, y: 0 },
-      moved: false,
-    };
-  }, [pan, zoom]);
-
-  const handleTouchMove = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    const container = containerRef.current;
-    if (!container || !touchGesture.current.mode) return;
-
-    if (e.touches.length >= 2) {
-      const [first, second] = [e.touches[0]!, e.touches[1]!];
-      const distance = touchDistance(first, second);
-      const center = touchCenter(first, second, container);
-
-      if (touchGesture.current.mode !== "pinch" || touchGesture.current.startDistance === 0) {
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (e.touches.length >= 2 && containerRef.current) {
+        const [first, second] = [e.touches[0]!, e.touches[1]!];
         touchGesture.current = {
           mode: "pinch",
           startPoint: { x: 0, y: 0 },
           startPan: pan,
           startZoom: zoom,
-          startDistance: distance,
-          startCenter: center,
+          startDistance: touchDistance(first, second),
+          startCenter: touchCenter(first, second, containerRef.current),
           moved: false,
         };
         return;
       }
 
-      const gesture = touchGesture.current;
-      const nextZoom = clampZoom(gesture.startZoom * (distance / gesture.startDistance));
-      const scale = nextZoom / gesture.startZoom;
-      const dx = center.x - gesture.startCenter.x;
-      const dy = center.y - gesture.startCenter.y;
-      gesture.moved =
-        gesture.moved ||
-        Math.abs(distance - gesture.startDistance) > TOUCH_MOVE_THRESHOLD ||
-        Math.hypot(dx, dy) > TOUCH_MOVE_THRESHOLD;
-      setZoom(nextZoom);
-      setPan({
-        x: center.x - scale * (gesture.startCenter.x - gesture.startPan.x),
-        y: center.y - scale * (gesture.startCenter.y - gesture.startPan.y),
-      });
-      return;
-    }
+      const touch = e.touches[0];
+      if (!touch) return;
+      touchGesture.current = {
+        mode: "pan",
+        startPoint: touchPoint(touch),
+        startPan: pan,
+        startZoom: zoom,
+        startDistance: 0,
+        startCenter: { x: 0, y: 0 },
+        moved: false,
+      };
+    },
+    [pan, zoom],
+  );
 
-    const touch = e.touches[0];
-    if (!touch || touchGesture.current.mode !== "pan") return;
-    const dx = touch.clientX - touchGesture.current.startPoint.x;
-    const dy = touch.clientY - touchGesture.current.startPoint.y;
-    touchGesture.current.moved = touchGesture.current.moved || Math.hypot(dx, dy) > TOUCH_MOVE_THRESHOLD;
-    setPan({
-      x: touchGesture.current.startPan.x + dx,
-      y: touchGesture.current.startPan.y + dy,
-    });
-  }, [pan, zoom]);
+  const handleTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      const container = containerRef.current;
+      if (!container || !touchGesture.current.mode) return;
+
+      if (e.touches.length >= 2) {
+        const [first, second] = [e.touches[0]!, e.touches[1]!];
+        const distance = touchDistance(first, second);
+        const center = touchCenter(first, second, container);
+
+        if (
+          touchGesture.current.mode !== "pinch" ||
+          touchGesture.current.startDistance === 0
+        ) {
+          touchGesture.current = {
+            mode: "pinch",
+            startPoint: { x: 0, y: 0 },
+            startPan: pan,
+            startZoom: zoom,
+            startDistance: distance,
+            startCenter: center,
+            moved: false,
+          };
+          return;
+        }
+
+        const gesture = touchGesture.current;
+        const nextZoom = clampZoom(
+          gesture.startZoom * (distance / gesture.startDistance),
+        );
+        const scale = nextZoom / gesture.startZoom;
+        const dx = center.x - gesture.startCenter.x;
+        const dy = center.y - gesture.startCenter.y;
+        gesture.moved =
+          gesture.moved ||
+          Math.abs(distance - gesture.startDistance) > TOUCH_MOVE_THRESHOLD ||
+          Math.hypot(dx, dy) > TOUCH_MOVE_THRESHOLD;
+        setZoom(nextZoom);
+        setPan({
+          x: center.x - scale * (gesture.startCenter.x - gesture.startPan.x),
+          y: center.y - scale * (gesture.startCenter.y - gesture.startPan.y),
+        });
+        return;
+      }
+
+      const touch = e.touches[0];
+      if (!touch || touchGesture.current.mode !== "pan") return;
+      const dx = touch.clientX - touchGesture.current.startPoint.x;
+      const dy = touch.clientY - touchGesture.current.startPoint.y;
+      touchGesture.current.moved =
+        touchGesture.current.moved || Math.hypot(dx, dy) > TOUCH_MOVE_THRESHOLD;
+      setPan({
+        x: touchGesture.current.startPan.x + dx,
+        y: touchGesture.current.startPan.y + dy,
+      });
+    },
+    [pan, zoom],
+  );
 
   const handleTouchEnd = useCallback(() => {
     if (touchGesture.current.moved) {
@@ -465,7 +525,12 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
   }, [pan, zoom]);
 
   if (!selectedCompanyId) {
-    return <EmptyState icon={Network} message="Select an organization to view the org chart." />;
+    return (
+      <EmptyState
+        icon={Network}
+        message="Select an organization to view the org chart."
+      />
+    );
   }
 
   if (providedOrgTree === undefined && isLoading) {
@@ -473,33 +538,40 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
   }
 
   if (orgTree && orgTree.length === 0) {
-    return <EmptyState icon={Network} message="No organizational hierarchy defined." />;
+    return (
+      <EmptyState
+        icon={Network}
+        message="No organizational hierarchy defined."
+      />
+    );
   }
 
   return (
     <div
-      className={embedded
-        ? "flex min-h-(--sz-420px) flex-1 flex-col md:min-h-0"
-        : "flex h-(--sz-calc-38) min-h-(--sz-420px) flex-col md:h-full md:min-h-0"}
+      className={
+        embedded
+          ? "flex min-h-(--sz-420px) flex-1 flex-col md:min-h-0"
+          : "flex h-(--sz-calc-38) min-h-(--sz-420px) flex-col md:h-full md:min-h-0"
+      }
     >
       {!embedded && (showImport || showExport) ? (
         <div className="mb-2 flex shrink-0 flex-wrap items-center justify-start gap-2">
-        {showImport ? (
-          <Link to="/company/import">
-            <Button variant="outline" size="sm">
-              <Upload className="mr-1.5 h-3.5 w-3.5" />
-              Import organization
-            </Button>
-          </Link>
-        ) : null}
-        {showExport ? (
-          <Link to="/company/export">
-            <Button variant="outline" size="sm">
-              <Download className="mr-1.5 h-3.5 w-3.5" />
-              Export organization
-            </Button>
-          </Link>
-        ) : null}
+          {showImport ? (
+            <Link to="/company/import">
+              <Button variant="outline" size="sm">
+                <Upload className="mr-1.5 h-3.5 w-3.5" />
+                Import organization
+              </Button>
+            </Link>
+          ) : null}
+          {showExport ? (
+            <Link to="/company/export">
+              <Button variant="outline" size="sm">
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+                Export organization
+              </Button>
+            </Link>
+          ) : null}
         </div>
       ) : null}
       <div
@@ -618,7 +690,9 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
                   width: CARD_W,
                   minHeight: CARD_H,
                 }}
-                onClick={() => navigate(agent ? agentUrl(agent) : `/agents/${node.id}`)}
+                onClick={() =>
+                  navigate(agent ? agentUrl(agent) : `/agents/${node.id}`)
+                }
                 onClickCapture={(e) => {
                   if (!suppressNextCardClick.current) return;
                   suppressNextCardClick.current = false;
@@ -630,7 +704,11 @@ export function OrgChart({ orgTree: providedOrgTree, agents: providedAgents, emb
                   {/* Agent icon + status dot */}
                   <div className="relative shrink-0">
                     <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center">
-                      <AgentAvatar agent={agent} size={16} className="h-4.5 w-4.5 text-foreground/70"/>
+                      <AgentAvatar
+                        agent={agent}
+                        size={16}
+                        className="h-4.5 w-4.5 text-foreground/70"
+                      />
                     </div>
                     <span
                       className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card"

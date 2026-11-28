@@ -32,13 +32,11 @@ describe("runner task reassignment", () => {
       issueId = randomUUID(),
       targetId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Reassignment",
-        issuePrefix: `R${companyId.slice(0, 6)}`,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Reassignment",
+      issuePrefix: `R${companyId.slice(0, 6)}`,
+    });
     await db.insert(agents).values([
       {
         id: agentId,
@@ -74,19 +72,17 @@ describe("runner task reassignment", () => {
         description: "Keep the existing plan and context",
       },
     ]);
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        invocationSource: "assignment",
-        triggerDetail: "system",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -194,18 +190,16 @@ describe("runner task reassignment", () => {
     const f = await fixture();
     const receipt = await f.authority.execute(f.call);
     const replacement = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: replacement,
-        companyId: f.companyId,
-        agentId: f.agentId,
-        nativeIssueId: f.issueId,
-        runtimeMode: "native",
-        status: "running",
-        invocationSource: "assignment",
-        triggerDetail: "system",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: replacement,
+      companyId: f.companyId,
+      agentId: f.agentId,
+      nativeIssueId: f.issueId,
+      runtimeMode: "native",
+      status: "running",
+      invocationSource: "assignment",
+      triggerDetail: "system",
+    });
     await db
       .update(issues)
       .set({ executionRunId: replacement })
@@ -251,18 +245,16 @@ describe("runner task reassignment", () => {
   it("stops active execution before transferring ownership", async () => {
     const f = await fixture("in_progress");
     const oldRun = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: oldRun,
-        companyId: f.companyId,
-        agentId: f.agentId,
-        nativeIssueId: f.targetId,
-        runtimeMode: "native",
-        status: "running",
-        invocationSource: "assignment",
-        triggerDetail: "system",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: oldRun,
+      companyId: f.companyId,
+      agentId: f.agentId,
+      nativeIssueId: f.targetId,
+      runtimeMode: "native",
+      status: "running",
+      invocationSource: "assignment",
+      triggerDetail: "system",
+    });
     await db
       .update(issues)
       .set({ executionRunId: oldRun, checkoutRunId: oldRun })
@@ -290,16 +282,14 @@ describe("runner task reassignment", () => {
     expect((await f.target()).assigneeAgentId).toBe(f.agentId);
     f.stopTaskForReassignment.mockImplementationOnce(async () => {
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-          invocationSource: "assignment",
-          triggerDetail: "system",
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+        invocationSource: "assignment",
+        triggerDetail: "system",
+      });
       await db
         .update(issues)
         .set({ executionRunId: runId })
@@ -316,18 +306,16 @@ describe("runner task reassignment", () => {
     async (conflict) => {
       const f = await fixture("in_progress");
       const oldRun = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: oldRun,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          nativeIssueId: f.targetId,
-          status: "running",
-          runtimeMode: "native",
-          invocationSource: "assignment",
-          triggerDetail: "system",
-        });
+      await db.insert(heartbeatRuns).values({
+        id: oldRun,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        nativeIssueId: f.targetId,
+        status: "running",
+        runtimeMode: "native",
+        invocationSource: "assignment",
+        triggerDetail: "system",
+      });
       await db
         .update(issues)
         .set({ executionRunId: oldRun })
@@ -375,18 +363,16 @@ describe("runner task reassignment", () => {
     async (conflict) => {
       const f = await fixture("in_progress");
       const oldRun = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: oldRun,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          nativeIssueId: f.targetId,
-          status: "running",
-          runtimeMode: "native",
-          invocationSource: "assignment",
-          triggerDetail: "system",
-        });
+      await db.insert(heartbeatRuns).values({
+        id: oldRun,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        nativeIssueId: f.targetId,
+        status: "running",
+        runtimeMode: "native",
+        invocationSource: "assignment",
+        triggerDetail: "system",
+      });
       await db
         .update(issues)
         .set({ executionRunId: oldRun })
@@ -398,16 +384,14 @@ describe("runner task reassignment", () => {
           .where(eq(heartbeatRuns.id, oldRun));
         const newRun = randomUUID();
         if (conflict === "new-run")
-          await db
-            .insert(heartbeatRuns)
-            .values({
-              id: newRun,
-              companyId: f.companyId,
-              agentId: f.agentId,
-              status: "running",
-              invocationSource: "assignment",
-              triggerDetail: "system",
-            });
+          await db.insert(heartbeatRuns).values({
+            id: newRun,
+            companyId: f.companyId,
+            agentId: f.agentId,
+            status: "running",
+            invocationSource: "assignment",
+            triggerDetail: "system",
+          });
         await db
           .update(issues)
           .set(

@@ -1,18 +1,33 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
-import type { IssueQueuedCommentEntry, IssueQueuedCommentQueue } from "@taskcore/shared";
+import type {
+  IssueQueuedCommentEntry,
+  IssueQueuedCommentQueue,
+} from "@taskcore/shared";
 import { TaskChatComposer } from "@/components/task-chat/TaskChatComposer";
 import { TaskChatQueuedMessages } from "@/components/task-chat/TaskChatQueuedMessages";
-import { composerAgentAppearance, composerAgents } from "../prototypes/composer-model-picker/fixtures";
+import {
+  composerAgentAppearance,
+  composerAgents,
+} from "../prototypes/composer-model-picker/fixtures";
 
-const agentMap = new Map(composerAgents.map((agent) => [agent.id, {
-  id: agent.id,
-  name: agent.name,
-  appearance: composerAgentAppearance(agent.id),
-}]));
+const agentMap = new Map(
+  composerAgents.map((agent) => [
+    agent.id,
+    {
+      id: agent.id,
+      name: agent.name,
+      appearance: composerAgentAppearance(agent.id),
+    },
+  ]),
+);
 
-function queuedEntry(body: string, id: string, position: number): IssueQueuedCommentEntry {
+function queuedEntry(
+  body: string,
+  id: string,
+  position: number,
+): IssueQueuedCommentEntry {
   return {
     comment: {
       id,
@@ -45,9 +60,16 @@ type QueueStoryProps = {
   mobile: boolean;
 };
 
-function QueuedComposer({ protocol, steeringDisposition, initialEdit, mobile }: QueueStoryProps) {
+function QueuedComposer({
+  protocol,
+  steeringDisposition,
+  initialEdit,
+  mobile,
+}: QueueStoryProps) {
   const [entries, setEntries] = useState(initialEntries);
-  const [editingId, setEditingId] = useState<string | null>(initialEdit ? "queued-1" : null);
+  const [editingId, setEditingId] = useState<string | null>(
+    initialEdit ? "queued-1" : null,
+  );
   const [sent, setSent] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [running, setRunning] = useState(true);
@@ -63,38 +85,81 @@ function QueuedComposer({ protocol, steeringDisposition, initialEdit, mobile }: 
   };
 
   function remove(id: string) {
-    setEntries((current) => current.filter((entry) => entry.comment.id !== id)
-      .map((entry, position) => ({ ...entry, position })));
+    setEntries((current) =>
+      current
+        .filter((entry) => entry.comment.id !== id)
+        .map((entry, position) => ({ ...entry, position })),
+    );
   }
 
   return (
-    <main className={`flex min-h-screen flex-col bg-background text-foreground ${mobile ? "p-4" : "p-6"}`}>
-      <div className={`mx-auto flex w-full flex-1 flex-col ${mobile ? "max-w-sm" : "max-w-3xl"}`}>
+    <main
+      className={`flex min-h-screen flex-col bg-background text-foreground ${mobile ? "p-4" : "p-6"}`}
+    >
+      <div
+        className={`mx-auto flex w-full flex-1 flex-col ${mobile ? "max-w-sm" : "max-w-3xl"}`}
+      >
         <header className="border-b border-border pb-4">
-          <p className="text-xs text-muted-foreground">PAP-204 · Codie is working</p>
-          <h1 className="mt-1 text-base font-semibold">Steering and queued messages</h1>
+          <p className="text-xs text-muted-foreground">
+            PAP-204 · Codie is working
+          </p>
+          <h1 className="mt-1 text-base font-semibold">
+            Steering and queued messages
+          </h1>
         </header>
         <div className="flex-1 space-y-3 py-6 text-sm">
-          <p className="rounded-lg bg-card px-4 py-3">I’m updating the composer and checking the responsive layout.</p>
-          {sent.map((body, index) => <p key={index} className="ml-auto max-w-fit rounded-lg bg-secondary px-4 py-3">{body}</p>)}
-          {notice ? <p role="status" className="text-muted-foreground">{notice}</p> : null}
+          <p className="rounded-lg bg-card px-4 py-3">
+            I’m updating the composer and checking the responsive layout.
+          </p>
+          {sent.map((body, index) => (
+            <p
+              key={index}
+              className="ml-auto max-w-fit rounded-lg bg-secondary px-4 py-3"
+            >
+              {body}
+            </p>
+          ))}
+          {notice ? (
+            <p role="status" className="text-muted-foreground">
+              {notice}
+            </p>
+          ) : null}
         </div>
         <div className="relative isolate flex flex-col">
-          {entries.length ? <TaskChatQueuedMessages
-            queue={queue}
-            onEdit={setEditingId}
-            onReorder={async (ids) => setEntries((current) => ids.map((id, position) => ({
-              ...current.find((entry) => entry.comment.id === id)!, position,
-            })))}
-            onSteer={async (id) => { remove(id); setNotice("Message steered into the active turn."); }}
-            onInterrupt={async () => { setRunning(false); setNotice("The active turn was interrupted."); }}
-            onDiscard={async (id) => { remove(id); setNotice("Queued message discarded."); }}
-          /> : null}
+          {entries.length ? (
+            <TaskChatQueuedMessages
+              queue={queue}
+              onEdit={setEditingId}
+              onReorder={async (ids) =>
+                setEntries((current) =>
+                  ids.map((id, position) => ({
+                    ...current.find((entry) => entry.comment.id === id)!,
+                    position,
+                  })),
+                )
+              }
+              onSteer={async (id) => {
+                remove(id);
+                setNotice("Message steered into the active turn.");
+              }}
+              onInterrupt={async () => {
+                setRunning(false);
+                setNotice("The active turn was interrupted.");
+              }}
+              onDiscard={async (id) => {
+                remove(id);
+                setNotice("Queued message discarded.");
+              }}
+            />
+          ) : null}
           <div className="relative z-10">
             <TaskChatComposer
               onAdd={async (body) => {
                 if (running) {
-                  setEntries((current) => [...current, queuedEntry(body, `queued-${Date.now()}`, current.length)]);
+                  setEntries((current) => [
+                    ...current,
+                    queuedEntry(body, `queued-${Date.now()}`, current.length),
+                  ]);
                   setNotice("Message queued for the next turn.");
                 } else {
                   setSent((current) => [...current, body]);
@@ -102,19 +167,32 @@ function QueuedComposer({ protocol, steeringDisposition, initialEdit, mobile }: 
               }}
               workMode="standard"
               onStop={running ? async () => setRunning(false) : undefined}
-              queuedEdit={editingId ? {
-                commentId: editingId,
-                body: entries.find((entry) => entry.comment.id === editingId)?.comment.body ?? "",
-              } : null}
+              queuedEdit={
+                editingId
+                  ? {
+                      commentId: editingId,
+                      body:
+                        entries.find((entry) => entry.comment.id === editingId)
+                          ?.comment.body ?? "",
+                    }
+                  : null
+              }
               onSaveQueuedEdit={async (id, body) => {
-                setEntries((current) => current.map((entry) => entry.comment.id === id
-                  ? { ...entry, comment: { ...entry.comment, body } }
-                  : entry));
+                setEntries((current) =>
+                  current.map((entry) =>
+                    entry.comment.id === id
+                      ? { ...entry, comment: { ...entry.comment, body } }
+                      : entry,
+                  ),
+                );
                 setEditingId(null);
               }}
               onCancelQueuedEdit={() => setEditingId(null)}
               enableReassign
-              reassignOptions={composerAgents.map((agent) => ({ id: `agent:${agent.id}`, label: agent.name }))}
+              reassignOptions={composerAgents.map((agent) => ({
+                id: `agent:${agent.id}`,
+                label: agent.name,
+              }))}
               currentAssigneeValue="agent:codex"
               agentMap={agentMap}
               mobile={mobile}
@@ -131,9 +209,19 @@ const meta = {
   component: QueuedComposer,
   parameters: {
     layout: "fullscreen",
-    docs: { description: { component: "The production queued-message strip sits above the production composer. Steer, edit, reorder, discard, and legacy interrupt can be tried locally." } },
+    docs: {
+      description: {
+        component:
+          "The production queued-message strip sits above the production composer. Steer, edit, reorder, discard, and legacy interrupt can be tried locally.",
+      },
+    },
   },
-  args: { protocol: "taskcore_runner_v1", steeringDisposition: "available", initialEdit: false, mobile: false },
+  args: {
+    protocol: "taskcore_runner_v1",
+    steeringDisposition: "available",
+    initialEdit: false,
+    mobile: false,
+  },
 } satisfies Meta<typeof QueuedComposer>;
 
 export default meta;
@@ -144,13 +232,19 @@ export const SteerIntoActiveTurn: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(page.getByTestId("task-chat-queued-steer-queued-1"));
-    await expect(page.queryByText("Check the mobile layout after this pass.")).not.toBeInTheDocument();
-    await expect(page.getByText("Message steered into the active turn.")).toBeVisible();
+    await expect(
+      page.queryByText("Check the mobile layout after this pass."),
+    ).not.toBeInTheDocument();
+    await expect(
+      page.getByText("Message steered into the active turn."),
+    ).toBeVisible();
   },
 };
 export const EditQueuedMessage: Story = { args: { initialEdit: true } };
 export const LegacyInterrupt: Story = { args: { protocol: "legacy" } };
-export const SteeringUnavailable: Story = { args: { steeringDisposition: "unsupported" } };
+export const SteeringUnavailable: Story = {
+  args: { steeringDisposition: "unsupported" },
+};
 export const MobileQueue: Story = {
   args: { mobile: true },
   globals: { viewport: { value: "mobile", isRotated: false } },

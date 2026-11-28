@@ -250,7 +250,11 @@ function TaskExecutionExample({
           </div>
         ))}
         <TaskChatComposer
-          pause={state === "paused" ? { scope, pending, onResume: () => openDialog("resume") } : null}
+          pause={
+            state === "paused"
+              ? { scope, pending, onResume: () => openDialog("resume") }
+              : null
+          }
           draftKey={draftKey}
           workMode="standard"
           mobile={mobile}
@@ -307,7 +311,10 @@ function TaskExecutionExample({
         pending={pending}
         valid={!previewLoading}
         wakeAgents={wake}
-        onWakeAgentsChange={(wake) => { setError(null); setWake(wake); }}
+        onWakeAgentsChange={(wake) => {
+          setError(null);
+          setWake(wake);
+        }}
         onRetry={() => setError(null)}
         onApply={() => {
           void apply();

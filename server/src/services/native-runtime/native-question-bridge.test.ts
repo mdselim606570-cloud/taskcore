@@ -470,18 +470,16 @@ describeEmbeddedPostgres("native question bridge", () => {
   it("projects an executor question immediately and routes its durable answer into the same live turn", async () => {
     await seed();
     const event = runtimeRequestEvent();
-    await db
-      .insert(heartbeatRunEvents)
-      .values({
-        companyId,
-        agentId,
-        runId,
-        seq: 1,
-        eventType: event.eventType,
-        stream: "system",
-        level: "info",
-        payload: { prpEvent: event },
-      });
+    await db.insert(heartbeatRunEvents).values({
+      companyId,
+      agentId,
+      runId,
+      seq: 1,
+      eventType: event.eventType,
+      stream: "system",
+      level: "info",
+      payload: { prpEvent: event },
+    });
     const resolve = vi.fn(async (input: any) => {
       await input.authorizeBeforeDispatch();
       return { commandId: "live-response" };
@@ -857,16 +855,14 @@ describeEmbeddedPostgres("native question bridge", () => {
       .select()
       .from(issueThreadInteractions)
       .where(eq(issueThreadInteractions.id, interactionId));
-    await db
-      .insert(issueComments)
-      .values({
-        companyId,
-        issueId,
-        authorType: "user",
-        authorUserId: "operator-1",
-        body: "Continue with the configuration already selected.",
-        createdAt: new Date(question.createdAt.getTime() + 1000),
-      });
+    await db.insert(issueComments).values({
+      companyId,
+      issueId,
+      authorType: "user",
+      authorUserId: "operator-1",
+      body: "Continue with the configuration already selected.",
+      createdAt: new Date(question.createdAt.getTime() + 1000),
+    });
   }
 
   it.each([false, true])(

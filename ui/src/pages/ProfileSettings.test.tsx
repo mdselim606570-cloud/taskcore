@@ -74,12 +74,14 @@ describe("ProfileSettings", () => {
       assetId: "asset-1",
       contentPath: "/api/assets/asset-1/content",
     });
-    mockAuthApi.updateProfile.mockImplementation(async (input: { name: string; image: string | null }) => ({
-      id: "user-1",
-      name: input.name,
-      email: "jane@example.com",
-      image: input.image,
-    }));
+    mockAuthApi.updateProfile.mockImplementation(
+      async (input: { name: string; image: string | null }) => ({
+        id: "user-1",
+        name: input.name,
+        email: "jane@example.com",
+        image: input.image,
+      }),
+    );
   });
 
   afterEach(() => {
@@ -90,14 +92,22 @@ describe("ProfileSettings", () => {
 
   it("does not render a keyboard shortcuts toggle because shortcuts are always enabled", async () => {
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
-      root.render(<QueryClientProvider client={queryClient}><ProfileSettings /></QueryClientProvider>);
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ProfileSettings />
+        </QueryClientProvider>,
+      );
     });
     await flushReact();
     expect(container.textContent).toContain("Jane Example");
     expect(container.textContent).not.toContain("Keyboard shortcuts");
-    expect(container.querySelector('[aria-label="Toggle keyboard shortcuts"]')).toBeNull();
+    expect(
+      container.querySelector('[aria-label="Toggle keyboard shortcuts"]'),
+    ).toBeNull();
     await act(async () => root.unmount());
   });
 
@@ -119,7 +129,9 @@ describe("ProfileSettings", () => {
 
     expect(container.textContent).not.toContain("Avatar image URL");
 
-    const avatarInput = container.querySelector('input[type="file"]') as HTMLInputElement | null;
+    const avatarInput = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement | null;
     expect(avatarInput).not.toBeNull();
 
     const file = new File(["avatar"], "avatar.png", { type: "image/png" });
@@ -134,7 +146,11 @@ describe("ProfileSettings", () => {
     await flushReact();
     await flushReact();
 
-    expect(mockAssetsApi.uploadImage).toHaveBeenCalledWith("company-1", file, "profiles/user-1");
+    expect(mockAssetsApi.uploadImage).toHaveBeenCalledWith(
+      "company-1",
+      file,
+      "profiles/user-1",
+    );
     expect(mockAuthApi.updateProfile).toHaveBeenCalledWith({
       name: "Jane Example",
       image: "/api/assets/asset-1/content",
@@ -172,7 +188,9 @@ describe("ProfileSettings", () => {
     await flushReact();
     await flushReact();
 
-    const avatarInput = container.querySelector('input[type="file"]') as HTMLInputElement | null;
+    const avatarInput = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement | null;
     expect(avatarInput).not.toBeNull();
 
     const file = new File(["avatar"], "avatar.png", { type: "image/png" });
@@ -188,7 +206,11 @@ describe("ProfileSettings", () => {
     await flushReact();
 
     const namespace = `profiles/${userId}`;
-    expect(mockAssetsApi.uploadImage).toHaveBeenCalledWith("company-1", file, namespace);
+    expect(mockAssetsApi.uploadImage).toHaveBeenCalledWith(
+      "company-1",
+      file,
+      namespace,
+    );
     // The namespace goes to the API without a change, so the avatar arrives
     // under the identity of the user.
     expect(sanitizeAssetNamespace(namespace)).toBe(namespace);

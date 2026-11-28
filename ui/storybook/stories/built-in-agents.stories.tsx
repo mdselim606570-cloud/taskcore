@@ -20,7 +20,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import type { BuiltInAgentState, BuiltInManagedResourceState } from "@/api/builtInAgents";
+import type {
+  BuiltInAgentState,
+  BuiltInManagedResourceState,
+} from "@/api/builtInAgents";
 import { Bot, Clock3 } from "lucide-react";
 
 const briefsAgent: Agent = {
@@ -33,7 +36,8 @@ const briefsAgent: Agent = {
   icon: "sparkles",
   status: "idle",
   reportsTo: null,
-  capabilities: "Prepares concise operational briefs for the board and agent company.",
+  capabilities:
+    "Prepares concise operational briefs for the board and agent company.",
   adapterType: "codex_local",
   adapterConfig: { model: "gpt-5" },
   runtimeConfig: {},
@@ -43,7 +47,9 @@ const briefsAgent: Agent = {
   pausedAt: null,
   permissions: { canCreateAgents: false },
   lastHeartbeatAt: null,
-  metadata: { taskcoreBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] } },
+  metadata: {
+    taskcoreBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] },
+  },
   createdAt: new Date("2026-06-01T09:00:00.000Z"),
   updatedAt: new Date("2026-07-01T09:00:00.000Z"),
 };
@@ -52,10 +58,17 @@ const definition = {
   key: "briefs",
   displayName: "Briefs Agent",
   featureKeys: ["briefs"],
-  shortPurpose: "Prepares concise operational briefs for the board and agent company.",
+  shortPurpose:
+    "Prepares concise operational briefs for the board and agent company.",
   defaultInstructions: "You are Taskcore's built-in Briefs agent.",
   defaultRole: "general",
-  allowedAdapterTypes: ["codex_local", "claude_local", "gemini_local", "opencode_local", "process"],
+  allowedAdapterTypes: [
+    "codex_local",
+    "claude_local",
+    "gemini_local",
+    "opencode_local",
+    "process",
+  ],
   defaultBudgetMonthlyCents: 0,
 };
 
@@ -85,7 +98,9 @@ function RosterRow({
     <>
       <BuiltInLifecycleChip status={lifecycle} />
       {lifecycle === "needs_setup" && (
-        <Button size="xs" variant="outline">Set up</Button>
+        <Button size="xs" variant="outline">
+          Set up
+        </Button>
       )}
     </>
   ) : null;
@@ -95,8 +110,18 @@ function RosterRow({
       titleClassName="w-56"
       titlePriority
       subtitle="General"
-      secondaryRow={cluster ? <div className="xl:hidden flex flex-wrap items-center gap-1.5">{cluster}</div> : undefined}
-      meta={cluster ? <div className="hidden xl:flex items-center gap-1.5">{cluster}</div> : undefined}
+      secondaryRow={
+        cluster ? (
+          <div className="xl:hidden flex flex-wrap items-center gap-1.5">
+            {cluster}
+          </div>
+        ) : undefined
+      }
+      meta={
+        cluster ? (
+          <div className="hidden xl:flex items-center gap-1.5">{cluster}</div>
+        ) : undefined
+      }
       trailing={<AgentStatusBadge status={status} />}
     />
   );
@@ -125,14 +150,22 @@ export const SurfaceGallery: Story = {
       <div className="space-y-3">
         <SectionLabel>Board 1 — Roster rows</SectionLabel>
         <div className="rounded-lg border border-border divide-y divide-border">
-          <RosterRow name="Briefs Agent" lifecycle="needs_setup" status="idle" />
+          <RosterRow
+            name="Briefs Agent"
+            lifecycle="needs_setup"
+            status="idle"
+          />
           <RosterRow name="Learning Agent" status="active" />
-          <RosterRow name="Briefs Agent" lifecycle="pending_approval" status="idle" />
+          <RosterRow
+            name="Briefs Agent"
+            lifecycle="pending_approval"
+            status="idle"
+          />
         </div>
         <p className="text-[11px] text-muted-foreground">
-          Resize below the <code>xl</code> breakpoint to see the lifecycle/action
-          cluster drop to a second line so the agent name never collapses
-          (PAP-12988).
+          Resize below the <code>xl</code> breakpoint to see the
+          lifecycle/action cluster drop to a second line so the agent name never
+          collapses (PAP-12988).
         </p>
       </div>
 
@@ -141,10 +174,15 @@ export const SurfaceGallery: Story = {
         <InlineBanner
           tone="info"
           title="Built-in agent"
-          actions={<Button variant="outline" size="sm">Reset to defaults</Button>}
+          actions={
+            <Button variant="outline" size="sm">
+              Reset to defaults
+            </Button>
+          }
         >
-          Ships with Taskcore and powers <strong>Briefs</strong>. Configure it like any agent —
-          model, instructions, budget. It can be paused but not deleted; pausing it pauses Briefs.
+          Ships with Taskcore and powers <strong>Briefs</strong>. Configure it
+          like any agent — model, instructions, budget. It can be paused but not
+          deleted; pausing it pauses Briefs.
         </InlineBanner>
       </div>
 
@@ -174,19 +212,24 @@ export const SurfaceGallery: Story = {
       </div>
 
       <div className="space-y-3">
-        <SectionLabel>Board 4B — Feature gate: paused banner over stale content</SectionLabel>
+        <SectionLabel>
+          Board 4B — Feature gate: paused banner over stale content
+        </SectionLabel>
         <div className="space-y-4">
           <InlineBanner
             tone="warning"
             title="Briefs is paused."
             actions={
               <>
-                <Button variant="ghost" size="sm">View agent</Button>
+                <Button variant="ghost" size="sm">
+                  View agent
+                </Button>
                 <Button size="sm">Resume agent</Button>
               </>
             }
           >
-            Its built-in agent was paused 2 days ago, so new briefs aren't being generated.
+            Its built-in agent was paused 2 days ago, so new briefs aren't being
+            generated.
           </InlineBanner>
           <div className="opacity-70 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
             Previously generated briefs stay readable while the agent is paused.
@@ -214,7 +257,12 @@ export const SurfaceGallery: Story = {
         <div className="w-80 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7]/60 p-3 text-sm text-[#B45309] dark:bg-[#f59e0b12] dark:text-[#F59E0B]">
           <p className="font-medium">Briefs Agent is paused</p>
           <p className="opacity-90">Resume the agent to generate this brief.</p>
-          <a href="#" className="mt-1 inline-block text-xs font-medium underline">View agent</a>
+          <a
+            href="#"
+            className="mt-1 inline-block text-xs font-medium underline"
+          >
+            View agent
+          </a>
         </div>
       </div>
     </div>
@@ -249,8 +297,8 @@ export const PauseConfirmDialog: Story = {
             <AlertDialogTitle>Pause the Briefs Agent?</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div>
-                Briefs depends on this agent. While paused, briefs generation is skipped and the
-                Briefs page shows a warning.
+                Briefs depends on this agent. While paused, briefs generation is
+                skipped and the Briefs page shows a warning.
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -313,9 +361,16 @@ function bundleResource(
     resourceId: "res-1",
     stockVersion: "2026-07-08",
     stockHash: "aaaa",
-    currentHash: stockStatus === "missing" ? null : stockStatus === "stock_current" ? "aaaa" : "bbbb",
+    currentHash:
+      stockStatus === "missing"
+        ? null
+        : stockStatus === "stock_current"
+          ? "aaaa"
+          : "bbbb",
     stockStatus,
-    updateAvailable: stockStatus === "stock_update_available" || stockStatus === "operator_modified",
+    updateAvailable:
+      stockStatus === "stock_update_available" ||
+      stockStatus === "operator_modified",
     resetAvailable: stockStatus !== "stock_current",
   };
 }
@@ -340,10 +395,18 @@ const READY = [
   bundleResource("routine", "stock_current"),
 ];
 
-function BundleCase({ title, state }: { title: string; state: BuiltInAgentState }) {
+function BundleCase({
+  title,
+  state,
+}: {
+  title: string;
+  state: BuiltInAgentState;
+}) {
   return (
     <div className="space-y-2">
-      <p className="text-(length:--text-micro) font-medium text-muted-foreground">{title}</p>
+      <p className="text-(length:--text-micro) font-medium text-muted-foreground">
+        {title}
+      </p>
       <BuiltInBundlePanel
         state={state}
         agentRef="reflectioncoach"
@@ -365,8 +428,14 @@ function BundleCase({ title, state }: { title: string; state: BuiltInAgentState 
 export const BundleStatusPanel: Story = {
   render: () => (
     <div className="mx-auto grid max-w-3xl gap-8 p-6">
-      <BundleCase title="§5a — needs adapter (nothing runs yet)" state={bundleState("needs_setup", READY)} />
-      <BundleCase title="§5b — all ready, schedule off (healthy default)" state={bundleState("ready", READY)} />
+      <BundleCase
+        title="§5a — needs adapter (nothing runs yet)"
+        state={bundleState("needs_setup", READY)}
+      />
+      <BundleCase
+        title="§5b — all ready, schedule off (healthy default)"
+        state={bundleState("ready", READY)}
+      />
       <BundleCase
         title="§5c — update available (unedited stock, newer default shipped)"
         state={bundleState("ready", [

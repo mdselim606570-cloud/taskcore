@@ -85,8 +85,12 @@ export const Reconnecting: Story = {
   ...state({ phase: "reconnecting", label: "Reconnecting", attempt: 2 }),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByTestId("task-chat-turn-status-header")).toHaveTextContent("Working");
-    await expect(canvas.getByTestId("task-chat-current-activity-label")).toHaveTextContent("Thinking");
+    await expect(
+      canvas.getByTestId("task-chat-turn-status-header"),
+    ).toHaveTextContent("Working");
+    await expect(
+      canvas.getByTestId("task-chat-current-activity-label"),
+    ).toHaveTextContent("Thinking");
     await expect(canvas.queryByText(/Reconnecting/)).not.toBeInTheDocument();
   },
 };
@@ -323,7 +327,8 @@ function DashboardLabelExamples() {
       id: `dashboard-label-${index}`,
       issueId: `dashboard-task-${index}`,
       agentName: `Research agent ${index + 1}`,
-      createdAt: "2026-09-08T16:00:00Z", startedAt: "2026-09-08T16:00:00Z",
+      createdAt: "2026-09-08T16:00:00Z",
+      startedAt: "2026-09-08T16:00:00Z",
       status: runStatus(execution),
       finishedAt: ["succeeded", "failed"].includes(runStatus(execution))
         ? "2026-09-08T16:00:30Z"
@@ -354,8 +359,8 @@ function DashboardLabelExamples() {
       <div className="space-y-4">
         <h2 className="text-lg font-semibold">Dashboard agent-card labels</h2>
         <p className="text-sm text-muted-foreground">
-          Active agents say Working during automatic recovery, with no additional
-          card or controls.
+          Active agents say Working during automatic recovery, with no
+          additional card or controls.
         </p>
         <ActiveAgentsPanel
           companyId="company-storybook"

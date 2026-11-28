@@ -190,12 +190,10 @@ export async function runInstructionPersistenceFlow(input: {
     ).toBe(true);
     await page.reload();
     await expect(
-      page
-        .getByTestId("issue-detail-header")
-        .getByRole("button", {
-          name: "Change status (current: Done)",
-          exact: true,
-        }),
+      page.getByTestId("issue-detail-header").getByRole("button", {
+        name: "Change status (current: Done)",
+        exact: true,
+      }),
     ).toBeVisible();
   }
   await create(

@@ -65,8 +65,14 @@ export const Closed: Story = { args: { browser: browserState("closed") } };
 export const ClosedWithActiveBrowser: Story = {
   render: () => {
     const [opened, setOpened] = useState(false);
-    return opened ? <InteractiveBrowserStory initial={browserState("idle")} /> : (
-      <TaskBrowserPanel issueId="browser-story" browser={browserState("closed")} onOpenActiveBrowser={() => setOpened(true)} />
+    return opened ? (
+      <InteractiveBrowserStory initial={browserState("idle")} />
+    ) : (
+      <TaskBrowserPanel
+        issueId="browser-story"
+        browser={browserState("closed")}
+        onOpenActiveBrowser={() => setOpened(true)}
+      />
     );
   },
 };

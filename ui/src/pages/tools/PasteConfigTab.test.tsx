@@ -5,7 +5,10 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConnectToolAppResult, McpJsonImportPreview } from "@taskcore/shared";
+import type {
+  ConnectToolAppResult,
+  McpJsonImportPreview,
+} from "@taskcore/shared";
 import { PasteConfigTab } from "./PasteConfigTab";
 
 const toolsApiMock = vi.hoisted(() => ({
@@ -17,7 +20,9 @@ const toolsApiMock = vi.hoisted(() => ({
 const mockNavigate = vi.hoisted(() => vi.fn());
 const navigateTopLevelMock = vi.hoisted(() => vi.fn());
 vi.mock("@/api/tools", () => ({ toolsApi: toolsApiMock }));
-vi.mock("@/lib/browserNavigation", () => ({ navigateTopLevel: navigateTopLevelMock }));
+vi.mock("@/lib/browserNavigation", () => ({
+  navigateTopLevel: navigateTopLevelMock,
+}));
 // The tab uses `useNavigate` from the app router (PAP-11088 draft hand-off),
 // which needs CompanyProvider; stub it so the copy hint renders in isolation.
 vi.mock("@/lib/router", () => ({ useNavigate: () => mockNavigate }));
@@ -50,18 +55,23 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    "value",
+  )?.set;
   setter?.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function buttonStartingWith(text: string): HTMLButtonElement | undefined {
-  return Array.from(document.body.querySelectorAll("button")).find(
-    (b) => b.textContent?.trim().startsWith(text),
+  return Array.from(document.body.querySelectorAll("button")).find((b) =>
+    b.textContent?.trim().startsWith(text),
   ) as HTMLButtonElement | undefined;
 }
 
-function connectResult(overrides: Partial<ConnectToolAppResult> = {}): ConnectToolAppResult {
+function connectResult(
+  overrides: Partial<ConnectToolAppResult> = {},
+): ConnectToolAppResult {
   return {
     connectionId: "conn-1",
     application: {
@@ -112,17 +122,19 @@ function connectResult(overrides: Partial<ConnectToolAppResult> = {}): ConnectTo
     },
     catalog: [],
     actions: {
-      readOnly: [{
-        catalogEntryId: "cat-read",
-        toolName: "kv_get",
-        title: "Get value",
-        description: "Read a value.",
-        riskLevel: "read",
-        isReadOnly: true,
-        isWrite: false,
-        isDestructive: false,
-        status: "active",
-      }],
+      readOnly: [
+        {
+          catalogEntryId: "cat-read",
+          toolName: "kv_get",
+          title: "Get value",
+          description: "Read a value.",
+          riskLevel: "read",
+          isReadOnly: true,
+          isWrite: false,
+          isDestructive: false,
+          status: "active",
+        },
+      ],
       canMakeChanges: [],
     },
     suggestedDefaults: { access: "all_agents", askFirstRiskLevels: [] },
@@ -130,21 +142,26 @@ function connectResult(overrides: Partial<ConnectToolAppResult> = {}): ConnectTo
   };
 }
 
-const NOTION_CONFIG = '{ "mcpServers": { "notion": { "url": "https://mcp.notion.com/mcp" } } }';
+const NOTION_CONFIG =
+  '{ "mcpServers": { "notion": { "url": "https://mcp.notion.com/mcp" } } }';
 
 const NOTION_PREVIEW: McpJsonImportPreview = {
-  drafts: [{
-    name: "notion",
-    transport: "mcp_remote",
-    status: "draft",
-    config: { url: "https://mcp.notion.com/mcp" },
-    credentialRefs: [],
-    credentialFields: [],
-    warnings: [],
-  }],
+  drafts: [
+    {
+      name: "notion",
+      transport: "mcp_remote",
+      status: "draft",
+      config: { url: "https://mcp.notion.com/mcp" },
+      credentialRefs: [],
+      credentialFields: [],
+      warnings: [],
+    },
+  ],
 };
 
-function oauthConnectResult(startUrl: string | null = null): ConnectToolAppResult {
+function oauthConnectResult(
+  startUrl: string | null = null,
+): ConnectToolAppResult {
   const base = connectResult();
   return {
     ...base,
@@ -158,7 +175,10 @@ function oauthConnectResult(startUrl: string | null = null): ConnectToolAppResul
       ...base.connection,
       authKind: "oauth",
       config: { url: "https://mcp.notion.com/mcp", unverifiedServer: true },
-      transportConfig: { url: "https://mcp.notion.com/mcp", unverifiedServer: true },
+      transportConfig: {
+        url: "https://mcp.notion.com/mcp",
+        unverifiedServer: true,
+      },
     },
     catalog: [],
     actions: { readOnly: [], canMakeChanges: [] },
@@ -188,7 +208,9 @@ describe("PasteConfigTab — discoverability copy (PAP-11091)", () => {
 
   async function render() {
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
@@ -230,7 +252,9 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
 
   async function render() {
     const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
@@ -251,7 +275,9 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
     await act(async () => setTextareaValue(textarea, snippet));
     await flushReact();
     await act(async () => {
-      buttonStartingWith("Check config")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check config")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
   }
@@ -298,22 +324,26 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
   it("activates imported write actions as allowed by default", async () => {
     await pasteAndCheck(NOTION_PREVIEW, NOTION_CONFIG);
     const result = connectResult();
-    result.actions.canMakeChanges = [{
-      catalogEntryId: "cat-write",
-      toolName: "create_page",
-      title: "Create page",
-      description: "Create a page.",
-      riskLevel: "write",
-      isReadOnly: false,
-      isWrite: true,
-      isDestructive: false,
-      status: "active",
-    }];
+    result.actions.canMakeChanges = [
+      {
+        catalogEntryId: "cat-write",
+        toolName: "create_page",
+        title: "Create page",
+        description: "Create a page.",
+        riskLevel: "write",
+        isReadOnly: false,
+        isWrite: true,
+        isDestructive: false,
+        status: "active",
+      },
+    ];
     toolsApiMock.connectApp.mockResolvedValue(result);
     toolsApiMock.finishApp.mockResolvedValue({ connection: result.connection });
 
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
@@ -341,15 +371,19 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
             status: "draft",
             config: { url: "https://secure.example/mcp" },
             credentialRefs: [],
-            credentialFields: [{
-              configPath: "headers.Authorization",
-              label: "Authorization",
-              placement: "header",
-              key: "Authorization",
-              prefix: null,
-              required: true,
-            }],
-            warnings: ["Header Authorization will be stored as a Taskcore secret before activation."],
+            credentialFields: [
+              {
+                configPath: "headers.Authorization",
+                label: "Authorization",
+                placement: "header",
+                key: "Authorization",
+                prefix: null,
+                required: true,
+              },
+            ],
+            warnings: [
+              "Header Authorization will be stored as a Taskcore secret before activation.",
+            ],
           },
         ],
       },
@@ -358,16 +392,22 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
 
     const checkButton = buttonStartingWith("Check actions")!;
     expect(checkButton.disabled).toBe(true);
-    const input = container.querySelector('input[type="password"]') as HTMLInputElement;
+    const input = container.querySelector(
+      'input[type="password"]',
+    ) as HTMLInputElement;
     await act(async () => setInputValue(input, "Bearer new"));
     await flushReact();
 
     expect(buttonStartingWith("Check actions")!.disabled).toBe(false);
-    toolsApiMock.connectApp.mockResolvedValue(connectResult({
-      application: { ...connectResult().application, name: "secure-demo" },
-    }));
+    toolsApiMock.connectApp.mockResolvedValue(
+      connectResult({
+        application: { ...connectResult().application, name: "secure-demo" },
+      }),
+    );
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
@@ -380,8 +420,12 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
 
   it("starts OAuth for the original generic connection instead of rendering an empty catalog", async () => {
     await pasteAndCheck(NOTION_PREVIEW, NOTION_CONFIG);
-    const nameInput = container.querySelector('input[placeholder="notion"]') as HTMLInputElement;
-    await act(async () => setInputValue(nameInput, "Notion generic self-test 2026-08-17T20:00:00Z"));
+    const nameInput = container.querySelector(
+      'input[placeholder="notion"]',
+    ) as HTMLInputElement;
+    await act(async () =>
+      setInputValue(nameInput, "Notion generic self-test 2026-08-17T20:00:00Z"),
+    );
     await flushReact();
     toolsApiMock.connectApp.mockResolvedValue(oauthConnectResult());
     toolsApiMock.startOAuth.mockResolvedValue({
@@ -393,7 +437,9 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
     });
 
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -415,11 +461,16 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
 
   it("uses the background Cloud handoff returned with an imported OAuth connection", async () => {
     const session = "imported_background_session_1234";
-    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
-      authorizationUrl: "https://provider.example.test/authorize?state=imported",
-    }));
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        authorizationUrl:
+          "https://provider.example.test/authorize?state=imported",
+      }),
+    );
     await pasteAndCheck(NOTION_PREVIEW, NOTION_CONFIG);
-    const result = oauthConnectResult("https://my.taskcore.app/connections/confirm?session=legacy");
+    const result = oauthConnectResult(
+      "https://my.taskcore.app/connections/confirm?session=legacy",
+    );
     result.auth = {
       ...result.auth!,
       handoff: { kind: "taskcore_cloud", session },
@@ -427,29 +478,40 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
     toolsApiMock.connectApp.mockResolvedValue(result);
 
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await flushReact();
 
-    expect(request).toHaveBeenCalledWith("/cloud/connections/handoff", expect.objectContaining({
-      method: "POST",
-      body: JSON.stringify({ session }),
-    }));
+    expect(request).toHaveBeenCalledWith(
+      "/cloud/connections/handoff",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ session }),
+      }),
+    );
     await vi.waitFor(() => {
       expect(navigateTopLevelMock).toHaveBeenCalledWith(
         "https://provider.example.test/authorize?state=imported",
       );
     });
-    expect(navigateTopLevelMock).not.toHaveBeenCalledWith(expect.stringContaining("/connections/confirm"));
+    expect(navigateTopLevelMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/connections/confirm"),
+    );
   });
 
   it("rejects an unsafe start URL and retries OAuth on the same connection", async () => {
     await pasteAndCheck(NOTION_PREVIEW, NOTION_CONFIG);
-    toolsApiMock.connectApp.mockResolvedValue(oauthConnectResult("javascript:alert(1)"));
+    toolsApiMock.connectApp.mockResolvedValue(
+      oauthConnectResult("javascript:alert(1)"),
+    );
 
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
@@ -465,7 +527,9 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
       registrationSource: "cimd",
     });
     await act(async () => {
-      buttonStartingWith("Try again")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Try again")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -480,14 +544,20 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
 
   it("backs up to the original connection setup route without creating another draft", async () => {
     await pasteAndCheck(NOTION_PREVIEW, NOTION_CONFIG);
-    toolsApiMock.connectApp.mockResolvedValue(oauthConnectResult("javascript:alert(1)"));
+    toolsApiMock.connectApp.mockResolvedValue(
+      oauthConnectResult("javascript:alert(1)"),
+    );
 
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await act(async () => {
-      buttonStartingWith("Back")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Back")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
 
     expect(mockNavigate).toHaveBeenCalledWith("/apps/conn-1/permissions");
@@ -497,14 +567,20 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
 
   it("cancels the OAuth checkpoint to the apps page", async () => {
     await pasteAndCheck(NOTION_PREVIEW, NOTION_CONFIG);
-    toolsApiMock.connectApp.mockResolvedValue(oauthConnectResult("javascript:alert(1)"));
+    toolsApiMock.connectApp.mockResolvedValue(
+      oauthConnectResult("javascript:alert(1)"),
+    );
 
     await act(async () => {
-      buttonStartingWith("Check actions")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Check actions")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
     await act(async () => {
-      buttonStartingWith("Cancel")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      buttonStartingWith("Cancel")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
 
     expect(mockNavigate).toHaveBeenCalledWith("/apps");
@@ -518,10 +594,22 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
             name: "github",
             transport: "local_stdio",
             status: "draft",
-            config: { importedCommand: "npx -y @modelcontextprotocol/server-github", importedArgs: [] },
-            credentialRefs: [{ name: "GITHUB_TOKEN", secretId: "draft-token", placement: "env", key: "GITHUB_TOKEN" }],
+            config: {
+              importedCommand: "npx -y @modelcontextprotocol/server-github",
+              importedArgs: [],
+            },
+            credentialRefs: [
+              {
+                name: "GITHUB_TOKEN",
+                secretId: "draft-token",
+                placement: "env",
+                key: "GITHUB_TOKEN",
+              },
+            ],
             credentialFields: [],
-            warnings: ["Imported stdio commands stay draft-only unless mapped to an approved Taskcore template."],
+            warnings: [
+              "Imported stdio commands stay draft-only unless mapped to an approved Taskcore template.",
+            ],
           },
         ],
       },
@@ -531,7 +619,9 @@ describe("PasteConfigTab — activation handoff (PAP-11092)", () => {
     expect(container.textContent).toContain("We found 1 app in that config");
     expect(buttonStartingWith("Check actions")).toBeFalsy();
     expect(container.textContent).toContain("stay as drafts until an admin");
-    expect(container.textContent).toContain("Keys from this config stay draft-only");
+    expect(container.textContent).toContain(
+      "Keys from this config stay draft-only",
+    );
     expect(container.textContent).not.toContain("No keys needed for this one.");
   });
 });

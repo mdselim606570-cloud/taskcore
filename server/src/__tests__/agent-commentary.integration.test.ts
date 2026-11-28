@@ -337,34 +337,28 @@ describe("internal agent commentary through both transports", () => {
       if (credential === "api_key") {
         f.token = `pcp_${randomUUID()}`;
         const responsibleUserId = randomUUID();
-        await server.db
-          .insert(authUsers)
-          .values({
-            id: responsibleUserId,
-            name: "Feedback key owner",
-            email: `${responsibleUserId}@fixture.invalid`,
-            emailVerified: true,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          });
-        await server.db
-          .insert(companyMemberships)
-          .values({
-            companyId: f.companyId,
-            principalType: "user",
-            principalId: responsibleUserId,
-            status: "active",
-            membershipRole: "member",
-          });
-        await server.db
-          .insert(agentApiKeys)
-          .values({
-            companyId: f.companyId,
-            agentId: f.agentId,
-            responsibleUserId,
-            name: "feedback",
-            keyHash: createHash("sha256").update(f.token).digest("hex"),
-          });
+        await server.db.insert(authUsers).values({
+          id: responsibleUserId,
+          name: "Feedback key owner",
+          email: `${responsibleUserId}@fixture.invalid`,
+          emailVerified: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+        await server.db.insert(companyMemberships).values({
+          companyId: f.companyId,
+          principalType: "user",
+          principalId: responsibleUserId,
+          status: "active",
+          membershipRole: "member",
+        });
+        await server.db.insert(agentApiKeys).values({
+          companyId: f.companyId,
+          agentId: f.agentId,
+          responsibleUserId,
+          name: "feedback",
+          keyHash: createHash("sha256").update(f.token).digest("hex"),
+        });
       }
       expect((await post(f, { ...input, kind: "complaint" })).status).toBe(201);
       await server.db
@@ -398,29 +392,25 @@ describe("internal agent commentary through both transports", () => {
   it("rejects revoked legacy credentials, replaced run ownership, and specialized review tools", async () => {
     const f = await legacy();
     const token = `pcp_${randomUUID()}`;
-    await server.db
-      .insert(agentApiKeys)
-      .values({
-        companyId: f.companyId,
-        agentId: f.agentId,
-        name: "revoked",
-        keyHash: createHash("sha256").update(token).digest("hex"),
-        revokedAt: new Date(),
-      });
+    await server.db.insert(agentApiKeys).values({
+      companyId: f.companyId,
+      agentId: f.agentId,
+      name: "revoked",
+      keyHash: createHash("sha256").update(token).digest("hex"),
+      revokedAt: new Date(),
+    });
     expect(
       (await post({ ...f, token }, { ...input, kind: "complaint" })).status,
     ).toBe(401);
     const native = await server.fixture();
     const replacementId = randomUUID();
-    await server.db
-      .insert(heartbeatRuns)
-      .values({
-        id: replacementId,
-        companyId: native.companyId,
-        agentId: native.agentId,
-        status: "running",
-        invocationSource: "on_demand",
-      });
+    await server.db.insert(heartbeatRuns).values({
+      id: replacementId,
+      companyId: native.companyId,
+      agentId: native.agentId,
+      status: "running",
+      invocationSource: "on_demand",
+    });
     await server.db
       .update(issues)
       .set({ executionRunId: replacementId })
@@ -506,24 +496,20 @@ describe("internal agent commentary through both transports", () => {
       // fixture approval records that deliberately prevent deleting their author.
       const agentId = randomUUID(),
         runId = randomUUID();
-      await server.db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId: f.companyId,
-          name: "Feedback author",
-          adapterType: "codex_local",
-          status: "active",
-        });
-      await server.db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: f.companyId,
-          agentId,
-          status: "running",
-          invocationSource: "on_demand",
-        });
+      await server.db.insert(agents).values({
+        id: agentId,
+        companyId: f.companyId,
+        name: "Feedback author",
+        adapterType: "codex_local",
+        status: "active",
+      });
+      await server.db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: f.companyId,
+        agentId,
+        status: "running",
+        invocationSource: "on_demand",
+      });
       await submitAgentCommentary(
         server.db,
         { companyId: f.companyId, agentId, runId },

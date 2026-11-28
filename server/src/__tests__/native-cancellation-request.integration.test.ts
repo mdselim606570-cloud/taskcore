@@ -35,26 +35,22 @@ describe("atomic caller cancellation request ownership", () => {
     const companyId = randomUUID(),
       agentId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Stop claims",
-        issuePrefix: randomUUID().slice(0, 8),
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Stop claims",
+      issuePrefix: randomUUID().slice(0, 8),
+    });
     await db
       .insert(agents)
       .values({ id: agentId, companyId, name: "Stop target" });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        status: "running",
-        runtimeMode: "native",
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      status: "running",
+      runtimeMode: "native",
+    });
     return { companyId, runId, agentId };
   }
   const defaultFence = (runId: string) =>
@@ -192,28 +188,24 @@ describe("atomic caller cancellation request ownership", () => {
   async function retryFixture(phase = "retryable_failure") {
     const f = await fixture(),
       issueId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId: f.companyId,
-        title: "Native retry",
-        status: "in_progress",
-        assigneeAgentId: f.agentId,
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId: f.companyId,
+      title: "Native retry",
+      status: "in_progress",
+      assigneeAgentId: f.agentId,
+    });
     await db
       .update(heartbeatRuns)
       .set({ nativeIssueId: issueId, status: "failed" })
       .where(eq(heartbeatRuns.id, f.runId));
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId: f.runId,
-        companyId: f.companyId,
-        issueId,
-        phase,
-        nextAttemptAt: new Date(Date.now() + 30_000),
-      });
+    await db.insert(nativeRunFinalizations).values({
+      runId: f.runId,
+      companyId: f.companyId,
+      issueId,
+      phase,
+      nextAttemptAt: new Date(Date.now() + 30_000),
+    });
     return { ...f, issueId };
   }
   it("admits a failed retry and recovers the same caller after audited native cancellation disables it", async () => {

@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import type {
@@ -65,7 +71,8 @@ const storybookGoals: Goal[] = [
     id: "goal-governance",
     companyId: COMPANY_ID,
     title: "Tighten governance review",
-    description: "Make review and approval gates visible in every operator flow.",
+    description:
+      "Make review and approval gates visible in every operator flow.",
     level: "team",
     status: "planned",
     parentId: "goal-company",
@@ -165,19 +172,23 @@ const closeReadinessReady: ExecutionWorkspaceCloseReadiness = {
     {
       kind: "stop_runtime_services",
       label: "Stop Storybook preview",
-      description: "Stops the managed Storybook preview service before archiving the workspace record.",
+      description:
+        "Stops the managed Storybook preview service before archiving the workspace record.",
       command: "pnpm dev:stop",
     },
     {
       kind: "git_worktree_remove",
       label: "Remove git worktree",
-      description: "Removes the issue worktree from the local worktree parent directory.",
-      command: "git worktree remove .taskcore/worktrees/PAP-1641-create-super-detailed-storybooks-for-our-project",
+      description:
+        "Removes the issue worktree from the local worktree parent directory.",
+      command:
+        "git worktree remove .taskcore/worktrees/PAP-1641-create-super-detailed-storybooks-for-our-project",
     },
     {
       kind: "archive_record",
       label: "Archive workspace record",
-      description: "Keeps audit history while removing the workspace from active workspace views.",
+      description:
+        "Keeps audit history while removing the workspace from active workspace views.",
       command: null,
     },
   ],
@@ -186,7 +197,8 @@ const closeReadinessReady: ExecutionWorkspaceCloseReadiness = {
   isProjectPrimaryWorkspace: false,
   git: {
     repoRoot: "/Users/dotta/taskcore",
-    workspacePath: "/Users/dotta/taskcore/.taskcore/worktrees/PAP-1641-create-super-detailed-storybooks-for-our-project",
+    workspacePath:
+      "/Users/dotta/taskcore/.taskcore/worktrees/PAP-1641-create-super-detailed-storybooks-for-our-project",
     branchName: "PAP-1641-create-super-detailed-storybooks-for-our-project",
     baseRef: "master",
     hasDirtyTrackedFiles: true,
@@ -272,7 +284,9 @@ function Section({
           <div>
             <h2 className="text-xl font-semibold">{title}</h2>
             {description ? (
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">{description}</p>
+              <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
+                {description}
+              </p>
             ) : null}
           </div>
         </div>
@@ -331,17 +345,40 @@ function DialogBackdropFrame({
 }
 
 function hydrateDialogQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  queryClient.setQueryData(queryKeys.companies.all, { companies: storybookCompanies, unauthorized: false });
+  queryClient.setQueryData(queryKeys.companies.all, {
+    companies: storybookCompanies,
+    unauthorized: false,
+  });
   queryClient.setQueryData(queryKeys.auth.session, storybookAuthSession);
   queryClient.setQueryData(queryKeys.agents.list(COMPANY_ID), storybookAgents);
-  queryClient.setQueryData(queryKeys.projects.list(COMPANY_ID), storybookProjects);
+  queryClient.setQueryData(
+    queryKeys.projects.list(COMPANY_ID),
+    storybookProjects,
+  );
   queryClient.setQueryData(queryKeys.goals.list(COMPANY_ID), storybookGoals);
   queryClient.setQueryData(queryKeys.issues.list(COMPANY_ID), storybookIssues);
-  queryClient.setQueryData(queryKeys.issues.labels(COMPANY_ID), storybookIssueLabels);
-  queryClient.setQueryData(queryKeys.issues.documents("issue-storybook-1"), storybookIssueDocuments);
-  queryClient.setQueryData(queryKeys.issues.documentRevisions("issue-storybook-1", "plan"), documentRevisions);
-  queryClient.setQueryData(queryKeys.executionWorkspaces.closeReadiness("execution-workspace-storybook"), closeReadinessReady);
-  queryClient.setQueryData(queryKeys.executionWorkspaces.closeReadiness("execution-workspace-blocked"), closeReadinessBlocked);
+  queryClient.setQueryData(
+    queryKeys.issues.labels(COMPANY_ID),
+    storybookIssueLabels,
+  );
+  queryClient.setQueryData(
+    queryKeys.issues.documents("issue-storybook-1"),
+    storybookIssueDocuments,
+  );
+  queryClient.setQueryData(
+    queryKeys.issues.documentRevisions("issue-storybook-1", "plan"),
+    documentRevisions,
+  );
+  queryClient.setQueryData(
+    queryKeys.executionWorkspaces.closeReadiness(
+      "execution-workspace-storybook",
+    ),
+    closeReadinessReady,
+  );
+  queryClient.setQueryData(
+    queryKeys.executionWorkspaces.closeReadiness("execution-workspace-blocked"),
+    closeReadinessBlocked,
+  );
   queryClient.setQueryData(
     queryKeys.executionWorkspaces.list(COMPANY_ID, {
       projectId: "project-board-ui",
@@ -369,8 +406,14 @@ function hydrateDialogQueries(queryClient: ReturnType<typeof useQueryClient>) {
     ],
   });
   queryClient.setQueryData(
-    queryKeys.sidebarPreferences.projectOrder(COMPANY_ID, storybookAuthSession.user.id),
-    { orderedIds: storybookProjects.map((project) => project.id), updatedAt: null },
+    queryKeys.sidebarPreferences.projectOrder(
+      COMPANY_ID,
+      storybookAuthSession.user.id,
+    ),
+    {
+      orderedIds: storybookProjects.map((project) => project.id),
+      updatedAt: null,
+    },
   );
   queryClient.setQueryData(queryKeys.adapters.all, [
     {
@@ -404,10 +447,13 @@ function hydrateDialogQueries(queryClient: ReturnType<typeof useQueryClient>) {
       },
     },
   ]);
-  queryClient.setQueryData(queryKeys.agents.adapterModels(COMPANY_ID, "codex_local"), [
-    { id: "gpt-5.4", label: "GPT-5.4" },
-    { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
-  ]);
+  queryClient.setQueryData(
+    queryKeys.agents.adapterModels(COMPANY_ID, "codex_local"),
+    [
+      { id: "gpt-5.4", label: "GPT-5.4" },
+      { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
+    ],
+  );
 }
 
 function StorybookDialogFixtures({ children }: { children: ReactNode }) {
@@ -437,9 +483,15 @@ function useIssueCreateErrorMock(enabled: boolean) {
             ? input.href
             : input.url;
       const url = new URL(rawUrl, window.location.origin);
-      if (url.pathname === `/api/companies/${COMPANY_ID}/issues` && init?.method === "POST") {
+      if (
+        url.pathname === `/api/companies/${COMPANY_ID}/issues` &&
+        init?.method === "POST"
+      ) {
         return Response.json(
-          { error: "Validation failed: add a reviewer before creating governed release work." },
+          {
+            error:
+              "Validation failed: add a reviewer before creating governed release work.",
+          },
           { status: 422 },
         );
       }
@@ -452,8 +504,12 @@ function useIssueCreateErrorMock(enabled: boolean) {
   }, [enabled]);
 }
 
-function setFieldValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
-  const prototype = Object.getPrototypeOf(element) as HTMLInputElement | HTMLTextAreaElement;
+function setFieldValue(
+  element: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
+  const prototype = Object.getPrototypeOf(element) as
+    HTMLInputElement | HTMLTextAreaElement;
   const valueSetter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   valueSetter?.call(element, value);
   element.dispatchEvent(new Event("input", { bubbles: true }));
@@ -461,15 +517,21 @@ function setFieldValue(element: HTMLInputElement | HTMLTextAreaElement, value: s
 }
 
 function fillFirstField(selector: string, value: string) {
-  const element = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+  const element = document.querySelector<
+    HTMLInputElement | HTMLTextAreaElement
+  >(selector);
   if (!element) return false;
   setFieldValue(element, value);
   return true;
 }
 
 function clickButtonByText(text: string) {
-  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-  const button = buttons.find((candidate) => candidate.textContent?.trim().includes(text));
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("button"),
+  );
+  const button = buttons.find((candidate) =>
+    candidate.textContent?.trim().includes(text),
+  );
   button?.click();
 }
 
@@ -501,7 +563,10 @@ function IssueDialogOpener({
       variant === "empty"
         ? {}
         : {
-            title: variant === "validation" ? "Ship guarded release checklist" : "Create dialog Storybook coverage",
+            title:
+              variant === "validation"
+                ? "Ship guarded release checklist"
+                : "Create dialog Storybook coverage",
             description: [
               "Cover modal flows with fixture-backed states.",
               "",
@@ -522,7 +587,9 @@ function IssueDialogOpener({
   useEffect(() => {
     if (variant !== "validation") return undefined;
     const timer = window.setTimeout(() => {
-      document.querySelector<HTMLButtonElement>('[aria-label="Create task"]')?.click();
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Create task"]')
+        ?.click();
     }, 500);
     return () => window.clearTimeout(timer);
   }, [variant]);
@@ -530,7 +597,11 @@ function IssueDialogOpener({
   return <NewIssueDialog />;
 }
 
-function AgentDialogOpener({ variant = "recommendation" }: { variant?: "recommendation" | "advanced" | "invite" }) {
+function AgentDialogOpener({
+  variant = "recommendation",
+}: {
+  variant?: "recommendation" | "advanced" | "invite";
+}) {
   const { openNewAgent } = useDialog();
 
   useOpenWhenCompanyReady(() => {
@@ -540,7 +611,11 @@ function AgentDialogOpener({ variant = "recommendation" }: { variant?: "recommen
   useEffect(() => {
     if (variant === "recommendation") return undefined;
     const timer = window.setTimeout(() => {
-      clickButtonByText(variant === "advanced" ? "Configure a runtime" : "Invite an external agent");
+      clickButtonByText(
+        variant === "advanced"
+          ? "Configure a runtime"
+          : "Invite an external agent",
+      );
     }, 250);
     return () => window.clearTimeout(timer);
   }, [variant]);
@@ -558,7 +633,10 @@ function GoalDialogOpener({ populated }: { populated?: boolean }) {
   useEffect(() => {
     if (!populated) return undefined;
     const timer = window.setTimeout(() => {
-      fillFirstField("input[placeholder='Goal title']", "Add modal review coverage");
+      fillFirstField(
+        "input[placeholder='Goal title']",
+        "Add modal review coverage",
+      );
     }, 250);
     return () => window.clearTimeout(timer);
   }, [populated]);
@@ -576,9 +654,18 @@ function ProjectDialogOpener({ populated }: { populated?: boolean }) {
   useEffect(() => {
     if (!populated) return undefined;
     const timer = window.setTimeout(() => {
-      fillFirstField("input[placeholder='Project name']", "Storybook review workspace");
-      fillFirstField("input[placeholder='https://github.com/org/repo']", "https://github.com/khulnasoft/taskcore");
-      fillFirstField("input[placeholder='/absolute/path/to/workspace']", "/Users/dotta/taskcore/ui");
+      fillFirstField(
+        "input[placeholder='Project name']",
+        "Storybook review workspace",
+      );
+      fillFirstField(
+        "input[placeholder='https://github.com/org/repo']",
+        "https://github.com/khulnasoft/taskcore",
+      );
+      fillFirstField(
+        "input[placeholder='/absolute/path/to/workspace']",
+        "/Users/dotta/taskcore/ui",
+      );
       fillFirstField("input[type='date']", "2026-04-30");
     }, 250);
     return () => window.clearTimeout(timer);
@@ -602,7 +689,12 @@ function DialogStory({
 }) {
   return (
     <StorybookDialogFixtures>
-      <DialogBackdropFrame eyebrow={eyebrow} title={title} description={description} badges={badges} />
+      <DialogBackdropFrame
+        eyebrow={eyebrow}
+        title={title}
+        description={description}
+        badges={badges}
+      />
       {children}
     </StorybookDialogFixtures>
   );
@@ -613,13 +705,23 @@ function ExecutionWorkspaceDialogStory({ blocked }: { blocked?: boolean }) {
   return (
     <DialogStory
       eyebrow="ExecutionWorkspaceCloseDialog"
-      title={blocked ? "Blocked workspace close confirmation" : "Workspace close confirmation"}
+      title={
+        blocked
+          ? "Blocked workspace close confirmation"
+          : "Workspace close confirmation"
+      }
       description="The close dialog exposes linked issues, git state, runtime services, and planned cleanup actions before archiving an execution workspace."
-      badges={blocked ? ["blocked", "dirty worktree", "linked issue"] : ["ready with warnings", "cleanup actions"]}
+      badges={
+        blocked
+          ? ["blocked", "dirty worktree", "linked issue"]
+          : ["ready with warnings", "cleanup actions"]
+      }
     >
       <ExecutionWorkspaceCloseDialog
         workspaceId={blocked ? "execution-workspace-blocked" : workspace.id}
-        workspaceName={blocked ? "PAP-1670 publish preview worktree" : workspace.name}
+        workspaceName={
+          blocked ? "PAP-1670 publish preview worktree" : workspace.name
+        }
         currentStatus={workspace.status}
         open
         onOpenChange={() => undefined}
@@ -655,7 +757,12 @@ function ImageGalleryModalStory() {
       description="The image gallery opens full-screen with attachment metadata, download action, and previous/next navigation."
       badges={["full-screen", "navigation", "visual attachment"]}
     >
-      <ImageGalleryModal items={galleryImages} initialIndex={0} open onOpenChange={() => undefined} />
+      <ImageGalleryModal
+        items={galleryImages}
+        initialIndex={0}
+        open
+        onOpenChange={() => undefined}
+      />
     </DialogStory>
   );
 }
@@ -693,7 +800,10 @@ function constrainVisualViewportForPickerStory() {
   const viewport = window.visualViewport;
   if (!viewport) return null;
   Object.defineProperty(viewport, "height", { configurable: true, value: 420 });
-  Object.defineProperty(viewport, "offsetTop", { configurable: true, value: 24 });
+  Object.defineProperty(viewport, "offsetTop", {
+    configurable: true,
+    value: 24,
+  });
   viewport.dispatchEvent(new Event("resize"));
   return viewport;
 }
@@ -742,8 +852,12 @@ export const NewIssueMobileAssigneePicker: Story = {
   ),
   play: async () => {
     const page = within(document.body);
-    await userEvent.click(await page.findByRole("button", { name: "Select assignee" }));
-    await expect(await page.findByRole("listbox", { name: "Assignees" })).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Select assignee" }),
+    );
+    await expect(
+      await page.findByRole("listbox", { name: "Assignees" }),
+    ).toBeVisible();
   },
 };
 
@@ -769,12 +883,16 @@ export const NewIssueMobileProjectPicker: Story = {
     await userEvent.click(search);
     const viewport = constrainVisualViewportForPickerStory();
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    const bounds = search.closest<HTMLElement>("[data-mobile-entity-picker]")?.getBoundingClientRect();
+    const bounds = search
+      .closest<HTMLElement>("[data-mobile-entity-picker]")
+      ?.getBoundingClientRect();
     const offsetTop = viewport?.offsetTop ?? 0;
-    await expect((bounds?.top ?? -1) + offsetTop).toBeGreaterThanOrEqual(offsetTop);
-    await expect((bounds?.bottom ?? Number.POSITIVE_INFINITY) + offsetTop).toBeLessThanOrEqual(
-      offsetTop + (viewport?.height ?? window.innerHeight),
+    await expect((bounds?.top ?? -1) + offsetTop).toBeGreaterThanOrEqual(
+      offsetTop,
     );
+    await expect(
+      (bounds?.bottom ?? Number.POSITIVE_INFINITY) + offsetTop,
+    ).toBeLessThanOrEqual(offsetTop + (viewport?.height ?? window.innerHeight));
   },
 };
 

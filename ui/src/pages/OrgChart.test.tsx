@@ -12,7 +12,9 @@ const orgMock = vi.fn();
 const listMock = vi.fn();
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
@@ -107,7 +109,10 @@ const agents = [
   },
 ];
 
-function createTouchEvent(type: string, touches: Array<{ clientX: number; clientY: number }>) {
+function createTouchEvent(
+  type: string,
+  touches: Array<{ clientX: number; clientY: number }>,
+) {
   const event = new Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(event, "touches", {
     value: touches,
@@ -146,41 +151,47 @@ describe("OrgChart mobile gestures", () => {
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
       configurable: true,
       get() {
-        return this.getAttribute("data-testid") === "org-chart-viewport" ? viewportWidth : 0;
+        return this.getAttribute("data-testid") === "org-chart-viewport"
+          ? viewportWidth
+          : 0;
       },
     });
     Object.defineProperty(HTMLElement.prototype, "clientHeight", {
       configurable: true,
       get() {
-        return this.getAttribute("data-testid") === "org-chart-viewport" ? viewportHeight : 0;
+        return this.getAttribute("data-testid") === "org-chart-viewport"
+          ? viewportHeight
+          : 0;
       },
     });
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function getRect(this: HTMLElement) {
-      if (this.getAttribute("data-testid") === "org-chart-viewport") {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function getRect(this: HTMLElement) {
+        if (this.getAttribute("data-testid") === "org-chart-viewport") {
+          return {
+            x: 0,
+            y: 0,
+            left: 0,
+            top: 0,
+            right: viewportWidth,
+            bottom: viewportHeight,
+            width: viewportWidth,
+            height: viewportHeight,
+            toJSON: () => ({}),
+          };
+        }
         return {
           x: 0,
           y: 0,
           left: 0,
           top: 0,
-          right: viewportWidth,
-          bottom: viewportHeight,
-          width: viewportWidth,
-          height: viewportHeight,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
           toJSON: () => ({}),
         };
-      }
-      return {
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: 0,
-        height: 0,
-        toJSON: () => ({}),
-      };
-    });
+      },
+    );
   });
 
   afterEach(async () => {
@@ -207,8 +218,12 @@ describe("OrgChart mobile gestures", () => {
     await flushReact();
     await flushReact();
     return {
-      viewport: container.querySelector('[data-testid="org-chart-viewport"]') as HTMLDivElement,
-      layer: container.querySelector('[data-testid="org-chart-card-layer"]') as HTMLDivElement,
+      viewport: container.querySelector(
+        '[data-testid="org-chart-viewport"]',
+      ) as HTMLDivElement,
+      layer: container.querySelector(
+        '[data-testid="org-chart-card-layer"]',
+      ) as HTMLDivElement,
     };
   }
 
@@ -216,8 +231,12 @@ describe("OrgChart mobile gestures", () => {
     const { viewport, layer } = await renderOrgChart();
 
     await act(async () => {
-      viewport.dispatchEvent(createTouchEvent("touchstart", [{ clientX: 100, clientY: 100 }]));
-      viewport.dispatchEvent(createTouchEvent("touchmove", [{ clientX: 130, clientY: 145 }]));
+      viewport.dispatchEvent(
+        createTouchEvent("touchstart", [{ clientX: 100, clientY: 100 }]),
+      );
+      viewport.dispatchEvent(
+        createTouchEvent("touchmove", [{ clientX: 130, clientY: 145 }]),
+      );
       viewport.dispatchEvent(createTouchEvent("touchend", []));
     });
 
@@ -229,10 +248,16 @@ describe("OrgChart mobile gestures", () => {
     const card = container.querySelector("[data-org-card]") as HTMLDivElement;
 
     await act(async () => {
-      viewport.dispatchEvent(createTouchEvent("touchstart", [{ clientX: 100, clientY: 100 }]));
-      viewport.dispatchEvent(createTouchEvent("touchmove", [{ clientX: 130, clientY: 145 }]));
+      viewport.dispatchEvent(
+        createTouchEvent("touchstart", [{ clientX: 100, clientY: 100 }]),
+      );
+      viewport.dispatchEvent(
+        createTouchEvent("touchmove", [{ clientX: 130, clientY: 145 }]),
+      );
       viewport.dispatchEvent(createTouchEvent("touchend", []));
-      card.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      card.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
     });
 
     expect(navigateMock).not.toHaveBeenCalled();
@@ -243,9 +268,13 @@ describe("OrgChart mobile gestures", () => {
     const card = container.querySelector("[data-org-card]") as HTMLDivElement;
 
     await act(async () => {
-      viewport.dispatchEvent(createTouchEvent("touchstart", [{ clientX: 100, clientY: 100 }]));
+      viewport.dispatchEvent(
+        createTouchEvent("touchstart", [{ clientX: 100, clientY: 100 }]),
+      );
       viewport.dispatchEvent(createTouchEvent("touchend", []));
-      card.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      card.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
     });
 
     expect(navigateMock).toHaveBeenCalledWith("/agents/ceo");
@@ -254,14 +283,18 @@ describe("OrgChart mobile gestures", () => {
     const { viewport, layer } = await renderOrgChart();
 
     await act(async () => {
-      viewport.dispatchEvent(createTouchEvent("touchstart", [
-        { clientX: 100, clientY: 100 },
-        { clientX: 200, clientY: 100 },
-      ]));
-      viewport.dispatchEvent(createTouchEvent("touchmove", [
-        { clientX: 75, clientY: 100 },
-        { clientX: 225, clientY: 100 },
-      ]));
+      viewport.dispatchEvent(
+        createTouchEvent("touchstart", [
+          { clientX: 100, clientY: 100 },
+          { clientX: 200, clientY: 100 },
+        ]),
+      );
+      viewport.dispatchEvent(
+        createTouchEvent("touchmove", [
+          { clientX: 75, clientY: 100 },
+          { clientX: 225, clientY: 100 },
+        ]),
+      );
       viewport.dispatchEvent(createTouchEvent("touchend", []));
     });
 
@@ -275,7 +308,11 @@ describe("OrgChart mobile gestures", () => {
     expect(layer.style.transform).toBe("translate(0px, 0px) scale(1)");
 
     await act(async () => {
-      (container.querySelector('[aria-label="Fit chart to screen"]') as HTMLButtonElement).click();
+      (
+        container.querySelector(
+          '[aria-label="Fit chart to screen"]',
+        ) as HTMLButtonElement
+      ).click();
     });
 
     expect(layer.style.transform).toBe("translate(0px, 0px) scale(1)");
@@ -289,7 +326,10 @@ describe("OrgChart mobile gestures", () => {
   });
 
   it("hides the Import button but keeps Export on a Cloud-managed instance", async () => {
-    queryClient.setQueryData(queryKeys.health, { status: "ok", cloud: { managed: true } });
+    queryClient.setQueryData(queryKeys.health, {
+      status: "ok",
+      cloud: { managed: true },
+    });
     await renderOrgChart();
 
     expect(container.textContent).not.toContain("Import organization");

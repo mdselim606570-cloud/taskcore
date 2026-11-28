@@ -20,7 +20,8 @@ const setSelectedCompanyIdMock = vi.hoisted(() => vi.fn());
 vi.mock("../api/access", () => ({
   accessApi: {
     getInvite: (token: string) => getInviteMock(token),
-    acceptInvite: (token: string, input: unknown) => acceptInviteMock(token, input),
+    acceptInvite: (token: string, input: unknown) =>
+      acceptInviteMock(token, input),
   },
 }));
 
@@ -161,12 +162,16 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const adapterSelect = Array.from(container.querySelectorAll("select")).find((select) =>
-      Array.from(select.options).some((option) => option.value === "claude_local"),
+    const adapterSelect = Array.from(container.querySelectorAll("select")).find(
+      (select) =>
+        Array.from(select.options).some(
+          (option) => option.value === "claude_local",
+        ),
     );
     expect(adapterSelect).toBeTruthy();
-    expect(Array.from(adapterSelect!.options).map((option) => option.value))
-      .not.toContain("taskcore_runner");
+    expect(
+      Array.from(adapterSelect!.options).map((option) => option.value),
+    ).not.toContain("taskcore_runner");
 
     await act(async () => {
       root.unmount();
@@ -200,25 +205,40 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    expect(container.textContent).toContain("You've been invited to join Taskcore");
+    expect(container.textContent).toContain(
+      "You've been invited to join Taskcore",
+    );
     expect(container.textContent).toContain("Join Acme Robotics");
     expect(container.textContent).toContain("Create account");
     expect(container.textContent).toContain("I already have an account");
     expect(container.textContent).toContain("Message from inviter");
-    expect(container.querySelector('[data-testid="invite-inline-auth"]')).not.toBeNull();
-    expect(localStorage.getItem("taskcore:pending-invite-token")).toBe("pcp_invite_test");
+    expect(
+      container.querySelector('[data-testid="invite-inline-auth"]'),
+    ).not.toBeNull();
+    expect(localStorage.getItem("taskcore:pending-invite-token")).toBe(
+      "pcp_invite_test",
+    );
     const inviteLogo = container.querySelector('img[alt="Acme Robotics logo"]');
     expect(inviteLogo).not.toBeNull();
     expect(inviteLogo?.className).toContain("object-contain");
     expect(container.querySelector('input[name="name"]')).not.toBeNull();
 
-    const nameInput = container.querySelector('input[name="name"]') as HTMLInputElement | null;
-    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement | null;
-    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement | null;
+    const nameInput = container.querySelector(
+      'input[name="name"]',
+    ) as HTMLInputElement | null;
+    const emailInput = container.querySelector(
+      'input[name="email"]',
+    ) as HTMLInputElement | null;
+    const passwordInput = container.querySelector(
+      'input[name="password"]',
+    ) as HTMLInputElement | null;
     expect(nameInput).not.toBeNull();
     expect(emailInput).not.toBeNull();
     expect(passwordInput).not.toBeNull();
-    const inputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const inputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
     expect(inputValueSetter).toBeTypeOf("function");
 
     await act(async () => {
@@ -233,11 +253,15 @@ describe("InviteLandingPage", () => {
       passwordInput!.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    const authForm = container.querySelector('[data-testid="invite-inline-auth"]') as HTMLFormElement | null;
+    const authForm = container.querySelector(
+      '[data-testid="invite-inline-auth"]',
+    ) as HTMLFormElement | null;
     expect(authForm).not.toBeNull();
 
     await act(async () => {
-      authForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      authForm?.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -248,10 +272,14 @@ describe("InviteLandingPage", () => {
       email: "jane@example.com",
       password: "supersecret",
     });
-    expect(container.textContent).toContain("An account already exists for jane@example.com. Sign in below to continue with this invite.");
+    expect(container.textContent).toContain(
+      "An account already exists for jane@example.com. Sign in below to continue with this invite.",
+    );
     expect(container.querySelector('input[name="name"]')).toBeNull();
     expect(container.textContent).toContain("Sign in to continue");
-    expect(localStorage.getItem("taskcore:pending-invite-token")).toBe("pcp_invite_test");
+    expect(localStorage.getItem("taskcore:pending-invite-token")).toBe(
+      "pcp_invite_test",
+    );
 
     await act(async () => {
       root.unmount();
@@ -278,9 +306,15 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const nameInput = container.querySelector('input[name="name"]') as HTMLInputElement;
-    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement;
-    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement;
+    const nameInput = container.querySelector(
+      'input[name="name"]',
+    ) as HTMLInputElement;
+    const emailInput = container.querySelector(
+      'input[name="email"]',
+    ) as HTMLInputElement;
+    const passwordInput = container.querySelector(
+      'input[name="password"]',
+    ) as HTMLInputElement;
     expect(nameInput).not.toBeNull();
     expect(emailInput).not.toBeNull();
     expect(passwordInput).not.toBeNull();
@@ -335,18 +369,27 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const inputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const inputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
 
-    const existingAccountButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "I already have an account",
-    );
+    const existingAccountButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent === "I already have an account");
     await act(async () => {
-      existingAccountButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      existingAccountButton?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
-    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement;
-    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement;
+    const emailInput = container.querySelector(
+      'input[name="email"]',
+    ) as HTMLInputElement;
+    const passwordInput = container.querySelector(
+      'input[name="password"]',
+    ) as HTMLInputElement;
 
     await act(async () => {
       inputValueSetter!.call(emailInput, "jane@example.com");
@@ -355,9 +398,13 @@ describe("InviteLandingPage", () => {
       passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    const authForm = container.querySelector('[data-testid="invite-inline-auth"]') as HTMLFormElement;
+    const authForm = container.querySelector(
+      '[data-testid="invite-inline-auth"]',
+    ) as HTMLFormElement;
     await act(async () => {
-      authForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      authForm.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -410,21 +457,30 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const inputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const inputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
     expect(inputValueSetter).toBeTypeOf("function");
 
-    const existingAccountButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "I already have an account",
-    );
+    const existingAccountButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent === "I already have an account");
     expect(existingAccountButton).not.toBeNull();
 
     await act(async () => {
-      existingAccountButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      existingAccountButton?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
-    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement | null;
-    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement | null;
+    const emailInput = container.querySelector(
+      'input[name="email"]',
+    ) as HTMLInputElement | null;
+    const passwordInput = container.querySelector(
+      'input[name="password"]',
+    ) as HTMLInputElement | null;
     expect(emailInput).not.toBeNull();
     expect(passwordInput).not.toBeNull();
 
@@ -437,11 +493,15 @@ describe("InviteLandingPage", () => {
       passwordInput!.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    const authForm = container.querySelector('[data-testid="invite-inline-auth"]') as HTMLFormElement | null;
+    const authForm = container.querySelector(
+      '[data-testid="invite-inline-auth"]',
+    ) as HTMLFormElement | null;
     expect(authForm).not.toBeNull();
 
     await act(async () => {
-      authForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      authForm?.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -501,12 +561,21 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const inputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const inputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
     expect(inputValueSetter).toBeTypeOf("function");
 
-    const nameInput = container.querySelector('input[name="name"]') as HTMLInputElement | null;
-    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement | null;
-    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement | null;
+    const nameInput = container.querySelector(
+      'input[name="name"]',
+    ) as HTMLInputElement | null;
+    const emailInput = container.querySelector(
+      'input[name="email"]',
+    ) as HTMLInputElement | null;
+    const passwordInput = container.querySelector(
+      'input[name="password"]',
+    ) as HTMLInputElement | null;
     expect(nameInput).not.toBeNull();
     expect(emailInput).not.toBeNull();
     expect(passwordInput).not.toBeNull();
@@ -520,11 +589,15 @@ describe("InviteLandingPage", () => {
       passwordInput!.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    const authForm = container.querySelector('[data-testid="invite-inline-auth"]') as HTMLFormElement | null;
+    const authForm = container.querySelector(
+      '[data-testid="invite-inline-auth"]',
+    ) as HTMLFormElement | null;
     expect(authForm).not.toBeNull();
 
     await act(async () => {
-      authForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      authForm?.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -536,10 +609,19 @@ describe("InviteLandingPage", () => {
       email: "jane@example.com",
       password: "supersecret",
     });
-    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
-    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", { source: "manual" });
-    expect(queryClient.getQueryState(queryKeys.access.currentBoardAccess)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryData(queryKeys.companies.list("user-1"))).toMatchObject({
+    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+      requestType: "human",
+    });
+    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", {
+      source: "manual",
+    });
+    expect(
+      queryClient.getQueryState(queryKeys.access.currentBoardAccess)
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryData(queryKeys.companies.list("user-1")),
+    ).toMatchObject({
       companies: [],
       unauthorized: false,
     });
@@ -588,14 +670,22 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
+    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+      requestType: "human",
+    });
     expect(container.textContent).toContain("Request to join Acme Robotics");
-    expect(container.textContent).toContain("An organization admin must approve your request to join.");
+    expect(container.textContent).toContain(
+      "An organization admin must approve your request to join.",
+    );
     expect(container.textContent).toContain(
       "Ask them to visit Settings → Members to approve your request.",
     );
-    expect(container.querySelector('img[alt="Acme Robotics logo"]')).not.toBeNull();
-    expect(container.textContent).not.toContain("http://localhost/company/settings/members");
+    expect(
+      container.querySelector('img[alt="Acme Robotics logo"]'),
+    ).not.toBeNull();
+    expect(container.textContent).not.toContain(
+      "http://localhost/company/settings/members",
+    );
 
     // The "Settings → Members" guidance addresses the company admin,
     // not the requester. It must render as plain text so the requester cannot
@@ -671,9 +761,16 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
-    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", { source: "manual" });
-    expect(queryClient.getQueryState(queryKeys.access.currentBoardAccess)?.isInvalidated).toBe(true);
+    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+      requestType: "human",
+    });
+    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", {
+      source: "manual",
+    });
+    expect(
+      queryClient.getQueryState(queryKeys.access.currentBoardAccess)
+        ?.isInvalidated,
+    ).toBe(true);
     expect(localStorage.getItem("taskcore:pending-invite-token")).toBeNull();
 
     await act(async () => {
@@ -716,9 +813,13 @@ describe("InviteLandingPage", () => {
     await flushReact();
 
     expect(acceptInviteMock).not.toHaveBeenCalled();
-    expect(container.querySelector('[data-testid="invite-inline-auth"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="invite-inline-auth"]'),
+    ).not.toBeNull();
     expect(container.textContent).toContain("Create your account");
-    expect(container.querySelector('[data-testid="invite-pending-approval"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="invite-pending-approval"]'),
+    ).toBeNull();
 
     await act(async () => {
       root.unmount();
@@ -736,7 +837,9 @@ describe("InviteLandingPage", () => {
         image: null,
       },
     });
-    listCompaniesMock.mockResolvedValue([{ id: "company-1", name: "Acme Robotics" }]);
+    listCompaniesMock.mockResolvedValue([
+      { id: "company-1", name: "Acme Robotics" },
+    ]);
 
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -757,21 +860,30 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const inputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const inputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
     expect(inputValueSetter).toBeTypeOf("function");
 
-    const existingAccountButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "I already have an account",
-    );
+    const existingAccountButton = Array.from(
+      container.querySelectorAll("button"),
+    ).find((button) => button.textContent === "I already have an account");
     expect(existingAccountButton).not.toBeNull();
 
     await act(async () => {
-      existingAccountButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      existingAccountButton?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
     });
     await flushReact();
 
-    const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement | null;
-    const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement | null;
+    const emailInput = container.querySelector(
+      'input[name="email"]',
+    ) as HTMLInputElement | null;
+    const passwordInput = container.querySelector(
+      'input[name="password"]',
+    ) as HTMLInputElement | null;
     expect(emailInput).not.toBeNull();
     expect(passwordInput).not.toBeNull();
 
@@ -782,11 +894,15 @@ describe("InviteLandingPage", () => {
       passwordInput!.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    const authForm = container.querySelector('[data-testid="invite-inline-auth"]') as HTMLFormElement | null;
+    const authForm = container.querySelector(
+      '[data-testid="invite-inline-auth"]',
+    ) as HTMLFormElement | null;
     expect(authForm).not.toBeNull();
 
     await act(async () => {
-      authForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      authForm?.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
     });
     await flushReact();
     await flushReact();
@@ -796,8 +912,12 @@ describe("InviteLandingPage", () => {
       password: "supersecret",
     });
     expect(acceptInviteMock).not.toHaveBeenCalled();
-    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", { source: "manual" });
-    expect(queryClient.getQueryData(queryKeys.companies.list("user-1"))).toMatchObject({
+    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", {
+      source: "manual",
+    });
+    expect(
+      queryClient.getQueryData(queryKeys.companies.list("user-1")),
+    ).toMatchObject({
       companies: [{ id: "company-1", name: "Acme Robotics" }],
       unauthorized: false,
     });
@@ -814,7 +934,9 @@ describe("InviteLandingPage", () => {
   // redirect, the "already a member" panel, and clearing the pending invite token —
   // must run against a list fetched for the account that is signed in now.
   describe("membership checks against a previous account's cached company list", () => {
-    const PREVIOUS_ACCOUNT_COMPANIES = [{ id: "company-1", name: "Acme Robotics" }];
+    const PREVIOUS_ACCOUNT_COMPANIES = [
+      { id: "company-1", name: "Acme Robotics" },
+    ];
 
     // Mirrors the app-wide default in main.tsx. Without it every cache entry is
     // stale on read and the staleness these tests cover cannot occur.
@@ -870,17 +992,26 @@ describe("InviteLandingPage", () => {
       await flushReact();
       await flushReact();
 
-      const inputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      const existingAccountButton = Array.from(container.querySelectorAll("button")).find(
-        (button) => button.textContent === "I already have an account",
-      );
+      const inputValueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      const existingAccountButton = Array.from(
+        container.querySelectorAll("button"),
+      ).find((button) => button.textContent === "I already have an account");
       await act(async () => {
-        existingAccountButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        existingAccountButton?.dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
       });
       await flushReact();
 
-      const emailInput = container.querySelector('input[name="email"]') as HTMLInputElement | null;
-      const passwordInput = container.querySelector('input[name="password"]') as HTMLInputElement | null;
+      const emailInput = container.querySelector(
+        'input[name="email"]',
+      ) as HTMLInputElement | null;
+      const passwordInput = container.querySelector(
+        'input[name="password"]',
+      ) as HTMLInputElement | null;
 
       await act(async () => {
         inputValueSetter!.call(emailInput, "sam@example.com");
@@ -889,9 +1020,13 @@ describe("InviteLandingPage", () => {
         passwordInput!.dispatchEvent(new Event("input", { bubbles: true }));
       });
 
-      const authForm = container.querySelector('[data-testid="invite-inline-auth"]') as HTMLFormElement | null;
+      const authForm = container.querySelector(
+        '[data-testid="invite-inline-auth"]',
+      ) as HTMLFormElement | null;
       await act(async () => {
-        authForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        authForm?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
       });
       await flushReact();
       await flushReact();
@@ -904,16 +1039,22 @@ describe("InviteLandingPage", () => {
       });
       // The cached list was refused, not read as proof of membership.
       expect(listCompaniesMock).toHaveBeenCalled();
-      expect(queryClient.getQueryData(queryKeys.companies.list("user-2"))).toMatchObject({
+      expect(
+        queryClient.getQueryData(queryKeys.companies.list("user-2")),
+      ).toMatchObject({
         companies: [],
         unauthorized: false,
       });
       // The previous account's entry is untouched — and unreachable from here.
-      expect(queryClient.getQueryData(queryKeys.companies.list("user-1"))).toMatchObject({
+      expect(
+        queryClient.getQueryData(queryKeys.companies.list("user-1")),
+      ).toMatchObject({
         companies: PREVIOUS_ACCOUNT_COMPANIES,
       });
       expect(setSelectedCompanyIdMock).not.toHaveBeenCalled();
-      expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
+      expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+        requestType: "human",
+      });
       expect(container.textContent).toContain("Request to join Acme Robotics");
 
       await act(async () => {
@@ -959,8 +1100,12 @@ describe("InviteLandingPage", () => {
       await flushReact();
 
       expect(listCompaniesMock).toHaveBeenCalled();
-      expect(container.textContent).not.toContain("Already in this organization");
-      expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
+      expect(container.textContent).not.toContain(
+        "Already in this organization",
+      );
+      expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+        requestType: "human",
+      });
       expect(container.textContent).toContain("Request to join Acme Robotics");
 
       await act(async () => {
@@ -992,8 +1137,12 @@ describe("InviteLandingPage", () => {
       await flushReact();
       await flushReact();
 
-      expect(container.querySelector('[data-testid="invite-inline-auth"]')).not.toBeNull();
-      expect(localStorage.getItem("taskcore:pending-invite-token")).toBe("pcp_invite_test");
+      expect(
+        container.querySelector('[data-testid="invite-inline-auth"]'),
+      ).not.toBeNull();
+      expect(localStorage.getItem("taskcore:pending-invite-token")).toBe(
+        "pcp_invite_test",
+      );
 
       await act(async () => {
         root.unmount();
@@ -1003,7 +1152,10 @@ describe("InviteLandingPage", () => {
     it("still reads the shared list as membership on a local_trusted instance", async () => {
       // No accounts exist in this mode, so the shared list cannot belong to anyone
       // else and stays authoritative.
-      healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "local_trusted" });
+      healthGetMock.mockResolvedValue({
+        status: "ok",
+        deploymentMode: "local_trusted",
+      });
       getSessionMock.mockResolvedValue(null);
 
       const root = createRoot(container);
@@ -1043,7 +1195,9 @@ describe("InviteLandingPage", () => {
         image: null,
       },
     });
-    listCompaniesMock.mockResolvedValue([{ id: "company-1", name: "Acme Robotics" }]);
+    listCompaniesMock.mockResolvedValue([
+      { id: "company-1", name: "Acme Robotics" },
+    ]);
 
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -1066,7 +1220,9 @@ describe("InviteLandingPage", () => {
 
     expect(container.textContent).toContain("Join Acme Robotics");
     expect(container.textContent).toContain("Already in this organization");
-    expect(container.textContent).toContain("This account already belongs to Acme Robotics.");
+    expect(container.textContent).toContain(
+      "This account already belongs to Acme Robotics.",
+    );
     expect(acceptInviteMock).not.toHaveBeenCalled();
 
     const openButton = Array.from(container.querySelectorAll("button")).find(
@@ -1079,7 +1235,9 @@ describe("InviteLandingPage", () => {
     });
     await flushReact();
 
-    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", { source: "manual" });
+    expect(setSelectedCompanyIdMock).toHaveBeenCalledWith("company-1", {
+      source: "manual",
+    });
 
     await act(async () => {
       root.unmount();
@@ -1106,7 +1264,9 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    const logo = container.querySelector('img[alt="Acme Robotics logo"]') as HTMLImageElement | null;
+    const logo = container.querySelector(
+      'img[alt="Acme Robotics logo"]',
+    ) as HTMLImageElement | null;
     expect(logo).not.toBeNull();
 
     await act(async () => {
@@ -1163,7 +1323,9 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
+    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+      requestType: "human",
+    });
     expect(container.textContent).toContain("Request to join Acme Robotics");
 
     await act(async () => {
@@ -1172,7 +1334,8 @@ describe("InviteLandingPage", () => {
   });
 
   it("waits for the membership check before showing invite acceptance to signed-in users", async () => {
-    let resolveCompanies: ((value: Array<{ id: string; name: string }>) => void) | null = null;
+    let resolveCompanies:
+      ((value: Array<{ id: string; name: string }>) => void) | null = null;
     acceptInviteMock.mockResolvedValue({
       id: "join-1",
       companyId: "company-1",
@@ -1224,7 +1387,9 @@ describe("InviteLandingPage", () => {
     await flushReact();
     await flushReact();
 
-    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", { requestType: "human" });
+    expect(acceptInviteMock).toHaveBeenCalledWith("pcp_invite_test", {
+      requestType: "human",
+    });
     expect(container.textContent).toContain("Request to join Acme Robotics");
 
     await act(async () => {

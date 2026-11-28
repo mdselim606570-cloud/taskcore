@@ -105,7 +105,9 @@ function slot(overrides: Partial<SummarySlot> = {}): SummarySlot {
   };
 }
 
-function summaryDocument(overrides: Partial<SummarySlotDocument> = {}): SummarySlotDocument {
+function summaryDocument(
+  overrides: Partial<SummarySlotDocument> = {},
+): SummarySlotDocument {
   return {
     id: "doc-1",
     companyId: COMPANY_ID,
@@ -124,7 +126,9 @@ function summaryDocument(overrides: Partial<SummarySlotDocument> = {}): SummaryS
   };
 }
 
-function issue(overrides: Partial<SummarySlotIssueRef> = {}): SummarySlotIssueRef {
+function issue(
+  overrides: Partial<SummarySlotIssueRef> = {},
+): SummarySlotIssueRef {
   return {
     id: "issue-1",
     identifier: "PAP-14000",
@@ -134,7 +138,9 @@ function issue(overrides: Partial<SummarySlotIssueRef> = {}): SummarySlotIssueRe
   };
 }
 
-function revision(overrides: Partial<SummarySlotRevision> = {}): SummarySlotRevision {
+function revision(
+  overrides: Partial<SummarySlotRevision> = {},
+): SummarySlotRevision {
   return {
     id: "rev-1",
     companyId: COMPANY_ID,
@@ -165,7 +171,9 @@ function Seed({ seed, children }: { seed: SeedInput; children: ReactNode }) {
     enableSummaries: seed.enableSummaries ?? true,
   });
   if (seed.agent) {
-    queryClient.setQueryData(queryKeys.builtInAgents.list(COMPANY_ID), [seed.agent]);
+    queryClient.setQueryData(queryKeys.builtInAgents.list(COMPANY_ID), [
+      seed.agent,
+    ]);
   }
   if (seed.slotResponse) {
     queryClient.setQueryData(
@@ -175,7 +183,12 @@ function Seed({ seed, children }: { seed: SeedInput; children: ReactNode }) {
   }
   if (seed.revisionsResponse) {
     queryClient.setQueryData(
-      queryKeys.summarySlots.revisions(COMPANY_ID, SCOPE_KIND, SLOT_KEY, SCOPE_ID),
+      queryKeys.summarySlots.revisions(
+        COMPANY_ID,
+        SCOPE_KIND,
+        SLOT_KEY,
+        SCOPE_ID,
+      ),
       seed.revisionsResponse,
     );
   }
@@ -199,12 +212,21 @@ function CardHarness({ seed, width }: { seed: SeedInput; width: number }) {
   );
 }
 
-const { LiveEventSubscriptionContext, dispatchLiveEventToSubscribers } = __liveUpdatesTestUtils;
+const { LiveEventSubscriptionContext, dispatchLiveEventToSubscribers } =
+  __liveUpdatesTestUtils;
 
 // Wraps the card in the shared live-event subscription and pushes a single
 // heartbeat.run.progress event once the card has mounted, so the generating
 // state renders its live status line (PAP-13984).
-function LiveStatusHarness({ seed, width, message }: { seed: SeedInput; width: number; message: string }) {
+function LiveStatusHarness({
+  seed,
+  width,
+  message,
+}: {
+  seed: SeedInput;
+  width: number;
+  message: string;
+}) {
   const subscribersRef = useRef<Set<CompanyLiveEventHandler>>(new Set());
   const subscription = useRef({
     subscribe: (fn: CompanyLiveEventHandler) => {
@@ -363,7 +385,9 @@ const generatedSeed: SeedInput = {
   },
   revisionsResponse: {
     slot: slot({ documentId: "doc-1" }),
-    revisions: [revision({ id: "rev-2", revisionNumber: 2, body: LATEST_BODY })],
+    revisions: [
+      revision({ id: "rev-2", revisionNumber: 2, body: LATEST_BODY }),
+    ],
   },
 };
 
@@ -371,16 +395,39 @@ const historySeed: SeedInput = {
   agent: readySummarizer(),
   slotResponse: {
     slot: slot({ documentId: "doc-1" }),
-    document: summaryDocument({ latestRevisionId: "rev-4", latestRevisionNumber: 4 }),
+    document: summaryDocument({
+      latestRevisionId: "rev-4",
+      latestRevisionNumber: 4,
+    }),
     generatingIssue: null,
   },
   revisionsResponse: {
     slot: slot({ documentId: "doc-1" }),
     revisions: [
-      revision({ id: "rev-1", revisionNumber: 1, body: OLD_BODY, createdAt: "2026-07-08T11:02:00.000Z" }),
-      revision({ id: "rev-2", revisionNumber: 2, body: MID_BODY, createdAt: "2026-07-10T14:42:00.000Z" }),
-      revision({ id: "rev-3", revisionNumber: 3, body: RECENT_BODY, createdAt: "2026-07-13T09:25:00.000Z" }),
-      revision({ id: "rev-4", revisionNumber: 4, body: LATEST_BODY, createdAt: "2026-07-14T16:12:00.000Z" }),
+      revision({
+        id: "rev-1",
+        revisionNumber: 1,
+        body: OLD_BODY,
+        createdAt: "2026-07-08T11:02:00.000Z",
+      }),
+      revision({
+        id: "rev-2",
+        revisionNumber: 2,
+        body: MID_BODY,
+        createdAt: "2026-07-10T14:42:00.000Z",
+      }),
+      revision({
+        id: "rev-3",
+        revisionNumber: 3,
+        body: RECENT_BODY,
+        createdAt: "2026-07-13T09:25:00.000Z",
+      }),
+      revision({
+        id: "rev-4",
+        revisionNumber: 4,
+        body: LATEST_BODY,
+        createdAt: "2026-07-14T16:12:00.000Z",
+      }),
     ],
   },
 };
@@ -390,7 +437,8 @@ const failedSeed: SeedInput = {
   slotResponse: {
     slot: slot({
       status: "failed",
-      failureReason: "Summary generation task PAP-14000: Summarize project finished without writing a summary.",
+      failureReason:
+        "Summary generation task PAP-14000: Summarize project finished without writing a summary.",
       generatingIssueId: "issue-1",
     }),
     document: null,
@@ -399,12 +447,17 @@ const failedSeed: SeedInput = {
 };
 
 export const Disabled: Story = {
-  args: { seed: { enableSummaries: false, agent: readySummarizer() }, width: DESKTOP },
+  args: {
+    seed: { enableSummaries: false, agent: readySummarizer() },
+    width: DESKTOP,
+  },
 };
 
 export const SetupCta: Story = { args: { seed: setupSeed, width: DESKTOP } };
 export const Empty: Story = { args: { seed: emptySeed, width: DESKTOP } };
-export const Generating: Story = { args: { seed: generatingSeed, width: DESKTOP } };
+export const Generating: Story = {
+  args: { seed: generatingSeed, width: DESKTOP },
+};
 export const GeneratingWithStatusLine: StoryObj<typeof LiveStatusHarness> = {
   render: (args) => <LiveStatusHarness {...args} />,
   args: {
@@ -416,21 +469,43 @@ export const GeneratingWithStatusLine: StoryObj<typeof LiveStatusHarness> = {
 // PAP-13986 — token-streamed draft rendering.
 export const StreamingDraft: StoryObj<typeof StreamingDraftHarness> = {
   render: (args) => <StreamingDraftHarness {...args} />,
-  args: { seed: generatingSeed, width: DESKTOP, draftText: STREAMING_DRAFT_PARTIAL },
+  args: {
+    seed: generatingSeed,
+    width: DESKTOP,
+    draftText: STREAMING_DRAFT_PARTIAL,
+  },
 };
 export const StreamingDraftComplete: StoryObj<typeof StreamingDraftHarness> = {
   render: (args) => <StreamingDraftHarness {...args} />,
-  args: { seed: generatingSeed, width: DESKTOP, draftText: STREAMING_DRAFT_COMPLETE },
+  args: {
+    seed: generatingSeed,
+    width: DESKTOP,
+    draftText: STREAMING_DRAFT_COMPLETE,
+  },
 };
 // Finalize handoff: the authoritative revision has landed (Phase 1 invalidation)
 // and replaced the streamed preview.
-export const FinalizeHandoff: Story = { args: { seed: generatedSeed, width: DESKTOP } };
+export const FinalizeHandoff: Story = {
+  args: { seed: generatedSeed, width: DESKTOP },
+};
 
-export const Generated: Story = { args: { seed: generatedSeed, width: DESKTOP } };
-export const HistoryRevisions: Story = { args: { seed: historySeed, width: DESKTOP } };
-export const FailedRetry: Story = { args: { seed: failedSeed, width: DESKTOP } };
+export const Generated: Story = {
+  args: { seed: generatedSeed, width: DESKTOP },
+};
+export const HistoryRevisions: Story = {
+  args: { seed: historySeed, width: DESKTOP },
+};
+export const FailedRetry: Story = {
+  args: { seed: failedSeed, width: DESKTOP },
+};
 
 export const EmptyMobile: Story = { args: { seed: emptySeed, width: MOBILE } };
-export const GeneratedMobile: Story = { args: { seed: generatedSeed, width: MOBILE } };
-export const HistoryRevisionsMobile: Story = { args: { seed: historySeed, width: MOBILE } };
-export const SetupCtaMobile: Story = { args: { seed: setupSeed, width: MOBILE } };
+export const GeneratedMobile: Story = {
+  args: { seed: generatedSeed, width: MOBILE },
+};
+export const HistoryRevisionsMobile: Story = {
+  args: { seed: historySeed, width: MOBILE },
+};
+export const SetupCtaMobile: Story = {
+  args: { seed: setupSeed, width: MOBILE },
+};

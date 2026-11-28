@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { CONNECTABLE_APP_DEFINITIONS, type AppDefinition } from "@taskcore/shared";
+import {
+  CONNECTABLE_APP_DEFINITIONS,
+  type AppDefinition,
+} from "@taskcore/shared";
 import { queryKeys } from "@/lib/queryKeys";
 import { AppsConnect } from "@/pages/apps/AppsConnect";
 
@@ -17,13 +20,20 @@ const COMPANY = "company-storybook";
 
 // Zapier is an api_key gallery app, so the key step renders both the new Name
 // field and a credential input — a representative shape for this screenshot.
-const ZAPIER = CONNECTABLE_APP_DEFINITIONS.find((e) => e.slug === "zapier") as AppDefinition;
+const ZAPIER = CONNECTABLE_APP_DEFINITIONS.find(
+  (e) => e.slug === "zapier",
+) as AppDefinition;
 const GALLERY: AppDefinition[] = [ZAPIER];
 
 function seededClient() {
   const c = new QueryClient({
     defaultOptions: {
-      queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false },
+      queries: {
+        staleTime: Infinity,
+        gcTime: Infinity,
+        retry: false,
+        refetchOnMount: false,
+      },
     },
   });
   c.setQueryData(queryKeys.apps.gallery(COMPANY), { apps: GALLERY });
@@ -44,18 +54,18 @@ function KeyStepHost({ customName }: { customName?: string }) {
     let cancelled = false;
     const tick = window.setInterval(() => {
       if (cancelled) return;
-      const card = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-        b.textContent?.includes("Zapier"),
-      );
+      const card = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("button"),
+      ).find((b) => b.textContent?.includes("Zapier"));
       if (!card) return;
       card.click();
       ranRef.current = true;
       window.clearInterval(tick);
       if (customName) {
         window.setTimeout(() => {
-          const nameInput = Array.from(document.querySelectorAll<HTMLInputElement>("input")).find(
-            (i) => i.getAttribute("placeholder") === "My app",
-          );
+          const nameInput = Array.from(
+            document.querySelectorAll<HTMLInputElement>("input"),
+          ).find((i) => i.getAttribute("placeholder") === "My app");
           if (!nameInput) return;
           const setter = Object.getOwnPropertyDescriptor(
             window.HTMLInputElement.prototype,

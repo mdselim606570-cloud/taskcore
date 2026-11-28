@@ -217,11 +217,9 @@ export function approvalRoutes(
       resource: { type: "company", companyId },
     });
     if (decision.allowed) return true;
-    res
-      .status(403)
-      .json({
-        error: "Approvals are outside this actor's authorization boundary",
-      });
+    res.status(403).json({
+      error: "Approvals are outside this actor's authorization boundary",
+    });
     return false;
   }
 

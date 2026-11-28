@@ -313,31 +313,25 @@ describePostgres("heartbeat recovery module ownership", () => {
       agentId = randomUUID(),
       runId = randomUUID(),
       issueId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Recovery",
-        issuePrefix: `T${companyId.slice(0, 6)}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Recovery",
-        role: "engineer",
-        adapterType: "process",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Recover this run",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Recovery",
+      issuePrefix: `T${companyId.slice(0, 6)}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Recovery",
+      role: "engineer",
+      adapterType: "process",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Recover this run",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+    });
     return (
       await db
         .insert(heartbeatRuns)
@@ -456,15 +450,13 @@ describePostgres("heartbeat recovery module ownership", () => {
         status: "failed",
       })
       .where(eq(heartbeatRuns.id, run.id));
-    await db
-      .insert(nativeRunFinalizations)
-      .values({
-        runId: run.id,
-        companyId: run.companyId,
-        issueId: run.issueId!,
-        phase: "retryable_failure",
-        nextAttemptAt,
-      });
+    await db.insert(nativeRunFinalizations).values({
+      runId: run.id,
+      companyId: run.companyId,
+      issueId: run.issueId!,
+      phase: "retryable_failure",
+      nextAttemptAt,
+    });
     const deps = callbacks(db);
     const result = await createHeartbeatRecovery(
       db,

@@ -46,45 +46,39 @@ suite("native terminal-run cleanup admission", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       otherIssueId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Cleanup admission",
-        issuePrefix: "CLN",
-        defaultResponsibleUserId: "owner",
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Worker",
-        role: "engineer",
-        status: "idle",
-        adapterType: "process",
-        adapterConfig: {},
-        permissions: {},
-        runtimeConfig: {
-          heartbeat: {
-            enabled: false,
-            wakeOnDemand: true,
-            maxConcurrentRuns: 20,
-          },
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Cleanup admission",
+      issuePrefix: "CLN",
+      defaultResponsibleUserId: "owner",
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Worker",
+      role: "engineer",
+      status: "idle",
+      adapterType: "process",
+      adapterConfig: {},
+      permissions: {},
+      runtimeConfig: {
+        heartbeat: {
+          enabled: false,
+          wakeOnDemand: true,
+          maxConcurrentRuns: 20,
         },
-      });
-    await db
-      .insert(issues)
-      .values(
-        [issueId, otherIssueId].map((id) => ({
-          id,
-          companyId,
-          title: "Recovery task",
-          status: "todo",
-          assigneeAgentId: agentId,
-          responsibleUserId: "owner",
-        })),
-      );
+      },
+    });
+    await db.insert(issues).values(
+      [issueId, otherIssueId].map((id) => ({
+        id,
+        companyId,
+        title: "Recovery task",
+        status: "todo",
+        assigneeAgentId: agentId,
+        responsibleUserId: "owner",
+      })),
+    );
     let release!: () => void, entered!: () => void;
     const cleanupGate = new Promise<void>((resolve) => {
       release = resolve;

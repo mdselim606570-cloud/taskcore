@@ -7,23 +7,29 @@ import {
   storybookIssues,
 } from "../fixtures/taskcoreData";
 
-const issueDocumentSummaries = storybookIssueDocuments.map(({ body: _body, ...summary }) => summary);
+const issueDocumentSummaries = storybookIssueDocuments.map(
+  ({ body: _body, ...summary }) => summary,
+);
 
 const baseIssue: Issue = {
   ...storybookIssues[0]!,
-  planDocument: storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
+  planDocument:
+    storybookIssueDocuments.find((document) => document.key === "plan") ?? null,
   documentSummaries: issueDocumentSummaries,
   currentExecutionWorkspace: storybookExecutionWorkspaces[0]!,
   watchdog: null,
 };
 
-function watchdog(overrides: Partial<IssueWatchdogSummary> = {}): IssueWatchdogSummary {
+function watchdog(
+  overrides: Partial<IssueWatchdogSummary> = {},
+): IssueWatchdogSummary {
   return {
     id: "watchdog-1",
     companyId: baseIssue.companyId,
     issueId: baseIssue.id,
     watchdogAgentId: "agent-qa",
-    instructions: "Keep this tree moving. Verify stopped leaves against tests and review state before accepting them.",
+    instructions:
+      "Keep this tree moving. Verify stopped leaves against tests and review state before accepting them.",
     status: "active",
     watchdogIssueId: null,
     lastObservedFingerprint: null,
@@ -70,7 +76,11 @@ function WatchdogSurfaceStories() {
             IssueProperties Watchdog row — empty (Set watchdog)
           </div>
           <div className="rounded-lg border border-border bg-background/70 p-4">
-            <IssueProperties issue={emptyWatchdogIssue} onUpdate={() => undefined} inline />
+            <IssueProperties
+              issue={emptyWatchdogIssue}
+              onUpdate={() => undefined}
+              inline
+            />
           </div>
         </section>
 
@@ -79,7 +89,11 @@ function WatchdogSurfaceStories() {
             IssueProperties Watchdog row — configured (agent + instructions)
           </div>
           <div className="rounded-lg border border-border bg-background/70 p-4">
-            <IssueProperties issue={configuredWatchdogIssue} onUpdate={() => undefined} inline />
+            <IssueProperties
+              issue={configuredWatchdogIssue}
+              onUpdate={() => undefined}
+              inline
+            />
           </div>
         </section>
 

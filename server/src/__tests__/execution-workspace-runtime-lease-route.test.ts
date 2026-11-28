@@ -169,14 +169,12 @@ describeEmbeddedPostgres(
         issuePrefix: `R${companyId.replace(/-/g, "").slice(0, 7).toUpperCase()}`,
         requireBoardApprovalForNewAgents: false,
       });
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId,
-          name: "Lane",
-          status: "in_progress",
-        });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId,
+        name: "Lane",
+        status: "in_progress",
+      });
       await db.insert(executionWorkspaces).values({
         id: executionWorkspaceId,
         companyId,

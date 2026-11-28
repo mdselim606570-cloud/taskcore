@@ -65,17 +65,15 @@ if (!support.supported)
     await db
       .insert(companies)
       .values({ id, name: "Primary test", issuePrefix: `P${id.slice(0, 7)}` });
-    await db
-      .insert(companyMemberships)
-      .values(
-        ["user-a", "user-b", "explicit"].map((principalId) => ({
-          companyId: id,
-          principalType: "user",
-          principalId,
-          status: "active",
-          membershipRole: "admin",
-        })),
-      );
+    await db.insert(companyMemberships).values(
+      ["user-a", "user-b", "explicit"].map((principalId) => ({
+        companyId: id,
+        principalType: "user",
+        principalId,
+        status: "active",
+        membershipRole: "admin",
+      })),
+    );
     return id;
   }
   const create = (companyId: string, name: string, userId?: string) =>

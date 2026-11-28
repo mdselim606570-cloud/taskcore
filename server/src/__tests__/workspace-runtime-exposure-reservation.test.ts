@@ -438,14 +438,12 @@ const GUEST_COMMAND =
         issuePrefix: `Q${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
         requireBoardApprovalForNewAgents: false,
       });
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId,
-          name: "Taskcore App",
-          status: "in_progress",
-        });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId,
+        name: "Taskcore App",
+        status: "in_progress",
+      });
       await db.insert(projectWorkspaces).values({
         id: projectWorkspaceId,
         companyId,

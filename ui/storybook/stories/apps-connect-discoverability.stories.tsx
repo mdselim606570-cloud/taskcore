@@ -23,12 +23,20 @@ import { PasteConfigTab } from "@/pages/tools/PasteConfigTab";
 
 const COMPANY = "company-storybook";
 
-const GALLERY: AppDefinition[] = CONNECTABLE_APP_DEFINITIONS.slice(0, 6) as AppDefinition[];
+const GALLERY: AppDefinition[] = CONNECTABLE_APP_DEFINITIONS.slice(
+  0,
+  6,
+) as AppDefinition[];
 
 function seededClient() {
   const c = new QueryClient({
     defaultOptions: {
-      queries: { staleTime: Infinity, gcTime: Infinity, retry: false, refetchOnMount: false },
+      queries: {
+        staleTime: Infinity,
+        gcTime: Infinity,
+        retry: false,
+        refetchOnMount: false,
+      },
     },
   });
   c.setQueryData(queryKeys.apps.gallery(COMPANY), { apps: GALLERY });
@@ -82,14 +90,25 @@ export const PasteConfigRedirectHint: Story = {
  * auto-fills the textarea and clicks "Check config" so the screenshot lands on
  * the activation hand-off (Continue buttons + footer copy).
  */
-function PreviewHost({ preview, snippet }: { preview: McpJsonImportPreview; snippet: string }) {
+function PreviewHost({
+  preview,
+  snippet,
+}: {
+  preview: McpJsonImportPreview;
+  snippet: string;
+}) {
   const client = useMemo(() => seededClient(), []);
   const ranRef = useRef(false);
 
   useEffect(() => {
     const realFetch = window.fetch;
     window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
       if (url.includes("/tools/mcp/import-json")) {
         return new Response(JSON.stringify(preview), {
           status: 200,
@@ -109,11 +128,14 @@ function PreviewHost({ preview, snippet }: { preview: McpJsonImportPreview; snip
     const tick = window.setInterval(() => {
       if (cancelled) return;
       const textarea = document.querySelector<HTMLTextAreaElement>("textarea");
-      const button = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-        b.textContent?.trim().startsWith("Check config"),
-      );
+      const button = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("button"),
+      ).find((b) => b.textContent?.trim().startsWith("Check config"));
       if (!textarea || !button) return;
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
       setter?.call(textarea, snippet);
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
       window.setTimeout(() => {
@@ -159,28 +181,45 @@ const MIXED_PREVIEW: McpJsonImportPreview = {
       status: "draft",
       config: { url: "https://mcp.linear.app/sse" },
       credentialRefs: [
-        { name: "LINEAR_API_KEY", secretId: "draft-1", placement: "header", key: "LINEAR_API_KEY" },
+        {
+          name: "LINEAR_API_KEY",
+          secretId: "draft-1",
+          placement: "header",
+          key: "LINEAR_API_KEY",
+        },
       ],
-      credentialFields: [{
-        configPath: "headers.LINEAR_API_KEY",
-        label: "LINEAR_API_KEY",
-        placement: "header",
-        key: "LINEAR_API_KEY",
-        prefix: null,
-        required: true,
-      }],
+      credentialFields: [
+        {
+          configPath: "headers.LINEAR_API_KEY",
+          label: "LINEAR_API_KEY",
+          placement: "header",
+          key: "LINEAR_API_KEY",
+          prefix: null,
+          required: true,
+        },
+      ],
       warnings: [],
     },
     {
       name: "github",
       transport: "local_stdio",
       status: "draft",
-      config: { importedCommand: "npx -y @modelcontextprotocol/server-github", importedArgs: [] },
+      config: {
+        importedCommand: "npx -y @modelcontextprotocol/server-github",
+        importedArgs: [],
+      },
       credentialRefs: [
-        { name: "GITHUB_TOKEN", secretId: "draft-2", placement: "env", key: "GITHUB_TOKEN" },
+        {
+          name: "GITHUB_TOKEN",
+          secretId: "draft-2",
+          placement: "env",
+          key: "GITHUB_TOKEN",
+        },
       ],
       credentialFields: [],
-      warnings: ["Imported stdio commands stay draft-only unless mapped to an approved Taskcore template."],
+      warnings: [
+        "Imported stdio commands stay draft-only unless mapped to an approved Taskcore template.",
+      ],
     },
   ],
 };
@@ -191,12 +230,22 @@ const STDIO_PREVIEW: McpJsonImportPreview = {
       name: "github",
       transport: "local_stdio",
       status: "draft",
-      config: { importedCommand: "npx -y @modelcontextprotocol/server-github", importedArgs: [] },
+      config: {
+        importedCommand: "npx -y @modelcontextprotocol/server-github",
+        importedArgs: [],
+      },
       credentialRefs: [
-        { name: "GITHUB_TOKEN", secretId: "draft-3", placement: "env", key: "GITHUB_TOKEN" },
+        {
+          name: "GITHUB_TOKEN",
+          secretId: "draft-3",
+          placement: "env",
+          key: "GITHUB_TOKEN",
+        },
       ],
       credentialFields: [],
-      warnings: ["Imported stdio commands stay draft-only unless mapped to an approved Taskcore template."],
+      warnings: [
+        "Imported stdio commands stay draft-only unless mapped to an approved Taskcore template.",
+      ],
     },
   ],
 };

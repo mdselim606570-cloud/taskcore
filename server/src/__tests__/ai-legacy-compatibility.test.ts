@@ -54,27 +54,23 @@ beforeAll(async () => {
   await db
     .insert(companies)
     .values({ id: companyId, name: "Audit", issuePrefix: "AUD" });
-  await db
-    .insert(companyMemberships)
-    .values({
-      companyId,
-      principalId: owner,
-      principalType: "user",
-      status: "active",
-      membershipRole: "owner",
-    });
+  await db.insert(companyMemberships).values({
+    companyId,
+    principalId: owner,
+    principalType: "user",
+    status: "active",
+    membershipRole: "owner",
+  });
   await db
     .insert(environments)
     .values({ name: "Local audit", driver: "local" })
     .onConflictDoNothing();
-  await db
-    .insert(agents)
-    .values({
-      id: agentId,
-      companyId,
-      name: "Unadopted legacy agent",
-      adapterType: "claude_local",
-    });
+  await db.insert(agents).values({
+    id: agentId,
+    companyId,
+    name: "Unadopted legacy agent",
+    adapterType: "claude_local",
+  });
 }, 90000);
 afterAll(async () => {
   await database?.cleanup();

@@ -50,43 +50,35 @@ describe("native final-response feedback", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Feedback",
-        issuePrefix: `FB${companyId.slice(0, 8).toUpperCase()}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Worker",
-        adapterType: "taskcore_runner",
-        status: "active",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        identifier: `FB${companyId.slice(0, 8).toUpperCase()}-1`,
-        title: "Save the task document",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        nativeIssueId: issueId,
-        status: "running",
-        runtimeMode: "native",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Feedback",
+      issuePrefix: `FB${companyId.slice(0, 8).toUpperCase()}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Worker",
+      adapterType: "taskcore_runner",
+      status: "active",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      identifier: `FB${companyId.slice(0, 8).toUpperCase()}-1`,
+      title: "Save the task document",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      nativeIssueId: issueId,
+      status: "running",
+      runtimeMode: "native",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -116,37 +108,35 @@ describe("native final-response feedback", () => {
   it("rejects a duplicate approval report for the exact pending tool-action card", async () => {
     const value = await fixture(),
       interactionId = randomUUID();
-    await db
-      .insert(issueThreadInteractions)
-      .values({
-        id: interactionId,
-        companyId: value.companyId,
-        issueId: value.issueId,
-        sourceRunId: value.runId,
-        createdByAgentId: value.agentId,
-        kind: "request_confirmation",
-        status: "pending",
-        continuationPolicy: "wake_assignee",
-        payload: {
+    await db.insert(issueThreadInteractions).values({
+      id: interactionId,
+      companyId: value.companyId,
+      issueId: value.issueId,
+      sourceRunId: value.runId,
+      createdByAgentId: value.agentId,
+      kind: "request_confirmation",
+      status: "pending",
+      continuationPolicy: "wake_assignee",
+      payload: {
+        version: 1,
+        prompt: "Approve service read",
+        toolAction: {
           version: 1,
-          prompt: "Approve service read",
-          toolAction: {
-            version: 1,
-            actionRequestId: randomUUID(),
-            invocationId: randomUUID(),
-            toolName: "pages.read",
-            toolDisplayName: "Read pages",
-            connectionId: null,
-            applicationId: null,
-            appDisplayName: null,
-            risk: "read",
-            previewMarkdown: "Read pages",
-            argumentsSummaryJson: "{}",
-            argumentsHash: "test-hash",
-            expiresAt: "2026-10-07T12:00:00Z",
-          },
+          actionRequestId: randomUUID(),
+          invocationId: randomUUID(),
+          toolName: "pages.read",
+          toolDisplayName: "Read pages",
+          connectionId: null,
+          applicationId: null,
+          appDisplayName: null,
+          risk: "read",
+          previewMarkdown: "Read pages",
+          argumentsSummaryJson: "{}",
+          argumentsHash: "test-hash",
+          expiresAt: "2026-10-07T12:00:00Z",
         },
-      });
+      },
+    });
     const waiting: PrpStructuredRunResult = {
       ...done,
       reportedWorkDisposition: "yielded",
@@ -219,38 +209,36 @@ describe("native final-response feedback", () => {
         interactionId = randomUUID(),
         invocationId = randomUUID(),
         actionRequestId = randomUUID();
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: interactionId,
-          companyId: value.companyId,
-          issueId: value.issueId,
-          sourceRunId: value.runId,
-          createdByAgentId: value.agentId,
-          kind: "request_confirmation",
-          status: "rejected",
-          continuationPolicy: "wake_assignee",
-          result: { version: 1, outcome: "rejected" },
-          payload: {
+      await db.insert(issueThreadInteractions).values({
+        id: interactionId,
+        companyId: value.companyId,
+        issueId: value.issueId,
+        sourceRunId: value.runId,
+        createdByAgentId: value.agentId,
+        kind: "request_confirmation",
+        status: "rejected",
+        continuationPolicy: "wake_assignee",
+        result: { version: 1, outcome: "rejected" },
+        payload: {
+          version: 1,
+          prompt: "Approve service read",
+          toolAction: {
             version: 1,
-            prompt: "Approve service read",
-            toolAction: {
-              version: 1,
-              actionRequestId,
-              invocationId,
-              toolName: "pages.read",
-              toolDisplayName: "Read pages",
-              connectionId: null,
-              applicationId: null,
-              appDisplayName: null,
-              risk: "read",
-              previewMarkdown: "Read pages",
-              argumentsSummaryJson: "{}",
-              argumentsHash: "test-hash",
-              expiresAt: "2026-10-07T12:00:00Z",
-            },
+            actionRequestId,
+            invocationId,
+            toolName: "pages.read",
+            toolDisplayName: "Read pages",
+            connectionId: null,
+            applicationId: null,
+            appDisplayName: null,
+            risk: "read",
+            previewMarkdown: "Read pages",
+            argumentsSummaryJson: "{}",
+            argumentsHash: "test-hash",
+            expiresAt: "2026-10-07T12:00:00Z",
           },
-        });
+        },
+      });
       // The provider can name its exact invocation in the summary without citing
       // an interaction evidence ref, as in the retained OpenCode failure.
       const report: PrpStructuredRunResult = {
@@ -384,62 +372,58 @@ describe("native final-response feedback", () => {
       const value = await fixture(),
         interactionId = randomUUID(),
         questionId = randomUUID();
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: interactionId,
-          companyId: value.companyId,
-          issueId: value.issueId,
-          sourceRunId: value.runId,
-          createdByAgentId: value.agentId,
-          kind: "request_confirmation",
-          status,
-          continuationPolicy: "wake_assignee",
-          payload: {
+      await db.insert(issueThreadInteractions).values({
+        id: interactionId,
+        companyId: value.companyId,
+        issueId: value.issueId,
+        sourceRunId: value.runId,
+        createdByAgentId: value.agentId,
+        kind: "request_confirmation",
+        status,
+        continuationPolicy: "wake_assignee",
+        payload: {
+          version: 1,
+          prompt: "Approve service read",
+          toolAction: {
             version: 1,
-            prompt: "Approve service read",
-            toolAction: {
-              version: 1,
-              actionRequestId: randomUUID(),
-              invocationId: randomUUID(),
-              toolName: "pages.read",
-              toolDisplayName: "Read pages",
-              connectionId: null,
-              applicationId: null,
-              appDisplayName: null,
-              risk: "read",
-              previewMarkdown: "Read pages",
-              argumentsSummaryJson: "{}",
-              argumentsHash: "test-hash",
-              expiresAt: "2026-10-07T12:00:00Z",
+            actionRequestId: randomUUID(),
+            invocationId: randomUUID(),
+            toolName: "pages.read",
+            toolDisplayName: "Read pages",
+            connectionId: null,
+            applicationId: null,
+            appDisplayName: null,
+            risk: "read",
+            previewMarkdown: "Read pages",
+            argumentsSummaryJson: "{}",
+            argumentsHash: "test-hash",
+            expiresAt: "2026-10-07T12:00:00Z",
+          },
+        },
+      });
+      await db.insert(issueThreadInteractions).values({
+        id: questionId,
+        companyId: value.companyId,
+        issueId: value.issueId,
+        sourceRunId: value.runId,
+        createdByAgentId: value.agentId,
+        kind: "ask_user_questions",
+        status: "pending",
+        continuationPolicy: "wake_assignee",
+        payload: {
+          version: 1,
+          questions: [
+            {
+              id: "format",
+              prompt: "Which report format?",
+              selectionMode: "single",
+              required: true,
+              allowOther: true,
+              options: [],
             },
-          },
-        });
-      await db
-        .insert(issueThreadInteractions)
-        .values({
-          id: questionId,
-          companyId: value.companyId,
-          issueId: value.issueId,
-          sourceRunId: value.runId,
-          createdByAgentId: value.agentId,
-          kind: "ask_user_questions",
-          status: "pending",
-          continuationPolicy: "wake_assignee",
-          payload: {
-            version: 1,
-            questions: [
-              {
-                id: "format",
-                prompt: "Which report format?",
-                selectionMode: "single",
-                required: true,
-                allowOther: true,
-                options: [],
-              },
-            ],
-          },
-        });
+          ],
+        },
+      });
       const waiting: PrpStructuredRunResult = {
         ...done,
         reportedWorkDisposition: "yielded",
@@ -542,21 +526,19 @@ describe("native final-response feedback", () => {
       .update(heartbeatRuns)
       .set({ status: "succeeded" })
       .where(eq(heartbeatRuns.id, value.runId));
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: continuationRunId,
-        companyId: value.companyId,
-        agentId: value.agentId,
-        nativeIssueId: value.issueId,
-        status: "running",
-        runtimeMode: "native",
-        resultJson: {},
-        contextSnapshot: {
-          issueId: value.issueId,
-          executionContinuation: { objective },
-        },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: continuationRunId,
+      companyId: value.companyId,
+      agentId: value.agentId,
+      nativeIssueId: value.issueId,
+      status: "running",
+      runtimeMode: "native",
+      resultJson: {},
+      contextSnapshot: {
+        issueId: value.issueId,
+        executionContinuation: { objective },
+      },
+    });
     await db
       .update(issues)
       .set({ executionRunId: continuationRunId })
@@ -582,30 +564,26 @@ describe("native final-response feedback", () => {
   it("rejects publication attributed to a run bound to a different task", async () => {
     const value = await fixture(),
       otherIssueId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: otherIssueId,
-        companyId: value.companyId,
-        title: "Different task",
-        status: "in_progress",
-      });
+    await db.insert(issues).values({
+      id: otherIssueId,
+      companyId: value.companyId,
+      title: "Different task",
+      status: "in_progress",
+    });
     await db
       .update(issues)
       .set({ description: "Save a document on this task." })
       .where(eq(issues.id, value.issueId));
     const finishingRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: finishingRunId,
-        companyId: value.companyId,
-        agentId: value.agentId,
-        nativeIssueId: value.issueId,
-        status: "running",
-        runtimeMode: "native",
-        contextSnapshot: { issueId: value.issueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: finishingRunId,
+      companyId: value.companyId,
+      agentId: value.agentId,
+      nativeIssueId: value.issueId,
+      status: "running",
+      runtimeMode: "native",
+      contextSnapshot: { issueId: value.issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: finishingRunId })
@@ -617,18 +595,16 @@ describe("native final-response feedback", () => {
       .select()
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.id, value.runId));
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: foreignRunId,
-        companyId: value.companyId,
-        agentId: value.agentId,
-        nativeIssueId: otherIssueId,
-        status: "succeeded",
-        runtimeMode: "native",
-        contextSnapshot: { issueId: otherIssueId },
-        resultJson: sourceRun.resultJson,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: foreignRunId,
+      companyId: value.companyId,
+      agentId: value.agentId,
+      nativeIssueId: otherIssueId,
+      status: "succeeded",
+      runtimeMode: "native",
+      contextSnapshot: { issueId: otherIssueId },
+      resultJson: sourceRun.resultJson,
+    });
     await db
       .update(documentRevisions)
       .set({ createdByRunId: foreignRunId })

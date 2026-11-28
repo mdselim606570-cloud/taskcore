@@ -606,24 +606,20 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
     role = "member",
     status = "active",
   ) {
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Question recipient",
-        email: `${randomUUID()}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalType: "user",
-        principalId: userId,
-        membershipRole: role,
-        status,
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Question recipient",
+      email: `${randomUUID()}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalType: "user",
+      principalId: userId,
+      membershipRole: role,
+      status,
+    });
   }
 
   async function seedChatQuestion() {
@@ -862,15 +858,13 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
   it("preserves valid instance-admin recipients", async () => {
     const userId = "instance-admin";
     const fixture = await seedSourceQuestionFixture({});
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Admin",
-        email: `${randomUUID()}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Admin",
+      email: `${randomUUID()}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     await db
       .insert(instanceUserRoles)
       .values({ userId, role: "instance_admin" });
@@ -950,15 +944,13 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
     vi.stubEnv("TASKCORE_CLOUD_TENANT_SERVER_TOKEN", "test-cloud-token");
     const fixture = await seedSourceQuestionFixture({});
     const userId = "taskcore-id:stale-admin";
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Stale admin",
-        email: `${randomUUID()}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Stale admin",
+      email: `${randomUUID()}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     await db
       .insert(instanceUserRoles)
       .values({ userId, role: "instance_admin" });

@@ -219,16 +219,14 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
         res.status(403).json({ error: "Agent run context required" });
         return;
       }
-      res
-        .status(201)
-        .json(
-          await svc.create({
-            companyId,
-            actor: req.actor,
-            ...agent,
-            ...req.body,
-          }),
-        );
+      res.status(201).json(
+        await svc.create({
+          companyId,
+          actor: req.actor,
+          ...agent,
+          ...req.body,
+        }),
+      );
     },
   );
   router.post(
@@ -242,16 +240,14 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
         res.status(403).json({ error: "Agent run context required" });
         return;
       }
-      res
-        .status(201)
-        .json(
-          await svc.createBundle({
-            companyId,
-            actor: req.actor,
-            ...agent,
-            ...req.body,
-          }),
-        );
+      res.status(201).json(
+        await svc.createBundle({
+          companyId,
+          actor: req.actor,
+          ...agent,
+          ...req.body,
+        }),
+      );
     },
   );
   router.get("/companies/:companyId/decisions", async (req, res) => {
@@ -268,12 +264,10 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
       })
       .safeParse(req.query);
     if (!query.success) {
-      res
-        .status(400)
-        .json({
-          error: "Invalid decision filters",
-          details: query.error.flatten(),
-        });
+      res.status(400).json({
+        error: "Invalid decision filters",
+        details: query.error.flatten(),
+      });
       return;
     }
     res.json(await svc.list(companyId, query.data));
@@ -294,12 +288,10 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
     assertCompanyAccess(req, companyId);
     const query = statsQuerySchema.safeParse(req.query);
     if (!query.success) {
-      res
-        .status(400)
-        .json({
-          error: "Invalid decision stats filters",
-          details: query.error.flatten(),
-        });
+      res.status(400).json({
+        error: "Invalid decision stats filters",
+        details: query.error.flatten(),
+      });
       return;
     }
     if (

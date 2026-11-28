@@ -7,7 +7,10 @@ import type {
   WorkspaceFileListFileItem,
   WorkspaceFileListResponse,
 } from "@taskcore/shared";
-import { FileViewerProvider, useRequiredFileViewer } from "@/context/FileViewerContext";
+import {
+  FileViewerProvider,
+  useRequiredFileViewer,
+} from "@/context/FileViewerContext";
 import { FileViewerSheet } from "@/components/FileViewerSheet";
 import { IssueWorkspaceCard } from "@/components/IssueWorkspaceCard";
 import { queryKeys } from "@/lib/queryKeys";
@@ -22,10 +25,20 @@ import { queryKeys } from "@/lib/queryKeys";
 const ISSUE_ID = "issue-browse-demo";
 
 function listKey(issueId: string) {
-  return queryKeys.issues.fileResources(issueId, { workspace: "auto", mode: "changed", q: null, limit: 100, offset: 0 });
+  return queryKeys.issues.fileResources(issueId, {
+    workspace: "auto",
+    mode: "changed",
+    q: null,
+    limit: 100,
+    offset: 0,
+  });
 }
 
-function item(relativePath: string, minutesAgo: number, overrides: Partial<WorkspaceFileListFileItem> = {}): WorkspaceFileListFileItem {
+function item(
+  relativePath: string,
+  minutesAgo: number,
+  overrides: Partial<WorkspaceFileListFileItem> = {},
+): WorkspaceFileListFileItem {
   return {
     kind: "file",
     provider: "git_worktree",
@@ -60,7 +73,10 @@ const recentList: WorkspaceFileListResponse = {
     item("server/src/routes/file-resources.ts", 14),
     item("doc/PRODUCT.md", 60),
     item("packages/shared/src/types/workspace-file-resource.ts", 64),
-    item("server/src/services/very/deeply/nested/structure/workspace-file-resources.ts", 180),
+    item(
+      "server/src/services/very/deeply/nested/structure/workspace-file-resources.ts",
+      180,
+    ),
   ],
   scannedCount: 412,
   truncated: true,
@@ -72,7 +88,13 @@ function unavailable(reason: string): WorkspaceFileListResponse {
     state: "unavailable",
     unavailableReason: reason,
     workspace: null,
-    query: { workspace: "auto", mode: "changed", q: null, limit: 100, offset: 0 },
+    query: {
+      workspace: "auto",
+      mode: "changed",
+      q: null,
+      limit: 100,
+      offset: 0,
+    },
     items: [],
     scannedCount: 0,
     truncated: false,
@@ -123,7 +145,12 @@ function ViewFromBrowseInner() {
   const viewer = useRequiredFileViewer();
   useEffect(() => {
     viewer.open(
-      { path: "ui/src/components/FileViewerSheet.tsx", line: 3, column: null, workspace: "auto" },
+      {
+        path: "ui/src/components/FileViewerSheet.tsx",
+        line: 3,
+        column: null,
+        workspace: "auto",
+      },
       { fromBrowse: true },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,10 +169,10 @@ function ViewFromBrowse() {
     viewedResource,
   );
   queryClient.setQueryData(
-      queryKeys.issues.fileResourceContent(ISSUE_ID, {
-        path: "ui/src/components/FileViewerSheet.tsx",
-        workspace: "auto",
-      }),
+    queryKeys.issues.fileResourceContent(ISSUE_ID, {
+      path: "ui/src/components/FileViewerSheet.tsx",
+      workspace: "auto",
+    }),
     viewedContent,
   );
   return (
@@ -172,7 +199,10 @@ function Placement() {
             projectWorkspaceId: "pw-1",
             executionWorkspaceId: "ws-1",
             executionWorkspacePreference: "isolated_workspace",
-            executionWorkspaceSettings: { mode: "isolated_workspace", environmentId: null },
+            executionWorkspaceSettings: {
+              mode: "isolated_workspace",
+              environmentId: null,
+            },
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             currentExecutionWorkspace: {
               id: "ws-1",
@@ -186,7 +216,13 @@ function Placement() {
               config: {},
             } as any,
           }}
-          project={{ id: "project-1", executionWorkspacePolicy: { enabled: true, defaultMode: "isolated_workspace" } }}
+          project={{
+            id: "project-1",
+            executionWorkspacePolicy: {
+              enabled: true,
+              defaultMode: "isolated_workspace",
+            },
+          }}
           onUpdate={() => {}}
           onBrowseFiles={() => {}}
           onOpenFileByPath={() => {}}
@@ -204,9 +240,17 @@ export default meta;
 
 type Story = StoryObj;
 
-export const BrowseRecent: Story = { render: () => <BrowseSheet data={recentList} /> };
-export const BrowseNoWorkspace: Story = { render: () => <BrowseSheet data={unavailable("no_workspace")} /> };
-export const BrowseRemoteWorkspace: Story = { render: () => <BrowseSheet data={unavailable("remote_workspace")} /> };
-export const BrowseCleanedUpWorkspace: Story = { render: () => <BrowseSheet data={unavailable("workspace_unavailable")} /> };
+export const BrowseRecent: Story = {
+  render: () => <BrowseSheet data={recentList} />,
+};
+export const BrowseNoWorkspace: Story = {
+  render: () => <BrowseSheet data={unavailable("no_workspace")} />,
+};
+export const BrowseRemoteWorkspace: Story = {
+  render: () => <BrowseSheet data={unavailable("remote_workspace")} />,
+};
+export const BrowseCleanedUpWorkspace: Story = {
+  render: () => <BrowseSheet data={unavailable("workspace_unavailable")} />,
+};
 export const ViewModeFromBrowse: Story = { render: () => <ViewFromBrowse /> };
 export const CardPlacement: Story = { render: () => <Placement /> };

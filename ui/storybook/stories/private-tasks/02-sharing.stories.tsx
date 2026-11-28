@@ -71,12 +71,22 @@ function Sharing({
 const meta = {
   title: "Private tasks/02 Sharing",
   decorators: [privacyDecorator],
-  parameters: { ...privacyParameters, docs: { description: { component: "Task menu → Share → Add someone. Inspect avatars in search and selected values, inherited grants, reader access, confirmations, empty/loading/error states and mobile. The sticky-access paragraph is removed." } } },
+  parameters: {
+    ...privacyParameters,
+    docs: {
+      description: {
+        component:
+          "Task menu → Share → Add someone. Inspect avatars in search and selected values, inherited grants, reader access, confirmations, empty/loading/error states and mobile. The sticky-access paragraph is removed.",
+      },
+    },
+  },
   render: () => <Sharing />,
 } satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const AllAccessSources: Story = { parameters: { privacy: { taskProject: true } } };
+export const AllAccessSources: Story = {
+  parameters: { privacy: { taskProject: true } },
+};
 export const OwnerAndCurrentAssignee: Story = {
   render: () => <Sharing implicit />,
 };
@@ -200,43 +210,92 @@ export const LightSharing: Story = { globals: { theme: "light" } };
 
 export const SearchPeopleAndAgents: Story = {
   render: () => <Sharing add="choose" />,
-  parameters: { privacy: { grants: "empty" }, docs: { description: { story: "Task sharing search: human avatar or initials and agent character avatars stay visible in results and after selection." } } },
+  parameters: {
+    privacy: { grants: "empty" },
+    docs: {
+      description: {
+        story:
+          "Task sharing search: human avatar or initials and agent character avatars stay visible in results and after selection.",
+      },
+    },
+  },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const dialog = await page.findByRole("dialog", { name: "Who can access this task" });
+    const dialog = await page.findByRole("dialog", {
+      name: "Who can access this task",
+    });
     const trigger = within(dialog).getByRole("combobox");
-    if (trigger.getAttribute("aria-expanded") !== "true") await userEvent.click(trigger);
-    await expect(await page.findByRole("option", { name: "Executive assistant" })).toBeVisible();
+    if (trigger.getAttribute("aria-expanded") !== "true")
+      await userEvent.click(trigger);
+    await expect(
+      await page.findByRole("option", { name: "Executive assistant" }),
+    ).toBeVisible();
   },
 };
-export const MobileSearchPeopleAndAgents: Story = { ...SearchPeopleAndAgents, globals: mobile };
+export const MobileSearchPeopleAndAgents: Story = {
+  ...SearchPeopleAndAgents,
+  globals: mobile,
+};
 
 export const AddDirectGrantAlongsideInheritedAccess: Story = {
-  parameters: { privacy: { grants: "inherited" }, docs: { description: { story: "Give Morgan an independent grant to this child before removing parent access. The dropdown includes people whose current access is inherited." } } },
+  parameters: {
+    privacy: { grants: "inherited" },
+    docs: {
+      description: {
+        story:
+          "Give Morgan an independent grant to this child before removing parent access. The dropdown includes people whose current access is inherited.",
+      },
+    },
+  },
   render: () => <Sharing add="choose" child />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const dialog = await page.findByRole("dialog", { name: "Who can access this task" });
+    const dialog = await page.findByRole("dialog", {
+      name: "Who can access this task",
+    });
     const trigger = within(dialog).getByRole("combobox");
-    if (trigger.getAttribute("aria-expanded") !== "true") await userEvent.click(trigger);
-    await userEvent.click(await page.findByRole("option", { name: "Morgan Reed" }));
+    if (trigger.getAttribute("aria-expanded") !== "true")
+      await userEvent.click(trigger);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Morgan Reed" }),
+    );
     await userEvent.click(page.getByRole("button", { name: "Add" }));
     await page.findByText("Access granted");
-    await waitFor(() => expect(page.getAllByText("Morgan Reed")).toHaveLength(2));
-    await expect((await page.findAllByRole("button", { name: "Revoke" }))[0]!).toBeEnabled();
+    await waitFor(() =>
+      expect(page.getAllByText("Morgan Reed")).toHaveLength(2),
+    );
+    await expect(
+      (await page.findAllByRole("button", { name: "Revoke" }))[0]!,
+    ).toBeEnabled();
   },
 };
-export const MobileIndependentChildGrant: Story = { ...AddDirectGrantAlongsideInheritedAccess, globals: mobile };
+export const MobileIndependentChildGrant: Story = {
+  ...AddDirectGrantAlongsideInheritedAccess,
+  globals: mobile,
+};
 
 export const CurrentAssigneeAlreadyHasSavedAccess: Story = {
-  parameters: { privacy: { grants: "assignment" }, docs: { description: { story: "A direct assignment grant is already saved on this task. The API deduplicates subjects, so the add picker does not promise a second independent grant for the same assignee." } } },
+  parameters: {
+    privacy: { grants: "assignment" },
+    docs: {
+      description: {
+        story:
+          "A direct assignment grant is already saved on this task. The API deduplicates subjects, so the add picker does not promise a second independent grant for the same assignee.",
+      },
+    },
+  },
   render: () => <Sharing add="choose" />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const dialog = await page.findByRole("dialog", { name: "Who can access this task" });
+    const dialog = await page.findByRole("dialog", {
+      name: "Who can access this task",
+    });
     const trigger = within(dialog).getByRole("combobox");
-    if (trigger.getAttribute("aria-expanded") !== "true") await userEvent.click(trigger);
+    if (trigger.getAttribute("aria-expanded") !== "true")
+      await userEvent.click(trigger);
     await page.findByRole("option", { name: "Morgan Reed" });
-    await expect(page.queryByRole("option", { name: "Executive assistant" })).not.toBeInTheDocument();
+    await expect(
+      page.queryByRole("option", { name: "Executive assistant" }),
+    ).not.toBeInTheDocument();
   },
 };

@@ -72,22 +72,18 @@ describe("owner-chat instruction authority", () => {
       name: "Ralph",
       adapterConfig: {},
     });
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Owner chat",
-        issuePrefix: companyId.slice(0, 8),
-      });
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Owner",
-        email: `${userId}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Owner chat",
+      issuePrefix: companyId.slice(0, 8),
+    });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Owner",
+      email: `${userId}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     const permissions = {
       trustPreset: "low_trust_review",
       authorizationPolicy: {
@@ -98,20 +94,18 @@ describe("owner-chat instruction authority", () => {
         },
       },
     };
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Ralph",
-        status: "active",
-        permissions,
-        adapterConfig: {
-          instructionsBundleMode: "managed",
-          instructionsRootPath: root,
-          instructionsEntryFile: "AGENTS.md",
-        },
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Ralph",
+      status: "active",
+      permissions,
+      adapterConfig: {
+        instructionsBundleMode: "managed",
+        instructionsRootPath: root,
+        instructionsEntryFile: "AGENTS.md",
+      },
+    });
     await db.insert(companyMemberships).values([
       {
         companyId,
@@ -128,15 +122,13 @@ describe("owner-chat instruction authority", () => {
         status: "active",
       },
     ]);
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId,
-        principalType: "user",
-        principalId: userId,
-        permissionKey: "agents:configure",
-        scope: { agentIds: [agentId] },
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId,
+      principalType: "user",
+      principalId: userId,
+      permissionKey: "agents:configure",
+      scope: { agentIds: [agentId] },
+    });
     const [chat] = await db
       .insert(issues)
       .values({
@@ -683,14 +675,12 @@ describe("owner-chat instruction authority", () => {
       .insert(agents)
       .values({ companyId: f.companyId, name: "Peer", status: "active" })
       .returning();
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId: f.companyId,
-        principalType: "agent",
-        principalId: f.agentId,
-        permissionKey: "agents:configure",
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId: f.companyId,
+      principalType: "agent",
+      principalId: f.agentId,
+      permissionKey: "agents:configure",
+    });
     await db
       .update(principalPermissionGrants)
       .set({ scope: { agentIds: [f.agentId, peer.id] } })
@@ -829,14 +819,12 @@ describe("owner-chat instruction authority", () => {
 
   it("still enforces explicit protected-change restrictions inside owner chat", async () => {
     const f = await seed();
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId: f.companyId,
-        principalType: "agent",
-        principalId: f.agentId,
-        permissionKey: "agents:suggest-changes",
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId: f.companyId,
+      principalType: "agent",
+      principalId: f.agentId,
+      permissionKey: "agents:suggest-changes",
+    });
     await expect(authorize(f)).rejects.toMatchObject({
       status: 403,
       details: { code: "reflection_coach_mutation_gate_required" },
@@ -844,15 +832,13 @@ describe("owner-chat instruction authority", () => {
     await db
       .delete(principalPermissionGrants)
       .where(eq(principalPermissionGrants.principalId, f.agentId));
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId: f.companyId,
-        principalType: "agent",
-        principalId: f.agentId,
-        permissionKey: "agents:configure",
-        scope: { agentIds: [randomUUID()] },
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId: f.companyId,
+      principalType: "agent",
+      principalId: f.agentId,
+      permissionKey: "agents:configure",
+      scope: { agentIds: [randomUUID()] },
+    });
     await expect(authorize(f)).rejects.toMatchObject({ status: 403 });
   });
 

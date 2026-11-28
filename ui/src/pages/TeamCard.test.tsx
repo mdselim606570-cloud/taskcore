@@ -22,7 +22,14 @@ function render(node: React.ReactNode) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  return { container, cleanup: () => { root.unmount(); container.remove(); }, root };
+  return {
+    container,
+    cleanup: () => {
+      root.unmount();
+      container.remove();
+    },
+    root,
+  };
 }
 
 describe("TeamCard", () => {

@@ -11,7 +11,10 @@ import {
   type Environment,
 } from "@taskcore/shared";
 import { ActiveAgentsPanel } from "@/components/ActiveAgentsPanel";
-import { AgentConfigForm, type CreateConfigValues } from "@/components/AgentConfigForm";
+import {
+  AgentConfigForm,
+  type CreateConfigValues,
+} from "@/components/AgentConfigForm";
 import { defaultCreateValues } from "@/components/agent-config-defaults";
 import {
   DraftInput,
@@ -29,7 +32,13 @@ import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   Select,
   SelectContent,
@@ -42,7 +51,8 @@ import { storybookAgents, storybookIssues } from "../fixtures/taskcoreData";
 
 const COMPANY_ID = "company-storybook";
 const now = new Date("2026-04-20T12:00:00.000Z");
-const recent = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000);
+const recent = (minutesAgo: number) =>
+  new Date(now.getTime() - minutesAgo * 60_000);
 
 function Section({
   eyebrow,
@@ -94,7 +104,8 @@ const agentManagementAgents: Agent[] = [
     role: "engineer",
     title: "Senior Product Engineer",
     reportsTo: "agent-cto",
-    capabilities: "Owns full-stack product changes, Storybook coverage, and local verification loops.",
+    capabilities:
+      "Owns full-stack product changes, Storybook coverage, and local verification loops.",
     adapterType: "codex_local",
     adapterConfig: {
       command: "codex",
@@ -107,7 +118,11 @@ const agentManagementAgents: Agent[] = [
       instructionsFilePath: "agents/codexcoder/AGENTS.md",
       extraArgs: ["--full-auto"],
       env: {
-        OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+        OPENAI_API_KEY: {
+          type: "secret_ref",
+          secretId: "secret-openai",
+          version: "latest",
+        },
         TASKCORE_TRACE: { type: "plain", value: "storybook" },
       } satisfies Record<string, EnvBinding>,
       timeoutSec: 7200,
@@ -134,7 +149,8 @@ const agentManagementAgents: Agent[] = [
     role: "qa",
     title: "QA Engineer",
     reportsTo: "agent-cto",
-    capabilities: "Runs targeted browser checks, release smoke tests, and visual Storybook reviews.",
+    capabilities:
+      "Runs targeted browser checks, release smoke tests, and visual Storybook reviews.",
     adapterType: "claude_local",
     adapterConfig: {
       command: "claude",
@@ -168,7 +184,8 @@ const agentManagementAgents: Agent[] = [
     role: "cto",
     title: "CTO",
     reportsTo: null,
-    capabilities: "Reviews engineering strategy, architecture risk, and high-impact implementation tradeoffs.",
+    capabilities:
+      "Reviews engineering strategy, architecture risk, and high-impact implementation tradeoffs.",
     adapterType: "codex_local",
     pauseReason: "manual",
     pausedAt: recent(18),
@@ -200,15 +217,24 @@ const agentManagementAgents: Agent[] = [
     role: "devops",
     title: "Runtime Operations Engineer",
     reportsTo: "agent-cto",
-    capabilities: "Monitors local runners, workspace services, and stuck-run recovery signals.",
+    capabilities:
+      "Monitors local runners, workspace services, and stuck-run recovery signals.",
     adapterType: "http",
     pauseReason: null,
     pausedAt: null,
     adapterConfig: {
       webhookUrl: "https://ops.internal.example/heartbeat",
-      payloadTemplateJson: JSON.stringify({ channel: "taskcore-storybook", priority: "normal" }, null, 2),
+      payloadTemplateJson: JSON.stringify(
+        { channel: "taskcore-storybook", priority: "normal" },
+        null,
+        2,
+      ),
       env: {
-        OPS_WEBHOOK_TOKEN: { type: "secret_ref", secretId: "secret-ops-webhook", version: 3 },
+        OPS_WEBHOOK_TOKEN: {
+          type: "secret_ref",
+          secretId: "secret-ops-webhook",
+          version: 3,
+        },
       } satisfies Record<string, EnvBinding>,
     },
     runtimeConfig: {
@@ -245,84 +271,86 @@ const runtimeState: AgentRuntimeState = {
   totalOutputTokens: 42_900,
   totalCachedInputTokens: 113_200,
   totalCostCents: 4320,
-  lastError: "Previous run lost its Storybook Vite websocket after a local server restart.",
+  lastError:
+    "Previous run lost its Storybook Vite websocket after a local server restart.",
   createdAt: recent(8_000),
   updatedAt: recent(2),
 };
 
 const storybookSecrets: CompanySecret[] = [
-	  {
-	    id: "secret-openai",
-	    companyId: COMPANY_ID,
-	    scope: "company",
-	    ownerUserId: null,
-	    userSecretDefinitionId: null,
-	    key: "openai-api-key",
-	    name: "OPENAI_API_KEY",
-	    provider: "local_encrypted",
-	    status: "active",
-	    managedMode: "taskcore_managed",
-	    externalRef: null,
-	    providerConfigId: null,
-	    providerMetadata: null,
-	    latestVersion: 5,
-	    description: "Primary coding model key for local Codex agents.",
-	    lastResolvedAt: recent(600),
-	    lastRotatedAt: recent(21_000),
-	    deletedAt: null,
-	    createdByAgentId: null,
-	    createdByUserId: "user-board",
-	    createdAt: recent(21_000),
+  {
+    id: "secret-openai",
+    companyId: COMPANY_ID,
+    scope: "company",
+    ownerUserId: null,
+    userSecretDefinitionId: null,
+    key: "openai-api-key",
+    name: "OPENAI_API_KEY",
+    provider: "local_encrypted",
+    status: "active",
+    managedMode: "taskcore_managed",
+    externalRef: null,
+    providerConfigId: null,
+    providerMetadata: null,
+    latestVersion: 5,
+    description: "Primary coding model key for local Codex agents.",
+    lastResolvedAt: recent(600),
+    lastRotatedAt: recent(21_000),
+    deletedAt: null,
+    createdByAgentId: null,
+    createdByUserId: "user-board",
+    createdAt: recent(21_000),
     updatedAt: recent(400),
   },
-	  {
-	    id: "secret-ops-webhook",
-	    companyId: COMPANY_ID,
-	    scope: "company",
-	    ownerUserId: null,
-	    userSecretDefinitionId: null,
-	    key: "ops-webhook-token",
-	    name: "OPS_WEBHOOK_TOKEN",
-	    provider: "local_encrypted",
-	    status: "active",
-	    managedMode: "taskcore_managed",
-	    externalRef: null,
-	    providerConfigId: null,
-	    providerMetadata: null,
-	    latestVersion: 3,
-	    description: "Webhook token for runtime observability callbacks.",
-	    lastResolvedAt: recent(120),
-	    lastRotatedAt: recent(12_000),
-	    deletedAt: null,
-	    createdByAgentId: "agent-cto",
+  {
+    id: "secret-ops-webhook",
+    companyId: COMPANY_ID,
+    scope: "company",
+    ownerUserId: null,
+    userSecretDefinitionId: null,
+    key: "ops-webhook-token",
+    name: "OPS_WEBHOOK_TOKEN",
+    provider: "local_encrypted",
+    status: "active",
+    managedMode: "taskcore_managed",
+    externalRef: null,
+    providerConfigId: null,
+    providerMetadata: null,
+    latestVersion: 3,
+    description: "Webhook token for runtime observability callbacks.",
+    lastResolvedAt: recent(120),
+    lastRotatedAt: recent(12_000),
+    deletedAt: null,
+    createdByAgentId: "agent-cto",
     createdByUserId: null,
     createdAt: recent(12_000),
-	    updatedAt: recent(80),
-	  },
-	  {
-	    id: "secret-prod-database",
-	    companyId: COMPANY_ID,
-	    scope: "company",
-	    ownerUserId: null,
-	    userSecretDefinitionId: null,
-	    key: "/taskcore-cloud/prod/database/url",
-	    name: "/taskcore-cloud/prod/database/url",
-	    provider: "local_encrypted",
-	    status: "active",
-	    managedMode: "taskcore_managed",
-	    externalRef: null,
-	    providerConfigId: null,
-	    providerMetadata: null,
-	    latestVersion: 2,
-	    description: "Production database URL grouped under its secret folder path.",
-	    lastResolvedAt: recent(30),
-	    lastRotatedAt: recent(8_000),
-	    deletedAt: null,
-	    createdByAgentId: "agent-cto",
-	    createdByUserId: null,
-	    createdAt: recent(8_000),
-	    updatedAt: recent(30),
-	  },
+    updatedAt: recent(80),
+  },
+  {
+    id: "secret-prod-database",
+    companyId: COMPANY_ID,
+    scope: "company",
+    ownerUserId: null,
+    userSecretDefinitionId: null,
+    key: "/taskcore-cloud/prod/database/url",
+    name: "/taskcore-cloud/prod/database/url",
+    provider: "local_encrypted",
+    status: "active",
+    managedMode: "taskcore_managed",
+    externalRef: null,
+    providerConfigId: null,
+    providerMetadata: null,
+    latestVersion: 2,
+    description:
+      "Production database URL grouped under its secret folder path.",
+    lastResolvedAt: recent(30),
+    lastRotatedAt: recent(8_000),
+    deletedAt: null,
+    createdByAgentId: "agent-cto",
+    createdByUserId: null,
+    createdAt: recent(8_000),
+    updatedAt: recent(30),
+  },
 ];
 
 const adapterFixtures: AdapterInfo[] = [
@@ -451,31 +479,58 @@ const liveRuns: LiveRunForIssue[] = [
 function StorybookQueryFixtures({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
-  queryClient.setQueryData(queryKeys.agents.list(COMPANY_ID), agentManagementAgents);
-  queryClient.setQueryData(queryKeys.secrets.list(COMPANY_ID), storybookSecrets);
+  queryClient.setQueryData(
+    queryKeys.agents.list(COMPANY_ID),
+    agentManagementAgents,
+  );
+  queryClient.setQueryData(
+    queryKeys.secrets.list(COMPANY_ID),
+    storybookSecrets,
+  );
   queryClient.setQueryData(queryKeys.adapters.all, adapterFixtures);
   queryClient.setQueryData(queryKeys.issues.list(COMPANY_ID), storybookIssues);
-  queryClient.setQueryData([...queryKeys.issues.list(COMPANY_ID), "with-routine-executions"], storybookIssues);
-  queryClient.setQueryData([...queryKeys.liveRuns(COMPANY_ID), "dashboard", { minRunCount: 4, fetchLimit: undefined }], liveRuns);
+  queryClient.setQueryData(
+    [...queryKeys.issues.list(COMPANY_ID), "with-routine-executions"],
+    storybookIssues,
+  );
+  queryClient.setQueryData(
+    [
+      ...queryKeys.liveRuns(COMPANY_ID),
+      "dashboard",
+      { minRunCount: 4, fetchLimit: undefined },
+    ],
+    liveRuns,
+  );
   for (const issue of storybookIssues) {
     queryClient.setQueryData(queryKeys.issues.detail(issue.id), issue);
   }
-  queryClient.setQueryData(queryKeys.instance.generalSettings, { censorUsernameInLogs: false });
-  queryClient.setQueryData(queryKeys.agents.adapterModels(COMPANY_ID, "codex_local"), [
-    { id: "gpt-5.4", label: "GPT-5.4" },
-    { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
-    { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-  ]);
-  queryClient.setQueryData(queryKeys.agents.detectModel(COMPANY_ID, "codex_local"), {
-    model: "gpt-5.4",
-    provider: "openai",
-    source: "config",
-    candidates: ["gpt-5.4", "gpt-5.4-mini"],
+  queryClient.setQueryData(queryKeys.instance.generalSettings, {
+    censorUsernameInLogs: false,
   });
-  queryClient.setQueryData(queryKeys.agents.adapterModels(COMPANY_ID, "claude_local"), [
-    { id: "claude-sonnet-4.5", label: "Claude Sonnet 4.5" },
-    { id: "claude-opus-4.1", label: "Claude Opus 4.1" },
-  ]);
+  queryClient.setQueryData(
+    queryKeys.agents.adapterModels(COMPANY_ID, "codex_local"),
+    [
+      { id: "gpt-5.4", label: "GPT-5.4" },
+      { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
+      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
+    ],
+  );
+  queryClient.setQueryData(
+    queryKeys.agents.detectModel(COMPANY_ID, "codex_local"),
+    {
+      model: "gpt-5.4",
+      provider: "openai",
+      source: "config",
+      candidates: ["gpt-5.4", "gpt-5.4-mini"],
+    },
+  );
+  queryClient.setQueryData(
+    queryKeys.agents.adapterModels(COMPANY_ID, "claude_local"),
+    [
+      { id: "claude-sonnet-4.5", label: "Claude Sonnet 4.5" },
+      { id: "claude-opus-4.1", label: "Claude Opus 4.1" },
+    ],
+  );
 
   return children;
 }
@@ -493,7 +548,11 @@ function AgentConfigFormStory() {
       "You are {{ agent.name }}. Read the assigned issue, make a small verified change, and update the task.",
     extraArgs: "--full-auto, --search",
     envBindings: {
-      OPENAI_API_KEY: { type: "secret_ref", secretId: "secret-openai", version: "latest" },
+      OPENAI_API_KEY: {
+        type: "secret_ref",
+        secretId: "secret-openai",
+        version: "latest",
+      },
       TASKCORE_TRACE: { type: "plain", value: "storybook" },
     },
     runtimeServicesJson: JSON.stringify(
@@ -553,7 +612,9 @@ function IconPickerMatrix() {
       <Card className="shadow-none">
         <CardHeader>
           <CardTitle>Selected identity</CardTitle>
-          <CardDescription>The real picker trigger updates the selected fixture state.</CardDescription>
+          <CardDescription>
+            The real picker trigger updates the selected fixture state.
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center gap-3 rounded-lg border border-border bg-background/70 p-4">
@@ -562,7 +623,9 @@ function IconPickerMatrix() {
             </div>
             <div>
               <div className="text-sm font-medium">StorybookEngineer</div>
-              <div className="font-mono text-xs text-muted-foreground">{selectedIcon}</div>
+              <div className="font-mono text-xs text-muted-foreground">
+                {selectedIcon}
+              </div>
             </div>
           </div>
           <AgentIconPicker value={selectedIcon} onChange={setSelectedIcon}>
@@ -584,7 +647,8 @@ function IconPickerMatrix() {
               onClick={() => setSelectedIcon(name)}
               className={cn(
                 "flex h-10 w-10 items-center justify-center rounded-lg border border-border transition-colors hover:bg-accent",
-                selectedIcon === name && "border-primary bg-primary/10 text-primary ring-1 ring-primary",
+                selectedIcon === name &&
+                  "border-primary bg-primary/10 text-primary ring-1 ring-primary",
               )}
             >
               <AgentIcon icon={name} className="h-4 w-4" />
@@ -608,7 +672,8 @@ function AgentActionsMatrix() {
     <div className="grid gap-4 xl:grid-cols-4">
       {actionAgents.map((agent) => {
         const paused = agent.status === "paused";
-        const runDisabled = agent.status === "running" || agent.status === "paused";
+        const runDisabled =
+          agent.status === "running" || agent.status === "paused";
         const restartDisabled = agent.status === "paused";
 
         return (
@@ -624,7 +689,11 @@ function AgentActionsMatrix() {
                     <CardDescription>{agent.title}</CardDescription>
                   </div>
                 </div>
-                <Badge variant={agent.status === "error" ? "destructive" : "outline"}>{agent.status}</Badge>
+                <Badge
+                  variant={agent.status === "error" ? "destructive" : "outline"}
+                >
+                  {agent.status}
+                </Badge>
               </div>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
@@ -659,12 +728,22 @@ function ConfigPrimitivesStory() {
   const [textValue, setTextValue] = useState("gpt-5.4");
   const [selectValue, setSelectValue] = useState("git_worktree");
   const [toggleValue, setToggleValue] = useState(true);
-  const [jsonValue, setJsonValue] = useState(JSON.stringify({
-    runtimeServices: [
-      { name: "api", command: "pnpm dev:once", healthUrl: "http://localhost:3100/api/health" },
-    ],
-    env: { TASKCORE_BIND: "lan" },
-  }, null, 2));
+  const [jsonValue, setJsonValue] = useState(
+    JSON.stringify(
+      {
+        runtimeServices: [
+          {
+            name: "api",
+            command: "pnpm dev:once",
+            healthUrl: "http://localhost:3100/api/health",
+          },
+        ],
+        env: { TASKCORE_BIND: "lan" },
+      },
+      null,
+      2,
+    ),
+  );
 
   return (
     <div className="grid gap-5 lg:grid-cols-2">
@@ -720,11 +799,14 @@ function AgentManagementStories() {
             <div className="flex flex-wrap items-start justify-between gap-5">
               <div>
                 <div className="taskcore-story__label">Agent management</div>
-                <h1 className="mt-2 text-3xl font-semibold tracking-tight">Agent details, controls, and config surfaces</h1>
+                <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+                  Agent details, controls, and config surfaces
+                </h1>
                 <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-                  Management stories exercise the dense pieces of the agent lifecycle: status detail panels,
-                  adapter configuration, icon identity, run controls, live-agent cards, and the config-field primitives
-                  used inside the form.
+                  Management stories exercise the dense pieces of the agent
+                  lifecycle: status detail panels, adapter configuration, icon
+                  identity, run controls, live-agent cards, and the config-field
+                  primitives used inside the form.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -735,22 +817,33 @@ function AgentManagementStories() {
             </div>
           </section>
 
-          <Section eyebrow="AgentProperties" title="Full detail panel with runtime and reporting data">
+          <Section
+            eyebrow="AgentProperties"
+            title="Full detail panel with runtime and reporting data"
+          >
             <div className="grid gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
               <Card className="shadow-none">
                 <CardHeader>
                   <div className="flex items-start gap-3">
                     <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-accent/40">
-                      <AgentIcon icon={agentManagementAgents[0]!.icon} className="h-5 w-5" />
+                      <AgentIcon
+                        icon={agentManagementAgents[0]!.icon}
+                        className="h-5 w-5"
+                      />
                     </span>
                     <div>
                       <CardTitle>{agentManagementAgents[0]!.name}</CardTitle>
-                      <CardDescription>{agentManagementAgents[0]!.capabilities}</CardDescription>
+                      <CardDescription>
+                        {agentManagementAgents[0]!.capabilities}
+                      </CardDescription>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <AgentProperties agent={agentManagementAgents[0]!} runtimeState={runtimeState} />
+                  <AgentProperties
+                    agent={agentManagementAgents[0]!}
+                    runtimeState={runtimeState}
+                  />
                 </CardContent>
               </Card>
               <div className="rounded-xl border border-border bg-background/70 p-5">
@@ -762,52 +855,90 @@ function AgentManagementStories() {
                 <div className="grid gap-3 text-sm md:grid-cols-2">
                   <div className="rounded-lg border border-border p-3">
                     <div className="text-xs text-muted-foreground">Budget</div>
-                    <div className="mt-1 font-mono">${(agentManagementAgents[0]!.budgetMonthlyCents / 100).toFixed(0)} / month</div>
-                  </div>
-                  <div className="rounded-lg border border-border p-3">
-                    <div className="text-xs text-muted-foreground">Spent</div>
-                    <div className="mt-1 font-mono">${(agentManagementAgents[0]!.spentMonthlyCents / 100).toFixed(0)}</div>
-                  </div>
-                  <div className="rounded-lg border border-border p-3">
-                    <div className="text-xs text-muted-foreground">Instructions</div>
-                    <div className="mt-1 break-all font-mono text-xs">
-                      {String(agentManagementAgents[0]!.adapterConfig.instructionsFilePath)}
+                    <div className="mt-1 font-mono">
+                      $
+                      {(
+                        agentManagementAgents[0]!.budgetMonthlyCents / 100
+                      ).toFixed(0)}{" "}
+                      / month
                     </div>
                   </div>
                   <div className="rounded-lg border border-border p-3">
-                    <div className="text-xs text-muted-foreground">Runtime policy</div>
-                    <div className="mt-1 font-mono text-xs">heartbeat / 900s / max 2</div>
+                    <div className="text-xs text-muted-foreground">Spent</div>
+                    <div className="mt-1 font-mono">
+                      $
+                      {(
+                        agentManagementAgents[0]!.spentMonthlyCents / 100
+                      ).toFixed(0)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      Instructions
+                    </div>
+                    <div className="mt-1 break-all font-mono text-xs">
+                      {String(
+                        agentManagementAgents[0]!.adapterConfig
+                          .instructionsFilePath,
+                      )}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      Runtime policy
+                    </div>
+                    <div className="mt-1 font-mono text-xs">
+                      heartbeat / 900s / max 2
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </Section>
 
-          <Section eyebrow="AgentConfigForm" title="Adapter selection, runtime config, and env vars">
+          <Section
+            eyebrow="AgentConfigForm"
+            title="Adapter selection, runtime config, and env vars"
+          >
             <div className="max-w-4xl">
               <AgentConfigFormStory />
             </div>
           </Section>
 
-          <Section eyebrow="Agent Secrets tab" title="Searchable API-access secret bindings">
+          <Section
+            eyebrow="Agent Secrets tab"
+            title="Searchable API-access secret bindings"
+          >
             <div className="max-w-4xl">
               <AgentSecretsFormStory />
             </div>
           </Section>
 
-          <Section eyebrow="AgentIconPicker" title="Available icon grid with selected state">
+          <Section
+            eyebrow="AgentIconPicker"
+            title="Available icon grid with selected state"
+          >
             <IconPickerMatrix />
           </Section>
 
-          <Section eyebrow="AgentActionButtons" title="Pause, resume, restart, edit, and run actions by state">
+          <Section
+            eyebrow="AgentActionButtons"
+            title="Pause, resume, restart, edit, and run actions by state"
+          >
             <AgentActionsMatrix />
           </Section>
 
-          <Section eyebrow="ActiveAgentsPanel" title="Mixed live, queued, succeeded, and failed agent runs">
+          <Section
+            eyebrow="ActiveAgentsPanel"
+            title="Mixed live, queued, succeeded, and failed agent runs"
+          >
             <ActiveAgentsPanel companyId={COMPANY_ID} />
           </Section>
 
-          <Section eyebrow="agent-config-primitives" title="Individual text, select, toggle, and JSON field types">
+          <Section
+            eyebrow="agent-config-primitives"
+            title="Individual text, select, toggle, and JSON field types"
+          >
             <ConfigPrimitivesStory />
           </Section>
 
@@ -842,7 +973,8 @@ export const ManagementMatrix: Story = {};
 const managedKubernetesEnvironment: Environment = {
   id: "env-k8s-storybook",
   name: "Kubernetes Sandbox",
-  description: "Managed Kubernetes sandbox environment for hosted tenant execution.",
+  description:
+    "Managed Kubernetes sandbox environment for hosted tenant execution.",
   driver: "sandbox",
   status: "active",
   config: {
@@ -867,8 +999,14 @@ function ForcedKubernetesFixtures({
 }) {
   const queryClient = useQueryClient();
 
-  queryClient.setQueryData(queryKeys.agents.list(COMPANY_ID), agentManagementAgents);
-  queryClient.setQueryData(queryKeys.secrets.list(COMPANY_ID), storybookSecrets);
+  queryClient.setQueryData(
+    queryKeys.agents.list(COMPANY_ID),
+    agentManagementAgents,
+  );
+  queryClient.setQueryData(
+    queryKeys.secrets.list(COMPANY_ID),
+    storybookSecrets,
+  );
   queryClient.setQueryData(queryKeys.adapters.all, adapterFixtures);
   // The instance-level execution policy that forces all agent execution onto
   // the managed Kubernetes sandbox (TASKCORE_EXECUTION_MODE=kubernetes).
@@ -876,16 +1014,26 @@ function ForcedKubernetesFixtures({
     censorUsernameInLogs: false,
     executionMode: "kubernetes",
   });
-  queryClient.setQueryData(queryKeys.environments.list(COMPANY_ID), environmentFixtures);
-  queryClient.setQueryData(queryKeys.agents.adapterModels(COMPANY_ID, "codex_local"), [
-    { id: "gpt-5.4", label: "GPT-5.4" },
-    { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
-  ]);
+  queryClient.setQueryData(
+    queryKeys.environments.list(COMPANY_ID),
+    environmentFixtures,
+  );
+  queryClient.setQueryData(
+    queryKeys.agents.adapterModels(COMPANY_ID, "codex_local"),
+    [
+      { id: "gpt-5.4", label: "GPT-5.4" },
+      { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
+    ],
+  );
 
   return children;
 }
 
-function ForcedKubernetesStory({ environmentFixtures }: { environmentFixtures: Environment[] }) {
+function ForcedKubernetesStory({
+  environmentFixtures,
+}: {
+  environmentFixtures: Environment[];
+}) {
   return (
     <ForcedKubernetesFixtures environmentFixtures={environmentFixtures}>
       <div className="min-h-screen bg-background text-foreground">
@@ -910,7 +1058,11 @@ function ForcedKubernetesStory({ environmentFixtures }: { environmentFixtures: E
  * environment read-only (no local/SSH picker).
  */
 export const ForcedKubernetesExecution: Story = {
-  render: () => <ForcedKubernetesStory environmentFixtures={[managedKubernetesEnvironment]} />,
+  render: () => (
+    <ForcedKubernetesStory
+      environmentFixtures={[managedKubernetesEnvironment]}
+    />
+  ),
 };
 
 /**

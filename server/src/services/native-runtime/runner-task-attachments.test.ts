@@ -50,49 +50,41 @@ describe("Dot assigned-task attachment reading", () => {
       agentId = randomUUID(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Files",
-        issuePrefix: `F${companyId.slice(0, 6)}`,
-      });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Dot",
-        status: "active",
-        adapterType: "taskcore_runner",
-        adapterConfig: {
-          provider: "openai_dot",
-          dotAttachmentAccess: enabled,
-          dotWorkspaceAccess: false,
-        },
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "Inspect file",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        runtimeMode: "native",
-        nativeIssueId: issueId,
-        invocationSource: "assignment",
-        triggerDetail: "system",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Files",
+      issuePrefix: `F${companyId.slice(0, 6)}`,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Dot",
+      status: "active",
+      adapterType: "taskcore_runner",
+      adapterConfig: {
+        provider: "openai_dot",
+        dotAttachmentAccess: enabled,
+        dotWorkspaceAccess: false,
+      },
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "Inspect file",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      runtimeMode: "native",
+      nativeIssueId: issueId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      contextSnapshot: { issueId },
+    });
     await db
       .update(issues)
       .set({ executionRunId: runId })
@@ -440,17 +432,15 @@ describe("Dot assigned-task attachment reading", () => {
       "synthetic-test-key-not-a-live-credential",
     );
     vi.stubEnv("TASKCORE_API_URL", "http://127.0.0.1:3217");
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(f.body, {
-          status: 206,
-          headers: {
-            "Content-Type": "text/plain",
-            "Content-Range": `bytes 0-${f.body.length - 1}/${f.body.length}`,
-          },
-        }),
-      );
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(f.body, {
+        status: 206,
+        headers: {
+          "Content-Type": "text/plain",
+          "Content-Range": `bytes 0-${f.body.length - 1}/${f.body.length}`,
+        },
+      }),
+    );
     vi.stubGlobal("fetch", fetch);
     const operation = runnerApiCatalog().find(
       (o) => o.method === "GET" && o.path === "/api/assets/{assetId}/content",

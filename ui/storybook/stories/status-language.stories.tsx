@@ -1,11 +1,24 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { AGENT_STATUSES, ISSUE_PRIORITIES, ISSUE_STATUSES } from "@taskcore/shared";
+import {
+  AGENT_STATUSES,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+} from "@taskcore/shared";
 import type {
   IssueBlockerAttention,
   IssueRelationIssueSummary,
 } from "@taskcore/shared";
-import { Bot, CheckCircle2, Clock3, DollarSign, FolderKanban, Inbox, MessageSquare, Users } from "lucide-react";
+import {
+  Bot,
+  CheckCircle2,
+  Clock3,
+  DollarSign,
+  FolderKanban,
+  Inbox,
+  MessageSquare,
+  Users,
+} from "lucide-react";
 import { CopyText } from "@/components/CopyText";
 import { EmptyState } from "@/components/EmptyState";
 import { Identity } from "@/components/Identity";
@@ -16,7 +29,13 @@ import { PriorityIcon } from "@/components/PriorityIcon";
 import { QuotaBar } from "@/components/QuotaBar";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusIcon } from "@/components/StatusIcon";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { createIssue } from "../fixtures/taskcoreData";
 
 function Section({
@@ -48,7 +67,8 @@ type CoveredBlockedCell = {
 };
 
 function attention(
-  partial: Partial<IssueBlockerAttention> & Pick<IssueBlockerAttention, "state" | "reason">,
+  partial: Partial<IssueBlockerAttention> &
+    Pick<IssueBlockerAttention, "state" | "reason">,
 ): IssueBlockerAttention {
   return {
     state: partial.state,
@@ -58,7 +78,8 @@ function attention(
     stalledBlockerCount: partial.stalledBlockerCount ?? 0,
     attentionBlockerCount: partial.attentionBlockerCount ?? 0,
     sampleBlockerIdentifier: partial.sampleBlockerIdentifier ?? null,
-    sampleStalledBlockerIdentifier: partial.sampleStalledBlockerIdentifier ?? null,
+    sampleStalledBlockerIdentifier:
+      partial.sampleStalledBlockerIdentifier ?? null,
   };
 }
 
@@ -201,7 +222,8 @@ const coveredBlockedIssue = createIssue({
 });
 
 function summaryBlocker(
-  partial: Partial<IssueRelationIssueSummary> & Pick<IssueRelationIssueSummary, "id" | "title" | "status">,
+  partial: Partial<IssueRelationIssueSummary> &
+    Pick<IssueRelationIssueSummary, "id" | "title" | "status">,
 ): IssueRelationIssueSummary {
   return {
     id: partial.id,
@@ -216,9 +238,7 @@ function summaryBlocker(
 }
 
 type BlockedNoticeStateLabel =
-  | "Default covered"
-  | "Stalled (single leaf)"
-  | "Stalled (multiple leaves)";
+  "Default covered" | "Stalled (single leaf)" | "Stalled (multiple leaves)";
 
 type BlockedNoticeFixture = {
   label: BlockedNoticeStateLabel;
@@ -270,7 +290,8 @@ const blockedNoticeFixtures: BlockedNoticeFixture[] = [
   },
   {
     label: "Stalled (single leaf)",
-    caption: "Chain stalled on one leaf review — copy names the leaf and shows the chip strip.",
+    caption:
+      "Chain stalled on one leaf review — copy names the leaf and shows the chip strip.",
     blockers: [
       summaryBlocker({
         id: "issue-stalled-parent-single",
@@ -291,7 +312,8 @@ const blockedNoticeFixtures: BlockedNoticeFixture[] = [
   },
   {
     label: "Stalled (multiple leaves)",
-    caption: "Multiple stalled reviews — body uses plural agreement (\"reviews\"/\"them\") to match the chip strip.",
+    caption:
+      'Multiple stalled reviews — body uses plural agreement ("reviews"/"them") to match the chip strip.',
     blockers: [
       summaryBlocker({
         id: "issue-stalled-parent-multi-a",
@@ -338,7 +360,11 @@ function BlockedNoticeSurface({
             {size} · {mode}
           </span>
         </div>
-        <div className={isMobile ? "max-w-[358px] px-3 py-3" : "min-w-[620px] px-4 py-3"}>
+        <div
+          className={
+            isMobile ? "max-w-[358px] px-3 py-3" : "min-w-[620px] px-4 py-3"
+          }
+        >
           <IssueBlockedNotice
             issueStatus="blocked"
             blockers={fixture.blockers}
@@ -351,7 +377,13 @@ function BlockedNoticeSurface({
   );
 }
 
-function CoveredBlockedSurface({ mode, size }: { mode: "light" | "dark"; size: "desktop" | "mobile" }) {
+function CoveredBlockedSurface({
+  mode,
+  size,
+}: {
+  mode: "light" | "dark";
+  size: "desktop" | "mobile";
+}) {
   const isDark = mode === "dark";
   const isMobile = size === "mobile";
 
@@ -381,10 +413,13 @@ function StatusLanguage() {
       <main className="taskcore-story__inner space-y-6">
         <section className="taskcore-story__frame p-6">
           <div className="taskcore-story__label">Language</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Status, priority, identity, and metrics</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+            Status, priority, identity, and metrics
+          </h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-            These components carry the operational vocabulary of the board: who is acting, what state work is in,
-            how urgent it is, and whether capacity or spend needs attention.
+            These components carry the operational vocabulary of the board: who
+            is acting, what state work is in, how urgent it is, and whether
+            capacity or spend needs attention.
           </p>
         </section>
 
@@ -393,7 +428,9 @@ function StatusLanguage() {
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Issue statuses</CardTitle>
-                <CardDescription>Every task transition state in the V1 issue lifecycle.</CardDescription>
+                <CardDescription>
+                  Every task transition state in the V1 issue lifecycle.
+                </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap gap-2">
                 {ISSUE_STATUSES.map((status) => (
@@ -404,7 +441,10 @@ function StatusLanguage() {
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Agent statuses</CardTitle>
-                <CardDescription>Runtime and governance states shown in org, sidebar, and detail surfaces.</CardDescription>
+                <CardDescription>
+                  Runtime and governance states shown in org, sidebar, and
+                  detail surfaces.
+                </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap gap-2">
                 {AGENT_STATUSES.map((status) => (
@@ -415,7 +455,10 @@ function StatusLanguage() {
           </div>
         </Section>
 
-        <Section eyebrow="Covered blocked" title="Blocked attention state matrix">
+        <Section
+          eyebrow="Covered blocked"
+          title="Blocked attention state matrix"
+        >
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {coveredBlockedMatrix.map((item) => (
               <div
@@ -425,9 +468,14 @@ function StatusLanguage() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium">{item.label}</div>
-                    <div className="mt-1 text-xs text-muted-foreground">{item.expectedVisual}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {item.expectedVisual}
+                    </div>
                   </div>
-                  <StatusIcon status={item.status} blockerAttention={item.blockerAttention} />
+                  <StatusIcon
+                    status={item.status}
+                    blockerAttention={item.blockerAttention}
+                  />
                 </div>
                 <div className="mt-4 rounded-md bg-muted/45 px-2.5 py-2 font-mono text-[11px] leading-5 text-muted-foreground">
                   {item.expectedCopy}
@@ -436,13 +484,17 @@ function StatusLanguage() {
             ))}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            Tooltip and aria-label copy begin with "Blocked · " for every cell after the first. Covered cells show a cyan
-            ring with a small dot, stalled-review cells show an amber ring with a centered dot, and the needs-attention
-            cells retain the solid red ring.
+            Tooltip and aria-label copy begin with "Blocked · " for every cell
+            after the first. Covered cells show a cyan ring with a small dot,
+            stalled-review cells show an amber ring with a centered dot, and the
+            needs-attention cells retain the solid red ring.
           </p>
         </Section>
 
-        <Section eyebrow="Covered blocked" title="IssueRow desktop and mobile surfaces">
+        <Section
+          eyebrow="Covered blocked"
+          title="IssueRow desktop and mobile surfaces"
+        >
           <div className="grid gap-4 xl:grid-cols-2">
             <CoveredBlockedSurface mode="light" size="desktop" />
             <CoveredBlockedSurface mode="dark" size="desktop" />
@@ -451,43 +503,80 @@ function StatusLanguage() {
           </div>
         </Section>
 
-        <Section eyebrow="Covered blocked" title="IssueBlockedNotice in chat thread">
+        <Section
+          eyebrow="Covered blocked"
+          title="IssueBlockedNotice in chat thread"
+        >
           <div className="space-y-5">
             {blockedNoticeFixtures.map((fixture) => (
               <div key={fixture.label} className="grid gap-4 xl:grid-cols-2">
-                <BlockedNoticeSurface mode="light" size="desktop" fixture={fixture} />
-                <BlockedNoticeSurface mode="dark" size="desktop" fixture={fixture} />
-                <BlockedNoticeSurface mode="light" size="mobile" fixture={fixture} />
-                <BlockedNoticeSurface mode="dark" size="mobile" fixture={fixture} />
+                <BlockedNoticeSurface
+                  mode="light"
+                  size="desktop"
+                  fixture={fixture}
+                />
+                <BlockedNoticeSurface
+                  mode="dark"
+                  size="desktop"
+                  fixture={fixture}
+                />
+                <BlockedNoticeSurface
+                  mode="light"
+                  size="mobile"
+                  fixture={fixture}
+                />
+                <BlockedNoticeSurface
+                  mode="dark"
+                  size="mobile"
+                  fixture={fixture}
+                />
               </div>
             ))}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            Stalled-state copy switches to "stalled in review without a clear next step" and adds a "Stalled in review"
-            chip strip beneath the regular blocker chips. The trailing imperative pluralizes when multiple stalled
-            leaves are surfaced ("reviews"/"them") to match the chip strip.
+            Stalled-state copy switches to "stalled in review without a clear
+            next step" and adds a "Stalled in review" chip strip beneath the
+            regular blocker chips. The trailing imperative pluralizes when
+            multiple stalled leaves are surfaced ("reviews"/"them") to match the
+            chip strip.
           </p>
         </Section>
 
-
-        <Section eyebrow="Priority" title="Static labels and editable popover trigger">
+        <Section
+          eyebrow="Priority"
+          title="Static labels and editable popover trigger"
+        >
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="grid gap-3 sm:grid-cols-2">
               {ISSUE_PRIORITIES.map((item) => (
-                <div key={item} className="flex items-center justify-between rounded-lg border border-border bg-background/70 p-4">
+                <div
+                  key={item}
+                  className="flex items-center justify-between rounded-lg border border-border bg-background/70 p-4"
+                >
                   <PriorityIcon priority={item} showLabel />
-                  <span className="font-mono text-xs text-muted-foreground">{item}</span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {item}
+                  </span>
                 </div>
               ))}
             </div>
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Editable priority</CardTitle>
-                <CardDescription>Click the control to inspect the same popover used in issue rows.</CardDescription>
+                <CardDescription>
+                  Click the control to inspect the same popover used in issue
+                  rows.
+                </CardDescription>
               </CardHeader>
               <CardContent>
-                <PriorityIcon priority={priority} onChange={setPriority} showLabel />
-                <div className="mt-3 text-xs text-muted-foreground">Current value: {priority}</div>
+                <PriorityIcon
+                  priority={priority}
+                  onChange={setPriority}
+                  showLabel
+                />
+                <div className="mt-3 text-xs text-muted-foreground">
+                  Current value: {priority}
+                </div>
               </CardContent>
             </Card>
           </div>
@@ -524,34 +613,70 @@ function StatusLanguage() {
                 <CardTitle>Long label</CardTitle>
               </CardHeader>
               <CardContent className="max-w-[220px]">
-                <Identity name="Senior Product Engineering Reviewer" size="lg" />
+                <Identity
+                  name="Senior Product Engineering Reviewer"
+                  size="lg"
+                />
               </CardContent>
             </Card>
           </div>
         </Section>
 
-        <Section eyebrow="Dashboard" title="Metrics, quota bars, empty states, and copy affordances">
+        <Section
+          eyebrow="Dashboard"
+          title="Metrics, quota bars, empty states, and copy affordances"
+        >
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <MetricCard icon={Users} value={8} label="Active agents" description="3 running right now" to="/agents/active" />
-              <MetricCard icon={FolderKanban} value={27} label="Open issues" description="5 in review" to="/issues" />
-              <MetricCard icon={DollarSign} value="$675" label="MTD spend" description="27% of budget" to="/costs" />
-              <MetricCard icon={Clock3} value="14m" label="P95 run age" description="last 24 hours" />
+              <MetricCard
+                icon={Users}
+                value={8}
+                label="Active agents"
+                description="3 running right now"
+                to="/agents/active"
+              />
+              <MetricCard
+                icon={FolderKanban}
+                value={27}
+                label="Open issues"
+                description="5 in review"
+                to="/issues"
+              />
+              <MetricCard
+                icon={DollarSign}
+                value="$675"
+                label="MTD spend"
+                description="27% of budget"
+                to="/costs"
+              />
+              <MetricCard
+                icon={Clock3}
+                value="14m"
+                label="P95 run age"
+                description="last 24 hours"
+              />
             </div>
 
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Copyable identifiers</CardTitle>
-                <CardDescription>Click values to exercise the status tooltip.</CardDescription>
+                <CardDescription>
+                  Click values to exercise the status tooltip.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">Issue</span>
-                  <CopyText text="PAP-1641" className="font-mono">PAP-1641</CopyText>
+                  <CopyText text="PAP-1641" className="font-mono">
+                    PAP-1641
+                  </CopyText>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">Run</span>
-                  <CopyText text="49442f05-f1c1-45c5-88d3-1e5b871dbb8b" className="font-mono">
+                  <CopyText
+                    text="49442f05-f1c1-45c5-88d3-1e5b871dbb8b"
+                    className="font-mono"
+                  >
                     49442f05
                   </CopyText>
                 </div>
@@ -563,22 +688,47 @@ function StatusLanguage() {
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Quota thresholds</CardTitle>
-                <CardDescription>Green, warning, and hard-stop-adjacent progress treatments.</CardDescription>
+                <CardDescription>
+                  Green, warning, and hard-stop-adjacent progress treatments.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
-                <QuotaBar label="Company budget" percentUsed={27} leftLabel="$675 used" rightLabel="$2,500 cap" />
-                <QuotaBar label="Project budget" percentUsed={86} leftLabel="$1,031 used" rightLabel="$1,200 cap" />
-                <QuotaBar label="Agent budget" percentUsed={108} leftLabel="$432 used" rightLabel="$400 cap" showDeficitNotch />
+                <QuotaBar
+                  label="Company budget"
+                  percentUsed={27}
+                  leftLabel="$675 used"
+                  rightLabel="$2,500 cap"
+                />
+                <QuotaBar
+                  label="Project budget"
+                  percentUsed={86}
+                  leftLabel="$1,031 used"
+                  rightLabel="$1,200 cap"
+                />
+                <QuotaBar
+                  label="Agent budget"
+                  percentUsed={108}
+                  leftLabel="$432 used"
+                  rightLabel="$400 cap"
+                  showDeficitNotch
+                />
               </CardContent>
             </Card>
 
             <Card className="shadow-none">
               <CardHeader>
                 <CardTitle>Empty state</CardTitle>
-                <CardDescription>Used when a list has no meaningful rows yet.</CardDescription>
+                <CardDescription>
+                  Used when a list has no meaningful rows yet.
+                </CardDescription>
               </CardHeader>
               <CardContent>
-                <EmptyState icon={Inbox} message="No assigned work is waiting in this queue." action="Create issue" onAction={() => undefined} />
+                <EmptyState
+                  icon={Inbox}
+                  message="No assigned work is waiting in this queue."
+                  action="Create issue"
+                  onAction={() => undefined}
+                />
               </CardContent>
             </Card>
           </div>

@@ -76,28 +76,24 @@ describe("private task production review", () => {
       .returning();
     const owner = randomUUID(),
       outsider = randomUUID();
-    await db
-      .insert(authUsers)
-      .values(
-        [owner, outsider].map((id) => ({
-          id,
-          name: id,
-          email: `${id}@example.test`,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })),
-      );
-    await db
-      .insert(companyMemberships)
-      .values(
-        [owner, outsider].map((principalId) => ({
-          companyId: company.id,
-          principalType: "user",
-          principalId,
-          status: "active",
-          membershipRole: "operator",
-        })),
-      );
+    await db.insert(authUsers).values(
+      [owner, outsider].map((id) => ({
+        id,
+        name: id,
+        email: `${id}@example.test`,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
+    );
+    await db.insert(companyMemberships).values(
+      [owner, outsider].map((principalId) => ({
+        companyId: company.id,
+        principalType: "user",
+        principalId,
+        status: "active",
+        membershipRole: "operator",
+      })),
+    );
     const [agent] = await db
       .insert(agents)
       .values({
@@ -269,18 +265,16 @@ describe("private task production review", () => {
       conversationId: conversation.id,
     };
     expect(await canPublishIssueToChatAudience(db, publication)).toBe(false);
-    await db
-      .insert(chatDeliveries)
-      .values({
-        companyId: f.company.id,
-        endpointId: endpoint.id,
-        conversationId: conversation.id,
-        principalId: principal.id,
-        providerEventId: randomUUID(),
-        deduplicationKey: randomUUID(),
-        eventKind: "message",
-        normalizedEvent: {} as any,
-      });
+    await db.insert(chatDeliveries).values({
+      companyId: f.company.id,
+      endpointId: endpoint.id,
+      conversationId: conversation.id,
+      principalId: principal.id,
+      providerEventId: randomUUID(),
+      deduplicationKey: randomUUID(),
+      eventKind: "message",
+      normalizedEvent: {} as any,
+    });
     const [link] = await db
       .insert(chatIdentityLinks)
       .values({
@@ -385,14 +379,12 @@ describe("private task production review", () => {
         visibility: "open",
       })
       .returning();
-    await db
-      .insert(projectAccessMembers)
-      .values({
-        companyId: f.company.id,
-        projectId: project.id,
-        subjectType: "user",
-        subjectId: f.outsider,
-      });
+    await db.insert(projectAccessMembers).values({
+      companyId: f.company.id,
+      projectId: project.id,
+      subjectType: "user",
+      subjectId: f.outsider,
+    });
     const id = randomUUID();
     const [issue] = await db
       .insert(issues)
@@ -578,27 +570,23 @@ describe("private task production review", () => {
     const f = await fixture();
     const parentId = randomUUID(),
       childId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: parentId,
-        companyId: f.company.id,
-        title: "Hidden parent content",
-        visibility: "private",
-        privacyRootIssueId: parentId,
-        responsibleUserId: f.outsider,
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: childId,
-        companyId: f.company.id,
-        title: "Owned child",
-        visibility: "private",
-        privacyRootIssueId: parentId,
-        privacyParentIssueId: parentId,
-        responsibleUserId: f.owner,
-      });
+    await db.insert(issues).values({
+      id: parentId,
+      companyId: f.company.id,
+      title: "Hidden parent content",
+      visibility: "private",
+      privacyRootIssueId: parentId,
+      responsibleUserId: f.outsider,
+    });
+    await db.insert(issues).values({
+      id: childId,
+      companyId: f.company.id,
+      title: "Owned child",
+      visibility: "private",
+      privacyRootIssueId: parentId,
+      privacyParentIssueId: parentId,
+      responsibleUserId: f.owner,
+    });
     const { issueRoutes } = await import("../routes/issues.js");
     const app = express();
     app.use(express.json());
@@ -620,16 +608,14 @@ describe("private task production review", () => {
   it("does not expose task management hints to a shared reader or unrelated company", async () => {
     const f = await fixture();
     const id = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id,
-        companyId: f.company.id,
-        title: "Private",
-        visibility: "private",
-        privacyRootIssueId: id,
-        responsibleUserId: f.owner,
-      });
+    await db.insert(issues).values({
+      id,
+      companyId: f.company.id,
+      title: "Private",
+      visibility: "private",
+      privacyRootIssueId: id,
+      responsibleUserId: f.owner,
+    });
     const { issueRoutes } = await import("../routes/issues.js");
     let actor = f.actor(f.outsider);
     const app = express();
@@ -650,14 +636,12 @@ describe("private task production review", () => {
       },
     );
     await request(app).get(`/api/issues/${id}/privacy-constraints`).expect(404);
-    await db
-      .insert(issueAccessGrants)
-      .values({
-        issueId: id,
-        subjectType: "user",
-        subjectId: f.outsider,
-        source: "explicit",
-      });
+    await db.insert(issueAccessGrants).values({
+      issueId: id,
+      subjectType: "user",
+      subjectId: f.outsider,
+      source: "explicit",
+    });
     await request(app).get(`/api/issues/${id}/privacy-constraints`).expect(403);
     actor = { ...f.actor(f.owner), companyIds: [] };
     await db
@@ -678,19 +662,17 @@ describe("private task production review", () => {
   it("an unauthorized board user cannot fetch a private issue through PATCH", async () => {
     const f = await fixture();
     const id = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id,
-        companyId: f.company.id,
-        title: "Confidential acquisition",
-        description: "Private email content",
-        status: "backlog",
-        visibility: "private",
-        privacyRootIssueId: id,
-        responsibleUserId: f.owner,
-        createdByUserId: f.owner,
-      });
+    await db.insert(issues).values({
+      id,
+      companyId: f.company.id,
+      title: "Confidential acquisition",
+      description: "Private email content",
+      status: "backlog",
+      visibility: "private",
+      privacyRootIssueId: id,
+      responsibleUserId: f.owner,
+      createdByUserId: f.owner,
+    });
     const { issueRoutes } = await import("../routes/issues.js");
     const app = express();
     app.use(express.json());
@@ -959,14 +941,12 @@ describe("private task production review", () => {
         visibility: "private",
       })
       .returning();
-    await db
-      .insert(projectAccessMembers)
-      .values({
-        companyId: f.company.id,
-        projectId: project.id,
-        subjectType: "agent",
-        subjectId: f.agent.id,
-      });
+    await db.insert(projectAccessMembers).values({
+      companyId: f.company.id,
+      projectId: project.id,
+      subjectType: "agent",
+      subjectId: f.agent.id,
+    });
     const actor: AuthorizationActor = {
       type: "agent",
       agentId: f.agent.id,
@@ -985,14 +965,12 @@ describe("private task production review", () => {
           ),
         ),
     ).toEqual([]);
-    await db
-      .insert(projectAccessMembers)
-      .values({
-        companyId: f.company.id,
-        projectId: project.id,
-        subjectType: "user",
-        subjectId: f.outsider,
-      });
+    await db.insert(projectAccessMembers).values({
+      companyId: f.company.id,
+      projectId: project.id,
+      subjectType: "user",
+      subjectId: f.outsider,
+    });
     expect(await canActorReadProjectPrivacy(db, actor, project)).toBe(true);
   });
 
@@ -1063,15 +1041,13 @@ describe("private task production review", () => {
         responsibleUserId: f.owner,
       })
       .returning();
-    await db
-      .insert(workspaceOperations)
-      .values({
-        companyId: f.company.id,
-        executionWorkspaceId: workspace.id,
-        issueId: task.id,
-        phase: "prepare",
-        stdoutExcerpt: "PRIVATE_OPERATION",
-      });
+    await db.insert(workspaceOperations).values({
+      companyId: f.company.id,
+      executionWorkspaceId: workspace.id,
+      issueId: task.id,
+      phase: "prepare",
+      stdoutExcerpt: "PRIVATE_OPERATION",
+    });
     const [publicOperation] = await db
       .insert(workspaceOperations)
       .values({
@@ -1514,16 +1490,14 @@ describe("private task production review", () => {
   it("live WebSocket delivery does not disclose a private run to an unauthorized member", async () => {
     const f = await fixture();
     const id = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id,
-        companyId: f.company.id,
-        title: "Private email",
-        visibility: "private",
-        privacyRootIssueId: id,
-        responsibleUserId: f.owner,
-      });
+    await db.insert(issues).values({
+      id,
+      companyId: f.company.id,
+      title: "Private email",
+      visibility: "private",
+      privacyRootIssueId: id,
+      responsibleUserId: f.owner,
+    });
     expect(
       (
         await authorizationService(db).decide({

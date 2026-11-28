@@ -23,32 +23,102 @@ function GitHubConnections({ saved = false, chatEnabled = true }) {
   const location = useLocation();
   const [client] = useState(() => {
     const result = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, retry: false, refetchOnMount: false } },
+      defaultOptions: {
+        queries: { staleTime: Infinity, retry: false, refetchOnMount: false },
+      },
     });
     const github = getAppStoreDefinition("github")!;
     result.setQueryData(queryKeys.apps.gallery(companyId), {
       apps: [
-        { ...github, branding: githubBranding, ownershipAvailability: { platform_shared: true, customer: true } },
-        { ...getAppStoreDefinition("github-code-review-bot"), branding: githubBranding },
+        {
+          ...github,
+          branding: githubBranding,
+          ownershipAvailability: { platform_shared: true, customer: true },
+        },
+        {
+          ...getAppStoreDefinition("github-code-review-bot"),
+          branding: githubBranding,
+        },
       ],
-      capabilities: { canSetCompanyInstall: true, canCreatePersonalConnection: true, canCreateOrganizationConnection: true },
+      capabilities: {
+        canSetCompanyInstall: true,
+        canCreatePersonalConnection: true,
+        canCreateOrganizationConnection: true,
+      },
     });
-    result.setQueryData(queryKeys.instance.experimentalSettings, { enableChatConnectors: chatEnabled });
-    result.setQueryData(queryKeys.tools.applications(companyId), { applications: saved ? [
-      { id: "github-tools", companyId, name: "GitHub", status: "active", metadata: { sourceTemplateKey: "github" } },
-      // Existing bots retain their provider/source identity after the catalog split.
-      { id: "github-bot", companyId, name: "Review bot", status: "active", type: "chat", metadata: { sourceTemplateKey: "github", purpose: "channel" } },
-    ] : [] });
-    result.setQueryData(queryKeys.tools.connections(companyId), { connections: saved ? [{
-      id: "github-account", applicationId: "github-tools", companyId, name: "octocat",
-      status: "active", enabled: true, healthStatus: "healthy", transport: "mcp_remote",
-      authKind: "oauth", config: { sourceTemplateKey: "github" }, transportConfig: {},
-    }] : [] });
-    result.setQueryData(queryKeys.chatEndpoints.list(companyId), saved ? [
-      { id: "github-review", companyId, provider: "github", status: "active", assignedAgentId: "reviewer", assignedAgentName: "Reviewer", botLabel: "Taskcore Review", allowUnlinkedPeople: false },
-      { id: "github-draft", companyId, provider: "github", status: "draft", assignedAgentId: "backup", assignedAgentName: "Backup reviewer", allowUnlinkedPeople: false },
-    ] : []);
-    result.setQueryData(queryKeys.access.companyUserDirectory(companyId), { users: [] });
+    result.setQueryData(queryKeys.instance.experimentalSettings, {
+      enableChatConnectors: chatEnabled,
+    });
+    result.setQueryData(queryKeys.tools.applications(companyId), {
+      applications: saved
+        ? [
+            {
+              id: "github-tools",
+              companyId,
+              name: "GitHub",
+              status: "active",
+              metadata: { sourceTemplateKey: "github" },
+            },
+            // Existing bots retain their provider/source identity after the catalog split.
+            {
+              id: "github-bot",
+              companyId,
+              name: "Review bot",
+              status: "active",
+              type: "chat",
+              metadata: { sourceTemplateKey: "github", purpose: "channel" },
+            },
+          ]
+        : [],
+    });
+    result.setQueryData(queryKeys.tools.connections(companyId), {
+      connections: saved
+        ? [
+            {
+              id: "github-account",
+              applicationId: "github-tools",
+              companyId,
+              name: "octocat",
+              status: "active",
+              enabled: true,
+              healthStatus: "healthy",
+              transport: "mcp_remote",
+              authKind: "oauth",
+              config: { sourceTemplateKey: "github" },
+              transportConfig: {},
+            },
+          ]
+        : [],
+    });
+    result.setQueryData(
+      queryKeys.chatEndpoints.list(companyId),
+      saved
+        ? [
+            {
+              id: "github-review",
+              companyId,
+              provider: "github",
+              status: "active",
+              assignedAgentId: "reviewer",
+              assignedAgentName: "Reviewer",
+              botLabel: "Taskcore Review",
+              allowUnlinkedPeople: false,
+            },
+            {
+              id: "github-draft",
+              companyId,
+              provider: "github",
+              status: "draft",
+              assignedAgentId: "backup",
+              assignedAgentName: "Backup reviewer",
+              allowUnlinkedPeople: false,
+            },
+          ]
+        : [],
+    );
+    result.setQueryData(queryKeys.access.companyUserDirectory(companyId), {
+      users: [],
+    });
     result.setQueryData(["github-setup-agents", companyId], storybookAgents);
     return result;
   });
@@ -62,12 +132,21 @@ function GitHubConnections({ saved = false, chatEnabled = true }) {
             </div>
           )}
           <main className="mx-auto min-w-0 w-full max-w-4xl space-y-6 p-6">
-            <Link to="/apps" className="text-sm text-muted-foreground hover:text-foreground">
+            <Link
+              to="/apps"
+              className="text-sm text-muted-foreground hover:text-foreground"
+            >
               Connectors
             </Link>
             <Routes>
-              <Route path="/:companyPrefix/apps/connect" element={<AppsConnect />} />
-              <Route path="/:companyPrefix/apps/chat/connect" element={<ChatEndpointSetup />} />
+              <Route
+                path="/:companyPrefix/apps/connect"
+                element={<AppsConnect />}
+              />
+              <Route
+                path="/:companyPrefix/apps/chat/connect"
+                element={<ChatEndpointSetup />}
+              />
               <Route path="*" element={<Browse />} />
             </Routes>
           </main>
@@ -81,11 +160,21 @@ const meta = {
   title: "Connections/GitHub and Code Review Bot",
   component: GitHubConnections,
   play: async ({ canvasElement }) => {
-    await userEvent.type(await within(canvasElement).findByRole("searchbox", { name: "Search connectors" }), "GitHub");
+    await userEvent.type(
+      await within(canvasElement).findByRole("searchbox", {
+        name: "Search connectors",
+      }),
+      "GitHub",
+    );
   },
   parameters: {
     layout: "fullscreen",
-    docs: { description: { component: "Production catalog cards and setup pages with local API query fixtures. GitHub opens account/tool access; GitHub Code Review Bot opens Choose agent. These stories cover discovery and entry into setup, without live GitHub consent or app installation." } },
+    docs: {
+      description: {
+        component:
+          "Production catalog cards and setup pages with local API query fixtures. GitHub opens account/tool access; GitHub Code Review Bot opens Choose agent. These stories cover discovery and entry into setup, without live GitHub consent or app installation.",
+      },
+    },
   },
 } satisfies Meta<typeof GitHubConnections>;
 export default meta;
@@ -97,25 +186,45 @@ export const ChatDisabled: Story = {
   args: { chatEnabled: false },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole("button", { name: /^Connect GitHub$/ })).toBeVisible();
-    await expect(canvas.queryByRole("heading", { name: "GitHub Code Review Bot" })).not.toBeInTheDocument();
+    await expect(
+      await canvas.findByRole("button", { name: /^Connect GitHub$/ }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("heading", { name: "GitHub Code Review Bot" }),
+    ).not.toBeInTheDocument();
   },
 };
 export const ToolSetup: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: /^Connect GitHub$/ }));
-    await expect(await canvas.findByRole("heading", { name: "Connect GitHub as" })).toBeVisible();
-    await expect(canvas.queryByRole("heading", { name: "Choose how to connect" })).not.toBeInTheDocument();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /^Connect GitHub$/ }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "Connect GitHub as" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("heading", { name: "Choose how to connect" }),
+    ).not.toBeInTheDocument();
   },
 };
 export const BotSetup: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: /^Connect GitHub Code Review Bot$/ }));
-    await expect(await canvas.findByRole("heading", { name: /^Choose agent$/ })).toBeVisible();
-    await expect(canvas.queryByRole("heading", { name: "Choose how to connect" })).not.toBeInTheDocument();
-    await expect(canvas.getByRole("button", { name: /^Continue$/ })).toBeDisabled();
+    await userEvent.click(
+      await canvas.findByRole("button", {
+        name: /^Connect GitHub Code Review Bot$/,
+      }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: /^Choose agent$/ }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("heading", { name: "Choose how to connect" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.getByRole("button", { name: /^Continue$/ }),
+    ).toBeDisabled();
   },
 };
 export const Mobile: Story = {

@@ -19,12 +19,16 @@ const COMPANY_ID = "company-storybook";
 const STORYBOOK_USER_AVATAR =
   "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=96&q=80";
 
-function withStorybookTimelineDetails(data: WorkTimelineResult): WorkTimelineResult {
+function withStorybookTimelineDetails(
+  data: WorkTimelineResult,
+): WorkTimelineResult {
   return {
     ...data,
-    actors: data.actors.map((actor) => (
-      actor.type === "user" ? { ...actor, avatar: STORYBOOK_USER_AVATAR } : actor
-    )),
+    actors: data.actors.map((actor) =>
+      actor.type === "user"
+        ? { ...actor, avatar: STORYBOOK_USER_AVATAR }
+        : actor,
+    ),
     spans: data.spans.map((span, index) => {
       const inputTokens = 42_000 + index * 137;
       const cachedInputTokens = index % 3 === 0 ? 8_000 : 0;
@@ -42,11 +46,15 @@ function withStorybookTimelineDetails(data: WorkTimelineResult): WorkTimelineRes
   };
 }
 
-const sample = withStorybookTimelineDetails(sampleJson as unknown as WorkTimelineResult);
+const sample = withStorybookTimelineDetails(
+  sampleJson as unknown as WorkTimelineResult,
+);
 // A second real slice (2026-07-02 14:00–16:00Z) captured straight from the live
 // `/timeline` endpoint that DOES carry human events — Dotta's created / commented /
 // approved / delegated actions provide human participation and kickoff context.
-const humanSample = withStorybookTimelineDetails(humanSampleJson as unknown as WorkTimelineResult);
+const humanSample = withStorybookTimelineDetails(
+  humanSampleJson as unknown as WorkTimelineResult,
+);
 // The fixture is a real slice of PAP company activity (2026-07-02 14:00–15:50Z);
 // pin "now" to the window end so in-progress runs fade correctly.
 const NOW = new Date("2026-07-02T15:45:00.000Z").getTime();
@@ -85,7 +93,9 @@ function TimelineHarness({
   const [zoomScale, setZoomScale] = useState<number | undefined>(undefined);
 
   const adjustZoom = (factor: number) => {
-    const nextScale = clampZoomScale((zoomScale ?? zoomScaleForLevel(zoom)) * factor);
+    const nextScale = clampZoomScale(
+      (zoomScale ?? zoomScaleForLevel(zoom)) * factor,
+    );
     setZoomScale(nextScale);
     setZoom(nearestZoomForScale(nextScale));
   };
@@ -99,10 +109,15 @@ function TimelineHarness({
     <div className="min-h-screen bg-background p-6 text-foreground">
       <div className="space-y-6">
         <div className="space-y-2">
-          <h1 className="text-3xl font-semibold tracking-tight">Work Timeline</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            Work Timeline
+          </h1>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1" aria-label="Timeline zoom controls">
+        <div
+          className="flex flex-wrap items-center justify-end gap-1"
+          aria-label="Timeline zoom controls"
+        >
           <Button
             type="button"
             variant="outline"
@@ -142,15 +157,18 @@ function TimelineHarness({
               zoom={zoom}
               zoomScale={zoomScale}
               nowMs={now}
-              onZoomScaleChange={(nextScale, nextZoom = nearestZoomForScale(nextScale)) => {
+              onZoomScaleChange={(
+                nextScale,
+                nextZoom = nearestZoomForScale(nextScale),
+              ) => {
                 setZoomScale(nextScale);
                 setZoom(nextZoom);
               }}
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            {data.spans.length} runs · {data.actors.length} actors · {data.events.length} human/instant events · real
-            company data
+            {data.spans.length} runs · {data.actors.length} actors ·{" "}
+            {data.events.length} human/instant events · real company data
           </p>
         </div>
       </div>

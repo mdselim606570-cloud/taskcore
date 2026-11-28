@@ -80,7 +80,9 @@ function isAwsSelectable(config: CompanySecretProviderConfig) {
   return config.status === "ready" || config.status === "warning";
 }
 
-function eligibleVaults(configs: CompanySecretProviderConfig[]): CompanySecretProviderConfig[] {
+function eligibleVaults(
+  configs: CompanySecretProviderConfig[],
+): CompanySecretProviderConfig[] {
   return configs.filter(isAwsSelectable);
 }
 
@@ -96,7 +98,9 @@ function pickDefaultVault(
   return (eligible.find((vault) => vault.isDefault) ?? eligible[0]).id;
 }
 
-function awsVaultOptions(configs: CompanySecretProviderConfig[]): CompanySecretProviderConfig[] {
+function awsVaultOptions(
+  configs: CompanySecretProviderConfig[],
+): CompanySecretProviderConfig[] {
   return configs.filter((vault) => vault.provider === "aws_secrets_manager");
 }
 
@@ -136,14 +140,21 @@ function StatusBadge({
         ? Link2
         : CheckCircle2;
   return (
-    <Badge variant="outline" className={cn("gap-1 px-1.5 py-0 font-normal", statusToneClasses(status))}>
+    <Badge
+      variant="outline"
+      className={cn("gap-1 px-1.5 py-0 font-normal", statusToneClasses(status))}
+    >
       <Icon className="h-3 w-3" />
       {statusBadgeLabel(status)}
     </Badge>
   );
 }
 
-function RowResultBadge({ status }: { status: RemoteSecretImportRowResult["status"] }) {
+function RowResultBadge({
+  status,
+}: {
+  status: RemoteSecretImportRowResult["status"];
+}) {
   switch (status) {
     case "imported":
       return (
@@ -254,13 +265,19 @@ function safeImportProviderMetadata(
 ): Record<string, unknown> | null {
   if (!metadata) return null;
   const safe: Record<string, unknown> = {};
-  for (const key of ["createdDate", "lastAccessedDate", "lastChangedDate", "deletedDate"]) {
+  for (const key of [
+    "createdDate",
+    "lastAccessedDate",
+    "lastChangedDate",
+    "deletedDate",
+  ]) {
     const value = metadata[key];
     if (typeof value === "string" || value === null) safe[key] = value;
   }
   for (const key of ["hasDescription", "hasKmsKey", "tagCount"]) {
     const value = metadata[key];
-    if (typeof value === "boolean" || typeof value === "number") safe[key] = value;
+    if (typeof value === "boolean" || typeof value === "number")
+      safe[key] = value;
   }
   return Object.keys(safe).length > 0 ? safe : null;
 }
@@ -277,7 +294,8 @@ function validateDraftRow(
     return "Key may only contain lowercase letters, numbers, dot, underscore, or hyphen.";
   }
   if (draft.key.length > 120) return "Key must be 120 characters or fewer.";
-  if (draft.description.length > 500) return "Description must be 500 characters or fewer.";
+  if (draft.description.length > 500)
+    return "Description must be 500 characters or fewer.";
 
   const lowerName = draft.name.trim().toLowerCase();
   const lowerKey = draft.key.trim().toLowerCase();
@@ -340,8 +358,14 @@ export function ImportFromVaultDialog({
 }: ImportFromVaultDialogProps) {
   const queryClient = useQueryClient();
   const toast = useToastActions();
-  const awsVaults = useMemo(() => awsVaultOptions(providerConfigs), [providerConfigs]);
-  const eligible = useMemo(() => eligibleVaults(providerConfigs), [providerConfigs]);
+  const awsVaults = useMemo(
+    () => awsVaultOptions(providerConfigs),
+    [providerConfigs],
+  );
+  const eligible = useMemo(
+    () => eligibleVaults(providerConfigs),
+    [providerConfigs],
+  );
   const noEligibleVaults = eligible.length === 0;
 
   const [step, setStep] = useState<Step>("select");
@@ -355,8 +379,11 @@ export function ImportFromVaultDialog({
   const [previewError, setPreviewError] = useState<unknown>(null);
   const [showOnlySelected, setShowOnlySelected] = useState(false);
 
-  const [selection, setSelection] = useState<Map<string, DraftSelection>>(new Map());
-  const [importResult, setImportResult] = useState<RemoteSecretImportResult | null>(null);
+  const [selection, setSelection] = useState<Map<string, DraftSelection>>(
+    new Map(),
+  );
+  const [importResult, setImportResult] =
+    useState<RemoteSecretImportResult | null>(null);
 
   // Reset state on open transition.
   useEffect(() => {
@@ -420,7 +447,9 @@ export function ImportFromVaultDialog({
 
   const visibleCandidates = useMemo<RemoteSecretImportCandidate[]>(() => {
     if (!showOnlySelected) return preview.candidates;
-    return preview.candidates.filter((candidate) => selection.has(candidate.externalRef));
+    return preview.candidates.filter((candidate) =>
+      selection.has(candidate.externalRef),
+    );
   }, [preview.candidates, selection, showOnlySelected]);
 
   const selectableInLoaded = useMemo(
@@ -467,11 +496,14 @@ export function ImportFromVaultDialog({
   const readyReviewCount = draftList.length - blockedReviewCount;
 
   const importMutation = useMutation({
-    mutationFn: (input: RemoteImportInput) => secretsApi.remoteImport(companyId, input),
+    mutationFn: (input: RemoteImportInput) =>
+      secretsApi.remoteImport(companyId, input),
     onSuccess: (result) => {
       setImportResult(result);
       setStep("result");
-      queryClient.invalidateQueries({ queryKey: queryKeys.secrets.list(companyId) });
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.secrets.list(companyId),
+      });
       onImportComplete?.(result);
       const vaultName =
         awsVaults.find((vault) => vault.id === vaultId)?.displayName ?? "AWS";
@@ -483,7 +515,10 @@ export function ImportFromVaultDialog({
         });
       } else {
         toast.pushToast({
-          title: result.errorCount > 0 ? "Import completed with errors" : "Import complete",
+          title:
+            result.errorCount > 0
+              ? "Import completed with errors"
+              : "Import complete",
           body: `${result.importedCount} created · ${result.skippedCount} skipped · ${result.errorCount} failed`,
           tone: result.errorCount > 0 ? "warn" : "success",
         });
@@ -518,7 +553,10 @@ export function ImportFromVaultDialog({
       })
       .then((result) => {
         if (cancelled || requestId !== requestIdRef.current) return;
-        setPreview({ candidates: result.candidates, nextToken: result.nextToken });
+        setPreview({
+          candidates: result.candidates,
+          nextToken: result.nextToken,
+        });
       })
       .catch((error) => {
         if (cancelled || requestId !== requestIdRef.current) return;
@@ -576,7 +614,9 @@ export function ImportFromVaultDialog({
   function toggleAllLoaded() {
     setSelection((prev) => {
       const next = new Map(prev);
-      const allSelected = selectableInLoaded.every((c) => next.has(c.externalRef));
+      const allSelected = selectableInLoaded.every((c) =>
+        next.has(c.externalRef),
+      );
       if (allSelected) {
         for (const candidate of selectableInLoaded) {
           next.delete(candidate.externalRef);
@@ -631,7 +671,9 @@ export function ImportFromVaultDialog({
       key: draft.key.trim(),
       description: draft.description.trim() || null,
       providerVersionRef: draft.candidate.providerVersionRef,
-      providerMetadata: safeImportProviderMetadata(draft.candidate.providerMetadata),
+      providerMetadata: safeImportProviderMetadata(
+        draft.candidate.providerMetadata,
+      ),
     }));
     importMutation.mutate({ providerConfigId: vaultId, secrets: items });
   }
@@ -764,7 +806,8 @@ export function ImportFromVaultDialog({
               >
                 {importMutation.isPending ? (
                   <>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Importing…
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />{" "}
+                    Importing…
                   </>
                 ) : (
                   `Import ${draftList.length}`
@@ -881,7 +924,10 @@ function SelectStep(props: SelectStepProps) {
 
   if (noEligibleVaults) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center p-6" data-testid="select-empty-vaults">
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center p-6"
+        data-testid="select-empty-vaults"
+      >
         <EmptyState
           icon={Cloud}
           message="No AWS provider vault configured. Add one to import secrets."
@@ -897,17 +943,23 @@ function SelectStep(props: SelectStepProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-5 py-3">
-        <label className="text-xs uppercase tracking-wide text-muted-foreground">Vault</label>
+        <label className="text-xs uppercase tracking-wide text-muted-foreground">
+          Vault
+        </label>
         {awsVaults.length === 1 && eligible.length === 1 ? (
-          <span className="text-xs font-medium" data-testid="vault-static-label">
+          <span
+            className="text-xs font-medium"
+            data-testid="vault-static-label"
+          >
             {eligible[0].displayName}
           </span>
         ) : (
-          <Select
-            value={vaultId ?? undefined}
-            onValueChange={onVaultChange}
-          >
-            <SelectTrigger size="sm" className="text-xs" aria-label="Select AWS vault">
+          <Select value={vaultId ?? undefined} onValueChange={onVaultChange}>
+            <SelectTrigger
+              size="sm"
+              className="text-xs"
+              aria-label="Select AWS vault"
+            >
               <SelectValue placeholder="Select an AWS vault" />
             </SelectTrigger>
             <SelectContent>
@@ -923,14 +975,29 @@ function SelectStep(props: SelectStepProps) {
                     <span className="flex items-center gap-2">
                       <span>{vault.displayName}</span>
                       {vault.isDefault && (
-                        <Badge variant="outline" className="px-1 py-0 text-(length:--text-nano)">default</Badge>
+                        <Badge
+                          variant="outline"
+                          className="px-1 py-0 text-(length:--text-nano)"
+                        >
+                          default
+                        </Badge>
                       )}
                       {vault.status === "warning" && (
-                        <Badge variant="outline" className="px-1 py-0 text-(length:--text-nano) text-amber-500 border-amber-500/40">warning</Badge>
+                        <Badge
+                          variant="outline"
+                          className="px-1 py-0 text-(length:--text-nano) text-amber-500 border-amber-500/40"
+                        >
+                          warning
+                        </Badge>
                       )}
                       {blocked && (
-                        <Badge variant="outline" className="px-1 py-0 text-(length:--text-nano) text-muted-foreground">
-                          {vault.status === "coming_soon" ? "coming soon" : vault.status}
+                        <Badge
+                          variant="outline"
+                          className="px-1 py-0 text-(length:--text-nano) text-muted-foreground"
+                        >
+                          {vault.status === "coming_soon"
+                            ? "coming soon"
+                            : vault.status}
                         </Badge>
                       )}
                     </span>
@@ -963,14 +1030,17 @@ function SelectStep(props: SelectStepProps) {
           disabled={previewLoading || !vaultId}
           aria-label="Refresh remote secrets"
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", previewLoading && "animate-spin")} />
+          <RefreshCw
+            className={cn("h-3.5 w-3.5", previewLoading && "animate-spin")}
+          />
         </Button>
       </div>
 
       {selectedNotVisible > 0 && (
         <div className="flex items-center justify-between border-b border-border/60 bg-muted/20 px-5 py-1.5 text-xs text-muted-foreground">
           <span>
-            {selection.size} selected · {selectedNotVisible} not visible with current search
+            {selection.size} selected · {selectedNotVisible} not visible with
+            current search
           </span>
           <Button
             variant="ghost"
@@ -983,7 +1053,10 @@ function SelectStep(props: SelectStepProps) {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="vault-table-scroll">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto"
+        data-testid="vault-table-scroll"
+      >
         {previewError ? (
           <PreviewErrorBanner error={previewError} onRetry={onRefresh} />
         ) : previewLoading && candidates.length === 0 ? (
@@ -1004,15 +1077,22 @@ function SelectStep(props: SelectStepProps) {
                 </th>
                 <th className="px-2 py-2 text-left font-medium">Remote name</th>
                 <th className="px-2 py-2 text-left font-medium">Reference</th>
-                <th className="px-2 py-2 text-left font-medium">Last changed</th>
-                <th className="px-2 py-2 text-left font-medium">Suggested name</th>
+                <th className="px-2 py-2 text-left font-medium">
+                  Last changed
+                </th>
+                <th className="px-2 py-2 text-left font-medium">
+                  Suggested name
+                </th>
                 <th className="px-2 py-2 text-left font-medium">State</th>
               </tr>
             </thead>
             <tbody data-testid="vault-table-body">
               {visibleCandidates.map((candidate) => {
                 const isSelected = selection.has(candidate.externalRef);
-                const meta = (candidate.providerMetadata ?? {}) as Record<string, unknown>;
+                const meta = (candidate.providerMetadata ?? {}) as Record<
+                  string,
+                  unknown
+                >;
                 const lastChanged =
                   typeof meta.lastChangedAt === "string"
                     ? meta.lastChangedAt
@@ -1033,7 +1113,10 @@ function SelectStep(props: SelectStepProps) {
                     data-testid={`vault-row-${candidate.externalRef}`}
                     data-row-state={candidate.status}
                   >
-                    <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                    <td
+                      className="px-3 py-2.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <Checkbox
                         checked={isSelected}
                         onCheckedChange={() => toggleRow(candidate)}
@@ -1042,7 +1125,9 @@ function SelectStep(props: SelectStepProps) {
                       />
                     </td>
                     <td className="px-2 py-2.5">
-                      <div className="text-sm font-medium leading-tight">{candidate.remoteName}</div>
+                      <div className="text-sm font-medium leading-tight">
+                        {candidate.remoteName}
+                      </div>
                     </td>
                     <td className="px-2 py-2.5 text-xs">
                       <span
@@ -1055,22 +1140,27 @@ function SelectStep(props: SelectStepProps) {
                     <td className="px-2 py-2.5 text-xs text-muted-foreground">
                       {formatRelativeShort(lastChanged)}
                     </td>
-                    <td className="px-2 py-2.5 text-xs font-mono">{candidate.key}</td>
+                    <td className="px-2 py-2.5 text-xs font-mono">
+                      {candidate.key}
+                    </td>
                     <td className="px-2 py-2.5 text-xs">
                       <div className="flex items-center gap-1.5">
                         <StatusBadge status={candidate.status} />
                         {candidate.status === "duplicate" &&
-                          candidate.conflicts.find((c) => c.type === "exact_reference")?.existingSecretId && (
+                          candidate.conflicts.find(
+                            (c) => c.type === "exact_reference",
+                          )?.existingSecretId && (
                             <span className="text-(length:--text-micro) text-muted-foreground">
                               Already imported
                             </span>
                           )}
                       </div>
-                      {candidate.status === "conflict" && candidate.conflicts.length > 0 && (
-                        <div className="mt-0.5 text-(length:--text-micro) text-amber-600 dark:text-amber-400">
-                          {candidate.conflicts[0].message}
-                        </div>
-                      )}
+                      {candidate.status === "conflict" &&
+                        candidate.conflicts.length > 0 && (
+                          <div className="mt-0.5 text-(length:--text-micro) text-amber-600 dark:text-amber-400">
+                            {candidate.conflicts[0].message}
+                          </div>
+                        )}
                     </td>
                   </tr>
                 );
@@ -1103,7 +1193,8 @@ function SelectStep(props: SelectStepProps) {
             >
               {pageLoading ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Loading…
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />{" "}
+                  Loading…
                 </>
               ) : (
                 `Load ${PAGE_SIZE} more`
@@ -1116,7 +1207,13 @@ function SelectStep(props: SelectStepProps) {
   );
 }
 
-function PreviewErrorBanner({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function PreviewErrorBanner({
+  error,
+  onRetry,
+}: {
+  error: unknown;
+  onRetry: () => void;
+}) {
   const isPermission = isPermissionError(error);
   const isThrottling = isThrottlingError(error);
   const message = readableErrorMessage(error);
@@ -1180,10 +1277,7 @@ function EmptyCandidates({ query }: { query: string }) {
     );
   }
   return (
-    <EmptyState
-      icon={Database}
-      message="No secrets visible to this vault."
-    />
+    <EmptyState icon={Database} message="No secrets visible to this vault." />
   );
 }
 
@@ -1195,7 +1289,13 @@ interface ReviewStepProps {
   importing: boolean;
 }
 
-function ReviewStep({ drafts, reviewErrors, updateDraft, removeDraft, importing }: ReviewStepProps) {
+function ReviewStep({
+  drafts,
+  reviewErrors,
+  updateDraft,
+  removeDraft,
+  importing,
+}: ReviewStepProps) {
   if (drafts.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -1235,7 +1335,9 @@ function ReviewStep({ drafts, reviewErrors, updateDraft, removeDraft, importing 
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-medium">{draft.candidate.remoteName}</span>
+                    <span className="text-sm font-medium">
+                      {draft.candidate.remoteName}
+                    </span>
                     <span
                       className="font-mono text-xs text-muted-foreground"
                       title={draft.candidate.externalRef}
@@ -1245,11 +1347,15 @@ function ReviewStep({ drafts, reviewErrors, updateDraft, removeDraft, importing 
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <label className="flex flex-col gap-1 text-xs">
-                      <span className="text-muted-foreground">Taskcore name</span>
+                      <span className="text-muted-foreground">
+                        Taskcore name
+                      </span>
                       <Input
                         value={draft.name}
                         onChange={(e) =>
-                          updateDraft(draft.candidate.externalRef, { name: e.target.value })
+                          updateDraft(draft.candidate.externalRef, {
+                            name: e.target.value,
+                          })
                         }
                         className="text-xs"
                         aria-invalid={Boolean(error)}
@@ -1262,7 +1368,9 @@ function ReviewStep({ drafts, reviewErrors, updateDraft, removeDraft, importing 
                       <Input
                         value={draft.key}
                         onChange={(e) =>
-                          updateDraft(draft.candidate.externalRef, { key: e.target.value })
+                          updateDraft(draft.candidate.externalRef, {
+                            key: e.target.value,
+                          })
                         }
                         onBlur={(e) =>
                           updateDraft(draft.candidate.externalRef, {
@@ -1276,7 +1384,9 @@ function ReviewStep({ drafts, reviewErrors, updateDraft, removeDraft, importing 
                       />
                     </label>
                     <label className="flex flex-col gap-1 text-xs">
-                      <span className="text-muted-foreground">Description (optional)</span>
+                      <span className="text-muted-foreground">
+                        Description (optional)
+                      </span>
                       <Input
                         value={draft.description}
                         onChange={(e) =>
@@ -1353,23 +1463,40 @@ function ResultStep({ result, draftList }: ResultStepProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b border-border/60 px-5 py-3" data-testid="result-summary">
+      <div
+        className="border-b border-border/60 px-5 py-3"
+        data-testid="result-summary"
+      >
         <h3 className="text-sm font-semibold">{heading}</h3>
         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          <span className="text-emerald-600 dark:text-emerald-400">✓ {result.importedCount} created</span>
+          <span className="text-emerald-600 dark:text-emerald-400">
+            ✓ {result.importedCount} created
+          </span>
           <span>⊘ {result.skippedCount} skipped</span>
           <span className="text-destructive">⨯ {result.errorCount} failed</span>
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {grouped.created.length > 0 && (
-          <ResultGroup label="Created" rows={grouped.created} draftLookup={draftLookup} />
+          <ResultGroup
+            label="Created"
+            rows={grouped.created}
+            draftLookup={draftLookup}
+          />
         )}
         {grouped.skipped.length > 0 && (
-          <ResultGroup label="Skipped" rows={grouped.skipped} draftLookup={draftLookup} />
+          <ResultGroup
+            label="Skipped"
+            rows={grouped.skipped}
+            draftLookup={draftLookup}
+          />
         )}
         {grouped.failed.length > 0 && (
-          <ResultGroup label="Failed" rows={grouped.failed} draftLookup={draftLookup} />
+          <ResultGroup
+            label="Failed"
+            rows={grouped.failed}
+            draftLookup={draftLookup}
+          />
         )}
       </div>
     </div>

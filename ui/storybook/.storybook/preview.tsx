@@ -121,8 +121,13 @@ function installStorybookApiFixtures() {
       // walk crashed on the step after. Hand back the fixture company as the
       // one just created, so the arc can be walked from its first screen.
       if ((init?.method ?? "GET").toUpperCase() === "POST") {
-        const body = init?.body ? (JSON.parse(String(init.body)) as { name?: string }) : {};
-        return Response.json({ ...storybookCompanies[0], name: body.name ?? storybookCompanies[0]?.name });
+        const body = init?.body
+          ? (JSON.parse(String(init.body)) as { name?: string })
+          : {};
+        return Response.json({
+          ...storybookCompanies[0],
+          name: body.name ?? storybookCompanies[0]?.name,
+        });
       }
       return Response.json(storybookCompanies);
     }
@@ -154,17 +159,22 @@ function installStorybookApiFixtures() {
       });
     }
 
-    const experimentalSettings = () => instanceExperimentalSettingsSchema.parse({
-      enableIsolatedWorkspaces: true,
-      autoRestartDevServerWhenIdle: false,
-      enableManagedSandboxOnly: onboardingFixtureState.environments !== "local",
-    });
+    const experimentalSettings = () =>
+      instanceExperimentalSettingsSchema.parse({
+        enableIsolatedWorkspaces: true,
+        autoRestartDevServerWhenIdle: false,
+        enableManagedSandboxOnly:
+          onboardingFixtureState.environments !== "local",
+      });
     if (url.pathname === "/api/instance/settings/experimental") {
       return Response.json(experimentalSettings());
     }
 
     if (url.pathname === "/api/health") {
-      return Response.json({ deploymentMode: "authenticated", localAiLoginSupported: onboardingFixtureState.environments === "local" });
+      return Response.json({
+        deploymentMode: "authenticated",
+        localAiLoginSupported: onboardingFixtureState.environments === "local",
+      });
     }
 
     if (url.pathname === "/api/instance/settings") {
@@ -225,7 +235,8 @@ function installStorybookApiFixtures() {
       /^\/api\/companies\/[^/]+\/adapters\/([^/]+)\/login-sessions(?:\/([^/]+))?(\/cancel)?$/,
     );
     if (adapterLoginMatch) {
-      if (adapterLoginMatch[2] === "active") return new Response(null, { status: 404 });
+      if (adapterLoginMatch[2] === "active")
+        return new Response(null, { status: 404 });
       const session = {
         sessionId: "adapter-login-storybook",
         environmentId: STORYBOOK_SANDBOX_ENVIRONMENT_ID,
@@ -235,7 +246,8 @@ function installStorybookApiFixtures() {
         expiresAt: null,
         failure: null,
       };
-      if (adapterLoginMatch[3]) return Response.json({ ...session, status: "cancelled" });
+      if (adapterLoginMatch[3])
+        return Response.json({ ...session, status: "cancelled" });
       // The prompt rides the owner read of the session rather than a route of
       // its own — the shape that differs from Claude's, where it is guarded
       // separately. Returning it only on the read with a session id keeps that
@@ -271,7 +283,11 @@ function installStorybookApiFixtures() {
         failure: null,
       });
     }
-    if (/^\/api\/companies\/[^/]+\/setup-token-login-sessions\/active$/.test(url.pathname)) {
+    if (
+      /^\/api\/companies\/[^/]+\/setup-token-login-sessions\/active$/.test(
+        url.pathname,
+      )
+    ) {
       return new Response(null, { status: 404 });
     }
     if (
@@ -324,40 +340,101 @@ function installStorybookApiFixtures() {
       /^\/api\/companies\/[^/]+\/claude-oauth-token-status$/.test(url.pathname)
     ) {
       return onboardingFixtureState.savedClaudeLogin
-        ? Response.json({ secretId: "saved-claude-subscription", latestVersion: 1 })
+        ? Response.json({
+            secretId: "saved-claude-subscription",
+            latestVersion: 1,
+          })
         : new Response(null, { status: 404 });
     }
-    if (/^\/api\/companies\/[^/]+\/ai-connections\/local\/attempts$/.test(url.pathname)) {
+    if (
+      /^\/api\/companies\/[^/]+\/ai-connections\/local\/attempts$/.test(
+        url.pathname,
+      )
+    ) {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-      return Response.json({ sessionId: "local-storybook", expiresAt: new Date(Date.now() + 1_800_000).toISOString(), command: body.provider === "anthropic"
-        ? "CLAUDE_CONFIG_DIR='/taskcore/login' claude auth login"
-        : "CODEX_HOME='/taskcore/login' codex login --device-auth" });
+      return Response.json({
+        sessionId: "local-storybook",
+        expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+        command:
+          body.provider === "anthropic"
+            ? "CLAUDE_CONFIG_DIR='/taskcore/login' claude auth login"
+            : "CODEX_HOME='/taskcore/login' codex login --device-auth",
+      });
     }
-    if (/^\/api\/companies\/[^/]+\/ai-connections\/local\/check$/.test(url.pathname)) {
+    if (
+      /^\/api\/companies\/[^/]+\/ai-connections\/local\/check$/.test(
+        url.pathname,
+      )
+    ) {
       return Response.json({ status: onboardingFixtureState.localLoginStatus });
     }
     if (/^\/api\/companies\/[^/]+\/ai-connections\/local$/.test(url.pathname)) {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-      if (onboardingFixtureState.localLoginStatus !== "ready") return Response.json({ error: "Finish signing in, then try Connect again." }, { status: 422 });
+      if (onboardingFixtureState.localLoginStatus !== "ready")
+        return Response.json(
+          { error: "Finish signing in, then try Connect again." },
+          { status: 422 },
+        );
       if (onboardingFixtureState.connectPending) await new Promise(() => {});
       onboardingFixtureState.savedManagedSubscription = body.provider;
-      return Response.json({ connectionId: "managed-storybook", grantId: "grant-storybook" });
+      return Response.json({
+        connectionId: "managed-storybook",
+        grantId: "grant-storybook",
+      });
     }
     if (/^\/api\/companies\/[^/]+\/ai-connections$/.test(url.pathname)) {
       const provider = onboardingFixtureState.savedManagedSubscription;
       return init?.method === "POST"
-        ? Response.json({ connectionId: "managed-storybook", grantId: "grant-storybook" })
-        : Response.json({ currentUserId: "user-storybook", connections: provider ? [{
-            id: "managed-storybook", grantId: "grant-storybook", companyId: "company-storybook",
-            provider, method: "subscription", name: provider === "anthropic" ? "My Claude subscription" : "My OpenAI subscription",
-            ownership: "personal", ownerUserId: "user-storybook", status: "connected", isDefault: true,
-          }] : [] });
+        ? Response.json({
+            connectionId: "managed-storybook",
+            grantId: "grant-storybook",
+          })
+        : Response.json({
+            currentUserId: "user-storybook",
+            connections: provider
+              ? [
+                  {
+                    id: "managed-storybook",
+                    grantId: "grant-storybook",
+                    companyId: "company-storybook",
+                    provider,
+                    method: "subscription",
+                    name:
+                      provider === "anthropic"
+                        ? "My Claude subscription"
+                        : "My OpenAI subscription",
+                    ownership: "personal",
+                    ownerUserId: "user-storybook",
+                    status: "connected",
+                    isDefault: true,
+                  },
+                ]
+              : [],
+          });
     }
     if (/^\/api\/companies\/[^/]+\/me\/user-secrets$/.test(url.pathname)) {
-      return Response.json(onboardingFixtureState.savedApiKeys ? ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].map((key) => ({
-        definition: { id: key, companyId: "company-storybook", key: `${key}.setup.storybook`, name: key === "ANTHROPIC_API_KEY" ? "My Claude key" : "My OpenAI key", status: "active" },
-        secret: { id: `secret-${key}`, companyId: "company-storybook", scope: "user", status: "active" },
-      })) : []);
+      return Response.json(
+        onboardingFixtureState.savedApiKeys
+          ? ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].map((key) => ({
+              definition: {
+                id: key,
+                companyId: "company-storybook",
+                key: `${key}.setup.storybook`,
+                name:
+                  key === "ANTHROPIC_API_KEY"
+                    ? "My Claude key"
+                    : "My OpenAI key",
+                status: "active",
+              },
+              secret: {
+                id: `secret-${key}`,
+                companyId: "company-storybook",
+                scope: "user",
+                status: "active",
+              },
+            }))
+          : [],
+      );
     }
 
     // The hire, and the three calls either side of it.
@@ -375,17 +452,46 @@ function installStorybookApiFixtures() {
     );
     if (testEnvMatch) {
       if (onboardingFixtureState.testPending) await new Promise(() => {});
-      await new Promise(resolve => setTimeout(resolve, onboardingFixtureState.testDelayMs));
+      await new Promise((resolve) =>
+        setTimeout(resolve, onboardingFixtureState.testDelayMs),
+      );
       if (onboardingFixtureState.testFailuresRemaining > 0) {
         onboardingFixtureState.testFailuresRemaining--;
-        return Response.json({ error: "The provider did not respond. Try connecting again." }, { status: 502 });
+        return Response.json(
+          { error: "The provider did not respond. Try connecting again." },
+          { status: 502 },
+        );
       }
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const env = body.adapterConfig?.env ?? {};
-      const usesSavedCodex = onboardingFixtureState.savedCodexLogin && env.CODEX_HOME?.secretId === "saved-codex-home";
-      const usesSavedKey = onboardingFixtureState.savedApiKeys && ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].some((key) => env[key]?.type === "user_secret_ref" && env[key]?.key === `${key}.setup.storybook`);
-      const usesSavedClaude = onboardingFixtureState.savedClaudeLogin && env.CLAUDE_CODE_OAUTH_TOKEN?.type === "user_secret_ref" && env.CLAUDE_CODE_OAUTH_TOKEN?.key === "CLAUDE_CODE_OAUTH_TOKEN";
-      return Response.json((body.aiConnection?.provider === onboardingFixtureState.savedManagedSubscription) || usesSavedCodex || usesSavedKey || usesSavedClaude ? { adapterType: testEnvMatch[1], status: "pass", checks: [], testedAt: new Date(0).toISOString() } : storybookEnvironmentTest(testEnvMatch[1]));
+      const usesSavedCodex =
+        onboardingFixtureState.savedCodexLogin &&
+        env.CODEX_HOME?.secretId === "saved-codex-home";
+      const usesSavedKey =
+        onboardingFixtureState.savedApiKeys &&
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].some(
+          (key) =>
+            env[key]?.type === "user_secret_ref" &&
+            env[key]?.key === `${key}.setup.storybook`,
+        );
+      const usesSavedClaude =
+        onboardingFixtureState.savedClaudeLogin &&
+        env.CLAUDE_CODE_OAUTH_TOKEN?.type === "user_secret_ref" &&
+        env.CLAUDE_CODE_OAUTH_TOKEN?.key === "CLAUDE_CODE_OAUTH_TOKEN";
+      return Response.json(
+        body.aiConnection?.provider ===
+          onboardingFixtureState.savedManagedSubscription ||
+          usesSavedCodex ||
+          usesSavedKey ||
+          usesSavedClaude
+          ? {
+              adapterType: testEnvMatch[1],
+              status: "pass",
+              checks: [],
+              testedAt: new Date(0).toISOString(),
+            }
+          : storybookEnvironmentTest(testEnvMatch[1]),
+      );
     }
     if (/^\/api\/companies\/[^/]+\/agent-hires$/.test(url.pathname)) {
       // `approval: null` on purpose. A hire that returns one sends the wizard
@@ -571,7 +677,22 @@ function installStorybookApiFixtures() {
     if (secretsListMatch) {
       const [, companyId] = secretsListMatch;
       return Response.json(
-        companyId === "company-storybook" && onboardingFixtureState.environments !== "local" ? [...storybookSecrets, ...(onboardingFixtureState.savedCodexLogin ? [{ ...storybookSecrets[0], id: "saved-codex-home", key: "codex_home_saved", name: "CODEX_HOME_team-account" }] : [])] : [],
+        companyId === "company-storybook" &&
+          onboardingFixtureState.environments !== "local"
+          ? [
+              ...storybookSecrets,
+              ...(onboardingFixtureState.savedCodexLogin
+                ? [
+                    {
+                      ...storybookSecrets[0],
+                      id: "saved-codex-home",
+                      key: "codex_home_saved",
+                      name: "CODEX_HOME_team-account",
+                    },
+                  ]
+                : []),
+            ]
+          : [],
       );
     }
 
@@ -766,7 +887,12 @@ function StorybookProviders({
     installStorybookApiFixtures();
   }
 
-  const [viewportReady, setViewportReady] = useState(() => !initialViewportWidth || window.parent === window || window.innerWidth === initialViewportWidth);
+  const [viewportReady, setViewportReady] = useState(
+    () =>
+      !initialViewportWidth ||
+      window.parent === window ||
+      window.innerWidth === initialViewportWidth,
+  );
   useLayoutEffect(() => {
     if (viewportReady) return;
     const checkViewport = () => {
@@ -777,7 +903,10 @@ function StorybookProviders({
     // A custom viewport, browser zoom, or unavailable manager must never leave
     // a story blank indefinitely. Mount at the actual size after a bounded wait.
     const fallback = window.setTimeout(() => setViewportReady(true), 500);
-    return () => { window.removeEventListener("resize", checkViewport); window.clearTimeout(fallback); };
+    return () => {
+      window.removeEventListener("resize", checkViewport);
+      window.clearTimeout(fallback);
+    };
   }, [initialViewportWidth, viewportReady]);
 
   const [themeReady, setThemeReady] = useState(false);
@@ -823,12 +952,22 @@ const preview: Preview = {
     (Story, context) => {
       const theme = context.globals.theme === "light" ? "light" : "dark";
       const viewport = context.globals.viewport;
-      const styles = context.parameters.viewport?.options?.[viewport?.value]?.styles;
+      const styles =
+        context.parameters.viewport?.options?.[viewport?.value]?.styles;
       const width = styles?.[viewport?.isRotated ? "height" : "width"];
-      const initialViewportWidth = context.parameters.waitForViewport && typeof width === "string" && /^\d+px$/.test(width)
-        ? Number.parseInt(width, 10) : undefined;
+      const initialViewportWidth =
+        context.parameters.waitForViewport &&
+        typeof width === "string" &&
+        /^\d+px$/.test(width)
+          ? Number.parseInt(width, 10)
+          : undefined;
       return (
-        <StorybookProviders key={`${context.id}:${theme}`} theme={theme} initialViewportWidth={initialViewportWidth} initialEntries={context.parameters.initialEntries}>
+        <StorybookProviders
+          key={`${context.id}:${theme}`}
+          theme={theme}
+          initialViewportWidth={initialViewportWidth}
+          initialEntries={context.parameters.initialEntries}
+        >
           <Story />
         </StorybookProviders>
       );

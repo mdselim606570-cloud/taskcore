@@ -32,23 +32,19 @@ const support = await getEmbeddedPostgresTestSupport();
     async function seed() {
       const companyId = randomUUID(),
         agentId = randomUUID();
-      await db
-        .insert(companies)
-        .values({
-          id: companyId,
-          name: "Controller test",
-          issuePrefix: `C${companyId.slice(0, 7)}`,
-        });
-      await db
-        .insert(agents)
-        .values({
-          id: agentId,
-          companyId,
-          name: "Agent",
-          role: "general",
-          adapterType: "claude_local",
-          status: "idle",
-        });
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Controller test",
+        issuePrefix: `C${companyId.slice(0, 7)}`,
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Agent",
+        role: "general",
+        adapterType: "claude_local",
+        status: "idle",
+      });
       const [queued] = await db
         .insert(heartbeatRuns)
         .values({ companyId, agentId })

@@ -555,15 +555,13 @@ export function decisionService(db: Db, options: DecisionServiceOptions) {
       );
     }
     if (ids.length)
-      await dbOrTx
-        .insert(decisionTargetIssues)
-        .values(
-          ids.map((issueId) => ({
-            decisionId: id,
-            issueId,
-            companyId: input.companyId,
-          })),
-        );
+      await dbOrTx.insert(decisionTargetIssues).values(
+        ids.map((issueId) => ({
+          decisionId: id,
+          issueId,
+          companyId: input.companyId,
+        })),
+      );
     await logActivity(dbOrTx, {
       companyId: input.companyId,
       actorType: "agent",

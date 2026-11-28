@@ -7,7 +7,10 @@ import { GoalPropertiesToggleButton } from "./GoalDetail";
 describe("GoalPropertiesToggleButton", () => {
   it("shows the reopen control when the properties panel is hidden", () => {
     const html = renderToStaticMarkup(
-      <GoalPropertiesToggleButton panelVisible={false} onShowProperties={() => {}} />,
+      <GoalPropertiesToggleButton
+        panelVisible={false}
+        onShowProperties={() => {}}
+      />,
     );
 
     expect(html).toContain('title="Show properties"');

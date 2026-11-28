@@ -62,22 +62,20 @@ describe("create skill tool", () => {
   );
 
   it("uses authenticated company route and returns only a portable skill reference", async () => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            id: "skill-1",
-            name: input.name,
-            slug: input.name,
-            description: input.description,
-            currentVersionId: "version-1",
-            sourceLocator: "/private/managed/skill",
-            markdown: input.markdown,
-          }),
-          { status: 201 },
-        ),
-      );
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: "skill-1",
+          name: input.name,
+          slug: input.name,
+          description: input.description,
+          currentVersionId: "version-1",
+          sourceLocator: "/private/managed/skill",
+          markdown: input.markdown,
+        }),
+        { status: 201 },
+      ),
+    );
     const result = await callCreateSkillTool(
       {
         arguments: input,
@@ -147,13 +145,11 @@ describe("update skill tool", () => {
       path: "SKILL.md",
       studioPath: `/skills/studio/${args.skillId}`,
     };
-    const fetcher = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ ...receipt, content: args.markdown }), {
-          status: 200,
-        }),
-      );
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ...receipt, content: args.markdown }), {
+        status: 200,
+      }),
+    );
     expect(
       await callUpdateSkillTool(
         {

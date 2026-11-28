@@ -11,7 +11,11 @@ import type {
 import { AgentDetail } from "@/pages/AgentDetail";
 import { useCompany } from "@/context/CompanyContext";
 import { queryKeys } from "@/lib/queryKeys";
-import { storybookAgentMap, storybookAgents, storybookIssues } from "../fixtures/taskcoreData";
+import {
+  storybookAgentMap,
+  storybookAgents,
+  storybookIssues,
+} from "../fixtures/taskcoreData";
 
 const COMPANY_ID = "company-storybook";
 const AGENT_ID = "agent-codex";
@@ -24,7 +28,12 @@ const agentDetailFixture: AgentDetailRecord = {
   ...storybookAgentMap.get(AGENT_ID)!,
   chainOfCommand: [
     { id: "agent-cto", name: "CTO", role: "cto", title: "CTO" },
-    { id: AGENT_ID, name: "CodexCoder", role: "engineer", title: "Senior Product Engineer" },
+    {
+      id: AGENT_ID,
+      name: "CodexCoder",
+      role: "engineer",
+      title: "Senior Product Engineer",
+    },
   ],
   access: {
     canAssignTasks: true,
@@ -134,14 +143,23 @@ function seedAgentDetailData(queryClient: QueryClient) {
     [...queryKeys.agents.detail(AGENT_ROUTE_REF), COMPANY_ID],
     agentDetailFixture,
   );
-  queryClient.setQueryData(queryKeys.agents.runtimeState(AGENT_ID), runtimeStateFixture);
-  queryClient.setQueryData(queryKeys.heartbeats(COMPANY_ID, AGENT_ID), heartbeatRunsFixture);
+  queryClient.setQueryData(
+    queryKeys.agents.runtimeState(AGENT_ID),
+    runtimeStateFixture,
+  );
+  queryClient.setQueryData(
+    queryKeys.heartbeats(COMPANY_ID, AGENT_ID),
+    heartbeatRunsFixture,
+  );
   queryClient.setQueryData(
     [...queryKeys.issues.list(COMPANY_ID), "participant-agent", AGENT_ID],
     storybookIssues.slice(0, 4),
   );
   queryClient.setQueryData(queryKeys.agents.list(COMPANY_ID), storybookAgents);
-  queryClient.setQueryData(queryKeys.budgets.overview(COMPANY_ID), budgetOverviewFixture);
+  queryClient.setQueryData(
+    queryKeys.budgets.overview(COMPANY_ID),
+    budgetOverviewFixture,
+  );
   queryClient.setQueryData(queryKeys.resourceMemberships.mine(COMPANY_ID), {
     projectMemberships: {},
     agentMemberships: {},
@@ -183,7 +201,10 @@ function AgentDetailScenario() {
 
   return (
     <Routes>
-      <Route path="/:companyPrefix/agents/:agentId/:tab?" element={<AgentDetail />} />
+      <Route
+        path="/:companyPrefix/agents/:agentId/:tab?"
+        element={<AgentDetail />}
+      />
       <Route path="*" element={null} />
     </Routes>
   );

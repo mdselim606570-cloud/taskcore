@@ -80,32 +80,26 @@ let sequence = 0;
 async function fixture() {
   const companyId = randomUUID(),
     agentId = randomUUID();
-  await db
-    .insert(companies)
-    .values({
-      id: companyId,
-      name: "Decision tests",
-      issuePrefix: `DC${++sequence}`,
-    });
-  await db
-    .insert(agents)
-    .values({
-      id: agentId,
+  await db.insert(companies).values({
+    id: companyId,
+    name: "Decision tests",
+    issuePrefix: `DC${++sequence}`,
+  });
+  await db.insert(agents).values({
+    id: agentId,
+    companyId,
+    name: "Test agent",
+    adapterType: "codex_local",
+  });
+  await db.insert(companyMemberships).values(
+    ["alice", "bob"].map((principalId) => ({
       companyId,
-      name: "Test agent",
-      adapterType: "codex_local",
-    });
-  await db
-    .insert(companyMemberships)
-    .values(
-      ["alice", "bob"].map((principalId) => ({
-        companyId,
-        principalId,
-        principalType: "user",
-        status: "active",
-        membershipRole: "owner",
-      })),
-    );
+      principalId,
+      principalType: "user",
+      status: "active",
+      membershipRole: "owner",
+    })),
+  );
   const connections = aiConnectionService(db);
   const binding = await connections.save(
     companyId,
@@ -276,14 +270,12 @@ describe("company decision service", () => {
     });
     expect((await f.service.settings(f.companyId)).allowBackground).toBe(false);
     await f.service.configure(f.companyId, "alice", f.config);
-    await db
-      .insert(connectionGrantMembers)
-      .values({
-        companyId: f.companyId,
-        grantId: f.binding.grantId,
-        subjectType: "user",
-        subjectId: "bob",
-      });
+    await db.insert(connectionGrantMembers).values({
+      companyId: f.companyId,
+      grantId: f.binding.grantId,
+      subjectType: "user",
+      subjectId: "bob",
+    });
     expect(
       await f.service.decide(
         { ...f.context, feature: backgroundFeature },
@@ -471,26 +463,22 @@ describe("company decision service", () => {
     const f = await fixture(),
       issueId = randomUUID(),
       runId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId: f.companyId,
-        title: "Decision task",
-        status: "in_progress",
-        assigneeAgentId: f.agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId: f.companyId,
-        agentId: f.agentId,
-        status: "running",
-        invocationSource: "on_demand",
-        responsibleUserId: "alice",
-        contextSnapshot: { issueId },
-      });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId: f.companyId,
+      title: "Decision task",
+      status: "in_progress",
+      assigneeAgentId: f.agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: f.companyId,
+      agentId: f.agentId,
+      status: "running",
+      invocationSource: "on_demand",
+      responsibleUserId: "alice",
+      contextSnapshot: { issueId },
+    });
     const [identity] = await db
       .insert(runIdentityContexts)
       .values({
@@ -553,17 +541,15 @@ describe("company decision service", () => {
   });
   it("serializes budget admission against concurrent requests", async () => {
     const f = await fixture();
-    await db
-      .insert(budgetPolicies)
-      .values({
-        companyId: f.companyId,
-        scopeType: "company",
-        scopeId: f.companyId,
-        windowKind: "calendar_month_utc",
-        amount: 1,
-        reservationCents: "1",
-        notifyEnabled: false,
-      });
+    await db.insert(budgetPolicies).values({
+      companyId: f.companyId,
+      scopeType: "company",
+      scopeId: f.companyId,
+      windowKind: "calendar_month_utc",
+      amount: 1,
+      reservationCents: "1",
+      notifyEnabled: false,
+    });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -592,27 +578,23 @@ describe("company decision service", () => {
   it("blocks agent deletion while an in-flight or unknown decision retains a budget hold", async () => {
     const f = await fixture(),
       runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId: f.companyId,
-        agentId: f.agentId,
-        status: "running",
-        invocationSource: "on_demand",
-        responsibleUserId: "alice",
-      });
-    await db
-      .insert(budgetPolicies)
-      .values({
-        companyId: f.companyId,
-        scopeType: "company",
-        scopeId: f.companyId,
-        windowKind: "calendar_month_utc",
-        amount: 1,
-        reservationCents: "1",
-        notifyEnabled: false,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: f.companyId,
+      agentId: f.agentId,
+      status: "running",
+      invocationSource: "on_demand",
+      responsibleUserId: "alice",
+    });
+    await db.insert(budgetPolicies).values({
+      companyId: f.companyId,
+      scopeType: "company",
+      scopeId: f.companyId,
+      windowKind: "calendar_month_utc",
+      amount: 1,
+      reservationCents: "1",
+      notifyEnabled: false,
+    });
     const context: DecisionContext = {
       companyId: f.companyId,
       feature: settingsDecisionTest,
@@ -711,14 +693,12 @@ describe("company decision service", () => {
         startedAt: new Date(Date.now() - 180_000),
       })
       .returning();
-    await db
-      .insert(budgetReservations)
-      .values({
-        companyId: f.companyId,
-        decisionInvocationId: invocation.id,
-        amountCents: "0.01",
-        providerStartedAt: invocation.startedAt,
-      });
+    await db.insert(budgetReservations).values({
+      companyId: f.companyId,
+      decisionInvocationId: invocation.id,
+      amountCents: "0.01",
+      providerStartedAt: invocation.startedAt,
+    });
     await Promise.all([
       f.service.recoverInterrupted(),
       f.service.recoverInterrupted(),
@@ -804,33 +784,27 @@ describe("company decision service", () => {
         projectId = randomUUID(),
         issueId = randomUUID(),
         runId = randomUUID();
-      await db
-        .insert(projects)
-        .values({
-          id: projectId,
-          companyId: f.companyId,
-          name: "Decisions project",
-        });
-      await db
-        .insert(issues)
-        .values({
-          id: issueId,
-          companyId: f.companyId,
-          projectId,
-          title: "Budgeted task",
-          assigneeAgentId: f.agentId,
-        });
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId: f.companyId,
-          agentId: f.agentId,
-          status: "running",
-          invocationSource: "on_demand",
-          responsibleUserId: "alice",
-          contextSnapshot: { issueId },
-        });
+      await db.insert(projects).values({
+        id: projectId,
+        companyId: f.companyId,
+        name: "Decisions project",
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId: f.companyId,
+        projectId,
+        title: "Budgeted task",
+        assigneeAgentId: f.agentId,
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: f.companyId,
+        agentId: f.agentId,
+        status: "running",
+        invocationSource: "on_demand",
+        responsibleUserId: "alice",
+        contextSnapshot: { issueId },
+      });
       const context: DecisionContext = {
         companyId: f.companyId,
         feature: settingsDecisionTest,
@@ -993,24 +967,20 @@ describe("company decision service", () => {
     const f = await fixture(),
       projectId = randomUUID(),
       issueId = randomUUID();
-    await db
-      .insert(projects)
-      .values({
-        id: projectId,
-        companyId: f.companyId,
-        name: "Private project",
-        visibility: "private",
-        privacyOwnerUserId: "bob",
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId: f.companyId,
-        projectId,
-        title: "PRIVATE TITLE",
-        identifier: "SECRET-1",
-      });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId: f.companyId,
+      name: "Private project",
+      visibility: "private",
+      privacyOwnerUserId: "bob",
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId: f.companyId,
+      projectId,
+      title: "PRIVATE TITLE",
+      identifier: "SECRET-1",
+    });
     await f.service.decide(
       {
         companyId: f.companyId,

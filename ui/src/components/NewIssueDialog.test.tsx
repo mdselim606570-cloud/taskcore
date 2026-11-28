@@ -2006,15 +2006,13 @@ describe("NewIssueDialog", () => {
       )!;
       expect(submit.disabled).toBe(true);
       act(() => {
-        container
-          .querySelector("textarea")!
-          .dispatchEvent(
-            new KeyboardEvent("keydown", {
-              key: "Enter",
-              metaKey: true,
-              bubbles: true,
-            }),
-          );
+        container.querySelector("textarea")!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            metaKey: true,
+            bubbles: true,
+          }),
+        );
       });
       expect(mockIssuesApi.create).not.toHaveBeenCalled();
       selectWorktree("isolated_workspace");

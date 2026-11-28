@@ -16,12 +16,10 @@ describe("OpenCode controller completion feedback", () => {
     async (tool) => {
       const feedback =
         "Include [Saved document](/PAP/issues/PAP-1#document-plan) in your final response.";
-      const request = vi
-        .fn()
-        .mockResolvedValue({
-          success: true,
-          contentItems: [{ type: "inputText", text: feedback }],
-        });
+      const request = vi.fn().mockResolvedValue({
+        success: true,
+        contentItems: [{ type: "inputText", text: feedback }],
+      });
       await expect(
         openCodeProxyCompletionFeedback(request)(result, { ...call, tool }),
       ).resolves.toBe(feedback);
@@ -34,14 +32,12 @@ describe("OpenCode controller completion feedback", () => {
   );
 
   it("preserves the controller rejection for same-turn correction", async () => {
-    const request = vi
-      .fn()
-      .mockResolvedValue({
-        success: false,
-        contentItems: [
-          { type: "inputText", text: "Resolve the pending approval first." },
-        ],
-      });
+    const request = vi.fn().mockResolvedValue({
+      success: false,
+      contentItems: [
+        { type: "inputText", text: "Resolve the pending approval first." },
+      ],
+    });
     await expect(
       openCodeProxyCompletionFeedback(request)(result, call),
     ).rejects.toThrow("Resolve the pending approval first.");

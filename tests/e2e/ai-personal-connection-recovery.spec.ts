@@ -102,12 +102,10 @@ test("missing onboarding key offers personal Claude setup in chat and resumes on
       },
     });
     const sourceRunId = before[0].id;
-    await test
-      .info()
-      .attach("missing-personal-ai-card", {
-        body: await page.screenshot(),
-        contentType: "image/png",
-      });
+    await test.info().attach("missing-personal-ai-card", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
 
     await page
       .getByRole("button", { name: "Connect Claude", exact: true })
@@ -189,12 +187,10 @@ test("missing onboarding key offers personal Claude setup in chat and resumes on
     await expect(
       page.getByRole("button", { name: "Connect Claude", exact: true }),
     ).toHaveCount(0);
-    await test
-      .info()
-      .attach("personal-ai-repair-resumed", {
-        body: await page.screenshot(),
-        contentType: "image/png",
-      });
+    await test.info().attach("personal-ai-repair-resumed", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
   } finally {
     await Promise.allSettled([
       request.patch(`/api/companies/${company.id}`, {

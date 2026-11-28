@@ -61,9 +61,12 @@ export function MissingUserSecretsBanner({
         <div className="min-w-0 flex-1">
           <p className="font-medium">{title}</p>
           <p className="mt-0.5 text-amber-700/90 dark:text-amber-300/90">
-            {missing.length} user secret{missing.length === 1 ? "" : "s"} you are responsible for
-            {missing.length === 1 ? " has" : " have"} no value yet. Runs that require
-            {missing.length === 1 ? " it" : " them"} will fail until you set your value.
+            {missing.length} user secret{missing.length === 1 ? "" : "s"} you
+            are responsible for
+            {missing.length === 1 ? " has" : " have"} no value yet. Runs that
+            require
+            {missing.length === 1 ? " it" : " them"} will fail until you set
+            your value.
           </p>
           <ul className="mt-2 space-y-1.5">
             {missing.map((entry) => (
@@ -72,8 +75,12 @@ export function MissingUserSecretsBanner({
                 className="flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-background/40 px-2 py-1"
               >
                 <span className="min-w-0 truncate">
-                  <span className="font-medium text-foreground">{entry.definition.name}</span>{" "}
-                  <code className="text-(length:--text-micro) text-muted-foreground">{entry.definition.key}</code>
+                  <span className="font-medium text-foreground">
+                    {entry.definition.name}
+                  </span>{" "}
+                  <code className="text-(length:--text-micro) text-muted-foreground">
+                    {entry.definition.key}
+                  </code>
                 </span>
                 <Button size="sm" onClick={() => setDialogFor(entry)}>
                   Set value

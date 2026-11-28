@@ -1198,14 +1198,12 @@ export async function runCursorNativeFlow(input: {
       );
       await page.reload();
       await expect(
-        page
-          .getByTestId("issue-detail-header")
-          .getByRole("button", {
-            name:
-              terminal.issue.status === "blocked"
-                ? /^Change status \(current: Blocked(?: · .+)?\)$/u
-                : "Change status (current: In Progress)",
-          }),
+        page.getByTestId("issue-detail-header").getByRole("button", {
+          name:
+            terminal.issue.status === "blocked"
+              ? /^Change status \(current: Blocked(?: · .+)?\)$/u
+              : "Change status (current: In Progress)",
+        }),
       ).toBeVisible();
       const comments = await api.get<Row[]>(`/api/issues/${issue.id}/comments`);
       await input.evidence("api-state.json", {
@@ -1269,12 +1267,10 @@ export async function runCursorNativeFlow(input: {
         page.getByText(summary, { exact: true }).last(),
       ).toBeVisible();
       await expect(
-        page
-          .getByTestId("issue-detail-header")
-          .getByRole("button", {
-            name: "Change status (current: In Progress)",
-            exact: true,
-          }),
+        page.getByTestId("issue-detail-header").getByRole("button", {
+          name: "Change status (current: In Progress)",
+          exact: true,
+        }),
       ).toBeVisible();
       await input.evidence("api-state.json", {
         ...final,
@@ -1319,12 +1315,10 @@ export async function runCursorNativeFlow(input: {
       page.getByText(expectedMarker, { exact: true }).last(),
     ).toBeVisible();
     await expect(
-      page
-        .getByTestId("issue-detail-header")
-        .getByRole("button", {
-          name: "Change status (current: Done)",
-          exact: true,
-        }),
+      page.getByTestId("issue-detail-header").getByRole("button", {
+        name: "Change status (current: Done)",
+        exact: true,
+      }),
     ).toBeVisible();
     const comments = await api.get<Row[]>(`/api/issues/${issue.id}/comments`);
     await input.evidence("api-state.json", {

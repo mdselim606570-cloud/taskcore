@@ -263,15 +263,13 @@ describeEmbeddedPostgres(
           .from(statusDecisions)
           .where(eq(statusDecisions.runId, fixture.runId)),
       ).toHaveLength(1);
-      await db
-        .insert(workspaceOperations)
-        .values({
-          companyId,
-          issueId: fixture.issueId,
-          heartbeatRunId: fixture.runId,
-          phase: "workspace_finalize",
-          status: "succeeded",
-        });
+      await db.insert(workspaceOperations).values({
+        companyId,
+        issueId: fixture.issueId,
+        heartbeatRunId: fixture.runId,
+        phase: "workspace_finalize",
+        status: "succeeded",
+      });
       await db
         .update(nativeRunFinalizations)
         .set({ nextAttemptAt: null })
@@ -1163,26 +1161,24 @@ describeEmbeddedPostgres(
           .set({ status: "blocked" })
           .where(eq(issues.id, fixture.issueId));
         if (actionState !== "missing")
-          await db
-            .insert(issueRecoveryActions)
-            .values({
-              companyId,
-              sourceIssueId: fixture.issueId,
-              kind: "active_run_watchdog",
-              ownerType: "board",
-              cause: "native_workspace_sync_out_unsafe_archive",
-              fingerprint: fixture.runId,
-              evidence: { runId: fixture.runId },
-              nextAction: "Repair the unsafe link manually",
-              status: actionState,
-              ...(actionState === "resolved"
-                ? {
-                    outcome: "restored",
-                    resolutionNote: "new_source_execution_path",
-                    resolvedAt: new Date(),
-                  }
-                : {}),
-            });
+          await db.insert(issueRecoveryActions).values({
+            companyId,
+            sourceIssueId: fixture.issueId,
+            kind: "active_run_watchdog",
+            ownerType: "board",
+            cause: "native_workspace_sync_out_unsafe_archive",
+            fingerprint: fixture.runId,
+            evidence: { runId: fixture.runId },
+            nextAction: "Repair the unsafe link manually",
+            status: actionState,
+            ...(actionState === "resolved"
+              ? {
+                  outcome: "restored",
+                  resolutionNote: "new_source_execution_path",
+                  resolvedAt: new Date(),
+                }
+              : {}),
+          });
         const priorWakeups = await db
           .select()
           .from(agentWakeupRequests)

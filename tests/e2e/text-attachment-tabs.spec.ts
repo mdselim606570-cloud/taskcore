@@ -88,11 +88,9 @@ for (const mobile of [false, true]) {
       .click();
     const panel = mobile
       ? page.getByTestId("mobile-task-side-panel")
-      : page
-          .locator("aside")
-          .filter({
-            has: page.getByRole("tab", { name: "AGENTS.md", exact: true }),
-          });
+      : page.locator("aside").filter({
+          has: page.getByRole("tab", { name: "AGENTS.md", exact: true }),
+        });
     await expectTaskPanelTab(panel, mobile, "AGENTS.md");
     await expect(
       panel.getByRole("heading", {
@@ -184,14 +182,12 @@ for (const mobile of [false, true]) {
     await page
       .getByRole("option", { name: /^Artifacts(?: Already open)?$/ })
       .click();
-    const markdownCard = panel
-      .getByRole("article")
-      .filter({
-        has: page.getByRole("heading", {
-          name: "Delivered AGENTS.md",
-          exact: true,
-        }),
-      });
+    const markdownCard = panel.getByRole("article").filter({
+      has: page.getByRole("heading", {
+        name: "Delivered AGENTS.md",
+        exact: true,
+      }),
+    });
     const review = markdownCard.getByRole("button", {
       name: /^(Read|Close) document$/,
     });
@@ -212,14 +208,12 @@ for (const mobile of [false, true]) {
       }),
     ).toBeVisible();
     const cardDownload = page.waitForEvent("download");
-    const textCard = panel
-      .getByRole("article")
-      .filter({
-        has: page.getByRole("heading", {
-          name: "Delivered notes.txt",
-          exact: true,
-        }),
-      });
+    const textCard = panel.getByRole("article").filter({
+      has: page.getByRole("heading", {
+        name: "Delivered notes.txt",
+        exact: true,
+      }),
+    });
     await textCard
       .getByRole("link", { name: "Download file", exact: true })
       .click();

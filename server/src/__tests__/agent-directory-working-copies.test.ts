@@ -75,15 +75,13 @@ describe("persistent agent directories", () => {
   });
   async function run(options: { warm?: boolean; reuseRunId?: string } = {}) {
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     return (await copies.prepare({
       ...target(),
       runId,
@@ -121,40 +119,34 @@ describe("persistent agent directories", () => {
     companyId = randomUUID();
     agentId = randomUUID();
     userId = randomUUID();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Instruction tests",
-        issuePrefix: randomUUID().slice(0, 8),
-      });
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        name: "Editor",
-        email: `${userId}@example.test`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Instruction tests",
+      issuePrefix: randomUUID().slice(0, 8),
+    });
+    await db.insert(authUsers).values({
+      id: userId,
+      name: "Editor",
+      email: `${userId}@example.test`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     root = resolveManagedInstructionsRoot({
       ...target(),
       id: agentId,
       name: "Target",
       adapterConfig: {},
     });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Target",
-        adapterConfig: {
-          instructionsBundleMode: "managed",
-          instructionsRootPath: root,
-          instructionsEntryFile: entryFile,
-        },
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Target",
+      adapterConfig: {
+        instructionsBundleMode: "managed",
+        instructionsRootPath: root,
+        instructionsEntryFile: entryFile,
+      },
+    });
     await db.insert(companyMemberships).values([
       {
         companyId,
@@ -169,15 +161,13 @@ describe("persistent agent directories", () => {
         membershipRole: "member",
       },
     ]);
-    await db
-      .insert(principalPermissionGrants)
-      .values({
-        companyId,
-        principalType: "user",
-        principalId: userId,
-        permissionKey: "agents:configure",
-        scope: { agentIds: [agentId] },
-      });
+    await db.insert(principalPermissionGrants).values({
+      companyId,
+      principalType: "user",
+      principalId: userId,
+      permissionKey: "agents:configure",
+      scope: { agentIds: [agentId] },
+    });
     await fs.mkdir(path.dirname(path.join(root, entryFile)), {
       recursive: true,
     });
@@ -696,15 +686,13 @@ describe("persistent agent directories", () => {
 
   it("cleans up a staging failure before any provider starts", async () => {
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     const shell = vi
       .spyOn(executionTargetTools, "runAdapterExecutionTargetShellCommand")
       .mockResolvedValue({
@@ -807,16 +795,14 @@ describe("persistent agent directories", () => {
     await db
       .insert(environments)
       .values({ id: environmentId, name: environmentId, driver: "sandbox" });
-    await db
-      .insert(environmentLeases)
-      .values({
-        id: leaseId,
-        companyId,
-        environmentId,
-        heartbeatRunId: copy.runId,
-        provider: "daytona",
-        providerLeaseId: "original-sandbox",
-      });
+    await db.insert(environmentLeases).values({
+      id: leaseId,
+      companyId,
+      environmentId,
+      heartbeatRunId: copy.runId,
+      provider: "daytona",
+      providerLeaseId: "original-sandbox",
+    });
     await db
       .update(agentInstructionWorkingCopies)
       .set({
@@ -892,20 +878,18 @@ describe("persistent agent directories", () => {
     await db
       .insert(environments)
       .values({ id: environmentId, name: environmentId, driver: "sandbox" });
-    await db
-      .insert(environmentLeases)
-      .values({
-        ...lease,
-        status: "released",
-        releasedAt: new Date(),
-        cleanupStatus: "success",
-        metadata: {
-          remoteExecutionTermination: remoteTerminationReceipt(lease, {
-            providerLeaseId: lease.providerLeaseId,
-            state: "destroyed",
-          }),
-        },
-      });
+    await db.insert(environmentLeases).values({
+      ...lease,
+      status: "released",
+      releasedAt: new Date(),
+      cleanupStatus: "success",
+      metadata: {
+        remoteExecutionTermination: remoteTerminationReceipt(lease, {
+          providerLeaseId: lease.providerLeaseId,
+          state: "destroyed",
+        }),
+      },
+    });
     await db
       .update(agentInstructionWorkingCopies)
       .set({
@@ -974,17 +958,15 @@ describe("persistent agent directories", () => {
   it("adopts the last deployed head once and bridges an old collector without appending history", async () => {
     const id = randomUUID();
     const content = "last deployed revision";
-    await db
-      .insert(agentInstructionRevisions)
-      .values({
-        id,
-        ...target(),
-        entryFile,
-        contentBase64: Buffer.from(content).toString("base64"),
-        contentHash: fileHash(Buffer.from(content)),
-        byteLength: content.length,
-        source: "board",
-      });
+    await db.insert(agentInstructionRevisions).values({
+      id,
+      ...target(),
+      entryFile,
+      contentBase64: Buffer.from(content).toString("base64"),
+      contentHash: fileHash(Buffer.from(content)),
+      byteLength: content.length,
+      source: "board",
+    });
     await db
       .insert(agentInstructionHeads)
       .values({ ...target(), entryFile, revisionId: id });
@@ -1134,15 +1116,13 @@ describe("persistent agent directories", () => {
     );
 
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     await expect(
       copies.prepare({
         ...target(),
@@ -1181,15 +1161,13 @@ describe("persistent agent directories", () => {
     const first = await run({ warm: true });
     await copies.checkpointWarm({ companyId, runId: first.runId });
     const runId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        invocationSource: "on_demand",
-        responsibleUserId: userId,
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      responsibleUserId: userId,
+    });
     let collectorRunId = first.runId;
     const handoff = vi.fn((copy: typeof first) => {
       collectorRunId = copy.runId;
@@ -1362,20 +1340,18 @@ describe("persistent agent directories", () => {
     await db
       .insert(environments)
       .values({ id: environmentId, name: environmentId, driver: "sandbox" });
-    await db
-      .insert(environmentLeases)
-      .values({
-        ...lease,
-        status: "released",
-        releasedAt: new Date(),
-        cleanupStatus: "success",
-        metadata: {
-          remoteExecutionTermination: remoteTerminationReceipt(lease, {
-            providerLeaseId: lease.providerLeaseId,
-            state: "destroyed",
-          }),
-        },
-      });
+    await db.insert(environmentLeases).values({
+      ...lease,
+      status: "released",
+      releasedAt: new Date(),
+      cleanupStatus: "success",
+      metadata: {
+        remoteExecutionTermination: remoteTerminationReceipt(lease, {
+          providerLeaseId: lease.providerLeaseId,
+          state: "destroyed",
+        }),
+      },
+    });
     await db
       .update(heartbeatRuns)
       .set({ status: "succeeded", runtimeMode: "native" })
@@ -1468,15 +1444,13 @@ describe("persistent agent directories", () => {
     };
     const prepare = async () => {
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          invocationSource: "on_demand",
-          responsibleUserId: userId,
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        invocationSource: "on_demand",
+        responsibleUserId: userId,
+      });
       return (await copies.prepare({
         ...target(),
         runId,
@@ -1615,15 +1589,13 @@ describe("persistent agent directories", () => {
     };
     const prepare = async (reuseRunId?: string) => {
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          invocationSource: "on_demand",
-          responsibleUserId: userId,
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        invocationSource: "on_demand",
+        responsibleUserId: userId,
+      });
       return (await copies.prepare({
         ...target(),
         runId,
@@ -1717,15 +1689,13 @@ describe("persistent agent directories", () => {
       });
     try {
       const runId = randomUUID();
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          invocationSource: "on_demand",
-          responsibleUserId: userId,
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        invocationSource: "on_demand",
+        responsibleUserId: userId,
+      });
       const target = {
         kind: "remote" as const,
         transport: "ssh" as const,
@@ -1865,19 +1835,17 @@ describe("persistent agent directories", () => {
     if (receipt && options.receiptMismatch)
       (receipt as Record<string, unknown>)[options.receiptMismatch] =
         randomUUID();
-    await db
-      .insert(environmentLeases)
-      .values({
-        ...lease,
-        ...(receipt
-          ? {
-              status: "released",
-              releasedAt: new Date(),
-              cleanupStatus: "success",
-              metadata: { remoteExecutionTermination: receipt },
-            }
-          : {}),
-      });
+    await db.insert(environmentLeases).values({
+      ...lease,
+      ...(receipt
+        ? {
+            status: "released",
+            releasedAt: new Date(),
+            cleanupStatus: "success",
+            metadata: { remoteExecutionTermination: receipt },
+          }
+        : {}),
+    });
     await db
       .update(heartbeatRuns)
       .set({ status: "succeeded" })
@@ -2020,18 +1988,16 @@ describe("persistent agent directories", () => {
         .where(eq(heartbeatRuns.id, copy.runId));
       await copies.reportUnavailable(companyId, copy.runId);
       if (stopped)
-        await db
-          .insert(heartbeatRunEvents)
-          .values({
-            companyId,
-            runId: copy.runId,
-            agentId,
-            seq: 1,
-            eventType: "native.local_process_stopped",
-            stream: "system",
-            level: "info",
-            message: "fixture stop",
-          });
+        await db.insert(heartbeatRunEvents).values({
+          companyId,
+          runId: copy.runId,
+          agentId,
+          seq: 1,
+          eventType: "native.local_process_stopped",
+          stream: "system",
+          level: "info",
+          message: "fixture stop",
+        });
       const before = (await copies.get(companyId, copy.runId))!;
       expect(before).toMatchObject({
         state: "unavailable",
@@ -2167,26 +2133,22 @@ describe("persistent agent directories", () => {
       name: "Other",
       adapterConfig: {},
     });
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Other",
-        adapterConfig: {
-          instructionsBundleMode: "managed",
-          instructionsRootPath: root,
-          instructionsEntryFile: entryFile,
-        },
-      });
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId,
-        principalType: "agent",
-        principalId: agentId,
-        membershipRole: "member",
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Other",
+      adapterConfig: {
+        instructionsBundleMode: "managed",
+        instructionsRootPath: root,
+        instructionsEntryFile: entryFile,
+      },
+    });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalType: "agent",
+      principalId: agentId,
+      membershipRole: "member",
+    });
     await db
       .update(principalPermissionGrants)
       .set({ scope: { agentIds: [firstAgent, agentId] } })
@@ -2381,15 +2343,13 @@ describe("persistent agent directories", () => {
         provider: "daytona",
         providerLeaseId: "cached-fixture",
       };
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: runId,
-          companyId,
-          agentId,
-          invocationSource: "on_demand",
-          responsibleUserId: userId,
-        });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        invocationSource: "on_demand",
+        responsibleUserId: userId,
+      });
       await db
         .insert(environments)
         .values({ id: environmentId, name: environmentId, driver: "sandbox" });

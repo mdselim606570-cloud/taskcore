@@ -915,13 +915,11 @@ describeEmbeddedPostgres("companySearchService", () => {
   it("keeps exact title hits on the task and chooses the most complete context evidence", async () => {
     const companyId = await createCompany();
     const task = await createIssue(companyId, { title: "Aurora callback" });
-    await db
-      .insert(issueComments)
-      .values({
-        companyId,
-        issueId: task,
-        body: "Aurora callback is mentioned here too.",
-      });
+    await db.insert(issueComments).values({
+      companyId,
+      issueId: task,
+      body: "Aurora callback is mentioned here too.",
+    });
     const exact = await svc.search(
       companyId,
       companySearchQuerySchema.parse({ q: "Aurora callback" }),
@@ -931,24 +929,20 @@ describeEmbeddedPostgres("companySearchService", () => {
     const holder = await createIssue(companyId, {
       title: "Connection investigation",
     });
-    await db
-      .insert(issueComments)
-      .values({
-        companyId,
-        issueId: holder,
-        body: "Aurora was discussed.",
-        updatedAt: new Date("2026-06-01"),
-      });
+    await db.insert(issueComments).values({
+      companyId,
+      issueId: holder,
+      body: "Aurora was discussed.",
+      updatedAt: new Date("2026-06-01"),
+    });
     const strongest = randomUUID();
-    await db
-      .insert(issueComments)
-      .values({
-        id: strongest,
-        companyId,
-        issueId: holder,
-        body: "Aurora loses the callback state.",
-        updatedAt: new Date("2026-01-01"),
-      });
+    await db.insert(issueComments).values({
+      id: strongest,
+      companyId,
+      issueId: holder,
+      body: "Aurora loses the callback state.",
+      updatedAt: new Date("2026-01-01"),
+    });
     const result = await svc.search(
       companyId,
       companySearchQuerySchema.parse({ q: "aurora state callback" }),
@@ -968,32 +962,26 @@ describeEmbeddedPostgres("companySearchService", () => {
       });
       const sourceId = randomUUID();
       if (source === "comment") {
-        await db
-          .insert(issueComments)
-          .values({
-            id: sourceId,
-            companyId,
-            issueId: task,
-            body: "The missing signal is quasar.",
-          });
+        await db.insert(issueComments).values({
+          id: sourceId,
+          companyId,
+          issueId: task,
+          body: "The missing signal is quasar.",
+        });
       } else {
-        await db
-          .insert(documents)
-          .values({
-            id: sourceId,
-            companyId,
-            title: "Investigation plan",
-            latestBody: "The missing signal is quasar.",
-            format: "markdown",
-          });
-        await db
-          .insert(issueDocuments)
-          .values({
-            companyId,
-            issueId: task,
-            documentId: sourceId,
-            key: "plan",
-          });
+        await db.insert(documents).values({
+          id: sourceId,
+          companyId,
+          title: "Investigation plan",
+          latestBody: "The missing signal is quasar.",
+          format: "markdown",
+        });
+        await db.insert(issueDocuments).values({
+          companyId,
+          issueId: task,
+          documentId: sourceId,
+          key: "plan",
+        });
       }
 
       const result = await svc.search(
@@ -1045,15 +1033,13 @@ describeEmbeddedPostgres("companySearchService", () => {
       .where(sql`${issueComments.id} = ${comment}`);
     expect((await find()).results).toEqual([]);
     const doc = randomUUID();
-    await db
-      .insert(documents)
-      .values({
-        id: doc,
-        companyId,
-        title: "Findings",
-        latestBody: "uniquequartz",
-        format: "markdown",
-      });
+    await db.insert(documents).values({
+      id: doc,
+      companyId,
+      title: "Findings",
+      latestBody: "uniquequartz",
+      format: "markdown",
+    });
     await db
       .insert(issueDocuments)
       .values({ companyId, issueId: task, documentId: doc, key: "plan" });

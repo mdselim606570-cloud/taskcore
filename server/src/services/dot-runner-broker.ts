@@ -1243,17 +1243,15 @@ function createBroker(db: Db) {
           message:
             "Acknowledgement records that Dot saw the authority fence; it does not confirm a global external stop.",
         };
-        await tx
-          .insert(operations)
-          .values({
-            companyId: a.companyId,
-            assignmentId: a.id,
-            requestId,
-            digest,
-            command,
-            status: "completed",
-            outcome,
-          });
+        await tx.insert(operations).values({
+          companyId: a.companyId,
+          assignmentId: a.id,
+          requestId,
+          digest,
+          command,
+          status: "completed",
+          outcome,
+        });
         await logActivity(tx as unknown as Db, {
           companyId: b.companyId,
           actorType: "agent",
@@ -1322,16 +1320,14 @@ function createBroker(db: Db) {
             updatedAt: new Date(),
           })
           .where(eq(bindings.id, b.id));
-        await tx
-          .insert(mailbox)
-          .values({
-            companyId,
-            bindingId: b.id,
-            bindingGeneration: b.generation,
-            kind: "readiness_challenge",
-            sourceEventId: "challenge_" + randomUUID(),
-            references: { challenge: nonce },
-          });
+        await tx.insert(mailbox).values({
+          companyId,
+          bindingId: b.id,
+          bindingGeneration: b.generation,
+          kind: "readiness_challenge",
+          sourceEventId: "challenge_" + randomUUID(),
+          references: { challenge: nonce },
+        });
         await logActivity(tx as unknown as Db, {
           companyId,
           actorType: "user",

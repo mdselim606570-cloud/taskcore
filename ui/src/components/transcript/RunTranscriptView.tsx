@@ -560,9 +560,7 @@ function summarizeToolDecision(
   };
 }
 
-function parseSystemActivity(
-  text: string,
-): {
+function parseSystemActivity(text: string): {
   activityId?: string;
   name: string;
   status: "running" | "completed";

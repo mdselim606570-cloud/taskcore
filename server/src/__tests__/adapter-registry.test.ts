@@ -347,13 +347,11 @@ describe("server adapter registry", () => {
           remoteCwd: "/workspace",
           providerKey: "test-provider",
           runner: {
-            execute: vi
-              .fn()
-              .mockResolvedValue({
-                exitCode: 0,
-                timedOut: false,
-                stdout: "Linux\nx86_64\n",
-              }),
+            execute: vi.fn().mockResolvedValue({
+              exitCode: 0,
+              timedOut: false,
+              stdout: "Linux\nx86_64\n",
+            }),
           },
         },
       });

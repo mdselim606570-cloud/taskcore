@@ -735,27 +735,25 @@ export function slackChatRegistrationService(
               like(toolOauthStates.state, `${prefix}%`),
             ),
           );
-        await tx
-          .insert(toolOauthStates)
-          .values({
-            state,
-            companyId: row.companyId,
-            connectionId: current.connection.id,
-            codeVerifier: JSON.stringify({
-              endpointId,
-              requestId: row.requestId,
-              appId: row.appId,
-              callbackUri: row.callbackUri,
-              endpointStatus: current.endpoint.status,
-              runtimeGeneration:
-                object(current.endpoint.setup).runtimeGeneration ?? 0,
-            }),
-            createdByActorType: "user",
-            createdByActorId: actor.userId,
-            createdBySessionId: actor.sessionId,
-            requestedScopes: scopes,
-            expiresAt,
-          });
+        await tx.insert(toolOauthStates).values({
+          state,
+          companyId: row.companyId,
+          connectionId: current.connection.id,
+          codeVerifier: JSON.stringify({
+            endpointId,
+            requestId: row.requestId,
+            appId: row.appId,
+            callbackUri: row.callbackUri,
+            endpointStatus: current.endpoint.status,
+            runtimeGeneration:
+              object(current.endpoint.setup).runtimeGeneration ?? 0,
+          }),
+          createdByActorType: "user",
+          createdByActorId: actor.userId,
+          createdBySessionId: actor.sessionId,
+          requestedScopes: scopes,
+          expiresAt,
+        });
         await tx
           .update(chatSlackRegistrations)
           .set({ errorCode: null, updatedAt: new Date() })

@@ -139,15 +139,13 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       issuePrefix: "CONN",
       requireBoardApprovalForNewAgents: false,
     });
-    await db
-      .insert(authUsers)
-      .values({
-        id: "responsible-user",
-        name: "Responsible user",
-        email: "responsible@example.test",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+    await db.insert(authUsers).values({
+      id: "responsible-user",
+      name: "Responsible user",
+      email: "responsible@example.test",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     await db.insert(companyMemberships).values({
       companyId,
       principalType: "user",
@@ -330,25 +328,21 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         status: "active",
       })
       .returning();
-    await db
-      .insert(toolProfileBindings)
-      .values({
-        companyId: claims.company_id,
-        profileId: profile!.id,
-        targetType: "agent",
-        targetId: claims.sub,
-      });
-    await db
-      .insert(toolCatalogEntries)
-      .values({
-        companyId: claims.company_id,
-        connectionId: connection!.id,
-        toolName: "notion-read",
-        name: "notion-read",
-        versionHash: "fixture-v1",
-        status: "active",
-        entryKind: "tool",
-      });
+    await db.insert(toolProfileBindings).values({
+      companyId: claims.company_id,
+      profileId: profile!.id,
+      targetType: "agent",
+      targetId: claims.sub,
+    });
+    await db.insert(toolCatalogEntries).values({
+      companyId: claims.company_id,
+      connectionId: connection!.id,
+      toolName: "notion-read",
+      name: "notion-read",
+      versionHash: "fixture-v1",
+      status: "active",
+      entryKind: "tool",
+    });
     const resolved = await service.complete(
       first.interactionId!,
       connection!.id,
@@ -445,17 +439,15 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       targetId: claims.sub,
     });
 
-    await db
-      .insert(toolCatalogEntries)
-      .values({
-        companyId: claims.company_id,
-        connectionId: dedicatedConnection!.id,
-        toolName: "notion-read",
-        name: "notion-read",
-        versionHash: "fixture-v1",
-        status: "active",
-        entryKind: "tool",
-      });
+    await db.insert(toolCatalogEntries).values({
+      companyId: claims.company_id,
+      connectionId: dedicatedConnection!.id,
+      toolName: "notion-read",
+      name: "notion-read",
+      versionHash: "fixture-v1",
+      status: "active",
+      entryKind: "tool",
+    });
     const dedicatedSearch = await service.search(continuationClaims, "notion");
     expect(dedicatedSearch.results).toEqual([
       expect.objectContaining({
@@ -937,29 +929,25 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       claims.responsible_user_id,
     );
     const loaded = await service.loadIntent(first.interactionId!);
-    await db
-      .insert(issueComments)
-      .values({
-        companyId: claims.company_id,
-        issueId: loaded.issue.id,
-        authorUserId: claims.responsible_user_id,
-        body: "Organize the checklist while I connect.",
-      });
+    await db.insert(issueComments).values({
+      companyId: claims.company_id,
+      issueId: loaded.issue.id,
+      authorUserId: claims.responsible_user_id,
+      body: "Organize the checklist while I connect.",
+    });
     await issueThreadInteractionService(db).getForIssue(
       loaded.issue,
       first.interactionId!,
     );
     const laterRunId = randomUUID();
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: laterRunId,
-        companyId: claims.company_id,
-        agentId: claims.sub,
-        status: "running",
-        responsibleUserId: claims.responsible_user_id,
-        contextSnapshot: { issueId: loaded.issue.id },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: laterRunId,
+      companyId: claims.company_id,
+      agentId: claims.sub,
+      status: "running",
+      responsibleUserId: claims.responsible_user_id,
+      contextSnapshot: { issueId: loaded.issue.id },
+    });
     const repeated = await service.request(
       { ...claims, run_id: laterRunId },
       "zapier",
@@ -998,27 +986,23 @@ describeEmbeddedPostgres("connectionIntentService", () => {
     const id = `connection:${connection!.id}`;
     const service = connectionIntentService(db);
     await expect(service.request(claims, id)).rejects.toThrow("not found");
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: claims.company_id,
-        connectionId: connection!.id,
-        kind: "user",
-        subjectUserId: claims.responsible_user_id,
-        status: "active",
-      });
-    await db
-      .insert(toolCatalogEntries)
-      .values({
-        companyId: claims.company_id,
-        connectionId: connection!.id,
-        toolName: "archive_read",
-        name: "Archive read",
-        description: "Read the unique heliotrope launch decision",
-        versionHash: "fixture-v1",
-        status: "active",
-        entryKind: "tool",
-      });
+    await db.insert(connectionGrants).values({
+      companyId: claims.company_id,
+      connectionId: connection!.id,
+      kind: "user",
+      subjectUserId: claims.responsible_user_id,
+      status: "active",
+    });
+    await db.insert(toolCatalogEntries).values({
+      companyId: claims.company_id,
+      connectionId: connection!.id,
+      toolName: "archive_read",
+      name: "Archive read",
+      description: "Read the unique heliotrope launch decision",
+      versionHash: "fixture-v1",
+      status: "active",
+      entryKind: "tool",
+    });
     expect((await service.search(claims, "heliotrope")).results).toEqual([
       expect.objectContaining({
         service: id,
@@ -1079,15 +1063,13 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         },
       })
       .returning();
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: claims.company_id,
-        connectionId: connection!.id,
-        kind: "agent",
-        subjectAgentId: claims.sub,
-        status: "active",
-      });
+    await db.insert(connectionGrants).values({
+      companyId: claims.company_id,
+      connectionId: connection!.id,
+      kind: "agent",
+      subjectAgentId: claims.sub,
+      status: "active",
+    });
     const service = connectionIntentService(db);
     const requested = await service.request(
       claims,
@@ -1141,32 +1123,28 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         config: { sourceTemplateKey: "notion" },
       })
       .returning();
-    await db
-      .insert(toolCatalogEntries)
-      .values({
-        companyId: claims.company_id,
-        connectionId: connection!.id,
-        toolName: "archive_read",
-        name: "Archive read",
-        description: "Read chrysanthemum workspace decisions",
-        versionHash: "fixture-v1",
-        status: "active",
-        entryKind: "tool",
-      });
+    await db.insert(toolCatalogEntries).values({
+      companyId: claims.company_id,
+      connectionId: connection!.id,
+      toolName: "archive_read",
+      name: "Archive read",
+      description: "Read chrysanthemum workspace decisions",
+      versionHash: "fixture-v1",
+      status: "active",
+      entryKind: "tool",
+    });
     const service = connectionIntentService(db);
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockRejectedValue(new Error("Discovery must use the stored index"));
     expect((await service.search(claims, "chrysanthemum")).results).toEqual([]);
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: claims.company_id,
-        connectionId: connection!.id,
-        kind: "user",
-        subjectUserId: claims.responsible_user_id,
-        status: "active",
-      });
+    await db.insert(connectionGrants).values({
+      companyId: claims.company_id,
+      connectionId: connection!.id,
+      kind: "user",
+      subjectUserId: claims.responsible_user_id,
+      status: "active",
+    });
     expect((await service.search(claims, "chrysanthemum")).results).toEqual([
       expect.objectContaining({ service: "notion", source: "catalog" }),
     ]);
@@ -1218,15 +1196,13 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         eq(connectionIntentDeliveries.interactionId, pending.interactionId!),
       );
     // Simulate a second worker crashing immediately after heartbeat persists its wake.
-    await db
-      .insert(agentWakeupRequests)
-      .values({
-        companyId: claims.company_id,
-        agentId: claims.sub,
-        source: "automation",
-        status: "queued",
-        idempotencyKey: `connection-intent:${pending.interactionId}:rejected`,
-      });
+    await db.insert(agentWakeupRequests).values({
+      companyId: claims.company_id,
+      agentId: claims.sub,
+      source: "automation",
+      status: "queued",
+      idempotencyKey: `connection-intent:${pending.interactionId}:rejected`,
+    });
     await deliveries.deliver(pending.interactionId!);
     expect(wakeup).toHaveBeenCalledTimes(1);
     expect(
@@ -1305,34 +1281,28 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       method: "subscription",
       mode: "responsible_user",
     } as const;
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "AI Agent",
-        adapterType: "claude_local",
-        runtimeConfig: { aiConnection: binding },
-      });
-    await db
-      .insert(issues)
-      .values({
-        id: issueId,
-        companyId,
-        title: "AI authentication",
-        status: "in_progress",
-        assigneeAgentId: agentId,
-      });
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: aiRunId,
-        companyId,
-        agentId,
-        status: "running",
-        responsibleUserId: claims.responsible_user_id,
-        contextSnapshot: { issueId },
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "AI Agent",
+      adapterType: "claude_local",
+      runtimeConfig: { aiConnection: binding },
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      title: "AI authentication",
+      status: "in_progress",
+      assigneeAgentId: agentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: aiRunId,
+      companyId,
+      agentId,
+      status: "running",
+      responsibleUserId: claims.responsible_user_id,
+      contextSnapshot: { issueId },
+    });
     const [app] = await db
       .insert(toolApplications)
       .values({
@@ -1373,14 +1343,12 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         createdByUserId: claims.responsible_user_id,
       })
       .returning();
-    await db
-      .insert(aiProviderDefaults)
-      .values({
-        companyId,
-        userId: claims.responsible_user_id!,
-        provider: "anthropic",
-        grantId: grant!.id,
-      });
+    await db.insert(aiProviderDefaults).values({
+      companyId,
+      userId: claims.responsible_user_id!,
+      provider: "anthropic",
+      grantId: grant!.id,
+    });
     const aiClaims = { ...claims, sub: agentId, run_id: aiRunId };
     const service = connectionIntentService(db);
     await expect(service.request(aiClaims, "anthropic")).rejects.toMatchObject({
@@ -1501,15 +1469,13 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         adapterType: "process",
       })
       .returning();
-    await db
-      .insert(companyMemberships)
-      .values({
-        companyId: company.id,
-        principalType: "user",
-        principalId: "grant-user",
-        membershipRole: "owner",
-        status: "active",
-      });
+    await db.insert(companyMemberships).values({
+      companyId: company.id,
+      principalType: "user",
+      principalId: "grant-user",
+      membershipRole: "owner",
+      status: "active",
+    });
     const [issue] = await db
       .insert(issues)
       .values({
@@ -1555,22 +1521,18 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         config: { sourceTemplateKey: "composio" },
       })
       .returning();
-    await db
-      .insert(connectionGrants)
-      .values({
-        companyId: company.id,
-        connectionId: connection.id,
-        kind: "organization",
-        status: "active",
-      });
-    await db
-      .insert(toolConnectionInstalls)
-      .values({
-        companyId: company.id,
-        connectionId: connection.id,
-        targetType: "company",
-        targetId: company.id,
-      });
+    await db.insert(connectionGrants).values({
+      companyId: company.id,
+      connectionId: connection.id,
+      kind: "organization",
+      status: "active",
+    });
+    await db.insert(toolConnectionInstalls).values({
+      companyId: company.id,
+      connectionId: connection.id,
+      targetType: "company",
+      targetId: company.id,
+    });
     const catalog = await db
       .insert(toolCatalogEntries)
       .values(
@@ -1713,15 +1675,13 @@ describeEmbeddedPostgres("connectionIntentService", () => {
         ),
     ).toHaveLength(2);
     const managedTool = f.catalog[1];
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: f.company.id,
-        name: "New block after approval",
-        policyType: "block",
-        selectors: { catalogEntryId: managedTool.id },
-        priority: 100,
-      });
+    await db.insert(toolPolicies).values({
+      companyId: f.company.id,
+      name: "New block after approval",
+      policyType: "block",
+      selectors: { catalogEntryId: managedTool.id },
+      priority: 100,
+    });
     const blocked = await toolAccessPolicyService(db).decide({
       companyId: f.company.id,
       actor: { actorType: "agent", actorId: f.agent.id, agentId: f.agent.id },
@@ -1837,14 +1797,12 @@ describeEmbeddedPostgres("connectionIntentService", () => {
     const request = await f.service.request(f.claims, "composio", {
       connectionId: f.connection.id,
     });
-    await db
-      .insert(toolPolicies)
-      .values({
-        companyId: f.company.id,
-        name: "Explicit block",
-        policyType: "block",
-        selectors: { catalogEntryId: f.catalog[1].id },
-      });
+    await db.insert(toolPolicies).values({
+      companyId: f.company.id,
+      name: "Explicit block",
+      policyType: "block",
+      selectors: { catalogEntryId: f.catalog[1].id },
+    });
     await expect(
       f.service.complete(
         request.interactionId!,

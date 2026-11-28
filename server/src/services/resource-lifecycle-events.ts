@@ -52,12 +52,10 @@ export async function recordProjectLifecycleEvent(
   projectId: string,
   action: "update" | "archive" = "update",
 ): Promise<void> {
-  await db
-    .insert(resourceLifecycleEvents)
-    .values({
-      companyId,
-      resourceType: "project",
-      resourceId: projectId,
-      action,
-    });
+  await db.insert(resourceLifecycleEvents).values({
+    companyId,
+    resourceType: "project",
+    resourceId: projectId,
+    action,
+  });
 }

@@ -824,17 +824,15 @@ const support = await getEmbeddedPostgresTestSupport();
         "other-user",
         false,
       );
-      await db
-        .insert(toolCatalogEntries)
-        .values({
-          companyId: claims.company_id,
-          connectionId: connection.id,
-          toolName: "Hubspot_RemovedTool",
-          name: "Removed",
-          versionHash: "old",
-          entryKind: "tool",
-          status: "removed",
-        });
+      await db.insert(toolCatalogEntries).values({
+        companyId: claims.company_id,
+        connectionId: connection.id,
+        toolName: "Hubspot_RemovedTool",
+        name: "Removed",
+        versionHash: "old",
+        entryKind: "tool",
+        status: "removed",
+      });
       const answer = await selectProvider("via:arcade:hubspot");
       const service = connectionIntentService(db);
       const error = await service

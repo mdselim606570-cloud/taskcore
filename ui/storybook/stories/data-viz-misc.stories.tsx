@@ -42,7 +42,13 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { SwipeToArchive } from "@/components/SwipeToArchive";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { useDialog } from "@/context/DialogContext";
 import { queryKeys } from "@/lib/queryKeys";
 import {
@@ -148,14 +154,57 @@ function makeHeartbeatRun(overrides: Partial<HeartbeatRun>): HeartbeatRun {
 }
 
 const activityRuns: HeartbeatRun[] = [
-  makeHeartbeatRun({ id: "run-chart-1", status: "succeeded", createdAt: daysAgo(13), startedAt: daysAgo(13) }),
-  makeHeartbeatRun({ id: "run-chart-2", status: "succeeded", createdAt: daysAgo(10), startedAt: daysAgo(10) }),
-  makeHeartbeatRun({ id: "run-chart-3", status: "failed", createdAt: daysAgo(10), startedAt: daysAgo(10, 15), exitCode: 1 }),
-  makeHeartbeatRun({ id: "run-chart-4", status: "running", createdAt: daysAgo(7), startedAt: daysAgo(7), finishedAt: null }),
-  makeHeartbeatRun({ id: "run-chart-5", status: "succeeded", createdAt: daysAgo(5), startedAt: daysAgo(5) }),
-  makeHeartbeatRun({ id: "run-chart-6", status: "timed_out", createdAt: daysAgo(3), startedAt: daysAgo(3), errorCode: "timeout" }),
-  makeHeartbeatRun({ id: "run-chart-7", status: "succeeded", createdAt: daysAgo(1), startedAt: daysAgo(1) }),
-  makeHeartbeatRun({ id: "run-chart-8", status: "succeeded", createdAt: daysAgo(1, 16), startedAt: daysAgo(1, 16) }),
+  makeHeartbeatRun({
+    id: "run-chart-1",
+    status: "succeeded",
+    createdAt: daysAgo(13),
+    startedAt: daysAgo(13),
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-2",
+    status: "succeeded",
+    createdAt: daysAgo(10),
+    startedAt: daysAgo(10),
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-3",
+    status: "failed",
+    createdAt: daysAgo(10),
+    startedAt: daysAgo(10, 15),
+    exitCode: 1,
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-4",
+    status: "running",
+    createdAt: daysAgo(7),
+    startedAt: daysAgo(7),
+    finishedAt: null,
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-5",
+    status: "succeeded",
+    createdAt: daysAgo(5),
+    startedAt: daysAgo(5),
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-6",
+    status: "timed_out",
+    createdAt: daysAgo(3),
+    startedAt: daysAgo(3),
+    errorCode: "timeout",
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-7",
+    status: "succeeded",
+    createdAt: daysAgo(1),
+    startedAt: daysAgo(1),
+  }),
+  makeHeartbeatRun({
+    id: "run-chart-8",
+    status: "succeeded",
+    createdAt: daysAgo(1, 16),
+    startedAt: daysAgo(1, 16),
+  }),
 ];
 
 const activityIssues = [
@@ -192,13 +241,20 @@ const kanbanIssues: Issue[] = [
 ];
 
 const packageFiles: Record<string, string> = {
-  "COMPANY.md": "---\nname: Taskcore Storybook\nkind: company\n---\nFixture company package for UI review.",
-  "agents/codexcoder/AGENTS.md": "---\nname: CodexCoder\nskills:\n  - frontend-design\n  - taskcore\n---\nShips product UI and verifies changes.",
-  "agents/qachecker/AGENTS.md": "---\nname: QAChecker\nskills:\n  - web-design-guidelines\n---\nReviews browser behavior and acceptance criteria.",
-  "projects/board-ui/PROJECT.md": "---\ntitle: Board UI\nstatus: in_progress\n---\nStorybook and operator control-plane surfaces.",
-  "tasks/PAP-1641.md": "---\ntitle: Create super-detailed storybooks\npriority: high\n---\nParent issue for Storybook coverage.",
-  "tasks/PAP-1677.md": "---\ntitle: Data Visualization & Misc stories\npriority: medium\n---\nFixture task for this story file.",
-  "skills/frontend-design/SKILL.md": "---\nname: frontend-design\n---\nDesign quality guidance.",
+  "COMPANY.md":
+    "---\nname: Taskcore Storybook\nkind: company\n---\nFixture company package for UI review.",
+  "agents/codexcoder/AGENTS.md":
+    "---\nname: CodexCoder\nskills:\n  - frontend-design\n  - taskcore\n---\nShips product UI and verifies changes.",
+  "agents/qachecker/AGENTS.md":
+    "---\nname: QAChecker\nskills:\n  - web-design-guidelines\n---\nReviews browser behavior and acceptance criteria.",
+  "projects/board-ui/PROJECT.md":
+    "---\ntitle: Board UI\nstatus: in_progress\n---\nStorybook and operator control-plane surfaces.",
+  "tasks/PAP-1641.md":
+    "---\ntitle: Create super-detailed storybooks\npriority: high\n---\nParent issue for Storybook coverage.",
+  "tasks/PAP-1677.md":
+    "---\ntitle: Data Visualization & Misc stories\npriority: medium\n---\nFixture task for this story file.",
+  "skills/frontend-design/SKILL.md":
+    "---\nname: frontend-design\n---\nDesign quality guidance.",
 };
 
 const actionMap = new Map([
@@ -214,18 +270,32 @@ function ActivityChartsMatrix({ empty = false }: { empty?: boolean }) {
 
   return (
     <StoryShell>
-      <Section eyebrow="ActivityCharts" title={empty ? "Empty activity timelines" : "Two-week activity timelines"}>
+      <Section
+        eyebrow="ActivityCharts"
+        title={
+          empty ? "Empty activity timelines" : "Two-week activity timelines"
+        }
+      >
         <div className="grid gap-4 md:grid-cols-2">
-          <ChartCard title="Run activity" subtitle="Succeeded, failed, and in-flight heartbeats">
+          <ChartCard
+            title="Run activity"
+            subtitle="Succeeded, failed, and in-flight heartbeats"
+          >
             <RunActivityChart runs={runs} />
           </ChartCard>
           <ChartCard title="Success rate" subtitle="Daily completion ratio">
             <SuccessRateChart runs={runs} />
           </ChartCard>
-          <ChartCard title="Issue priority" subtitle="Created issues by urgency">
+          <ChartCard
+            title="Issue priority"
+            subtitle="Created issues by urgency"
+          >
             <PriorityChart issues={issues} />
           </ChartCard>
-          <ChartCard title="Issue status" subtitle="Created issues by workflow state">
+          <ChartCard
+            title="Issue status"
+            subtitle="Created issues by workflow state"
+          >
             <IssueStatusChart issues={issues} />
           </ChartCard>
         </div>
@@ -236,18 +306,30 @@ function ActivityChartsMatrix({ empty = false }: { empty?: boolean }) {
 
 function KanbanBoardDemo({ empty = false }: { empty?: boolean }) {
   const [issues, setIssues] = useState<Issue[]>(empty ? [] : kanbanIssues);
-  const liveIssueIds = useMemo(() => new Set(["issue-storybook-1", "issue-kanban-backlog"]), []);
+  const liveIssueIds = useMemo(
+    () => new Set(["issue-storybook-1", "issue-kanban-backlog"]),
+    [],
+  );
 
   return (
     <StoryShell>
-      <Section eyebrow="KanbanBoard" title={empty ? "Collapsed empty workflow columns" : "Draggable issue cards by status"}>
+      <Section
+        eyebrow="KanbanBoard"
+        title={
+          empty
+            ? "Collapsed empty workflow columns"
+            : "Draggable issue cards by status"
+        }
+      >
         <KanbanBoard
           issues={issues}
           agents={storybookAgents}
           liveIssueIds={liveIssueIds}
           onUpdateIssue={(id, data) => {
             setIssues((current) =>
-              current.map((issue) => (issue.id === id ? { ...issue, ...data } : issue)),
+              current.map((issue) =>
+                issue.id === id ? { ...issue, ...data } : issue,
+              ),
             );
           }}
         />
@@ -270,11 +352,18 @@ function FilterBarDemo({ empty = false }: { empty?: boolean }) {
 
   return (
     <StoryShell>
-      <Section eyebrow="FilterBar" title={empty ? "No active filters" : "Active removable filter chips"}>
+      <Section
+        eyebrow="FilterBar"
+        title={empty ? "No active filters" : "Active removable filter chips"}
+      >
         <div className="rounded-lg border border-dashed border-border bg-background/70 p-4">
           <FilterBar
             filters={filters}
-            onRemove={(key) => setFilters((current) => current.filter((filter) => filter.key !== key))}
+            onRemove={(key) =>
+              setFilters((current) =>
+                current.filter((filter) => filter.key !== key),
+              )
+            }
             onClear={() => setFilters([])}
           />
           {filters.length === 0 && (
@@ -289,13 +378,25 @@ function FilterBarDemo({ empty = false }: { empty?: boolean }) {
   );
 }
 
-function LiveRunWidgetStory({ empty = false, loading = false }: { empty?: boolean; loading?: boolean }) {
+function LiveRunWidgetStory({
+  empty = false,
+  loading = false,
+}: {
+  empty?: boolean;
+  loading?: boolean;
+}) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
     if (loading) return;
-    queryClient.setQueryData(queryKeys.issues.liveRuns(primaryIssueId), empty ? [] : storybookLiveRuns);
-    queryClient.setQueryData(queryKeys.issues.activeRun(primaryIssueId), empty ? null : storybookLiveRuns[0]);
+    queryClient.setQueryData(
+      queryKeys.issues.liveRuns(primaryIssueId),
+      empty ? [] : storybookLiveRuns,
+    );
+    queryClient.setQueryData(
+      queryKeys.issues.activeRun(primaryIssueId),
+      empty ? null : storybookLiveRuns[0],
+    );
   }, [empty, loading, queryClient]);
 
   if (loading) {
@@ -313,7 +414,10 @@ function LiveRunWidgetStory({ empty = false, loading = false }: { empty?: boolea
 
   return (
     <StoryShell>
-      <Section eyebrow="LiveRunWidget" title={empty ? "No active run" : "Streaming run indicator"}>
+      <Section
+        eyebrow="LiveRunWidget"
+        title={empty ? "No active run" : "Streaming run indicator"}
+      >
         <LiveRunWidget issueId={primaryIssueId} />
         {empty && (
           <div className="flex items-center gap-3 rounded-xl border border-border bg-background/70 p-4 text-sm text-muted-foreground">
@@ -331,11 +435,16 @@ function OpenOnboardingOnMount({ initialStep }: { initialStep: 1 | 2 }) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    queryClient.setQueryData(queryKeys.agents.adapterModels(companyId, "claude_local"), [
-      { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
-      { id: "claude-opus-4-1", label: "Claude Opus 4.1" },
-    ]);
-    openOnboarding(initialStep === 1 ? { initialStep } : { initialStep, companyId });
+    queryClient.setQueryData(
+      queryKeys.agents.adapterModels(companyId, "claude_local"),
+      [
+        { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
+        { id: "claude-opus-4-1", label: "Claude Opus 4.1" },
+      ],
+    );
+    openOnboarding(
+      initialStep === 1 ? { initialStep } : { initialStep, companyId },
+    );
   }, [initialStep, openOnboarding, queryClient]);
 
   return <OnboardingWizard />;
@@ -347,9 +456,13 @@ function PackageFileTreeDemo({ empty = false }: { empty?: boolean }) {
     [empty],
   );
   const allFilePaths = useMemo(() => collectAllPaths(nodes, "file"), [nodes]);
-  const [expandedDirs, setExpandedDirs] = useState(() => collectAllPaths(nodes, "dir"));
+  const [expandedDirs, setExpandedDirs] = useState(() =>
+    collectAllPaths(nodes, "dir"),
+  );
   const [checkedFiles, setCheckedFiles] = useState(() => allFilePaths);
-  const [selectedFile, setSelectedFile] = useState<string | null>(empty ? null : "tasks/PAP-1677.md");
+  const [selectedFile, setSelectedFile] = useState<string | null>(
+    empty ? null : "tasks/PAP-1677.md",
+  );
 
   useEffect(() => {
     setExpandedDirs(collectAllPaths(nodes, "dir"));
@@ -357,8 +470,12 @@ function PackageFileTreeDemo({ empty = false }: { empty?: boolean }) {
     setSelectedFile(empty ? null : "tasks/PAP-1677.md");
   }, [allFilePaths, empty, nodes]);
 
-  const selectedContent = selectedFile ? packageFiles[selectedFile] ?? "" : "";
-  const frontmatter = selectedContent ? parseFrontmatter(selectedContent) : null;
+  const selectedContent = selectedFile
+    ? (packageFiles[selectedFile] ?? "")
+    : "";
+  const frontmatter = selectedContent
+    ? parseFrontmatter(selectedContent)
+    : null;
 
   function toggleDir(path: string) {
     setExpandedDirs((current) => {
@@ -387,7 +504,12 @@ function PackageFileTreeDemo({ empty = false }: { empty?: boolean }) {
 
   return (
     <StoryShell>
-      <Section eyebrow="PackageFileTree" title={empty ? "Empty package export" : "Selectable company package tree"}>
+      <Section
+        eyebrow="PackageFileTree"
+        title={
+          empty ? "Empty package export" : "Selectable company package tree"
+        }
+      >
         {empty ? (
           <div className="rounded-lg border border-dashed border-border bg-background/70 p-6 text-sm text-muted-foreground">
             No files are included in this package preview.
@@ -422,15 +544,25 @@ function PackageFileTreeDemo({ empty = false }: { empty?: boolean }) {
                   <FileCode2 className="h-4 w-4" />
                   {selectedFile}
                 </CardTitle>
-                <CardDescription>Frontmatter and markdown body parsed from the selected package file.</CardDescription>
+                <CardDescription>
+                  Frontmatter and markdown body parsed from the selected package
+                  file.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {frontmatter ? (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {Object.entries(frontmatter.data).map(([key, value]) => (
-                      <div key={key} className="rounded-md border border-border bg-background/70 p-2">
-                        <div className="text-[10px] uppercase text-muted-foreground">{key}</div>
-                        <div className="mt-1 text-sm">{Array.isArray(value) ? value.join(", ") : value}</div>
+                      <div
+                        key={key}
+                        className="rounded-md border border-border bg-background/70 p-2"
+                      >
+                        <div className="text-[10px] uppercase text-muted-foreground">
+                          {key}
+                        </div>
+                        <div className="mt-1 text-sm">
+                          {Array.isArray(value) ? value.join(", ") : value}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -489,7 +621,10 @@ function EntityRowsDemo({ empty = false }: { empty?: boolean }) {
 
   return (
     <StoryShell>
-      <Section eyebrow="EntityRow" title={empty ? "Empty list container" : "Generic list rows"}>
+      <Section
+        eyebrow="EntityRow"
+        title={empty ? "Empty list container" : "Generic list rows"}
+      >
         <div className="overflow-hidden rounded-lg border border-border bg-background/70">
           {rows.map((row) => (
             <EntityRow
@@ -504,7 +639,9 @@ function EntityRowsDemo({ empty = false }: { empty?: boolean }) {
             />
           ))}
           {rows.length === 0 && (
-            <div className="p-6 text-sm text-muted-foreground">No entities match this view.</div>
+            <div className="p-6 text-sm text-muted-foreground">
+              No entities match this view.
+            </div>
           )}
         </div>
       </Section>
@@ -517,7 +654,10 @@ function SwipeToArchiveDemo({ disabled = false }: { disabled?: boolean }) {
 
   return (
     <StoryShell>
-      <Section eyebrow="SwipeToArchive" title={disabled ? "Disabled mobile gesture" : "Mobile archive gesture"}>
+      <Section
+        eyebrow="SwipeToArchive"
+        title={disabled ? "Disabled mobile gesture" : "Mobile archive gesture"}
+      >
         <div className="mx-auto w-full max-w-sm overflow-hidden rounded-2xl border border-border bg-background shadow-sm">
           <div className="border-b border-border px-4 py-3 text-xs uppercase tracking-wide text-muted-foreground">
             Inbox
@@ -537,7 +677,11 @@ function SwipeToArchiveDemo({ disabled = false }: { disabled?: boolean }) {
                 leading={<Play className="h-4 w-4 text-cyan-600" />}
                 identifier="PAP-1677"
                 title="Storybook: Data Visualization & Misc stories"
-                subtitle={disabled ? "Gesture disabled while review is locked" : "Swipe left on touch devices to archive"}
+                subtitle={
+                  disabled
+                    ? "Gesture disabled while review is locked"
+                    : "Swipe left on touch devices to archive"
+                }
                 trailing={<Badge variant="outline">mobile</Badge>}
               />
             </SwipeToArchive>
@@ -563,21 +707,35 @@ function CompanyPatternIconMatrix() {
     "Launch Ops",
     "Atlas Finance",
   ];
-  const sizes = ["h-8 w-8 text-xs", "h-11 w-11 text-base", "h-16 w-16 text-xl", "h-24 w-24 text-3xl"];
+  const sizes = [
+    "h-8 w-8 text-xs",
+    "h-11 w-11 text-base",
+    "h-16 w-16 text-xl",
+    "h-24 w-24 text-3xl",
+  ];
 
   return (
     <StoryShell>
-      <Section eyebrow="CompanyPatternIcon" title="Generated company pattern icons by size">
+      <Section
+        eyebrow="CompanyPatternIcon"
+        title="Generated company pattern icons by size"
+      >
         <div className="grid gap-4 md:grid-cols-2">
           {companies.map((companyName) => (
             <Card key={companyName} className="shadow-none">
               <CardHeader>
                 <CardTitle className="text-base">{companyName}</CardTitle>
-                <CardDescription>Hue derived from the company name</CardDescription>
+                <CardDescription>
+                  Hue derived from the company name
+                </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap items-end gap-4">
                 {sizes.map((size) => (
-                  <CompanyPatternIcon key={size} companyName={companyName} className={size} />
+                  <CompanyPatternIcon
+                    key={size}
+                    companyName={companyName}
+                    className={size}
+                  />
                 ))}
               </CardContent>
             </Card>
@@ -591,7 +749,12 @@ function CompanyPatternIconMatrix() {
 function AsciiArtAnimationDemo({ loading = false }: { loading?: boolean }) {
   return (
     <StoryShell>
-      <Section eyebrow="AsciiArtAnimation" title={loading ? "Loading art surface" : "Animated ASCII taskcore field"}>
+      <Section
+        eyebrow="AsciiArtAnimation"
+        title={
+          loading ? "Loading art surface" : "Animated ASCII taskcore field"
+        }
+      >
         <div className="h-[360px] overflow-hidden rounded-xl border border-border bg-background">
           {loading ? (
             <div className="flex h-full items-center justify-center gap-3 text-sm text-muted-foreground">
@@ -621,7 +784,10 @@ function PageSkeletonMatrix() {
 
   return (
     <StoryShell>
-      <Section eyebrow="PageSkeleton" title="Loading skeletons for page layouts">
+      <Section
+        eyebrow="PageSkeleton"
+        title="Loading skeletons for page layouts"
+      >
         <div className="grid gap-5 xl:grid-cols-2">
           {variants.map((variant) => (
             <Card key={variant} className="shadow-none">

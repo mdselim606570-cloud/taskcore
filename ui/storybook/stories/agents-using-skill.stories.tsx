@@ -15,7 +15,9 @@ import { queryKeys } from "@/lib/queryKeys";
 const COMPANY_ID = "company-storybook";
 const SKILL_ID = "skill-code-review";
 
-function makeVersion(overrides: Partial<CompanySkillVersion>): CompanySkillVersion {
+function makeVersion(
+  overrides: Partial<CompanySkillVersion>,
+): CompanySkillVersion {
   return {
     id: "ver",
     companyId: COMPANY_ID,
@@ -40,13 +42,43 @@ const VERSIONS: CompanySkillVersion[] = [
 ];
 
 const AGENTS = [
-  { id: "agent-1", name: "Reviewer", urlKey: "reviewer", adapterType: "claude_local", icon: "bot", status: "idle" },
-  { id: "agent-2", name: "Coder", urlKey: "coder", adapterType: "codex_local", icon: "code", status: "idle" },
-  { id: "agent-3", name: "Planner", urlKey: "planner", adapterType: "claude_local", icon: "compass", status: "idle" },
-  { id: "agent-4", name: "QA Bot", urlKey: "qa-bot", adapterType: "claude_local", icon: "bug", status: "idle" },
+  {
+    id: "agent-1",
+    name: "Reviewer",
+    urlKey: "reviewer",
+    adapterType: "claude_local",
+    icon: "bot",
+    status: "idle",
+  },
+  {
+    id: "agent-2",
+    name: "Coder",
+    urlKey: "coder",
+    adapterType: "codex_local",
+    icon: "code",
+    status: "idle",
+  },
+  {
+    id: "agent-3",
+    name: "Planner",
+    urlKey: "planner",
+    adapterType: "claude_local",
+    icon: "compass",
+    status: "idle",
+  },
+  {
+    id: "agent-4",
+    name: "QA Bot",
+    urlKey: "qa-bot",
+    adapterType: "claude_local",
+    icon: "bug",
+    status: "idle",
+  },
 ];
 
-function usageAgent(overrides: Partial<CompanySkillUsageAgent>): CompanySkillUsageAgent {
+function usageAgent(
+  overrides: Partial<CompanySkillUsageAgent>,
+): CompanySkillUsageAgent {
   return {
     id: "agent-1",
     name: "Reviewer",
@@ -59,7 +91,9 @@ function usageAgent(overrides: Partial<CompanySkillUsageAgent>): CompanySkillUsa
   };
 }
 
-function makeSkill(overrides: Partial<CompanySkillDetail> = {}): CompanySkillDetail {
+function makeSkill(
+  overrides: Partial<CompanySkillDetail> = {},
+): CompanySkillDetail {
   return {
     id: SKILL_ID,
     companyId: COMPANY_ID,
@@ -93,16 +127,36 @@ function makeSkill(overrides: Partial<CompanySkillDetail> = {}): CompanySkillDet
     updatedAt: new Date("2026-01-02T00:00:00Z"),
     attachedAgentCount: 3,
     usedByAgents: [
-      usageAgent({ id: "agent-1", name: "Reviewer", urlKey: "reviewer", versionId: null }),
-      usageAgent({ id: "agent-2", name: "Coder", urlKey: "coder", adapterType: "codex_local", versionId: "ver-1" }),
-      usageAgent({ id: "agent-3", name: "Planner", urlKey: "planner", versionId: "ver-3" }),
+      usageAgent({
+        id: "agent-1",
+        name: "Reviewer",
+        urlKey: "reviewer",
+        versionId: null,
+      }),
+      usageAgent({
+        id: "agent-2",
+        name: "Coder",
+        urlKey: "coder",
+        adapterType: "codex_local",
+        versionId: "ver-1",
+      }),
+      usageAgent({
+        id: "agent-3",
+        name: "Planner",
+        urlKey: "planner",
+        versionId: "ver-3",
+      }),
     ],
     editable: true,
     editableReason: null,
     sourceLabel: "Local",
     sourceBadge: "local",
     sourcePath: null,
-    currentVersion: makeVersion({ id: "ver-3", revisionNumber: 3, label: "polish pass" }),
+    currentVersion: makeVersion({
+      id: "ver-3",
+      revisionNumber: 3,
+      label: "polish pass",
+    }),
     starredByCurrentActor: false,
     existingForks: [],
     ...overrides,
@@ -111,9 +165,18 @@ function makeSkill(overrides: Partial<CompanySkillDetail> = {}): CompanySkillDet
 
 // Prime the react-query cache so the lazy versions/agents lookups resolve
 // offline (storybook staleTime is Infinity, so nothing refetches).
-function Seed({ skill, children }: { skill: CompanySkillDetail; children: ReactNode }) {
+function Seed({
+  skill,
+  children,
+}: {
+  skill: CompanySkillDetail;
+  children: ReactNode;
+}) {
   const queryClient = useQueryClient();
-  queryClient.setQueryData(queryKeys.companySkills.versions(COMPANY_ID, skill.id), VERSIONS);
+  queryClient.setQueryData(
+    queryKeys.companySkills.versions(COMPANY_ID, skill.id),
+    VERSIONS,
+  );
   queryClient.setQueryData(queryKeys.agents.list(COMPANY_ID), AGENTS);
   return <>{children}</>;
 }
@@ -157,7 +220,13 @@ export const HeaderBadgeEmpty: Story = {
   },
 };
 
-function OpenDialog({ skill, canManage = true }: { skill: CompanySkillDetail; canManage?: boolean }) {
+function OpenDialog({
+  skill,
+  canManage = true,
+}: {
+  skill: CompanySkillDetail;
+  canManage?: boolean;
+}) {
   const [open, setOpen] = useState(true);
   return (
     <Seed skill={skill}>
@@ -184,5 +253,9 @@ export const ReadOnlyRoster: Story = {
 
 /** Zero-agent empty state with the add-agent picker as the primary action. */
 export const EmptyState: Story = {
-  render: () => <OpenDialog skill={makeSkill({ usedByAgents: [], attachedAgentCount: 0 })} />,
+  render: () => (
+    <OpenDialog
+      skill={makeSkill({ usedByAgents: [], attachedAgentCount: 0 })}
+    />
+  ),
 };

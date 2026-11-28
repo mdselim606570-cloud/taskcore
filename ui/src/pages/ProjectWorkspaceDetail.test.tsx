@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectWorkspaceDetail } from "./ProjectWorkspaceDetail";
 import { queryKeys } from "../lib/queryKeys";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockProjectsApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -30,8 +32,18 @@ const mockPluginSlotState = vi.hoisted(() => ({
 vi.mock("../api/projects", () => ({ projectsApi: mockProjectsApi }));
 
 vi.mock("@/lib/router", () => ({
-  Link: ({ children, to, className }: { children?: ReactNode; to: string; className?: string }) => (
-    <a href={to} className={className}>{children}</a>
+  Link: ({
+    children,
+    to,
+    className,
+  }: {
+    children?: ReactNode;
+    to: string;
+    className?: string;
+  }) => (
+    <a href={to} className={className}>
+      {children}
+    </a>
   ),
   useLocation: () => ({
     pathname: "/PAP/projects/taskcore-app/workspaces/workspace-1",
@@ -40,7 +52,11 @@ vi.mock("@/lib/router", () => ({
     state: null,
   }),
   useNavigate: () => mockNavigate,
-  useParams: () => ({ companyPrefix: "PAP", projectId: "taskcore-app", workspaceId: "workspace-1" }),
+  useParams: () => ({
+    companyPrefix: "PAP",
+    projectId: "taskcore-app",
+    workspaceId: "workspace-1",
+  }),
 }));
 
 vi.mock("../context/CompanyContext", () => ({
@@ -50,8 +66,12 @@ vi.mock("../context/CompanyContext", () => ({
     setSelectedCompanyId: mockSetSelectedCompanyId,
   }),
 }));
-vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: mockSetBreadcrumbs }) }));
-vi.mock("../components/PathInstructionsModal", () => ({ ChoosePathButton: () => null }));
+vi.mock("../context/BreadcrumbContext", () => ({
+  useBreadcrumbs: () => ({ setBreadcrumbs: mockSetBreadcrumbs }),
+}));
+vi.mock("../components/PathInstructionsModal", () => ({
+  ChoosePathButton: () => null,
+}));
 vi.mock("../components/WorkspaceRuntimeControls", () => ({
   buildWorkspaceRuntimeControlSections: () => [],
   WorkspaceRuntimeControls: () => <div data-testid="runtime-controls" />,
@@ -65,7 +85,8 @@ vi.mock("@/plugins/slots", () => ({
     mockUsePluginSlots(filters);
     const entityType = (filters as { entityType?: string }).entityType;
     return {
-      slots: entityType === "project_workspace" ? mockPluginSlotState.slots : [],
+      slots:
+        entityType === "project_workspace" ? mockPluginSlotState.slots : [],
       isLoading: mockPluginSlotState.isLoading,
       errorMessage: mockPluginSlotState.errorMessage,
     };
@@ -94,7 +115,9 @@ vi.mock("../components/PageTabBar", () => ({
   ),
 }));
 
-function projectWorkspace(overrides: Partial<ProjectWorkspace> = {}): ProjectWorkspace {
+function projectWorkspace(
+  overrides: Partial<ProjectWorkspace> = {},
+): ProjectWorkspace {
   const now = new Date("2026-05-01T00:00:00Z");
   return {
     id: "workspace-1",
@@ -206,7 +229,9 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
   });
 
   async function render() {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     await act(async () => {
       root = createRoot(container);
       root.render(
@@ -224,8 +249,19 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
     await render();
 
     const enabledDetailTabFilters = mockUsePluginSlots.mock.calls
-      .map(([filters]) => filters as { slotTypes: string[]; entityType: string; companyId: string | null; enabled?: boolean })
-      .filter((filters) => filters.slotTypes.includes("detailTab") && filters.enabled !== false);
+      .map(
+        ([filters]) =>
+          filters as {
+            slotTypes: string[];
+            entityType: string;
+            companyId: string | null;
+            enabled?: boolean;
+          },
+      )
+      .filter(
+        (filters) =>
+          filters.slotTypes.includes("detailTab") && filters.enabled !== false,
+      );
 
     expect(enabledDetailTabFilters.length).toBeGreaterThan(0);
     for (const filters of enabledDetailTabFilters) {
@@ -236,18 +272,33 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
 
   it("renders an arbitrary project_workspace plugin detail tab from the generic URL value", async () => {
     mockPluginSlotState.slots = [pluginSlot()];
-    mockRouteSearch.value = "?tab=plugin%3Ataskcore.quality%3Aquality-tab&diffView=head&baseRef=origin%2Fmaster";
+    mockRouteSearch.value =
+      "?tab=plugin%3Ataskcore.quality%3Aquality-tab&diffView=head&baseRef=origin%2Fmaster";
 
     await render();
 
-    expect(container.querySelector('[data-tab-value="configuration"]')?.textContent).toBe("Configuration");
-    expect(container.querySelector('[data-tab-value="plugin:taskcore.quality:quality-tab"]')?.textContent).toBe("Quality");
+    expect(
+      container.querySelector('[data-tab-value="configuration"]')?.textContent,
+    ).toBe("Configuration");
+    expect(
+      container.querySelector(
+        '[data-tab-value="plugin:taskcore.quality:quality-tab"]',
+      )?.textContent,
+    ).toBe("Quality");
     expect(container.querySelector('[data-tab-value="changes"]')).toBeNull();
-    expect(container.querySelector('[data-testid="plugin-slot-mount"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="plugin-slot-mount"]'),
+    ).not.toBeNull();
     expect(mockPluginSlotMount).toHaveBeenCalledWith(
       expect.objectContaining({
-        slot: expect.objectContaining({ pluginKey: "taskcore.quality", id: "quality-tab" }),
-        context: expect.objectContaining({ entityType: "project_workspace", entityId: "workspace-1" }),
+        slot: expect.objectContaining({
+          pluginKey: "taskcore.quality",
+          id: "quality-tab",
+        }),
+        context: expect.objectContaining({
+          entityType: "project_workspace",
+          entityId: "workspace-1",
+        }),
       }),
     );
   });
@@ -260,9 +311,15 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
 
     expect(container.querySelector("h1")?.textContent).toBe("Primary checkout");
     expect(container.textContent).toContain("Project workspace");
-    expect(container.textContent).toContain("This is the project’s primary codebase workspace.");
-    expect(container.querySelector('[data-testid="plugin-slot-mount"]')).not.toBeNull();
-    expect(container.textContent).not.toContain("Configure the concrete workspace");
+    expect(container.textContent).toContain(
+      "This is the project’s primary codebase workspace.",
+    );
+    expect(
+      container.querySelector('[data-testid="plugin-slot-mount"]'),
+    ).not.toBeNull();
+    expect(container.textContent).not.toContain(
+      "Configure the concrete workspace",
+    );
     expect(container.textContent).not.toContain("Workspace name");
   });
 
@@ -275,7 +332,9 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
 
     await render();
 
-    const tabLabels = Array.from(container.querySelectorAll("[data-tab-value]")).map((tab) => tab.textContent);
+    const tabLabels = Array.from(
+      container.querySelectorAll("[data-tab-value]"),
+    ).map((tab) => tab.textContent);
     expect(tabLabels).toEqual(["Early", "Configuration", "Late", "Default"]);
   });
 
@@ -285,14 +344,22 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
     await render();
 
     await act(async () => {
-      (container.querySelector('[data-tab-value="plugin:taskcore.quality:quality-tab"]') as HTMLButtonElement).click();
+      (
+        container.querySelector(
+          '[data-tab-value="plugin:taskcore.quality:quality-tab"]',
+        ) as HTMLButtonElement
+      ).click();
     });
 
     expect(mockNavigate).toHaveBeenCalledWith(
       "/projects/taskcore-app/workspaces/workspace-1?tab=plugin%3Ataskcore.quality%3Aquality-tab",
     );
-    expect(mockNavigate).not.toHaveBeenCalledWith(expect.stringContaining("diffView"));
-    expect(mockNavigate).not.toHaveBeenCalledWith(expect.stringContaining("baseRef"));
+    expect(mockNavigate).not.toHaveBeenCalledWith(
+      expect.stringContaining("diffView"),
+    );
+    expect(mockNavigate).not.toHaveBeenCalledWith(
+      expect.stringContaining("baseRef"),
+    );
   });
 
   it("does not treat the old changes tab query as a core plugin tab", async () => {
@@ -302,7 +369,9 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
     await render();
 
     expect(container.querySelector('[data-tab-value="changes"]')).toBeNull();
-    expect(container.querySelector('[data-testid="plugin-slot-mount"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="plugin-slot-mount"]'),
+    ).toBeNull();
     expect(container.textContent).toContain("Project workspace");
   });
 
@@ -311,12 +380,20 @@ describe("ProjectWorkspaceDetail plugin tabs", () => {
 
     await render();
 
-    expect(container.textContent).toContain("Workspace plugin tab is not available.");
-    expect(container.querySelector('a[href="/projects/taskcore-app/workspaces/workspace-1?tab=configuration"]')?.textContent).toBe(
-      "Back to configuration",
+    expect(container.textContent).toContain(
+      "Workspace plugin tab is not available.",
     );
-    expect(container.querySelector('[data-testid="plugin-slot-mount"]')).toBeNull();
-    expect(container.textContent).not.toContain("Configure the concrete workspace");
+    expect(
+      container.querySelector(
+        'a[href="/projects/taskcore-app/workspaces/workspace-1?tab=configuration"]',
+      )?.textContent,
+    ).toBe("Back to configuration");
+    expect(
+      container.querySelector('[data-testid="plugin-slot-mount"]'),
+    ).toBeNull();
+    expect(container.textContent).not.toContain(
+      "Configure the concrete workspace",
+    );
     expect(container.textContent).not.toContain("Workspace name");
   });
 
@@ -364,8 +441,13 @@ describe("ProjectWorkspaceDetail local path under the managed-sandbox-only polic
   });
 
   async function render(experimentalSettings: Record<string, unknown>) {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(queryKeys.instance.experimentalSettings, experimentalSettings);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(
+      queryKeys.instance.experimentalSettings,
+      experimentalSettings,
+    );
     await act(async () => {
       root = createRoot(container);
       root.render(
@@ -383,7 +465,11 @@ describe("ProjectWorkspaceDetail local path under the managed-sandbox-only polic
     await render({});
 
     expect(container.textContent).toContain("Local path");
-    expect(container.querySelector('input[placeholder="/absolute/path/to/workspace"]')).not.toBeNull();
+    expect(
+      container.querySelector(
+        'input[placeholder="/absolute/path/to/workspace"]',
+      ),
+    ).not.toBeNull();
     expect(container.textContent).toContain("/tmp/taskcore");
   });
 
@@ -391,7 +477,11 @@ describe("ProjectWorkspaceDetail local path under the managed-sandbox-only polic
     await render({ enableManagedSandboxOnly: true });
 
     expect(container.textContent).not.toContain("Local path");
-    expect(container.querySelector('input[placeholder="/absolute/path/to/workspace"]')).toBeNull();
+    expect(
+      container.querySelector(
+        'input[placeholder="/absolute/path/to/workspace"]',
+      ),
+    ).toBeNull();
     expect(container.textContent).not.toContain("/tmp/taskcore");
     // The repo fact row does not name the host filesystem, so it stays.
     expect(container.textContent).toContain("Repo URL");

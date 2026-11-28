@@ -1832,14 +1832,12 @@ describeEmbeddedPostgres("plugin orchestration APIs", () => {
         byteSize: 10,
         sha256: "z",
       });
-      await db
-        .insert(issueAttachments)
-        .values({
-          id: randomUUID(),
-          companyId,
-          issueId: privateIssueId,
-          assetId,
-        });
+      await db.insert(issueAttachments).values({
+        id: randomUUID(),
+        companyId,
+        issueId: privateIssueId,
+        assetId,
+      });
       const services = buildHostServices(
         db,
         "plugin-record-id",
@@ -1864,14 +1862,12 @@ describeEmbeddedPostgres("plugin orchestration APIs", () => {
         sha256: "y",
       });
       const attachmentId = randomUUID();
-      await db
-        .insert(issueAttachments)
-        .values({
-          id: attachmentId,
-          companyId,
-          issueId: privateIssueId,
-          assetId,
-        });
+      await db.insert(issueAttachments).values({
+        id: attachmentId,
+        companyId,
+        issueId: privateIssueId,
+        assetId,
+      });
       const services = buildHostServices(
         db,
         "plugin-record-id",
@@ -1987,14 +1983,12 @@ describeEmbeddedPostgres("plugin orchestration APIs", () => {
       body: string,
     ) {
       const documentId = randomUUID();
-      await db
-        .insert(documents)
-        .values({
-          id: documentId,
-          companyId,
-          latestBody: body,
-          format: "markdown",
-        });
+      await db.insert(documents).values({
+        id: documentId,
+        companyId,
+        latestBody: body,
+        format: "markdown",
+      });
       await db
         .insert(issueDocuments)
         .values({ id: randomUUID(), companyId, issueId, documentId, key });

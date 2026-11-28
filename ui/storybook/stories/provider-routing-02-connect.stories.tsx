@@ -28,14 +28,30 @@ export const ChooseProvider: Story = {
   render: () => <ProviderCatalogReview />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.queryByText("Connect a model provider")).not.toBeInTheDocument();
-    for (const slug of ["openrouter", "bedrock", "responses-api", "messages-api", "chat-completions-api", "local"]) {
-      const row = canvasElement.querySelector(`[data-app-slug="${slug}"]`)! as HTMLElement;
-      await expect(within(row).getByRole("button", { name: /^Connect / })).toBeVisible();
+    await expect(
+      canvas.queryByText("Connect a model provider"),
+    ).not.toBeInTheDocument();
+    for (const slug of [
+      "openrouter",
+      "bedrock",
+      "responses-api",
+      "messages-api",
+      "chat-completions-api",
+      "local",
+    ]) {
+      const row = canvasElement.querySelector(
+        `[data-app-slug="${slug}"]`,
+      )! as HTMLElement;
+      await expect(
+        within(row).getByRole("button", { name: /^Connect / }),
+      ).toBeVisible();
     }
   },
 };
-export const Access: Story = { name: "Permissions defaults", args: { initialStep: "access" } };
+export const Access: Story = {
+  name: "Permissions defaults",
+  args: { initialStep: "access" },
+};
 export const SharedAccess: Story = {
   ...Access,
   play: async ({ canvasElement }) => {

@@ -91,38 +91,34 @@ for (const action of [
       const sourceRunId = randomUUID();
       // Seed the historical incident, then exercise all recovery through the UI.
       // No adapter.invoke or new dispatch identity exists on this pre-upgrade run.
-      await db
-        .insert(heartbeatRuns)
-        .values({
-          id: sourceRunId,
-          companyId: company.id,
-          agentId: agent.id,
-          status: "failed",
-          runtimeMode: "legacy",
-          processPid: action === "queued_interrupt" ? process.pid : 999999999,
-          responsibleUserId: issue.responsibleUserId,
-          errorCode: "process_lost",
-          error: "Server restarted during startup",
-          startedAt: new Date(Date.now() - 10_000),
-          finishedAt: new Date(Date.now() - 5_000),
-          contextSnapshot: { issueId: issue.id },
-        });
-      await db
-        .insert(issueRecoveryActions)
-        .values({
-          companyId: company.id,
-          sourceIssueId: issue.id,
-          kind: "active_run_watchdog",
-          cause: "legacy_execution_requires_reconciliation",
-          fingerprint: sourceRunId,
-          status: "resolved",
-          outcome: "blocked",
-          nextAction: "Automatic recovery stopped.",
-          evidence: {
-            runId: sourceRunId,
-            automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
-          },
-        });
+      await db.insert(heartbeatRuns).values({
+        id: sourceRunId,
+        companyId: company.id,
+        agentId: agent.id,
+        status: "failed",
+        runtimeMode: "legacy",
+        processPid: action === "queued_interrupt" ? process.pid : 999999999,
+        responsibleUserId: issue.responsibleUserId,
+        errorCode: "process_lost",
+        error: "Server restarted during startup",
+        startedAt: new Date(Date.now() - 10_000),
+        finishedAt: new Date(Date.now() - 5_000),
+        contextSnapshot: { issueId: issue.id },
+      });
+      await db.insert(issueRecoveryActions).values({
+        companyId: company.id,
+        sourceIssueId: issue.id,
+        kind: "active_run_watchdog",
+        cause: "legacy_execution_requires_reconciliation",
+        fingerprint: sourceRunId,
+        status: "resolved",
+        outcome: "blocked",
+        nextAction: "Automatic recovery stopped.",
+        evidence: {
+          runId: sourceRunId,
+          automaticRecovery: { replay: "blocked", actionOutcome: "unknown" },
+        },
+      });
       await db
         .update(issues)
         .set({ status: "blocked" })
@@ -138,51 +134,45 @@ for (const action of [
             updatedAt: new Date(),
           })
           .onConflictDoNothing();
-        await db
-          .insert(companyMemberships)
-          .values({
-            companyId: company.id,
-            principalType: "user",
-            principalId: "original-board",
-            membershipRole: "operator",
-            status: "active",
-          });
+        await db.insert(companyMemberships).values({
+          companyId: company.id,
+          principalType: "user",
+          principalId: "original-board",
+          membershipRole: "operator",
+          status: "active",
+        });
       }
       if (action === "queued_interrupt" || action === "automatic_message") {
         const commentId = randomUUID();
         // Reproduce a real user comment saved while the failed run was active,
         // including queues originally created by a system wake.
-        await db
-          .insert(issueComments)
-          .values({
-            id: commentId,
-            companyId: company.id,
+        await db.insert(issueComments).values({
+          id: commentId,
+          companyId: company.id,
+          issueId: issue.id,
+          authorType: "user",
+          authorUserId:
+            action === "queued_interrupt" ? "original-board" : "local-board",
+          body: "Approved",
+          createdAt: new Date(Date.now() - 8_000),
+        });
+        await db.insert(agentWakeupRequests).values({
+          companyId: company.id,
+          agentId: agent.id,
+          source: "automation",
+          reason: "issue_commented",
+          status: "deferred_issue_execution",
+          requestedByActorType: "system",
+          payload: {
             issueId: issue.id,
-            authorType: "user",
-            authorUserId:
-              action === "queued_interrupt" ? "original-board" : "local-board",
-            body: "Approved",
-            createdAt: new Date(Date.now() - 8_000),
-          });
-        await db
-          .insert(agentWakeupRequests)
-          .values({
-            companyId: company.id,
-            agentId: agent.id,
-            source: "automation",
-            reason: "issue_commented",
-            status: "deferred_issue_execution",
-            requestedByActorType: "system",
-            payload: {
+            commentId,
+            _taskcoreWakeContext: {
               issueId: issue.id,
-              commentId,
-              _taskcoreWakeContext: {
-                issueId: issue.id,
-                wakeCommentIds: [commentId],
-                wakeCommentId: commentId,
-              },
+              wakeCommentIds: [commentId],
+              wakeCommentId: commentId,
             },
-          });
+          },
+        });
       }
       const taskUrl = `/${company.issuePrefix}/issues/${issue.identifier}`;
       await page.goto(
@@ -212,12 +202,10 @@ for (const action of [
         });
         expect(parseFloat(presentation.border)).toBeGreaterThan(0);
         expect(presentation.background).not.toBe("rgba(0, 0, 0, 0)");
-        await test
-          .info()
-          .attach("recovery-notice", {
-            body: await notice.screenshot(),
-            contentType: "image/png",
-          });
+        await test.info().attach("recovery-notice", {
+          body: await notice.screenshot(),
+          contentType: "image/png",
+        });
       }
       if (action === "queued_interrupt") {
         const interrupt = page.getByRole("button", {

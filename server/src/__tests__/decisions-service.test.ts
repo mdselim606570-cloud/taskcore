@@ -75,14 +75,12 @@ describePg("decisionService", () => {
     decidedByUserId = `decider-${randomUUID()}`;
     wakes = [];
     const now = new Date();
-    await db
-      .insert(companies)
-      .values({
-        id: companyId,
-        name: "Decisions",
-        issuePrefix: `D${companyId.slice(0, 6)}`,
-        requireBoardApprovalForNewAgents: false,
-      });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Decisions",
+      issuePrefix: `D${companyId.slice(0, 6)}`,
+      requireBoardApprovalForNewAgents: false,
+    });
     await db.insert(authUsers).values([
       {
         id: originResponsibleUserId,
@@ -115,19 +113,17 @@ describePg("decisionService", () => {
         membershipRole: "member",
       },
     ]);
-    await db
-      .insert(agents)
-      .values({
-        id: agentId,
-        companyId,
-        name: "Proposer",
-        role: "engineer",
-        status: "active",
-        adapterType: "codex_local",
-        adapterConfig: {},
-        runtimeConfig: {},
-        permissions: {},
-      });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Proposer",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
     await db.insert(issues).values([
       {
         id: originIssueId,
@@ -147,16 +143,14 @@ describePg("decisionService", () => {
         responsibleUserId: decidedByUserId,
       },
     ]);
-    await db
-      .insert(heartbeatRuns)
-      .values({
-        id: runId,
-        companyId,
-        agentId,
-        status: "running",
-        responsibleUserId: originResponsibleUserId,
-        contextSnapshot: { issueId: originIssueId },
-      });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      status: "running",
+      responsibleUserId: originResponsibleUserId,
+      contextSnapshot: { issueId: originIssueId },
+    });
   });
 
   afterEach(async () => {
@@ -724,16 +718,14 @@ describePg("decisionService", () => {
 
   it("rejects strict effects when secondary targets or cancellation scope change", async () => {
     const blockerId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: blockerId,
-        companyId,
-        title: "Blocker",
-        status: "todo",
-        priority: "medium",
-        responsibleUserId: decidedByUserId,
-      });
+    await db.insert(issues).values({
+      id: blockerId,
+      companyId,
+      title: "Blocker",
+      status: "todo",
+      priority: "medium",
+      responsibleUserId: decidedByUserId,
+    });
     const createDecision = await service().create({
       companyId,
       actor: agentActor(),
@@ -794,17 +786,15 @@ describePg("decisionService", () => {
       ],
     });
     const childId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: childId,
-        companyId,
-        title: "New child",
-        status: "todo",
-        priority: "medium",
-        parentId: targetIssueId,
-        responsibleUserId: decidedByUserId,
-      });
+    await db.insert(issues).values({
+      id: childId,
+      companyId,
+      title: "New child",
+      status: "todo",
+      priority: "medium",
+      parentId: targetIssueId,
+      responsibleUserId: decidedByUserId,
+    });
     const cancelResult = await service().decide({
       id: cancelDecision.id,
       optionId: "yes",
@@ -822,17 +812,15 @@ describePg("decisionService", () => {
 
   it("never expands a lenient cancellation beyond the signed descendant scope", async () => {
     const reviewedChildId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: reviewedChildId,
-        companyId,
-        title: "Reviewed child",
-        status: "todo",
-        priority: "medium",
-        parentId: targetIssueId,
-        responsibleUserId: decidedByUserId,
-      });
+    await db.insert(issues).values({
+      id: reviewedChildId,
+      companyId,
+      title: "Reviewed child",
+      status: "todo",
+      priority: "medium",
+      parentId: targetIssueId,
+      responsibleUserId: decidedByUserId,
+    });
     const created = await service().create({
       companyId,
       actor: agentActor(),
@@ -856,17 +844,15 @@ describePg("decisionService", () => {
       ],
     });
     const unreviewedChildId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: unreviewedChildId,
-        companyId,
-        title: "Unreviewed child",
-        status: "todo",
-        priority: "medium",
-        parentId: targetIssueId,
-        responsibleUserId: decidedByUserId,
-      });
+    await db.insert(issues).values({
+      id: unreviewedChildId,
+      companyId,
+      title: "Unreviewed child",
+      status: "todo",
+      priority: "medium",
+      parentId: targetIssueId,
+      responsibleUserId: decidedByUserId,
+    });
 
     const result = await service().decide({
       id: created.id,
@@ -888,17 +874,15 @@ describePg("decisionService", () => {
 
   it("bounds cyclic issue traversal for snapshots and cancel-tree execution", async () => {
     const childId = randomUUID();
-    await db
-      .insert(issues)
-      .values({
-        id: childId,
-        companyId,
-        title: "Cycle child",
-        status: "todo",
-        priority: "medium",
-        parentId: targetIssueId,
-        responsibleUserId: decidedByUserId,
-      });
+    await db.insert(issues).values({
+      id: childId,
+      companyId,
+      title: "Cycle child",
+      status: "todo",
+      priority: "medium",
+      parentId: targetIssueId,
+      responsibleUserId: decidedByUserId,
+    });
     await db
       .update(issues)
       .set({ parentId: childId })
@@ -957,19 +941,17 @@ describePg("decisionService", () => {
 
   it("fails closed when the deciding user lacks assignment capability", async () => {
     const assigneeAgentId = randomUUID();
-    await db
-      .insert(agents)
-      .values({
-        id: assigneeAgentId,
-        companyId,
-        name: "Assignee",
-        role: "engineer",
-        status: "active",
-        adapterType: "codex_local",
-        adapterConfig: {},
-        runtimeConfig: {},
-        permissions: {},
-      });
+    await db.insert(agents).values({
+      id: assigneeAgentId,
+      companyId,
+      name: "Assignee",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
     const created = await service().create({
       companyId,
       actor: agentActor(),
@@ -1150,15 +1132,13 @@ describePg("decisionService", () => {
         inputValues: {},
       })
       .where(eq(decisions.id, created.id));
-    await db
-      .insert(decisionEffectExecutions)
-      .values({
-        decisionId: created.id,
-        effectIndex: 0,
-        effectType: "comment_on_issue",
-        targetIssueId,
-        status: "claimed",
-      });
+    await db.insert(decisionEffectExecutions).values({
+      decisionId: created.id,
+      effectIndex: 0,
+      effectType: "comment_on_issue",
+      targetIssueId,
+      status: "claimed",
+    });
     const resumed = await service().decide({
       id: created.id,
       optionId: "yes",
@@ -1188,15 +1168,13 @@ describePg("decisionService", () => {
         updatedAt: new Date(Date.now() - 1_000),
       })
       .where(eq(decisions.id, created.id));
-    await db
-      .insert(decisionEffectExecutions)
-      .values({
-        decisionId: created.id,
-        effectIndex: 0,
-        effectType: "comment_on_issue",
-        targetIssueId,
-        status: "claimed",
-      });
+    await db.insert(decisionEffectExecutions).values({
+      decisionId: created.id,
+      effectIndex: 0,
+      effectType: "comment_on_issue",
+      targetIssueId,
+      status: "claimed",
+    });
 
     expect(await service().sweepExpired()).toEqual({ expired: 0, resumed: 1 });
     expect((await service().get(created.id))?.executionStatus).toBe(
