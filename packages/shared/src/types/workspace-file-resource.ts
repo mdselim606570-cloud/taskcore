@@ -1,12 +1,15 @@
-export type WorkspaceFileWorkspaceKind =
-  "execution_workspace" | "project_workspace";
+export type WorkspaceFileWorkspaceKind = "execution_workspace" | "project_workspace";
 export type WorkspaceFileSelector = "auto" | "execution" | "project";
 export type WorkspaceFileListMode = "all" | "recent" | "changed";
-export type WorkspaceFilePreviewKind =
-  "text" | "image" | "video" | "pdf" | "unsupported";
-export type WorkspaceFileResourceKind =
-  "file" | "directory" | "remote_resource";
+export type WorkspaceFilePreviewKind = "text" | "image" | "video" | "pdf" | "unsupported";
+export type WorkspaceFileResourceKind = "file" | "directory" | "remote_resource";
 export type WorkspaceFileContentEncoding = "utf8" | "base64";
+
+export interface WorkspaceFileSource {
+  kind: "live" | "saved";
+  savedAt: string | null;
+  snapshotId: string | null;
+}
 
 export interface WorkspaceFileRef {
   kind: "workspace_file";
@@ -22,6 +25,7 @@ export interface WorkspaceFileRef {
 }
 
 export interface ResolvedWorkspaceResource {
+  source?: WorkspaceFileSource;
   kind: WorkspaceFileResourceKind;
   provider: "local_fs" | "git_worktree" | "remote_managed" | string;
   title: string;
@@ -51,6 +55,7 @@ export interface WorkspaceFileContent {
 }
 
 export interface WorkspaceFileListFileItem {
+  source?: WorkspaceFileSource;
   kind: "file";
   provider: "local_fs" | "git_worktree" | string;
   title: string;
@@ -73,6 +78,7 @@ export interface WorkspaceFileListFileItem {
 }
 
 export interface WorkspaceFileListDirectoryItem {
+  source?: WorkspaceFileSource;
   kind: "directory";
   provider: "local_fs" | "git_worktree" | string;
   title: string;
@@ -94,14 +100,14 @@ export interface WorkspaceFileListDirectoryItem {
   };
 }
 
-export type WorkspaceFileListItem =
-  WorkspaceFileListFileItem | WorkspaceFileListDirectoryItem;
+export type WorkspaceFileListItem = WorkspaceFileListFileItem | WorkspaceFileListDirectoryItem;
 
 export interface WorkspaceFileListResponse {
   kind: "workspace_file_list";
   state: "available" | "unavailable";
   unavailableReason?: string | null;
   workspace: {
+    source?: WorkspaceFileSource;
     provider: "local_fs" | "git_worktree" | string;
     workspaceLabel: string;
     workspaceKind: WorkspaceFileWorkspaceKind;
