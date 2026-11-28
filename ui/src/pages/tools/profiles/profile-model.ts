@@ -64,9 +64,7 @@ export function groupCatalogByApp(
     let group = groups.get(appKey);
     if (!group) {
       const name =
-        (tool.applicationId
-          ? applicationsById.get(tool.applicationId)
-          : null) ??
+        (tool.applicationId ? applicationsById.get(tool.applicationId) : null) ??
         connectionsById.get(tool.connectionId) ??
         "Tools";
       group = {
@@ -97,22 +95,15 @@ export type AppSelection =
 export type WizardSelections = Record<string, AppSelection>;
 
 /** Set of catalog-entry ids currently allowed for one app, given the catalog. */
-export function selectedToolIds(
-  group: AppGroup,
-  selection: AppSelection | undefined,
-): Set<string> {
+export function selectedToolIds(group: AppGroup, selection: AppSelection | undefined): Set<string> {
   if (!selection || selection.kind === "none") return new Set();
   if (selection.kind === "all") return new Set(group.tools.map((t) => t.id));
   if (selection.kind === "all_except") {
     const excluded = new Set(selection.excluded);
-    return new Set(
-      group.tools.filter((t) => !excluded.has(t.id)).map((t) => t.id),
-    );
+    return new Set(group.tools.filter((t) => !excluded.has(t.id)).map((t) => t.id));
   }
   const included = new Set(selection.included);
-  return new Set(
-    group.tools.filter((t) => included.has(t.id)).map((t) => t.id),
-  );
+  return new Set(group.tools.filter((t) => included.has(t.id)).map((t) => t.id));
 }
 
 export function isToolSelected(
@@ -125,10 +116,7 @@ export function isToolSelected(
 
 export type AppCheckState = "checked" | "indeterminate" | "unchecked";
 
-export function appCheckState(
-  group: AppGroup,
-  selection: AppSelection | undefined,
-): AppCheckState {
+export function appCheckState(group: AppGroup, selection: AppSelection | undefined): AppCheckState {
   const n = selectedToolIds(group, selection).size;
   if (n === 0) return "unchecked";
   if (n === group.tools.length) return "checked";
@@ -140,17 +128,11 @@ export function appCheckState(
  * summary the tree row and the index render. `appName` is woven in by the caller
  * when it wants the app-scoped variant.
  */
-export function appSelectionLabel(
-  group: AppGroup,
-  selection: AppSelection | undefined,
-): string {
+export function appSelectionLabel(group: AppGroup, selection: AppSelection | undefined): string {
   const total = group.tools.length;
   const state = appCheckState(group, selection);
   if (state === "unchecked") return "None selected";
-  if (
-    selection?.kind === "all" ||
-    (selection?.kind === "all_except" && selection.excluded.length === 0)
-  ) {
+  if (selection?.kind === "all" || (selection?.kind === "all_except" && selection.excluded.length === 0)) {
     return `All ${group.name} tools (${total})`;
   }
   if (selection?.kind === "all_except") {
@@ -164,10 +146,7 @@ export function appSelectionLabel(
 // --- Checkbox reducers -----------------------------------------------------
 
 /** Toggle the app-level checkbox: off → all tools; on → none. */
-export function toggleApp(
-  group: AppGroup,
-  selection: AppSelection | undefined,
-): AppSelection {
+export function toggleApp(group: AppGroup, selection: AppSelection | undefined): AppSelection {
   const state = appCheckState(group, selection);
   return state === "unchecked" ? { kind: "all" } : { kind: "none" };
 }
@@ -184,17 +163,12 @@ export function toggleTool(
 
   // App box is on (all / all_except): keep app-include semantics, edit excludes.
   if (current.kind === "all" || current.kind === "all_except") {
-    const excluded = new Set(
-      current.kind === "all_except" ? current.excluded : [],
-    );
+    const excluded = new Set(current.kind === "all_except" ? current.excluded : []);
     if (willSelect) excluded.delete(toolId);
     else excluded.add(toolId);
     if (excluded.size === 0) return { kind: "all" };
     if (excluded.size >= group.tools.length) return { kind: "none" };
-    return {
-      kind: "all_except",
-      excluded: group.tools.filter((t) => excluded.has(t.id)).map((t) => t.id),
-    };
+    return { kind: "all_except", excluded: group.tools.filter((t) => excluded.has(t.id)).map((t) => t.id) };
   }
 
   // App box is off: explicit per-tool includes (future tools stay blocked).
@@ -202,10 +176,7 @@ export function toggleTool(
   if (willSelect) included.add(toolId);
   else included.delete(toolId);
   if (included.size === 0) return { kind: "none" };
-  return {
-    kind: "some",
-    included: group.tools.filter((t) => included.has(t.id)).map((t) => t.id),
-  };
+  return { kind: "some", included: group.tools.filter((t) => included.has(t.id)).map((t) => t.id) };
 }
 
 // --- Advanced rules (AP18) -------------------------------------------------
@@ -243,11 +214,7 @@ export function buildEntries(
       const selectedIds = selectedToolIds(group, selection);
       for (const tool of group.tools) {
         if (!selectedIds.has(tool.id)) {
-          entries.push({
-            selectorType: "catalog_entry",
-            effect: "exclude",
-            catalogEntryId: tool.id,
-          });
+          entries.push({ selectorType: "catalog_entry", effect: "exclude", catalogEntryId: tool.id });
         }
       }
       continue;
@@ -255,56 +222,28 @@ export function buildEntries(
     if (selection.kind === "none") continue;
     if (selection.kind === "all" || selection.kind === "all_except") {
       if (group.applicationId) {
-        entries.push({
-          selectorType: "application",
-          effect: "include",
-          applicationId: group.applicationId,
-        });
+        entries.push({ selectorType: "application", effect: "include", applicationId: group.applicationId });
       } else {
-        entries.push({
-          selectorType: "connection",
-          effect: "include",
-          connectionId: group.connectionId,
-        });
+        entries.push({ selectorType: "connection", effect: "include", connectionId: group.connectionId });
       }
       if (selection.kind === "all_except") {
         for (const toolId of selection.excluded) {
-          entries.push({
-            selectorType: "catalog_entry",
-            effect: "exclude",
-            catalogEntryId: toolId,
-          });
+          entries.push({ selectorType: "catalog_entry", effect: "exclude", catalogEntryId: toolId });
         }
       }
     } else {
       for (const toolId of selection.included) {
-        entries.push({
-          selectorType: "catalog_entry",
-          effect: "include",
-          catalogEntryId: toolId,
-        });
+        entries.push({ selectorType: "catalog_entry", effect: "include", catalogEntryId: toolId });
       }
     }
   }
   for (const rule of advancedRules) {
     if (rule.kind === "tool_name") {
-      entries.push({
-        selectorType: "tool_name",
-        effect: rule.effect,
-        toolName: rule.value,
-      });
+      entries.push({ selectorType: "tool_name", effect: rule.effect, toolName: rule.value });
     } else if (rule.kind === "risk_level") {
-      entries.push({
-        selectorType: "risk_level",
-        effect: rule.effect,
-        riskLevel: rule.riskLevel ?? "destructive",
-      });
+      entries.push({ selectorType: "risk_level", effect: rule.effect, riskLevel: rule.riskLevel ?? "destructive" });
     } else {
-      entries.push({
-        selectorType: "catalog_entry",
-        effect: rule.effect,
-        catalogEntryId: rule.value,
-      });
+      entries.push({ selectorType: "catalog_entry", effect: rule.effect, catalogEntryId: rule.value });
     }
   }
   return entries;
@@ -338,40 +277,21 @@ export function parseEntries(
   const includesByApp = new Map<string, Set<string>>();
 
   for (const entry of entries) {
-    if (
-      entry.effect === "include" &&
-      entry.selectorType === "application" &&
-      entry.applicationId
-    ) {
+    if (entry.effect === "include" && entry.selectorType === "application" && entry.applicationId) {
       const group = appByApplicationId.get(entry.applicationId);
       if (group) appOn.add(group.appKey);
       continue;
     }
-    if (
-      entry.effect === "include" &&
-      entry.selectorType === "connection" &&
-      entry.connectionId
-    ) {
+    if (entry.effect === "include" && entry.selectorType === "connection" && entry.connectionId) {
       const group = appByConnectionId.get(entry.connectionId);
       if (group && !group.applicationId) appOn.add(group.appKey);
-      else
-        advancedRules.push({
-          id: entry.id,
-          kind: "catalog_entry",
-          value: entry.connectionId,
-          effect: "include",
-        });
+      else advancedRules.push({ id: entry.id, kind: "catalog_entry", value: entry.connectionId, effect: "include" });
       continue;
     }
     if (entry.selectorType === "catalog_entry" && entry.catalogEntryId) {
       const appKey = toolIdToApp.get(entry.catalogEntryId);
       if (!appKey) {
-        advancedRules.push({
-          id: entry.id,
-          kind: "catalog_entry",
-          value: entry.catalogEntryId,
-          effect: entry.effect,
-        });
+        advancedRules.push({ id: entry.id, kind: "catalog_entry", value: entry.catalogEntryId, effect: entry.effect });
         continue;
       }
       const bucket = entry.effect === "exclude" ? excludesByApp : includesByApp;
@@ -381,22 +301,11 @@ export function parseEntries(
       continue;
     }
     if (entry.selectorType === "tool_name" && entry.toolName) {
-      advancedRules.push({
-        id: entry.id,
-        kind: "tool_name",
-        value: entry.toolName,
-        effect: entry.effect,
-      });
+      advancedRules.push({ id: entry.id, kind: "tool_name", value: entry.toolName, effect: entry.effect });
       continue;
     }
     if (entry.selectorType === "risk_level" && entry.riskLevel) {
-      advancedRules.push({
-        id: entry.id,
-        kind: "risk_level",
-        value: entry.riskLevel,
-        riskLevel: entry.riskLevel,
-        effect: entry.effect,
-      });
+      advancedRules.push({ id: entry.id, kind: "risk_level", value: entry.riskLevel, riskLevel: entry.riskLevel, effect: entry.effect });
       continue;
     }
   }
@@ -410,10 +319,7 @@ export function parseEntries(
       group.tools.some((t) => t.id === id),
     );
     if (on) {
-      selections[group.appKey] =
-        excluded.length > 0
-          ? { kind: "all_except", excluded }
-          : { kind: "all" };
+      selections[group.appKey] = excluded.length > 0 ? { kind: "all_except", excluded } : { kind: "all" };
     } else if (included.length > 0) {
       selections[group.appKey] = { kind: "some", included };
     } else {
@@ -438,16 +344,11 @@ export function countAllowedTools(
     let excluded = 0;
     for (const group of groups) {
       const selection = selections[group.appKey];
-      if (selection?.kind === "all_except")
-        excluded += selection.excluded.length;
-      else if (selection?.kind === "some")
-        excluded += group.tools.length - selection.included.length;
+      if (selection?.kind === "all_except") excluded += selection.excluded.length;
+      else if (selection?.kind === "some") excluded += group.tools.length - selection.included.length;
       else if (selection?.kind === "none") excluded += group.tools.length;
     }
-    return {
-      allowed: Math.max(0, totalToolCount - excluded),
-      total: totalToolCount,
-    };
+    return { allowed: Math.max(0, totalToolCount - excluded), total: totalToolCount };
   }
   let allowed = 0;
   for (const group of groups) {
@@ -458,8 +359,7 @@ export function countAllowedTools(
 
 // --- Step-1 templates ------------------------------------------------------
 
-export type TemplateKey =
-  "read_only" | "everyday" | "full_access" | "scratch" | "copy";
+export type TemplateKey = "read_only" | "everyday" | "full_access" | "scratch" | "copy";
 
 export interface TemplateDef {
   key: TemplateKey;
@@ -468,46 +368,21 @@ export interface TemplateDef {
 }
 
 export const TEMPLATES: TemplateDef[] = [
-  {
-    key: "read_only",
-    title: "Read-only",
-    description: "See and fetch, but never change anything.",
-  },
-  {
-    key: "everyday",
-    title: "Everyday work",
-    description: "Read and make routine changes — no destructive tools.",
-  },
-  {
-    key: "full_access",
-    title: "Full access",
-    description: "Everything every connected app offers.",
-  },
-  {
-    key: "scratch",
-    title: "Start from scratch",
-    description: "An empty profile you build up tool by tool.",
-  },
-  {
-    key: "copy",
-    title: "Copy an existing profile",
-    description: "Start from a profile you already have.",
-  },
+  { key: "read_only", title: "Read-only", description: "See and fetch, but never change anything." },
+  { key: "everyday", title: "Everyday work", description: "Read and make routine changes — no destructive tools." },
+  { key: "full_access", title: "Full access", description: "Everything every connected app offers." },
+  { key: "scratch", title: "Start from scratch", description: "An empty profile you build up tool by tool." },
+  { key: "copy", title: "Copy an existing profile", description: "Start from a profile you already have." },
 ];
 
-function capabilityPredicate(
-  key: TemplateKey,
-): (tool: ToolCatalogEntry) => boolean {
+function capabilityPredicate(key: TemplateKey): (tool: ToolCatalogEntry) => boolean {
   if (key === "read_only") return (t) => toolCapability(t) === "read";
   if (key === "everyday") return (t) => toolCapability(t) !== "destructive";
   return () => true; // full_access
 }
 
 /** Build the initial per-app selection a template implies for the live catalog. */
-export function templateSelections(
-  key: TemplateKey,
-  groups: AppGroup[],
-): WizardSelections {
+export function templateSelections(key: TemplateKey, groups: AppGroup[]): WizardSelections {
   const selections: WizardSelections = {};
   if (key === "scratch" || key === "copy") {
     for (const group of groups) selections[group.appKey] = { kind: "none" };
@@ -517,8 +392,7 @@ export function templateSelections(
   for (const group of groups) {
     const matchingIds = group.tools.filter(matches).map((t) => t.id);
     if (matchingIds.length === 0) selections[group.appKey] = { kind: "none" };
-    else if (matchingIds.length === group.tools.length)
-      selections[group.appKey] = { kind: "all" };
+    else if (matchingIds.length === group.tools.length) selections[group.appKey] = { kind: "all" };
     else selections[group.appKey] = { kind: "some", included: matchingIds };
   }
   return selections;
