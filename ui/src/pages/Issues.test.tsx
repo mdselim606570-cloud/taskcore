@@ -15,21 +15,15 @@ function createIssue(id: string, title: string): Issue {
 
 describe("buildIssuesSearchUrl", () => {
   it("preserves trailing spaces in the synced search param", () => {
-    expect(
-      buildIssuesSearchUrl("http://localhost:3100/issues?q=bug", "bug "),
-    ).toBe("/issues?q=bug+");
+    expect(buildIssuesSearchUrl("http://localhost:3100/issues?q=bug", "bug ")).toBe("/issues?q=bug+");
   });
 
   it("removes the search param when the input is cleared", () => {
-    expect(
-      buildIssuesSearchUrl("http://localhost:3100/issues?q=bug#details", ""),
-    ).toBe("/issues#details");
+    expect(buildIssuesSearchUrl("http://localhost:3100/issues?q=bug#details", "")).toBe("/issues#details");
   });
 
   it("returns null when the URL already matches the current search", () => {
-    expect(
-      buildIssuesSearchUrl("http://localhost:3100/issues?q=bug+", "bug "),
-    ).toBeNull();
+    expect(buildIssuesSearchUrl("http://localhost:3100/issues?q=bug+", "bug ")).toBeNull();
   });
 });
 
@@ -70,11 +64,10 @@ describe("issues page pagination helpers", () => {
     const duplicateFirst = createIssue("issue-1", "Duplicate first");
     const third = createIssue("issue-3", "Third");
 
-    expect(
-      mergeIssuePagesStable([
-        [first, second],
-        [duplicateFirst, third],
-      ]),
-    ).toEqual([first, second, third]);
+    expect(mergeIssuePagesStable([[first, second], [duplicateFirst, third]])).toEqual([
+      first,
+      second,
+      third,
+    ]);
   });
 });
