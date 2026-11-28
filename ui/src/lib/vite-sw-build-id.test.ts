@@ -5,12 +5,31 @@ import { describe, expect, it } from "vitest";
 import {
   SERVICE_WORKER_BUILD_ID_PLACEHOLDER,
   deriveBuildIdFromEntryFileName,
+  embedServiceWorkerOfflineStyles,
   stampServiceWorkerBuildId,
 } from "./vite-sw-build-id";
 
 const swSource = () =>
   `const BUILD_ID = "${SERVICE_WORKER_BUILD_ID_PLACEHOLDER}";\n` +
   "const CACHE_NAME = `taskcore-${BUILD_ID}`;\n";
+
+describe("embedServiceWorkerOfflineStyles", () => {
+  it("embeds CSS as a safe JavaScript string, preserving quotes and newlines", () => {
+    const css = '.taskcore-offline {\n  font-family: "Segoe UI", sans-serif;\n}';
+    const source = 'return "__TASKCORE_OFFLINE_STYLES__";';
+    const embedded = embedServiceWorkerOfflineStyles(
+      source, `/* offline-recovery:start */${css}/* offline-recovery:end */`,
+    );
+    expect(new Function(embedded)()).toBe(css);
+  });
+
+  it("fails the build if either side of the embedding contract is missing", () => {
+    expect(() => embedServiceWorkerOfflineStyles('"__TASKCORE_OFFLINE_STYLES__"', ""))
+      .toThrow(/missing/);
+    expect(() => embedServiceWorkerOfflineStyles("", "/* offline-recovery:start */body {}/* offline-recovery:end */"))
+      .toThrow(/missing/);
+  });
+});
 
 describe("stampServiceWorkerBuildId", () => {
   it("replaces the placeholder with the build id and leaves no placeholder", () => {
@@ -31,9 +50,9 @@ describe("stampServiceWorkerBuildId", () => {
   });
 
   it("throws when the placeholder is missing so a drifted worker fails the build", () => {
-    expect(() =>
-      stampServiceWorkerBuildId("const CACHE_NAME = 'taskcore';", "x"),
-    ).toThrow(/placeholder/);
+    expect(() => stampServiceWorkerBuildId("const CACHE_NAME = 'taskcore';", "x")).toThrow(
+      /placeholder/,
+    );
   });
 
   it("throws on an empty build id rather than shipping a nameless cache", () => {
@@ -43,15 +62,11 @@ describe("stampServiceWorkerBuildId", () => {
 
 describe("deriveBuildIdFromEntryFileName", () => {
   it("uses the content-hashed entry file name", () => {
-    expect(deriveBuildIdFromEntryFileName("assets/index-BHbrFFmp.js")).toBe(
-      "index-BHbrFFmp",
-    );
+    expect(deriveBuildIdFromEntryFileName("assets/index-BHbrFFmp.js")).toBe("index-BHbrFFmp");
   });
 
   it("sanitizes characters that are unsafe in a cache name", () => {
-    expect(deriveBuildIdFromEntryFileName("assets/index @weird!.js")).toBe(
-      "index--weird-",
-    );
+    expect(deriveBuildIdFromEntryFileName("assets/index @weird!.js")).toBe("index--weird-");
   });
 });
 
