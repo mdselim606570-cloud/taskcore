@@ -28,7 +28,7 @@ A security vulnerability has been reported via GitHub Security Advisory:
 Pull the full advisory so you understand the vulnerability before doing anything else:
 
 ```
-gh api repos/taskcore/taskcore/security-advisories/{{ghsaId}}
+gh api repos/khulnasoft/taskcore/security-advisories/{{ghsaId}}
 
 ```
 
@@ -50,7 +50,7 @@ This is where all fix development happens. Never push to the public repo.
 
 ```
 gh api --method POST \
-  repos/taskcore/taskcore/security-advisories/{{ghsaId}}/forks
+  repos/khulnasoft/taskcore/security-advisories/{{ghsaId}}/forks
 
 ```
 
@@ -114,7 +114,7 @@ This makes vulnerability scanners (npm audit, Snyk, Dependabot) warn users to up
 
 ```
 gh api --method POST \
-  repos/taskcore/taskcore/security-advisories/{{ghsaId}}/cve
+  repos/khulnasoft/taskcore/security-advisories/{{ghsaId}}/cve
 
 ```
 
@@ -127,7 +127,7 @@ This all happens at once — do not stagger these steps. The goal is **zero wind
 ### 6a. Verify reporter credit before publishing
 
 ```
-gh api repos/taskcore/taskcore/security-advisories/{{ghsaId}} --jq '.credits'
+gh api repos/khulnasoft/taskcore/security-advisories/{{ghsaId}} --jq '.credits'
 
 ```
 
@@ -135,7 +135,7 @@ If the reporter is not credited, add them:
 
 ```
 gh api --method PATCH \
-  repos/taskcore/taskcore/security-advisories/{{ghsaId}} \
+  repos/khulnasoft/taskcore/security-advisories/{{ghsaId}} \
   --input - << 'EOF'
 {
   "credits": [
@@ -153,7 +153,7 @@ EOF
 
 ```
 gh api --method PATCH \
-  repos/taskcore/taskcore/security-advisories/{{ghsaId}} \
+  repos/khulnasoft/taskcore/security-advisories/{{ghsaId}} \
   --input - << 'EOF'
 {
   "state": "published",
@@ -185,7 +185,7 @@ cd ~/taskcore
 git pull origin master
 
 gh release create v{{patchedVersion}} \
-  --repo taskcore/taskcore \
+  --repo khulnasoft/taskcore \
   --title "v{{patchedVersion}} — Security Release" \
   --notes "## Security Release
 
@@ -209,11 +209,11 @@ All users running versions prior to {{patchedVersion}} should upgrade immediatel
 
 ```
 # Verify the advisory is published and CVE is assigned
-gh api repos/taskcore/taskcore/security-advisories/{{ghsaId}} \
+gh api repos/khulnasoft/taskcore/security-advisories/{{ghsaId}} \
   --jq '{state: .state, cve_id: .cve_id, published_at: .published_at}'
 
 # Verify the release exists
-gh release view v{{patchedVersion}} --repo taskcore/taskcore
+gh release view v{{patchedVersion}} --repo khulnasoft/taskcore
 
 ```
 
