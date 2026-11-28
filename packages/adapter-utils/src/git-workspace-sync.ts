@@ -3,18 +3,9 @@ import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  createWorkspaceManifest,
-  workspacePaths,
-  WorkspaceNulParser,
-  type WorkspacePaths,
-} from "./workspace-manifest.js";
+import { createWorkspaceManifest, workspacePaths, WorkspaceNulParser, type WorkspacePaths } from "./workspace-manifest.js";
 import { runWorkspaceGitProcess } from "./workspace-git-stream.js";
-import {
-  preserveWorkspaceRestoreErrorDiagnostic,
-  withWorkspaceRestoreGitCommand,
-  type WorkspaceRestoreGitCommand,
-} from "./workspace-restore-diagnostics.js";
+import { preserveWorkspaceRestoreErrorDiagnostic, withWorkspaceRestoreGitCommand, type WorkspaceRestoreGitCommand } from "./workspace-restore-diagnostics.js";
 
 export interface GitCommandResult {
   stdout: string;
@@ -24,6 +15,7 @@ export interface GitCommandResult {
 export interface GitWorkspaceSnapshot {
   headCommit: string;
   branchName: string | null;
+  originUrl?: string | null;
   overlayPaths: WorkspacePaths;
   deletedPaths: WorkspacePaths;
   ignoredPaths: WorkspacePaths;
@@ -32,6 +24,7 @@ export interface GitWorkspaceSnapshot {
 }
 
 export const PROJECT_REPOSITORIES_DIR = ".taskcore-repositories";
+export const PROJECT_REPOSITORY_STAGING_PATTERN = /^[a-zA-Z0-9_-]+\.clone-[a-zA-Z0-9_-]+$/;
 
 export interface ExpensiveWorkspaceGitInput {
   localDir: string;
@@ -76,9 +69,7 @@ export const WORKSPACE_GIT_SCAN_SATURATED_CODE = "workspace_git_scan_saturated";
  * package's full-tree Git walks. Standalone adapter-utils consumers retain the
  * streaming process fallback for filename scans.
  */
-export function setExpensiveWorkspaceGitExecutor(
-  executor: ExpensiveWorkspaceGitExecutor | null,
-): void {
+export function setExpensiveWorkspaceGitExecutor(executor: ExpensiveWorkspaceGitExecutor | null): void {
   expensiveWorkspaceGitExecutor = executor;
 }
 
@@ -98,11 +89,17 @@ export const GIT_SYNC_COMMIT_IDENTITY_ARGS = [
   "-c",
   "user.name=Taskcore",
   "-c",
-  "user.email=noreply@taskcore.ing",
+  "user.email=noreply@taskcore.khulnasoft.com",
 ] as const;
 
 function shellQuote(value: string) {
   return `'${value.replace(/'/g, `'\"'\"'`)}'`;
+}
+
+/** Refresh restored stat metadata without staging dirty working-tree content. */
+export function buildRefreshWorkspaceGitIndexCommand(directory: string): string {
+  return `if git -C ${shellQuote(directory)} -c core.fsmonitor=false update-index -q --refresh >/dev/null; then :; `
+    + 'else index_status=$?; if [ "$index_status" -ne 1 ]; then exit "$index_status"; fi; fi';
 }
 
 export async function runLocalGit(
@@ -125,12 +122,7 @@ export async function runLocalGit(
       },
       (error, stdout, stderr) => {
         if (error) {
-          reject(
-            Object.assign(error, {
-              stdout: stdout ?? "",
-              stderr: stderr ?? "",
-            }),
-          );
+          reject(Object.assign(error, { stdout: stdout ?? "", stderr: stderr ?? "" }));
           return;
         }
         resolve({
@@ -146,13 +138,7 @@ async function runExpensiveWorkspaceGit(
   localDir: string,
   args: string[],
   operation: string,
-  options: {
-    timeout: number;
-    maxBuffer: number;
-    env?: NodeJS.ProcessEnv;
-    onStdout?: ExpensiveWorkspaceGitInput["onStdout"];
-    signal?: AbortSignal;
-  },
+  options: { timeout: number; maxBuffer: number; env?: NodeJS.ProcessEnv; onStdout?: ExpensiveWorkspaceGitInput["onStdout"]; signal?: AbortSignal },
 ): Promise<GitCommandResult> {
   if (expensiveWorkspaceGitExecutor) {
     return await expensiveWorkspaceGitExecutor({
@@ -166,79 +152,89 @@ async function runExpensiveWorkspaceGit(
       signal: options.signal,
     });
   }
-  if (options.onStdout)
-    return runWorkspaceGitProcess({
-      cwd: localDir,
-      args,
-      timeoutMs: options.timeout,
-      maxStdoutBytes: options.maxBuffer,
-      maxStderrBytes: options.maxBuffer,
-      onStdout: options.onStdout,
-      signal: options.signal,
-      env: options.env,
-    });
+  if (options.onStdout) return runWorkspaceGitProcess({
+    cwd: localDir, args, timeoutMs: options.timeout, maxStdoutBytes: options.maxBuffer,
+    maxStderrBytes: options.maxBuffer, onStdout: options.onStdout, signal: options.signal, env: options.env,
+  });
   return await runLocalGit(localDir, args, options);
 }
 
 const ownedSnapshots = new WeakMap<GitWorkspaceSnapshot, string>();
 
-export async function disposeGitWorkspaceSnapshot(
-  snapshot: GitWorkspaceSnapshot | null,
-): Promise<void> {
+export async function disposeGitWorkspaceSnapshot(snapshot: GitWorkspaceSnapshot | null): Promise<void> {
   if (!snapshot) return;
   const ownedDirectory = ownedSnapshots.get(snapshot);
   if (!ownedDirectory) return;
   ownedSnapshots.delete(snapshot);
-  for (const repository of snapshot.repositories ?? [])
-    await disposeGitWorkspaceSnapshot(repository.snapshot);
+  for (const repository of snapshot.repositories ?? []) await disposeGitWorkspaceSnapshot(repository.snapshot);
   await fs.rm(ownedDirectory, { recursive: true, force: true });
 }
 
 /** Snapshot deadlines include disk backpressure. Operators can allow up to 24h. */
 export function workspaceSnapshotTimeoutMs(): number {
-  const configured = Number(
-    process.env.TASKCORE_WORKSPACE_GIT_SNAPSHOT_TIMEOUT_MS,
-  );
-  return Number.isFinite(configured) && configured >= 1000
-    ? Math.min(configured, 86_400_000)
-    : 30 * 60_000;
+  const configured = Number(process.env.TASKCORE_WORKSPACE_GIT_SNAPSHOT_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured >= 1000 ? Math.min(configured, 86_400_000) : 30 * 60_000;
 }
 
-export async function readGitWorkspaceSnapshot(
-  localDir: string,
-  includeRepositories = true,
-  options: { signal?: AbortSignal } = {},
-): Promise<GitWorkspaceSnapshot | null> {
+export async function listProjectRepositoryStagingPaths(localDir: string): Promise<string[]> {
+  const entries = await fs.readdir(path.join(localDir, PROJECT_REPOSITORIES_DIR), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+    throw error;
+  });
+  return entries.filter((entry) => entry.isDirectory() && PROJECT_REPOSITORY_STAGING_PATTERN.test(entry.name))
+    .map((entry) => `${PROJECT_REPOSITORIES_DIR}/${entry.name}`).sort();
+}
+
+export async function readManagedWorkspaceRepositories(localDir: string, options: { signal?: AbortSignal } = {}): Promise<NonNullable<GitWorkspaceSnapshot["repositories"]>> {
+  const repositories: NonNullable<GitWorkspaceSnapshot["repositories"]> = [];
+  try {
+
+      const root = path.join(localDir, PROJECT_REPOSITORIES_DIR);
+      const rootStat = await fs.lstat(root).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (rootStat) {
+        if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("Invalid project repositories directory");
+        for await (const entry of await fs.opendir(root)) {
+          if (entry.isDirectory() && PROJECT_REPOSITORY_STAGING_PATTERN.test(entry.name)) continue;
+          if (!entry.isDirectory() || !/^[a-zA-Z0-9_-]+$/.test(entry.name)) throw new Error("Invalid project repository directory");
+          const relative = `${PROJECT_REPOSITORIES_DIR}/${entry.name}`;
+          const snapshot = await readGitWorkspaceSnapshot(path.join(localDir, relative), false, options);
+          if (!snapshot) throw new Error(`Project repository is not a Git checkout: ${relative}`);
+          repositories.push({ path: relative, snapshot });
+        }
+      }
+
+    return repositories;
+  } catch (error) {
+    for (const repo of repositories) await disposeGitWorkspaceSnapshot(repo.snapshot);
+    throw error;
+  }
+}
+
+export async function readGitWorkspaceSnapshot(localDir: string, includeRepositories = true, options: { signal?: AbortSignal } = {}): Promise<GitWorkspaceSnapshot | null> {
   const repositories: NonNullable<GitWorkspaceSnapshot["repositories"]> = [];
   // Only repository discovery may report an ordinary directory. A failed
   // snapshot of a confirmed repository must never fall back to directory sync.
   let insideWorkTree: GitCommandResult;
   try {
-    insideWorkTree = await runLocalGit(
-      localDir,
-      ["rev-parse", "--is-inside-work-tree"],
-      {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      },
-    );
+    insideWorkTree = await runLocalGit(localDir, ["rev-parse", "--is-inside-work-tree"], {
+      timeout: 10_000,
+      maxBuffer: 16 * 1024,
+    });
   } catch (error) {
-    if (repositories.length === 0 && isNotAGitRepositoryError(error))
-      return null;
+    if (repositories.length === 0 && isNotAGitRepositoryError(error)) return null;
     throw error;
   }
   if (insideWorkTree.stdout.trim() !== "true") {
     return null;
   }
 
-  const toplevelResult = await runLocalGit(
-    localDir,
-    ["rev-parse", "--show-toplevel"],
-    {
-      timeout: 10_000,
-      maxBuffer: 16 * 1024,
-    },
-  );
+  const toplevelResult = await runLocalGit(localDir, ["rev-parse", "--show-toplevel"], {
+    timeout: 10_000,
+    maxBuffer: 16 * 1024,
+  });
   // Git discovers a parent repository from a nested project directory, but
   // that directory is not a fetch source. Keep the selected workspace
   // boundary: subfolders use directory sync instead of importing the parent.
@@ -254,151 +250,54 @@ export async function readGitWorkspaceSnapshot(
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
   try {
-    if (includeRepositories) {
-      const root = path.join(localDir, PROJECT_REPOSITORIES_DIR);
-      const rootStat = await fs
-        .lstat(root)
-        .catch((error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
-      if (rootStat) {
-        if (!rootStat.isDirectory() || rootStat.isSymbolicLink())
-          throw new Error("Invalid project repositories directory");
-        for await (const entry of await fs.opendir(root)) {
-          if (!entry.isDirectory() || !/^[a-zA-Z0-9_-]+$/.test(entry.name))
-            throw new Error("Invalid project repository directory");
-          const relative = `${PROJECT_REPOSITORIES_DIR}/${entry.name}`;
-          const snapshot = await readGitWorkspaceSnapshot(
-            path.join(localDir, relative),
-            false,
-            options,
-          );
-          if (!snapshot)
-            throw new Error(
-              `Project repository is not a Git checkout: ${relative}`,
-            );
-          repositories.push({ path: relative, snapshot });
-        }
-      }
-    }
+    if (includeRepositories) repositories.push(...await readManagedWorkspaceRepositories(localDir, options));
 
-    const scan = async (
-      args: string[],
-      operation: string,
-      category: string,
-    ) => {
+    const scan = async (args: string[], operation: string, category: string) => {
       const parser = new WorkspaceNulParser((record) => {
-        const relative =
-          category === "ignored" ? record.replace(/\/+$/, "") : record;
-        if (
-          category === "ignored" &&
-          repositories.length &&
-          relative === PROJECT_REPOSITORIES_DIR
-        )
-          return;
+        const relative = category === "ignored" ? record.replace(/\/+$/, "") : record;
+        if (category === "ignored" && repositories.length && relative === PROJECT_REPOSITORIES_DIR) return;
         // Managed children have their own exact file selections. Never stage a
         // parent Git directory record that could admit files created later.
-        if (
-          repositories.some(
-            (repo) =>
-              relative === repo.path || relative.startsWith(`${repo.path}/`),
-          )
-        )
-          return;
+        if (repositories.some((repo) => relative === repo.path || relative.startsWith(`${repo.path}/`))) return;
         writer.add(category, relative);
       });
       const result = await runExpensiveWorkspaceGit(localDir, args, operation, {
-        timeout: workspaceSnapshotTimeoutMs(),
-        maxBuffer: 64 * 1024,
+        timeout: workspaceSnapshotTimeoutMs(), maxBuffer: 64 * 1024,
         signal: controller.signal,
         onStdout: (chunk) => writer.batch(() => parser.write(chunk)),
       });
-      if (result.stdout)
-        throw new Error("Workspace Git executor did not stream stdout");
-      try {
-        parser.finish();
-      } catch (error) {
-        throw Object.assign(error as Error, {
-          code: "workspace_git_scan_failed",
-        });
-      }
+      if (result.stdout) throw new Error("Workspace Git executor did not stream stdout");
+      try { parser.finish(); }
+      catch (error) { throw Object.assign(error as Error, { code: "workspace_git_scan_failed" }); }
     };
     // Cancellation is followed by an all-settled barrier BEFORE storage cleanup.
     const tasks = [
-      runLocalGit(localDir, ["rev-parse", "HEAD"], {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      }),
-      runLocalGit(localDir, ["rev-parse", "--abbrev-ref", "HEAD"], {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      }),
-      scan(
-        ["diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", "HEAD", "--"],
-        "adapter_sync.overlay_diff",
-        "overlay",
-      ),
-      scan(
-        ["ls-files", "--others", "--exclude-standard", "-z"],
-        "adapter_sync.untracked_files",
-        "overlay",
-      ),
-      scan(
-        ["diff", "--name-only", "-z", "--diff-filter=D", "HEAD", "--"],
-        "adapter_sync.deleted_files",
-        "deleted",
-      ),
-      scan(
-        [
-          "ls-files",
-          "--others",
-          "--ignored",
-          "--exclude-standard",
-          "--directory",
-          "-z",
-        ],
-        "adapter_sync.ignored_files",
-        "ignored",
-      ),
+      runLocalGit(localDir, ["rev-parse", "HEAD"], { timeout: 10_000, maxBuffer: 16 * 1024 }),
+      runLocalGit(localDir, ["rev-parse", "--abbrev-ref", "HEAD"], { timeout: 10_000, maxBuffer: 16 * 1024 }),
+      scan(["diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", "HEAD", "--"], "adapter_sync.overlay_diff", "overlay"),
+      scan(["ls-files", "--others", "--exclude-standard", "-z"], "adapter_sync.untracked_files", "overlay"),
+      scan(["diff", "--name-only", "-z", "--diff-filter=D", "HEAD", "--"], "adapter_sync.deleted_files", "deleted"),
+      scan(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], "adapter_sync.ignored_files", "ignored"),
     ];
     let firstError: unknown;
-    const settled = await Promise.allSettled(
-      tasks.map((task) =>
-        task.catch((error) => {
-          if (firstError === undefined) firstError = error;
-          controller.abort();
-          throw error;
-        }),
-      ),
-    );
+    const settled = await Promise.allSettled(tasks.map((task) => task.catch((error) => {
+      if (firstError === undefined) firstError = error;
+      controller.abort();
+      throw error;
+    })));
     if (firstError !== undefined) throw firstError;
-    if (controller.signal.aborted)
-      throw Object.assign(new Error("Workspace snapshot cancelled"), {
-        code: "workspace_git_scan_cancelled",
-      });
+    if (controller.signal.aborted) throw Object.assign(new Error("Workspace snapshot cancelled"), { code: "workspace_git_scan_cancelled" });
     for (const repo of repositories) {
-      for (const [category, paths] of [
-        ["overlay", repo.snapshot.overlayPaths],
-        ["deleted", repo.snapshot.deletedPaths],
-        ["ignored", repo.snapshot.ignoredPaths],
-      ] as const) {
-        for (const relative of workspacePaths(paths))
-          writer.add(category, `${repo.path}/${relative}`);
+      for (const [category, paths] of [["overlay", repo.snapshot.overlayPaths], ["deleted", repo.snapshot.deletedPaths], ["ignored", repo.snapshot.ignoredPaths]] as const) {
+        for (const relative of workspacePaths(paths)) writer.add(category, `${repo.path}/${relative}`);
       }
     }
-    const head = (
-      settled[0] as PromiseFulfilledResult<GitCommandResult>
-    ).value.stdout.trim();
-    const branch = (
-      settled[1] as PromiseFulfilledResult<GitCommandResult>
-    ).value.stdout.trim();
+    const head = (settled[0] as PromiseFulfilledResult<GitCommandResult>).value.stdout.trim();
+    const branch = (settled[1] as PromiseFulfilledResult<GitCommandResult>).value.stdout.trim();
     const snapshot: GitWorkspaceSnapshot = {
-      headCommit: head,
-      branchName: branch && branch !== "HEAD" ? branch : null,
-      overlayPaths: writer.paths("overlay"),
-      deletedPaths: writer.paths("deleted"),
-      ignoredPaths: writer.paths("ignored"),
+      headCommit: head, branchName: branch && branch !== "HEAD" ? branch : null,
+      originUrl: await readSanitizedOriginRemoteUrl(localDir),
+      overlayPaths: writer.paths("overlay"), deletedPaths: writer.paths("deleted"), ignoredPaths: writer.paths("ignored"),
       ...(repositories.length ? { repositories } : {}),
     };
     writer.close();
@@ -406,16 +305,10 @@ export async function readGitWorkspaceSnapshot(
     return snapshot;
   } catch (error) {
     writer.close(false);
-    for (const repo of repositories)
-      await disposeGitWorkspaceSnapshot(repo.snapshot);
-    await fs.rm(path.dirname(writer.filePath), {
-      recursive: true,
-      force: true,
-    });
+    for (const repo of repositories) await disposeGitWorkspaceSnapshot(repo.snapshot);
+    await fs.rm(path.dirname(writer.filePath), { recursive: true, force: true });
     throw error;
-  } finally {
-    options.signal?.removeEventListener("abort", abort);
-  }
+  } finally { options.signal?.removeEventListener("abort", abort); }
 }
 
 /** The `git ls-files --others --ignored` output for one directory, read by {@link readReferencedSourceGitIgnoredPaths}. */
@@ -482,11 +375,7 @@ async function runHardenedReadOnlyGit(
     localDir,
     ["-c", "core.fsmonitor=false", "--no-optional-locks", ...args],
     operation,
-    {
-      timeout: options.timeout,
-      maxBuffer: options.maxBuffer,
-      env: buildHardenedGitEnv(),
-    },
+    { timeout: options.timeout, maxBuffer: options.maxBuffer, env: buildHardenedGitEnv() },
   );
 }
 
@@ -500,34 +389,16 @@ async function runHardenedReadOnlyGit(
 function isNotAGitRepositoryError(error: unknown): boolean {
   // The host scheduler keeps bounded subprocess diagnostics under details.
   // Only a completed Git exit may establish that no repository exists.
-  if (
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    error.code.startsWith("workspace_git_scan_")
-  ) {
-    const details =
-      "details" in error && error.details && typeof error.details === "object"
-        ? (error.details as Record<string, unknown>)
-        : {};
-    return (
-      error.code === "workspace_git_scan_failed" &&
-      details.exitCode === 128 &&
-      details.signal === null &&
-      typeof details.stderr === "string" &&
-      /not a git repository/i.test(details.stderr)
-    );
+  if (error && typeof error === "object" && "code" in error &&
+      typeof error.code === "string" && error.code.startsWith("workspace_git_scan_")) {
+    const details = "details" in error && error.details && typeof error.details === "object"
+      ? error.details as Record<string, unknown> : {};
+    return error.code === "workspace_git_scan_failed" && details.exitCode === 128 && details.signal === null &&
+      typeof details.stderr === "string" && /not a git repository/i.test(details.stderr);
   }
-  const stderr =
-    error && typeof error === "object" && "stderr" in error
-      ? String((error as { stderr: unknown }).stderr)
-      : "";
+  const stderr = error && typeof error === "object" && "stderr" in error ? String((error as { stderr: unknown }).stderr) : "";
   const message = error instanceof Error ? error.message : String(error);
-  return (
-    /not a git repository/i.test(stderr) ||
-    /not a git repository/i.test(message)
-  );
+  return /not a git repository/i.test(stderr) || /not a git repository/i.test(message);
 }
 
 /** Bound on the number of parsed ignored entries `readReferencedSourceGitIgnoredPaths` accepts before it fails closed. */
@@ -550,8 +421,7 @@ export const REFERENCED_SOURCE_IGNORE_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
  * slash on every entry, not room for an oversized ignored-path list to land
  * in memory in the first place.
  */
-const REFERENCED_SOURCE_IGNORE_MAX_RAW_BUFFER =
-  REFERENCED_SOURCE_IGNORE_MAX_TOTAL_BYTES * 2;
+const REFERENCED_SOURCE_IGNORE_MAX_RAW_BUFFER = REFERENCED_SOURCE_IGNORE_MAX_TOTAL_BYTES * 2;
 
 /**
  * Thrown by {@link readReferencedSourceGitIgnoredPaths} when the parsed
@@ -601,9 +471,7 @@ export async function readReferencedSourceGitIgnoredPaths(
     throw error;
   }
   if (!toplevel) {
-    throw new Error(
-      `git rev-parse --show-toplevel returned an empty path for ${localDir}`,
-    );
+    throw new Error(`git rev-parse --show-toplevel returned an empty path for ${localDir}`);
   }
 
   // `ls-files --others --ignored --exclude-standard` reports only ignored
@@ -620,15 +488,7 @@ export async function readReferencedSourceGitIgnoredPaths(
   // re-relativizes against, regardless of `localDir`'s position under it.
   const ignoredResult = await runHardenedReadOnlyGit(
     localDir,
-    [
-      "ls-files",
-      "--others",
-      "--ignored",
-      "--exclude-standard",
-      "--directory",
-      "--full-name",
-      "-z",
-    ],
+    ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--full-name", "-z"],
     "referenced_source.ignored_files",
     { timeout: 60_000, maxBuffer: REFERENCED_SOURCE_IGNORE_MAX_RAW_BUFFER },
   );
@@ -661,10 +521,7 @@ export async function readReferencedSourceGitIgnoredPaths(
       continue;
     }
 
-    if (
-      parsedIgnoredEntries.length + 1 >
-      REFERENCED_SOURCE_IGNORE_MAX_ENTRY_COUNT
-    ) {
+    if (parsedIgnoredEntries.length + 1 > REFERENCED_SOURCE_IGNORE_MAX_ENTRY_COUNT) {
       throw new ReferencedSourceIgnoreScanLimitExceededError(
         `referenced project ignore scan found more than ${REFERENCED_SOURCE_IGNORE_MAX_ENTRY_COUNT} ignored entries`,
       );
@@ -680,9 +537,7 @@ export async function readReferencedSourceGitIgnoredPaths(
 
   // The list is bounded by both checks above, so sorting and re-relativizing
   // it here never costs more than the accepted bounds allow.
-  const ignoredPaths = parsedIgnoredEntries.sort((left, right) =>
-    left.localeCompare(right),
-  );
+  const ignoredPaths = parsedIgnoredEntries.sort((left, right) => left.localeCompare(right));
 
   return { toplevel, ignoredPaths };
 }
@@ -718,11 +573,7 @@ export function sanitizeGitRemoteUrl(url: string): string | null {
       parsed.hash = "";
       return parsed.toString();
     }
-    if (
-      parsed.protocol === "ssh:" ||
-      parsed.protocol === "git:" ||
-      parsed.protocol === "git+ssh:"
-    ) {
+    if (parsed.protocol === "ssh:" || parsed.protocol === "git:" || parsed.protocol === "git+ssh:") {
       // The username (conventionally `git`) is addressing, not a secret; a
       // password or query string can be, so those are stripped.
       parsed.password = "";
@@ -740,36 +591,26 @@ export function sanitizeGitRemoteUrl(url: string): string | null {
  * The workspace's `origin` remote URL with credentials scrubbed, or null when
  * the workspace has no `origin` remote (or is not a git repository).
  */
-export async function readSanitizedOriginRemoteUrl(
-  localDir: string,
-): Promise<string | null> {
+export async function readSanitizedOriginRemoteUrl(localDir: string): Promise<string | null> {
   try {
-    const result = await runLocalGit(
-      localDir,
-      ["remote", "get-url", "origin"],
-      {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      },
-    );
+    const result = await runLocalGit(localDir, ["remote", "get-url", "origin"], {
+      timeout: 10_000,
+      maxBuffer: 16 * 1024,
+    });
     return sanitizeGitRemoteUrl(result.stdout.trim());
   } catch {
     return null;
   }
 }
 
-async function copyCloneTree(source: string, target: string): Promise<void> {
+export async function copyCloneTree(source: string, target: string): Promise<void> {
   await fs.mkdir(target, { recursive: true });
   for await (const entry of await fs.opendir(source)) {
     const from = path.join(source, entry.name);
     const to = path.join(target, entry.name);
     if (entry.isDirectory()) await copyCloneTree(from, to);
-    else if (entry.isSymbolicLink())
-      await fs.symlink(await fs.readlink(from), to);
-    else {
-      await fs.copyFile(from, to);
-      await fs.chmod(to, (await fs.stat(from)).mode);
-    }
+    else if (entry.isSymbolicLink()) await fs.symlink(await fs.readlink(from), to);
+    else { await fs.copyFile(from, to); await fs.chmod(to, (await fs.stat(from)).mode); }
   }
 }
 
@@ -780,20 +621,14 @@ export async function withShallowGitWorkspaceClone<T>(
   },
   fn: (cloneDir: string) => Promise<T>,
 ): Promise<T> {
-  const cloneDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-git-workspace-"),
-  );
+  const cloneDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-git-workspace-"));
   const tempRef = `refs/taskcore/git-sync/import/${randomUUID()}`;
   try {
-    const originUrl = await readSanitizedOriginRemoteUrl(input.localDir);
-    await runLocalGit(
-      input.localDir,
-      ["update-ref", tempRef, input.snapshot.headCommit],
-      {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      },
-    );
+    const originUrl = input.snapshot.originUrl !== undefined ? input.snapshot.originUrl : await readSanitizedOriginRemoteUrl(input.localDir);
+    await runLocalGit(input.localDir, ["update-ref", tempRef, input.snapshot.headCommit], {
+      timeout: 10_000,
+      maxBuffer: 16 * 1024,
+    });
     await runLocalGit(cloneDir, ["init"], {
       timeout: 10_000,
       maxBuffer: 64 * 1024,
@@ -811,14 +646,10 @@ export async function withShallowGitWorkspaceClone<T>(
         maxBuffer: 16 * 1024,
       }).catch(() => undefined);
     }
-    await runLocalGit(
-      cloneDir,
-      ["fetch", "--depth=1", input.localDir, tempRef],
-      {
-        timeout: 60_000,
-        maxBuffer: 1024 * 1024,
-      },
-    );
+    await runLocalGit(cloneDir, ["fetch", "--depth=1", input.localDir, tempRef], {
+      timeout: 60_000,
+      maxBuffer: 1024 * 1024,
+    });
     await runLocalGit(
       cloneDir,
       input.snapshot.branchName
@@ -829,36 +660,23 @@ export async function withShallowGitWorkspaceClone<T>(
         maxBuffer: 1024 * 1024,
       },
     );
-    await runLocalGit(
-      cloneDir,
-      ["reset", "--hard", input.snapshot.headCommit],
-      {
-        timeout: 60_000,
-        maxBuffer: 1024 * 1024,
-      },
-    );
+    await runLocalGit(cloneDir, ["reset", "--hard", input.snapshot.headCommit], {
+      timeout: 60_000,
+      maxBuffer: 1024 * 1024,
+    });
     for (const repository of input.snapshot.repositories ?? []) {
-      await withShallowGitWorkspaceClone(
-        {
-          localDir: path.join(input.localDir, repository.path),
-          snapshot: repository.snapshot,
-        },
-        async (nestedClone) => {
-          // Preserve repository-relative links. fs.cp otherwise rewrites them to
-          // absolute paths into nestedClone, which is deleted after this callback
-          // and is outside the workspace when the sandbox restores its files.
-          await copyCloneTree(
-            nestedClone,
-            path.join(cloneDir, repository.path),
-          );
-        },
-      );
+      await withShallowGitWorkspaceClone({
+        localDir: path.join(input.localDir, repository.path),
+        snapshot: repository.snapshot,
+      }, async (nestedClone) => {
+        // Preserve repository-relative links. fs.cp otherwise rewrites them to
+        // absolute paths into nestedClone, which is deleted after this callback
+        // and is outside the workspace when the sandbox restores its files.
+        await copyCloneTree(nestedClone, path.join(cloneDir, repository.path));
+      });
     }
     if (input.snapshot.repositories?.length) {
-      await fs.appendFile(
-        path.join(cloneDir, ".git/info/exclude"),
-        `\n/${PROJECT_REPOSITORIES_DIR}/\n`,
-      );
+      await fs.appendFile(path.join(cloneDir, ".git/info/exclude"), `\n/${PROJECT_REPOSITORIES_DIR}/\n`);
     }
     return await fn(cloneDir);
   } finally {
@@ -866,9 +684,7 @@ export async function withShallowGitWorkspaceClone<T>(
       timeout: 10_000,
       maxBuffer: 16 * 1024,
     }).catch(() => undefined);
-    await fs
-      .rm(cloneDir, { recursive: true, force: true })
-      .catch(() => undefined);
+    await fs.rm(cloneDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -890,40 +706,124 @@ export async function deleteLocalGitRef(input: {
   }).catch(() => undefined);
 }
 
+export const GIT_SHALLOW_METADATA_EXIT_CODE = 47;
+export const GIT_SHALLOW_METADATA_ERROR_CODE = "WORKSPACE_RESTORE_INVALID_GIT_METADATA";
+
+/** Invalid restore metadata is an integrity rejection, not a dropped transfer. */
+export class GitShallowMetadataError extends Error {
+  readonly code = GIT_SHALLOW_METADATA_ERROR_CODE;
+}
+
+export const GIT_SHALLOW_MAX_BYTES = 64 * 1024;
+export const GIT_SHALLOW_MAX_BOUNDARIES = 256;
+
 export async function fetchGitBundleIntoLocalRef(input: {
   localDir: string;
   bundlePath: string;
   exportRef: string;
   importedRef: string;
   baseSha: string;
+  /** Shallow boundaries accompanying a full bundle, which cannot encode them. */
+  shallowPath?: string;
 }): Promise<string> {
-  const bundleSize =
-    (await fs.stat(input.bundlePath).catch(() => null))?.size ?? 0;
+  const bundleSize = (await fs.stat(input.bundlePath).catch(() => null))?.size ?? 0;
   if (bundleSize === 0) {
     return input.baseSha;
   }
 
-  await runLocalGit(
-    input.localDir,
-    [
-      "fetch",
-      "--force",
-      input.bundlePath,
-      `${input.exportRef}:${input.importedRef}`,
-    ],
-    {
+  const shallowSize = input.shallowPath ? (await fs.stat(input.shallowPath)).size : 0;
+  if (shallowSize > GIT_SHALLOW_MAX_BYTES) {
+    throw new GitShallowMetadataError(`Git shallow metadata exceeds its byte limit (${shallowSize} > ${GIT_SHALLOW_MAX_BYTES})`);
+  }
+  const shallow = input.shallowPath ? await fs.readFile(input.shallowPath, "utf8") : "";
+  const shallowBytes = Buffer.byteLength(shallow);
+  if (shallowBytes > GIT_SHALLOW_MAX_BYTES)
+    throw new GitShallowMetadataError(`Git shallow metadata exceeds its byte limit (${shallowBytes} > ${GIT_SHALLOW_MAX_BYTES})`);
+  if (shallow.trim()) {
+    const boundaries = [...new Set(shallow.trim().split("\n"))];
+    if (boundaries.length > GIT_SHALLOW_MAX_BOUNDARIES) throw new GitShallowMetadataError(`Git shallow metadata exceeds its boundary limit (${boundaries.length} > ${GIT_SHALLOW_MAX_BOUNDARIES})`);
+    let deadline = Date.now() + 60_000;
+    const importGit = (cwd: string, args: string[], options: NonNullable<Parameters<typeof runLocalGit>[2]> = {}) => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("Git shallow history import timed out");
+      return runLocalGit(cwd, args, { ...options, timeout: Math.min(options.timeout ?? 15_000, remaining) });
+    };
+    const objectFormat = (await importGit(input.localDir, ["rev-parse", "--show-object-format"])).stdout.trim();
+    const oid = objectFormat === "sha256" ? /^[a-f0-9]{64}$/ : /^[a-f0-9]{40}$/;
+    if (!boundaries.every((boundary) => oid.test(boundary))) throw new GitShallowMetadataError(`Invalid Git shallow boundaries for host object format ${objectFormat}`);
+    const staging = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-git-bundle-"));
+    try {
+      // Git bundles have no shallow protocol. Unpack into a private repository
+      // carrying the sender's boundaries, then let ordinary Git fetch negotiate
+      // which boundaries the host actually needs. Never overwrite host shallow
+      // metadata or disable connectivity checks.
+      await importGit(input.localDir, ["clone", "--bare", "--shared", input.localDir, staging], { timeout: 60_000 });
+      const advertised = await importGit(staging, ["bundle", "unbundle", input.bundlePath], {
+        timeout: 60_000, maxBuffer: 1024 * 1024,
+      });
+      const head = advertised.stdout.split("\n").find((line) => line.endsWith(` ${input.exportRef}`))?.split(" ")[0];
+      if (!head || !oid.test(head)) throw new Error("Git bundle does not advertise the requested export ref");
+      const retainedBoundaries = (await fs.readFile(path.join(staging, "shallow"), "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return "";
+      })).trim().split("\n").filter(Boolean);
+      // Boundary inspection has its own small budget. It must not consume the
+      // transfer budget needed to save a valid large bundle after the probes.
+      const probeStarted = Date.now(), probeDeadline = probeStarted + 15_000;
+      const probeGit = (args: string[]) => {
+        const remaining = probeDeadline - Date.now();
+        if (remaining <= 0) throw new Error("Git shallow boundary inspection timed out");
+        return runLocalGit(staging, args, { timeout: remaining });
+      };
+      const knownCommits = new Map<string, boolean>();
+      const hasCommit = async (commit: string): Promise<boolean> => {
+        if (knownCommits.has(commit)) return knownCommits.get(commit)!;
+        try {
+          await probeGit(["rev-parse", "--verify", "--quiet", `${commit}^{commit}`]);
+          knownCommits.set(commit, true);
+          return true;
+        } catch (error) {
+          if ((error as { code?: unknown }).code === 1) {
+            knownCommits.set(commit, false);
+            return false;
+          }
+          throw error;
+        }
+      };
+      for (const boundary of boundaries) {
+        // A shallow sender can stop before history the host already holds.
+        // Keep that connection when possible; adding its boundary unconditionally
+        // would hide a real merge-base and reject concurrent host changes.
+        if (!await hasCommit(boundary)) continue; // An unrelated tip is not in this bundle.
+        const parents = await probeGit(["rev-parse", `${boundary}^@`]);
+        let missingParent = false;
+        for (const parent of parents.stdout.trim().split("\n").filter(Boolean)) {
+          if (!await hasCommit(parent)) {
+            missingParent = true;
+            break;
+          }
+        }
+        if (missingParent) retainedBoundaries.push(boundary);
+      }
+      deadline += Date.now() - probeStarted;
+      if (retainedBoundaries.length) await fs.writeFile(path.join(staging, "shallow"), `${[...new Set(retainedBoundaries)].join("\n")}\n`);
+      await importGit(staging, ["update-ref", input.exportRef, head]);
+      await importGit(input.localDir, ["fetch", "--force", "--update-shallow", staging, `${input.exportRef}:${input.importedRef}`], {
+        timeout: 60_000, maxBuffer: 1024 * 1024,
+      });
+    } finally {
+      await fs.rm(staging, { recursive: true, force: true });
+    }
+  } else {
+    await runLocalGit(input.localDir, ["fetch", "--force", input.bundlePath, `${input.exportRef}:${input.importedRef}`], {
       timeout: 60_000,
       maxBuffer: 1024 * 1024,
-    },
-  );
-  const importedHead = await runLocalGit(
-    input.localDir,
-    ["rev-parse", input.importedRef],
-    {
-      timeout: 10_000,
-      maxBuffer: 16 * 1024,
-    },
-  );
+    });
+  }
+  const importedHead = await runLocalGit(input.localDir, ["rev-parse", input.importedRef], {
+    timeout: 10_000,
+    maxBuffer: 16 * 1024,
+  });
   return importedHead.stdout.trim();
 }
 
@@ -942,9 +842,7 @@ const GIT_MISSING_PREREQUISITE_MARKERS = [
  */
 export function isMissingGitPrerequisiteError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return GIT_MISSING_PREREQUISITE_MARKERS.some((marker) =>
-    message.includes(marker),
-  );
+  return GIT_MISSING_PREREQUISITE_MARKERS.some((marker) => message.includes(marker));
 }
 
 export function buildRemoteGitDeltaBundleScript(input: {
@@ -961,6 +859,8 @@ export function buildRemoteGitDeltaBundleScript(input: {
    * failed because the host lacked the bundle's prerequisite.
    */
   forceFullBundle?: boolean;
+  /** Export the sender's shallow boundaries alongside a full bundle. */
+  shallowPath?: string;
 }): string {
   const remoteDir = shellQuote(input.remoteDir);
   const bundlePath = shellQuote(input.bundlePath);
@@ -969,6 +869,7 @@ export function buildRemoteGitDeltaBundleScript(input: {
   const statusPath = input.statusPath ? shellQuote(input.statusPath) : null;
   const cleanupParts = [
     `rm -f ${bundlePath}`,
+    ...(input.shallowPath ? [`rm -f ${shellQuote(input.shallowPath)}`] : []),
     ...(statusPath ? [`rm -f ${statusPath}`] : []),
     `git -C ${remoteDir} update-ref -d ${exportRef} >/dev/null 2>&1 || true`,
   ];
@@ -978,6 +879,13 @@ export function buildRemoteGitDeltaBundleScript(input: {
     input.cleanupBundle ? "trap cleanup EXIT" : "",
     `mkdir -p ${shellQuote(path.posix.dirname(input.bundlePath))}`,
     `rm -f ${bundlePath}`,
+    ...(input.shallowPath ? [
+      `shallow_file=$(git -C ${remoteDir} rev-parse --path-format=absolute --git-path shallow)`,
+      `if [ -f "$shallow_file" ]; then`,
+      `  dd if="$shallow_file" of=${shellQuote(input.shallowPath)} bs=${GIT_SHALLOW_MAX_BYTES + 1} count=1 2>/dev/null`,
+      `else : > ${shellQuote(input.shallowPath)}; fi`,
+      `[ "$(wc -c < ${shellQuote(input.shallowPath)})" -le ${GIT_SHALLOW_MAX_BYTES} ] || { printf '%s\\n' 'Git shallow metadata exceeds its byte limit' >&2; exit ${GIT_SHALLOW_METADATA_EXIT_CODE}; }`,
+    ] : []),
     // Choose the bundle boundary. A thin bundle `HEAD --not <baseSha>` records
     // baseSha as a prerequisite the importer (host) must already hold. That
     // assumption breaks in two real cases, and then `git fetch` on the host
@@ -998,12 +906,12 @@ export function buildRemoteGitDeltaBundleScript(input: {
     ...(input.forceFullBundle
       ? [`bundle_base=""`]
       : [
-          `if git -C ${remoteDir} cat-file -e ${baseSha}^{commit} 2>/dev/null; then`,
-          `  bundle_base=$(git -C ${remoteDir} merge-base ${baseSha} HEAD 2>/dev/null || true)`,
-          "else",
-          `  bundle_base=""`,
-          "fi",
-        ]),
+        `if git -C ${remoteDir} cat-file -e ${baseSha}^{commit} 2>/dev/null; then`,
+        `  bundle_base=$(git -C ${remoteDir} merge-base ${baseSha} HEAD 2>/dev/null || true)`,
+        "else",
+        `  bundle_base=""`,
+        "fi",
+      ]),
     // An empty bundle means "still at baseSha" to the importer. A reset to an
     // older ancestor has no delta commits either, but must carry its new tip.
     // Use the full-bundle path so Git advertises that tip instead of losing it.
@@ -1027,19 +935,17 @@ export function buildRemoteGitDeltaBundleScript(input: {
     "fi",
     statusPath
       ? [
-          `git -C ${remoteDir} status --porcelain=v1 --untracked-files=normal -z > ${shellQuote(`${input.statusPath}.git-status`)}`,
-          `if [ ! -s ${shellQuote(`${input.statusPath}.git-status`)} ]; then`,
-          `  printf clean > ${statusPath}`,
-          "else",
-          `  printf dirty > ${statusPath}`,
-          "fi",
-          `rm -f -- ${shellQuote(`${input.statusPath}.git-status`)}`,
-        ].join("\n")
+        `git -C ${remoteDir} status --porcelain=v1 --untracked-files=normal -z > ${shellQuote(`${input.statusPath}.git-status`)}`,
+        `if [ ! -s ${shellQuote(`${input.statusPath}.git-status`)} ]; then`,
+        `  printf clean > ${statusPath}`,
+        "else",
+        `  printf dirty > ${statusPath}`,
+        "fi",
+        `rm -f -- ${shellQuote(`${input.statusPath}.git-status`)}`,
+      ].join("\n")
       : "",
     input.catBundle ? `cat ${bundlePath}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 // Labels are fixed at the integration call sites, never derived from Git arguments.
@@ -1071,45 +977,22 @@ export async function createUnrelatedHistoryGraftCommit(input: {
   importedHead: string;
   syncLabel: string;
 }): Promise<string> {
-  const importedTree = (
-    await runIntegrationGit(
-      "rev_parse",
-      input.localDir,
-      ["rev-parse", `${input.importedHead}^{tree}`],
-      {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      },
-    )
-  ).stdout.trim();
-  const importedMessage = (
-    await runIntegrationGit(
-      "log",
-      input.localDir,
-      ["log", "-1", "--format=%B", input.importedHead],
-      {
-        timeout: 10_000,
-        maxBuffer: 256 * 1024,
-      },
-    )
-  ).stdout;
+  const importedTree = (await runIntegrationGit("rev_parse", input.localDir, ["rev-parse", `${input.importedHead}^{tree}`], {
+    timeout: 10_000,
+    maxBuffer: 16 * 1024,
+  })).stdout.trim();
+  const importedMessage = (await runIntegrationGit("log", input.localDir, ["log", "-1", "--format=%B", input.importedHead], {
+    timeout: 10_000,
+    maxBuffer: 256 * 1024,
+  })).stdout;
   const message = [
     importedMessage.trim(),
     "",
     `(${input.syncLabel} graft ${input.importedHead.slice(0, 12)}: imported history shares no ancestor with ${input.currentHead.slice(0, 12)})`,
   ].join("\n");
   const graftCommit = await runIntegrationGit(
-    "commit_tree",
-    input.localDir,
-    [
-      ...GIT_SYNC_COMMIT_IDENTITY_ARGS,
-      "commit-tree",
-      importedTree,
-      "-p",
-      input.currentHead,
-      "-m",
-      message,
-    ],
+    "commit_tree", input.localDir,
+    [...GIT_SYNC_COMMIT_IDENTITY_ARGS, "commit-tree", importedTree, "-p", input.currentHead, "-m", message],
     {
       timeout: 60_000,
       maxBuffer: 64 * 1024,
@@ -1128,73 +1011,51 @@ async function updateLocalGitHead(input: {
   // Git holds HEAD.lock (and the branch lock when attached) until commit/abort,
   // so a checkout cannot redirect the write after this check. --no-deref also
   // prevents a detached write from following a newly attached branch.
-  await withWorkspaceRestoreGitCommand(
-    "update_ref",
-    () =>
-      new Promise<void>((resolve, reject) => {
-        let identityError: unknown;
-        let prepared = false;
-        let output = "";
-        const child = execFile(
-          "git",
-          ["-C", input.localDir, "update-ref", "--stdin"],
-          {
-            timeout: 15_000,
-            maxBuffer: 64 * 1024,
-          },
-          (error, stdout, stderr) => {
-            if (identityError) reject(identityError);
-            else if (error) reject(Object.assign(error, { stdout, stderr }));
-            else if (!stdout.includes("commit: ok\n"))
-              reject(new Error("Git HEAD transaction did not commit."));
-            else resolve();
-          },
-        );
-        // Early Git errors close stdin; the process callback reports the error.
-        child.stdin!.on("error", () => {});
-        child.stdout!.on("data", (chunk: string | Buffer) => {
-          output += chunk.toString();
-          if (prepared || !output.includes("prepare: ok\n")) return;
-          prepared = true;
-          void (async () => {
-            try {
-              const branchName =
-                (
-                  await runIntegrationGit(
-                    "symbolic_ref",
-                    input.localDir,
-                    ["symbolic-ref", "--quiet", "--short", "HEAD"],
-                    {
-                      timeout: 10_000,
-                    },
-                  ).catch((error) => {
-                    if (error.code === 1) return { stdout: "" };
-                    throw error;
-                  })
-                ).stdout.trim() || null;
-              if (branchName !== input.branchName) {
-                throw new Error(
-                  "Workspace branch changed while remote work was running.",
-                );
-              }
-              child.stdin!.end("commit\n");
-            } catch (error) {
-              identityError = error;
-              child.stdin!.end("abort\n");
-            }
-          })();
-        });
-        child.stdin!.write(
-          [
-            "start",
-            ...(input.branchName === null ? ["option no-deref"] : []),
-            `update HEAD ${input.newHead} ${input.oldHead}`,
-            "prepare",
-            "",
-          ].join("\n"),
-        );
-      }),
-  );
+  await withWorkspaceRestoreGitCommand("update_ref", () => new Promise<void>((resolve, reject) => {
+    let identityError: unknown;
+    let prepared = false;
+    let output = "";
+    const child = execFile("git", ["-C", input.localDir, "update-ref", "--stdin"], {
+      timeout: 15_000,
+      maxBuffer: 64 * 1024,
+    }, (error, stdout, stderr) => {
+      if (identityError) reject(identityError);
+      else if (error) reject(Object.assign(error, { stdout, stderr }));
+      else if (!stdout.includes("commit: ok\n")) reject(new Error("Git HEAD transaction did not commit."));
+      else resolve();
+    });
+    // Early Git errors close stdin; the process callback reports the error.
+    child.stdin!.on("error", () => {});
+    child.stdout!.on("data", (chunk: string | Buffer) => {
+      output += chunk.toString();
+      if (prepared || !output.includes("prepare: ok\n")) return;
+      prepared = true;
+      void (async () => {
+        try {
+          const branchName = (await runIntegrationGit("symbolic_ref", input.localDir, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+            timeout: 10_000,
+          }).catch((error) => {
+            if (error.code === 1) return { stdout: "" };
+            throw error;
+          })).stdout.trim() || null;
+          if (branchName !== input.branchName) {
+            throw new Error("Workspace branch changed while remote work was running.");
+          }
+          child.stdin!.end("commit\n");
+        } catch (error) {
+          identityError = error;
+          child.stdin!.end("abort\n");
+        }
+      })();
+    });
+    child.stdin!.write([
+      "start",
+      ...(input.branchName === null ? ["option no-deref"] : []),
+      `update HEAD ${input.newHead} ${input.oldHead}`,
+      "prepare",
+      "",
+    ].join("\n"));
+  }));
 }
 
 export async function integrateImportedGitHead(input: {
@@ -1210,30 +1071,15 @@ export async function integrateImportedGitHead(input: {
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const snapshot = {
-      headCommit: (
-        await runIntegrationGit("rev_parse", input.localDir, [
-          "rev-parse",
-          "HEAD",
-        ])
-      ).stdout.trim(),
-      branchName:
-        (
-          await runIntegrationGit("symbolic_ref", input.localDir, [
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            "HEAD",
-          ]).catch((error) => {
-            if (error.code === 1) return { stdout: "" };
-            throw error;
-          })
-        ).stdout.trim() || null,
+      headCommit: (await runIntegrationGit("rev_parse", input.localDir, ["rev-parse", "HEAD"])).stdout.trim(),
+      branchName: (await runIntegrationGit("symbolic_ref", input.localDir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch((error) => {
+        if (error.code === 1) return { stdout: "" };
+        throw error;
+      })).stdout.trim() || null,
     };
 
     if (input.baseline && snapshot.branchName !== input.baseline.branchName) {
-      throw new Error(
-        "Workspace branch changed while remote work was running.",
-      );
+      throw new Error("Workspace branch changed while remote work was running.");
     }
     const currentHead = snapshot.headCommit;
     if (!currentHead || currentHead === input.importedHead) return;
@@ -1243,15 +1089,10 @@ export async function integrateImportedGitHead(input: {
     // (timeout, missing object, repository error) must keep failing the
     // integration instead of silently rewriting the tip.
     let noCommonAncestor = false;
-    const mergeBase = await runIntegrationGit(
-      "merge_base",
-      input.localDir,
-      ["merge-base", currentHead, input.importedHead],
-      {
-        timeout: 10_000,
-        maxBuffer: 16 * 1024,
-      },
-    ).catch((error: unknown) => {
+    const mergeBase = await runIntegrationGit("merge_base", input.localDir, ["merge-base", currentHead, input.importedHead], {
+      timeout: 10_000,
+      maxBuffer: 16 * 1024,
+    }).catch((error: unknown) => {
       noCommonAncestor = (error as { code?: unknown } | null)?.code === 1;
       return null;
     });
@@ -1262,16 +1103,10 @@ export async function integrateImportedGitHead(input: {
     // merging the old and rewritten commits can reintroduce resolved conflicts.
     // Keep the expected-old-value check: if the host advances during this write,
     // retry against its new tip and use the normal concurrent-history path.
-    if (
-      mergeBaseHead === currentHead ||
-      (mergeBaseHead && currentHead === input.baseline?.headCommit)
-    ) {
+    if (mergeBaseHead === currentHead || (mergeBaseHead && currentHead === input.baseline?.headCommit)) {
       try {
         await updateLocalGitHead({
-          localDir: input.localDir,
-          newHead: input.importedHead,
-          oldHead: currentHead,
-          branchName: snapshot.branchName,
+          localDir: input.localDir, newHead: input.importedHead, oldHead: currentHead, branchName: snapshot.branchName,
         });
         return;
       } catch (error) {
@@ -1286,9 +1121,7 @@ export async function integrateImportedGitHead(input: {
 
     if (noCommonAncestor) {
       if (input.baseline && currentHead !== input.baseline.headCommit) {
-        throw new Error(
-          "Cannot restore unrelated remote history after the host advanced.",
-        );
+        throw new Error("Cannot restore unrelated remote history after the host advanced.");
       }
       // No common ancestor — merging is impossible and failing here would
       // discard the imported work. Graft it onto the current head instead;
@@ -1301,10 +1134,7 @@ export async function integrateImportedGitHead(input: {
       });
       try {
         await updateLocalGitHead({
-          localDir: input.localDir,
-          newHead: graftCommit,
-          oldHead: currentHead,
-          branchName: snapshot.branchName,
+          localDir: input.localDir, newHead: graftCommit, oldHead: currentHead, branchName: snapshot.branchName,
         });
         return;
       } catch (error) {
@@ -1315,34 +1145,23 @@ export async function integrateImportedGitHead(input: {
 
     let mergedTree;
     try {
-      mergedTree = await runIntegrationGit(
-        "merge_tree",
-        input.localDir,
-        ["merge-tree", "--write-tree", currentHead, input.importedHead],
-        {
-          timeout: 60_000,
-          maxBuffer: 256 * 1024,
-        },
-      );
+      mergedTree = await runIntegrationGit("merge_tree", input.localDir, ["merge-tree", "--write-tree", currentHead, input.importedHead], {
+        timeout: 60_000,
+        maxBuffer: 256 * 1024,
+      });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      throw preserveWorkspaceRestoreErrorDiagnostic(
-        new Error(
-          `Failed to merge concurrent remote git histories for ${currentHead.slice(0, 12)} and ${input.importedHead.slice(0, 12)}: ${reason}`,
-        ),
-        error,
-      );
+      throw preserveWorkspaceRestoreErrorDiagnostic(new Error(
+        `Failed to merge concurrent remote git histories for ${currentHead.slice(0, 12)} and ${input.importedHead.slice(0, 12)}: ${reason}`,
+      ), error);
     }
     const mergedTreeId = mergedTree.stdout.trim().split("\n")[0]?.trim() ?? "";
     if (!mergedTreeId) {
-      throw new Error(
-        "Failed to compute a merged git tree for workspace restore.",
-      );
+      throw new Error("Failed to compute a merged git tree for workspace restore.");
     }
 
     const mergeCommit = await runIntegrationGit(
-      "commit_tree",
-      input.localDir,
+      "commit_tree", input.localDir,
       [
         ...GIT_SYNC_COMMIT_IDENTITY_ARGS,
         "commit-tree",
@@ -1361,10 +1180,7 @@ export async function integrateImportedGitHead(input: {
     );
     try {
       await updateLocalGitHead({
-        localDir: input.localDir,
-        newHead: mergeCommit.stdout.trim(),
-        oldHead: currentHead,
-        branchName: snapshot.branchName,
+        localDir: input.localDir, newHead: mergeCommit.stdout.trim(), oldHead: currentHead, branchName: snapshot.branchName,
       });
       return;
     } catch (error) {
@@ -1373,9 +1189,7 @@ export async function integrateImportedGitHead(input: {
     }
   }
 
-  throw new Error(
-    `Failed to integrate concurrent remote git history for ${input.importedHead.slice(0, 12)} after multiple retries.`,
-  );
+  throw new Error(`Failed to integrate concurrent remote git history for ${input.importedHead.slice(0, 12)} after multiple retries.`);
 }
 
 export async function resetLocalGitIndexToHead(input: {
@@ -1388,50 +1202,26 @@ export async function resetLocalGitIndexToHead(input: {
       maxBuffer: 1024 * 1024,
     });
   } catch (error) {
-    const detail =
-      error && typeof error === "object"
-        ? [
-            (error as { message?: unknown }).message,
-            (error as { stderr?: unknown }).stderr,
-            (error as { stdout?: unknown }).stdout,
-          ]
-            .filter(
-              (value): value is string =>
-                typeof value === "string" && value.trim().length > 0,
-            )
-            .join("\n")
-        : String(error);
+    const detail = error && typeof error === "object"
+      ? [
+        (error as { message?: unknown }).message,
+        (error as { stderr?: unknown }).stderr,
+        (error as { stdout?: unknown }).stdout,
+      ].filter((value): value is string => typeof value === "string" && value.trim().length > 0).join("\n")
+      : String(error);
     throw preserveWorkspaceRestoreErrorDiagnostic(
-      new Error(
-        `Failed to reset local git index to HEAD after workspace restore: ${detail}`,
-      ),
-      error,
+      new Error(`Failed to reset local git index to HEAD after workspace restore: ${detail}`), error,
     );
   }
 
   const hasDiff = async (args: string[]) => {
-    try {
-      await runLocalGit(input.localDir, args, {
-        timeout: workspaceSnapshotTimeoutMs(),
-        maxBuffer: 64 * 1024,
-      });
-      return false;
-    } catch (error) {
-      if ((error as { code?: unknown }).code === 1) return true;
-      throw error;
-    }
+    try { await runLocalGit(input.localDir, args, { timeout: workspaceSnapshotTimeoutMs(), maxBuffer: 64 * 1024 }); return false; }
+    catch (error) { if ((error as { code?: unknown }).code === 1) return true; throw error; }
   };
   if (await hasDiff(["diff", "--quiet", "--cached", "HEAD", "--"])) {
-    throw new Error(
-      "Workspace restore left staged git index changes after reset",
-    );
+    throw new Error("Workspace restore left staged git index changes after reset");
   }
-  if (
-    input.checkWorkingTreeClean &&
-    (await hasDiff(["diff", "--quiet", "HEAD", "--"]))
-  ) {
-    console.warn(
-      "[taskcore] Workspace restore preserved local working tree changes after clean sandbox restore.",
-    );
+  if (input.checkWorkingTreeClean && await hasDiff(["diff", "--quiet", "HEAD", "--"])) {
+    console.warn("[taskcore] Workspace restore preserved local working tree changes after clean sandbox restore.");
   }
 }
