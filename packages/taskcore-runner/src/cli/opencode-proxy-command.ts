@@ -31,29 +31,25 @@ export function withoutAmbientOpenCodeCommand(
  * file identity bound through the nested Node spawn on supported Unix hosts;
  * unsupported platforms fail closed in runnerd before this proxy starts.
  */
-export function trustedOpenCodeLaunchBinding(args: readonly string[]): {
+export function trustedOpenCodeLaunchBinding(
+  args: readonly string[],
+): {
   command: string;
   commandFd?: number;
   commandLifecycle?: {
     beforeSpawn(): void;
     afterSpawn(): void;
+    afterExit(): void;
   };
 } {
-  const command =
-    args.length === 2 && args[0] === TRUSTED_OPENCODE_EXECUTABLE_ARG
-      ? args[1]!
-      : "";
-  const matched =
-    process.platform === "linux"
-      ? command.match(/^\/proc\/self\/fd\/(\d+)$/)
-      : null;
+  const command = args.length === 2 && args[0] === TRUSTED_OPENCODE_EXECUTABLE_ARG
+    ? args[1]!
+    : "";
+  const matched = process.platform === "linux"
+    ? command.match(/^\/proc\/self\/fd\/(\d+)$/)
+    : null;
   const commandFd = Number(matched?.[1]);
-  if (
-    matched &&
-    Number.isInteger(commandFd) &&
-    commandFd >= 3 &&
-    commandFd <= 255
-  ) {
+  if (matched && Number.isInteger(commandFd) && commandFd >= 3 && commandFd <= 255) {
     return { command, commandFd };
   }
   const validateMacSnapshot = (expected?: { dev: number; ino: number }) => {
@@ -124,8 +120,7 @@ export function trustedOpenCodeLaunchBinding(args: readonly string[]): {
     let materializedIdentity: { dev: number; ino: number } | undefined;
     const materializeForSpawn = () => {
       if (materialized) {
-        validateMacSnapshot(materializedIdentity);
-        return;
+        throw new Error("Verified OpenCode executable is still in use");
       }
       let destinationFd: number | undefined;
       try {
@@ -142,8 +137,7 @@ export function trustedOpenCodeLaunchBinding(args: readonly string[]): {
             Math.min(buffer.length, sourceMetadata.size - sourceOffset),
             sourceOffset,
           );
-          if (count === 0)
-            throw new Error("verified OpenCode snapshot ended early");
+          if (count === 0) throw new Error("verified OpenCode snapshot ended early");
           let written = 0;
           while (written < count) {
             const writeCount = writeSync(
@@ -153,9 +147,7 @@ export function trustedOpenCodeLaunchBinding(args: readonly string[]): {
               count - written,
             );
             if (writeCount === 0) {
-              throw new Error(
-                "verified OpenCode snapshot copy made no progress",
-              );
+              throw new Error("verified OpenCode snapshot copy made no progress");
             }
             written += writeCount;
           }
@@ -192,9 +184,14 @@ export function trustedOpenCodeLaunchBinding(args: readonly string[]): {
         // attackers are outside the documented local-host trust boundary in
         // docs/durable-recovery.md. Keep the verified source on an unlinked
         // descriptor, rematerialize only at the syscall boundary (including
-        // retries), then remove the executable pathname immediately.
+        // retries). Keep its private pathname until the child exits: deleting
+        // a signed executable during macOS startup can kill or stall the child.
         beforeSpawn: materializeForSpawn,
         afterSpawn() {
+          validateMacSnapshot(materializedIdentity);
+        },
+        afterExit() {
+          if (!materialized) return;
           validateMacSnapshot(materializedIdentity);
           unlinkSync(command);
           rmdirSync(dirname(command));
