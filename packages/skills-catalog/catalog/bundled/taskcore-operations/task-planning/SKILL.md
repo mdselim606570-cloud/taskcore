@@ -1,7 +1,7 @@
 ---
 name: task-planning
 description: Write or revise a useful Taskcore plan with a clear outcome and verification. Use when a plan is requested or uncertainty needs resolving before execution.
-key: taskcore/bundled/taskcore-operations/task-planning
+key: khulnasoft/bundled/taskcore-operations/task-planning
 recommendedForRoles:
   - manager
   - engineer
