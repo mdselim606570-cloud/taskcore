@@ -10,6 +10,12 @@ import {
 import { unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { resolveSentryDsns } from "../sentry-dsn.js";
+import { resolveBrowserTracingConfig, warnOnce } from "../browser-tracing-config.js";
+import { logger } from "../middleware/logger.js";
+import { loadBoardBootstrap } from "../services/board-bootstrap.js";
+import { resolveBrowserAnalyticsConfig } from "../services/cloud-posthog-browser.js";
+import { setResolvedCloudTrialInferenceEnabled } from "../services/cloud-posthog-cohort.js";
+import { instanceSettingsService } from "../services/instance-settings.js";
 
 async function loadCurrentUserProfile(db: Db, userId: string) {
   const user = await db
@@ -35,6 +41,8 @@ async function loadCurrentUserProfile(db: Db, userId: string) {
   });
 }
 
+const warnBrowserTracing = warnOnce((message) => logger.warn(message));
+
 export function authRoutes(db: Db) {
   const router = Router();
 
@@ -43,23 +51,49 @@ export function authRoutes(db: Db) {
       throw unauthorized("Board authentication required");
     }
 
-    const user = await loadCurrentUserProfile(db, req.actor.userId);
-    res.json(
-      authSessionSchema.parse({
-        session: {
-          id: `taskcore:${req.actor.source ?? "none"}:${req.actor.userId}`,
-          userId: req.actor.userId,
-        },
-        user,
-        // The browser reads this value to open its own Sentry gate — see
-        // `ui/src/lib/sentry.ts`. `req.actor.type` already gates this whole
-        // handler, so no second authorization check runs here. This field
-        // carries the front-end DSN only; it never carries the backend DSN.
-        sentryDsn: resolveSentryDsns().frontend,
-        // Match the server SDK's runtime environment, including in reused images.
-        sentryEnvironment: process.env.SENTRY_ENVIRONMENT || null,
+    const bootstrap = (req.actor.source === "session" || req.actor.source === "cloud_tenant")
+      && Array.isArray(req.actor.companyIds)
+      ? loadBoardBootstrap(db, { userId: req.actor.userId, companyIds: req.actor.companyIds }).catch((err) => {
+        logger.warn({ err }, "failed to load optional board bootstrap");
+        return undefined;
+      })
+      : Promise.resolve(undefined);
+    const [user, boardBootstrap, experimental] = await Promise.all([
+      loadCurrentUserProfile(db, req.actor.userId),
+      bootstrap,
+      instanceSettingsService(db)
+        .getExperimental()
+        .catch(() => null),
+    ]);
+    const cloudTrialInferenceEnabled =
+      experimental !== null ? experimental.enableCloudTrialInference === true : undefined;
+    if (typeof cloudTrialInferenceEnabled === "boolean") {
+      setResolvedCloudTrialInferenceEnabled(cloudTrialInferenceEnabled);
+    }
+    res.setHeader("Cache-Control", "private, no-store");
+    const session = authSessionSchema.parse({
+      session: {
+        id: `taskcore:${req.actor.source ?? "none"}:${req.actor.userId}`,
+        userId: req.actor.userId,
+      },
+      user,
+      // The browser reads this value to open its own Sentry gate — see
+      // `ui/src/lib/sentry.ts`. `req.actor.type` already gates this whole
+      // handler, so no second authorization check runs here. This field
+      // carries the front-end DSN only; it never carries the backend DSN.
+      sentryDsn: resolveSentryDsns().frontend,
+      // Match the server SDK's runtime environment, including in reused images.
+      sentryEnvironment: process.env.SENTRY_ENVIRONMENT || null,
+      // Hosted Taskcore Cloud only; null everywhere else. The ingest key is
+      // ingest-only by construction — see `server/src/browser-tracing-config.ts`.
+      browserTracing: resolveBrowserTracingConfig(process.env, warnBrowserTracing),
+      // Hosted Taskcore Cloud with TASKCORE_POSTHOG_BROWSER_ENABLED=1 only;
+      // null everywhere else. See `server/src/services/cloud-posthog-browser.ts`.
+      browserAnalytics: resolveBrowserAnalyticsConfig(process.env, req.headers, {
+        ...(typeof cloudTrialInferenceEnabled === "boolean" ? { cloudTrialInferenceEnabled } : {}),
       }),
-    );
+    });
+    res.json({ ...session, ...(boardBootstrap ? { boardBootstrap } : {}) });
   });
 
   router.get("/profile", async (req, res) => {
@@ -70,47 +104,41 @@ export function authRoutes(db: Db) {
     res.json(await loadCurrentUserProfile(db, req.actor.userId));
   });
 
-  router.patch(
-    "/profile",
-    validate(updateCurrentUserProfileSchema),
-    async (req, res) => {
-      if (req.actor.type !== "board" || !req.actor.userId) {
-        throw unauthorized("Board authentication required");
-      }
+  router.patch("/profile", validate(updateCurrentUserProfileSchema), async (req, res) => {
+    if (req.actor.type !== "board" || !req.actor.userId) {
+      throw unauthorized("Board authentication required");
+    }
 
-      const patch = updateCurrentUserProfileSchema.parse(req.body);
-      const now = new Date();
+    const patch = updateCurrentUserProfileSchema.parse(req.body);
+    const now = new Date();
 
-      const updated = await db
-        .update(authUsers)
-        .set({
-          name: patch.name,
-          ...(patch.image !== undefined ? { image: patch.image } : {}),
-          updatedAt: now,
-        })
-        .where(eq(authUsers.id, req.actor.userId))
-        .returning({
-          id: authUsers.id,
-          email: authUsers.email,
-          name: authUsers.name,
-          image: authUsers.image,
-        })
-        .then((rows) => rows[0] ?? null);
+    const updated = await db
+      .update(authUsers)
+      .set({
+        name: patch.name,
+        ...(patch.image !== undefined ? { image: patch.image } : {}),
+        updatedAt: now,
+      })
+      .where(eq(authUsers.id, req.actor.userId))
+      .returning({
+        id: authUsers.id,
+        email: authUsers.email,
+        name: authUsers.name,
+        image: authUsers.image,
+      })
+      .then((rows) => rows[0] ?? null);
 
-      if (!updated) {
-        throw unauthorized("Signed-in user not found");
-      }
+    if (!updated) {
+      throw unauthorized("Signed-in user not found");
+    }
 
-      res.json(
-        currentUserProfileSchema.parse({
-          id: updated.id,
-          email: updated.email ?? null,
-          name: updated.name ?? null,
-          image: updated.image ?? null,
-        }),
-      );
-    },
-  );
+    res.json(currentUserProfileSchema.parse({
+      id: updated.id,
+      email: updated.email ?? null,
+      name: updated.name ?? null,
+      image: updated.image ?? null,
+    }));
+  });
 
   return router;
 }
