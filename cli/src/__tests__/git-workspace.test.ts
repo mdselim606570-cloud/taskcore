@@ -3,10 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  detectGitWorkspaceInfo,
-  isLinkedGitWorktree,
-} from "../commands/git-workspace.js";
+import { detectGitWorkspaceInfo, isLinkedGitWorktree } from "../commands/git-workspace.js";
 
 const cleanupDirectories: string[] = [];
 
@@ -18,26 +15,17 @@ afterEach(() => {
 
 describe("Git worktree detection", () => {
   it("distinguishes a linked worktree from the primary checkout and non-Git paths", () => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), "taskcore-git-workspace-"),
-    );
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "taskcore-git-workspace-"));
     cleanupDirectories.push(root);
     const primary = path.join(root, "primary");
     const linked = path.join(root, "linked");
     fs.mkdirSync(primary);
     execFileSync("git", ["init"], { cwd: primary, stdio: "ignore" });
-    execFileSync("git", ["config", "user.email", "test@example.com"], {
-      cwd: primary,
-    });
-    execFileSync("git", ["config", "user.name", "Taskcore Test"], {
-      cwd: primary,
-    });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: primary });
+    execFileSync("git", ["config", "user.name", "Taskcore Test"], { cwd: primary });
     fs.writeFileSync(path.join(primary, "README.md"), "test\n");
     execFileSync("git", ["add", "README.md"], { cwd: primary });
-    execFileSync("git", ["commit", "-m", "initial"], {
-      cwd: primary,
-      stdio: "ignore",
-    });
+    execFileSync("git", ["commit", "-m", "initial"], { cwd: primary, stdio: "ignore" });
     execFileSync("git", ["worktree", "add", "-b", "linked-test", linked], {
       cwd: primary,
       stdio: "ignore",
