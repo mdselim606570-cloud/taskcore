@@ -7,10 +7,11 @@
 // creates the runtime), the synchronous plan, and Amendment B — no run-scoped
 // contribution or bridge token escapes into the ledger or the reuse payload.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createSandboxRunSite,
   type ManagedHomeSeamResult,
+  type ManagedHomeRunBinding,
   type SandboxRunSiteOptions,
   type StagedRuntimeStoreEntry,
 } from "./run-site-sandbox.js";
@@ -34,10 +35,7 @@ function makeStagedRuntime(id: string): PreparedAdapterExecutionTargetRuntime {
   } as unknown as PreparedAdapterExecutionTargetRuntime;
 }
 
-function makeLedger(): {
-  ledger: AcquiredRunResources;
-  registered: RunResourceRegistration[];
-} {
+function makeLedger(): { ledger: AcquiredRunResources; registered: RunResourceRegistration[] } {
   const registered: RunResourceRegistration[] = [];
   const ledger: AcquiredRunResources = {
     register(registration) {
@@ -93,10 +91,7 @@ function makeSite(overrides: Partial<SandboxRunSiteOptions> = {}) {
     onReuseLog: async () => {},
     startTaskcoreBridge: async () => {
       bridgeCalls.push("taskcore:start");
-      return {
-        env: { TASKCORE_API_KEY: "run-token" },
-        stop: async () => {},
-      } as never;
+      return { env: { TASKCORE_API_KEY: "run-token" }, stop: async () => {} } as never;
     },
     startProcessSessionBridge: async ({ launchEnv }) => {
       bridgeCalls.push("process-session:start");
@@ -106,8 +101,7 @@ function makeSite(overrides: Partial<SandboxRunSiteOptions> = {}) {
     measureBridgeStep: (_step, run) => run(),
     finalizeLaunchEnv: (contributions) => {
       const merged = { ...env };
-      for (const contribution of contributions)
-        Object.assign(merged, contribution.env);
+      for (const contribution of contributions) Object.assign(merged, contribution.env);
       return merged;
     },
     onTaskcoreBridgeLog: async () => {},
@@ -115,27 +109,12 @@ function makeSite(overrides: Partial<SandboxRunSiteOptions> = {}) {
     ...overrides,
   };
   const site = createSandboxRunSite(options);
-  return {
-    site,
-    ledger,
-    registered,
-    env,
-    stagedRuntimes,
-    stagingLocks,
-    freshStaged,
-    bridgeCalls,
-    options,
-  };
+  return { site, ledger, registered, env, stagedRuntimes, stagingLocks, freshStaged, bridgeCalls, options };
 }
 
 /** A minimal `ReadyRunResources` that resolves a single staged runtime. */
-function makeReady(
-  stagedRuntime: PreparedAdapterExecutionTargetRuntime,
-): ReadyRunResources {
-  const staged: StagedRuntimeResource = {
-    stagedRuntime,
-    disposeStaged: async () => {},
-  };
+function makeReady(stagedRuntime: PreparedAdapterExecutionTargetRuntime): ReadyRunResources {
+  const staged: StagedRuntimeResource = { stagedRuntime, disposeStaged: async () => {} };
   return {
     get: (id: ResourceId) => (id === "staged_runtime" ? staged : undefined),
     scopeOf: () => undefined,
@@ -154,18 +133,11 @@ describe("sandbox run site", () => {
     // Staging registers the staged runtime, the managed-home copy-back, and the
     // per-session staging lease. Both bridge starts register their handles.
     expect(byId).toEqual(
-      new Set<ResourceId>([
-        "staged_runtime",
-        "managed_home",
-        "staging_lease",
-        "control_bridge",
-        "agent_bridge",
-      ]),
+      new Set<ResourceId>(["staged_runtime", "managed_home", "staging_lease", "control_bridge", "agent_bridge"]),
     );
     // The staged runtime is startup-rollback until a clean turn promotes it; the
     // copy-back, the lease, and the bridges live through the whole run.
-    const scopeOf = (id: ResourceId) =>
-      registered.find((entry) => entry.id === id)?.scope;
+    const scopeOf = (id: ResourceId) => registered.find((entry) => entry.id === id)?.scope;
     expect(scopeOf("staged_runtime")).toBe("startup_rollback");
     expect(scopeOf("managed_home")).toBe("per_run");
     expect(scopeOf("staging_lease")).toBe("per_run");
@@ -179,18 +151,14 @@ describe("sandbox run site", () => {
     const failedStaged = {
       runtimeRootDir: "/remote/fail/.taskcore-runtime/acpx",
       additionalSourceDirs: {},
-      additionalSourceFailures: [
-        { projectId: "proj-x", error: "extract failed: boom" },
-      ],
+      additionalSourceFailures: [{ projectId: "proj-x", error: "extract failed: boom" }],
     } as unknown as PreparedAdapterExecutionTargetRuntime;
     const { site } = makeSite({ stage: async () => failedStaged });
 
     const placed = await site.placeWorkspace(makeContext("s"));
 
     expect(placed).toEqual({
-      referencedProjectStagingFailures: [
-        { projectId: "proj-x", error: "extract failed: boom" },
-      ],
+      referencedProjectStagingFailures: [{ projectId: "proj-x", error: "extract failed: boom" }],
     });
   });
 
@@ -206,10 +174,7 @@ describe("sandbox run site", () => {
         events.push("taskcore:start");
         await taskcoreGate;
         events.push("taskcore:env-ready");
-        return {
-          env: { TASKCORE_API_KEY: "run-token" },
-          stop: async () => {},
-        } as never;
+        return { env: { TASKCORE_API_KEY: "run-token" }, stop: async () => {} } as never;
       },
       startProcessSessionBridge: async ({ launchEnv }) => {
         events.push("process-session:start");
@@ -233,14 +198,8 @@ describe("sandbox run site", () => {
     // merged run-scoped env (the single sequencing point).
     releaseTaskcore();
     const transport = await transportPromise;
-    expect(events.indexOf("taskcore:env-ready")).toBeLessThan(
-      events.indexOf("process-session:launch"),
-    );
-    expect(processLaunchEnv).toEqual({
-      BASE: "1",
-      CODEX_HOME: "/remote/home",
-      TASKCORE_API_KEY: "run-token",
-    });
+    expect(events.indexOf("taskcore:env-ready")).toBeLessThan(events.indexOf("process-session:launch"));
+    expect(processLaunchEnv).toEqual({ BASE: "1", CODEX_HOME: "/remote/home", TASKCORE_API_KEY: "run-token" });
     expect(transport.launchEnv).toEqual(processLaunchEnv);
   });
 
@@ -286,11 +245,15 @@ describe("sandbox run site", () => {
 
   it("test_sandbox_site_borrow_yields_files_and_runtime_is_still_created", async () => {
     const cachedRuntime = makeStagedRuntime("cached");
+    let observedLocalHome: string | undefined;
+    const binding: ManagedHomeRunBinding = { env: { CODEX_HOME: "/current/local-home" }, onLog: async () => {} };
+    const rebindRun = vi.fn(async (current: ManagedHomeRunBinding) => { observedLocalHome = current.env.CODEX_HOME; });
     const stagedRuntimes = new Map<string, StagedRuntimeStoreEntry>([
       [
         "taskcore:c:a:t:fp",
         {
           stagedRuntime: cachedRuntime,
+          rebindRun,
           envDelta: { CODEX_HOME: "/remote/home" },
           teardown: async () => ({ ok: true }),
           dispose: async () => {},
@@ -298,10 +261,7 @@ describe("sandbox run site", () => {
         },
       ],
     ]);
-    const { site, env } = makeSite({
-      stagedRuntimes,
-      isCompatibleResume: true,
-    });
+    const { site, env } = makeSite({ stagedRuntimes, isCompatibleResume: true, managedHomeRunBinding: binding });
 
     // A borrow reads the staged entry without removal, so an overlapping run of
     // the same session still reads it.
@@ -317,12 +277,25 @@ describe("sandbox run site", () => {
     expect(site.staged?.reused).toBe(true);
     expect(site.staged?.stagedRuntime).toBe(cachedRuntime);
     expect(env.CODEX_HOME).toBe("/remote/home");
-    const candidate: SandboxReuseCandidate = site.reuseCandidate(
-      makeReady(cachedRuntime),
-    );
+    expect(rebindRun).toHaveBeenCalledWith(binding);
+    expect(observedLocalHome).toBe("/current/local-home");
+    const candidate: SandboxReuseCandidate = site.reuseCandidate(makeReady(cachedRuntime));
     expect(candidate).toEqual({ stagedRuntime: cachedRuntime });
     expect("runtime" in candidate).toBe(false);
     expect("sessionHandle" in candidate).toBe(false);
+  });
+
+  it("releases the staging lease if rebinding a retained managed home fails", async () => {
+    const rebindRun = vi.fn(async () => { throw new Error("fixture binding failed"); });
+    const entry = { stagedRuntime: makeStagedRuntime("cached"), envDelta: { CODEX_HOME: "/remote/home" },
+      rebindRun, teardown: null, dispose: null, lastUsedAt: 500 };
+    const stagedRuntimes = new Map([["s", entry]]);
+    const { site, stagingLocks, env } = makeSite({ stagedRuntimes, isCompatibleResume: true,
+      managedHomeRunBinding: { env: { CODEX_HOME: "/current/local-home" }, onLog: async () => {} } });
+    await expect(site.placeWorkspace(makeContext("s"))).rejects.toThrow("fixture binding failed");
+    expect(stagingLocks.size).toBe(0);
+    expect(env.CODEX_HOME).toBeUndefined();
+    expect(stagedRuntimes.get("s")).toBe(entry);
   });
 
   it("test_site_plan_supplies_session_cwd_spawn_cwd_and_tracing_before_the_fingerprint_build", () => {
@@ -337,6 +310,21 @@ describe("sandbox run site", () => {
     });
   });
 
+  it("replaces staged exporter configuration without changing the resumed conversation key", async () => {
+    const dispose = vi.fn(async () => {});
+    const cachedRuntime = makeStagedRuntime("old-exporter");
+    const stagedRuntimes = new Map<string, StagedRuntimeStoreEntry>([["taskcore:c:a:t:fp", {
+      stagedRuntime: cachedRuntime, envDelta: { CODEX_HOME: "/remote/old-home" },
+      teardown: null, dispose, lastUsedAt: 500, observabilityCompatibilityKey: "old-revision",
+    }]]);
+    const { site, env } = makeSite({ stagedRuntimes, isCompatibleResume: true, observabilityCompatibilityKey: "new-revision" });
+    await site.placeWorkspace(makeContext("taskcore:c:a:t:fp"));
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(site.staged?.reused).toBe(false);
+    expect(site.staged?.stagedRuntime).not.toBe(cachedRuntime);
+    expect(env.CODEX_HOME).not.toBe("/remote/old-home");
+  });
+
   it("test_bridge_contribution_is_not_retained_by_site_ledger_or_reuse_payload", async () => {
     const { site, registered } = makeSite();
     await site.placeWorkspace(makeContext("s"));
@@ -347,9 +335,7 @@ describe("sandbox run site", () => {
     expect(control?.payload).toBe(transport.controlBridge);
     // The staged reuse payload carries the staged files only — no credential
     // material and no bridge token.
-    const candidate = site.reuseCandidate(
-      makeReady(site.staged!.stagedRuntime),
-    );
+    const candidate = site.reuseCandidate(makeReady(site.staged!.stagedRuntime));
     expect(Object.keys(candidate)).toEqual(["stagedRuntime"]);
 
     // Compile-time (Amendment B): a run-scoped contribution is not assignable to
