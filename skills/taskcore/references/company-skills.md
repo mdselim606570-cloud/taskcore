@@ -58,7 +58,7 @@ Agent attach and hire/create composition:
 - `POST /api/companies/:companyId/agents`
 
 If a board user, CEO, or manager is driving locally, prefer the
-`taskcore skills` CLI documented in `doc/CLI.md` — it wraps every endpoint
+`khulnasoft skills` CLI documented in `doc/CLI.md` — it wraps every endpoint
 above, accepts company skill or catalog refs by `id`/`key`/`slug`, and prints
 the same JSON these endpoints return when called with `--json`.
 
@@ -89,7 +89,7 @@ curl -sS -X POST "$TASKCORE_API_URL/api/companies/$TASKCORE_COMPANY_ID/skills/in
   -H "Authorization: Bearer $TASKCORE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "catalogSkillId": "taskcore:bundled:software-development:github-pr-workflow"
+    "catalogSkillId": "khulnasoft:bundled:software-development:github-pr-workflow"
   }'
 ```
 
@@ -104,12 +104,12 @@ Import using a **skills.sh URL**, a key-style source string, a GitHub URL, or a 
 
 ### Source types (in order of preference)
 
-| Source format        | Example                                                      | When to use                                                                                                         |
-| -------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **skills.sh URL**    | `https://skills.sh/google-labs-code/stitch-skills/design-md` | When a user gives you a `skills.sh` link. This is the managed skill registry — **always prefer it when available**. |
-| **Key-style string** | `google-labs-code/stitch-skills/design-md`                   | Shorthand for the same skill — `org/repo/skill-name` format. Equivalent to the skills.sh URL.                       |
-| **GitHub URL**       | `https://github.com/vercel-labs/agent-browser`               | When the skill is in a GitHub repo but not on skills.sh.                                                            |
-| **Local path**       | `/abs/path/to/skill-dir`                                     | When the skill is on disk (dev/testing only).                                                                       |
+| Source format | Example | When to use |
+|---|---|---|
+| **skills.sh URL** | `https://skills.sh/google-labs-code/stitch-skills/design-md` | When a user gives you a `skills.sh` link. This is the managed skill registry — **always prefer it when available**. |
+| **Key-style string** | `google-labs-code/stitch-skills/design-md` | Shorthand for the same skill — `org/repo/skill-name` format. Equivalent to the skills.sh URL. |
+| **GitHub URL** | `https://github.com/vercel-labs/agent-browser` | When the skill is in a GitHub repo but not on skills.sh. |
+| **Local path** | `/abs/path/to/skill-dir` | When the skill is on disk (dev/testing only). |
 
 **Critical:** If a user gives you a `https://skills.sh/...` URL, use that URL or its key-style equivalent (`org/repo/skill-name`) as the `source`. Do **not** convert it to a GitHub URL — skills.sh is the managed registry and the source of truth for versioning, discovery, and updates.
 
