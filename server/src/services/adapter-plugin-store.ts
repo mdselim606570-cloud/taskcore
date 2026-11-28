@@ -15,6 +15,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveTaskcoreHomeDir } from "../home-paths.js";
+import { isCloudManagedInstance } from "./cloud-instance.js";
+import { assertExternalAdapterCodeAllowed } from "./adapter-code-policy.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -43,8 +45,8 @@ interface AdapterSettings {
 // Paths
 // ---------------------------------------------------------------------------
 
-function adapterPluginPaths() {
-  const taskcoreDir = resolveTaskcoreHomeDir();
+function adapterPluginPaths(homeOverride?: string) {
+  const taskcoreDir = resolveTaskcoreHomeDir(homeOverride);
   return {
     adapterPluginsDir: path.join(taskcoreDir, "adapter-plugins"),
     adapterPluginsStorePath: path.join(taskcoreDir, "adapter-plugins.json"),
@@ -68,25 +70,18 @@ function ensureDirs(): string {
   fs.mkdirSync(adapterPluginsDir, { recursive: true });
   const pkgJsonPath = path.join(adapterPluginsDir, "package.json");
   if (!fs.existsSync(pkgJsonPath)) {
-    fs.writeFileSync(
-      pkgJsonPath,
-      JSON.stringify(
-        {
-          name: "taskcore-adapter-plugins",
-          version: "0.0.0",
-          private: true,
-          description:
-            "Managed directory for Taskcore external adapter plugins. Do not edit manually.",
-        },
-        null,
-        2,
-      ) + "\n",
-    );
+    fs.writeFileSync(pkgJsonPath, JSON.stringify({
+      name: "taskcore-adapter-plugins",
+      version: "0.0.0",
+      private: true,
+      description: "Managed directory for Taskcore external adapter plugins. Do not edit manually.",
+    }, null, 2) + "\n");
   }
   return adapterPluginsDir;
 }
 
 function readStore(): AdapterPluginRecord[] {
+  if (isCloudManagedInstance()) return [];
   const { adapterPluginsStorePath } = adapterPluginPaths();
   if (storeCache?.path === adapterPluginsStorePath) return storeCache.records;
   try {
@@ -105,33 +100,24 @@ function readStore(): AdapterPluginRecord[] {
 function writeStore(records: AdapterPluginRecord[]): void {
   ensureDirs();
   const { adapterPluginsStorePath } = adapterPluginPaths();
-  fs.writeFileSync(
-    adapterPluginsStorePath,
-    JSON.stringify(records, null, 2),
-    "utf-8",
-  );
+  fs.writeFileSync(adapterPluginsStorePath, JSON.stringify(records, null, 2), "utf-8");
   storeCache = { path: adapterPluginsStorePath, records };
 }
 
 function readSettings(): AdapterSettings {
   const { adapterSettingsPath } = adapterPluginPaths();
-  if (settingsCache?.path === adapterSettingsPath)
-    return settingsCache.settings;
+  if (settingsCache?.path === adapterSettingsPath) return settingsCache.settings;
   try {
     const raw = fs.readFileSync(adapterSettingsPath, "utf-8");
     const parsed = JSON.parse(raw);
     settingsCache = {
       path: adapterSettingsPath,
-      settings:
-        parsed && Array.isArray(parsed.disabledTypes)
-          ? (parsed as AdapterSettings)
-          : { disabledTypes: [] },
+      settings: parsed && Array.isArray(parsed.disabledTypes)
+        ? (parsed as AdapterSettings)
+        : { disabledTypes: [] },
     };
   } catch {
-    settingsCache = {
-      path: adapterSettingsPath,
-      settings: { disabledTypes: [] },
-    };
+    settingsCache = { path: adapterSettingsPath, settings: { disabledTypes: [] } };
   }
   return settingsCache.settings;
 }
@@ -139,11 +125,7 @@ function readSettings(): AdapterSettings {
 function writeSettings(settings: AdapterSettings): void {
   ensureDirs();
   const { adapterSettingsPath } = adapterPluginPaths();
-  fs.writeFileSync(
-    adapterSettingsPath,
-    JSON.stringify(settings, null, 2),
-    "utf-8",
-  );
+  fs.writeFileSync(adapterSettingsPath, JSON.stringify(settings, null, 2), "utf-8");
   settingsCache = { path: adapterSettingsPath, settings };
 }
 
@@ -151,11 +133,16 @@ function writeSettings(settings: AdapterSettings): void {
 // Public API
 // ---------------------------------------------------------------------------
 
+export function getAdapterPluginStorePath(homeOverride?: string): string {
+  return adapterPluginPaths(homeOverride).adapterPluginsStorePath;
+}
+
 export function listAdapterPlugins(): AdapterPluginRecord[] {
   return readStore();
 }
 
 export function addAdapterPlugin(record: AdapterPluginRecord): void {
+  assertExternalAdapterCodeAllowed();
   const store = [...readStore()];
   const idx = store.findIndex((r) => r.type === record.type);
   if (idx >= 0) {
@@ -167,6 +154,7 @@ export function addAdapterPlugin(record: AdapterPluginRecord): void {
 }
 
 export function removeAdapterPlugin(type: string): boolean {
+  assertExternalAdapterCodeAllowed();
   const store = [...readStore()];
   const idx = store.findIndex((r) => r.type === type);
   if (idx < 0) return false;
@@ -175,13 +163,12 @@ export function removeAdapterPlugin(type: string): boolean {
   return true;
 }
 
-export function getAdapterPluginByType(
-  type: string,
-): AdapterPluginRecord | undefined {
+export function getAdapterPluginByType(type: string): AdapterPluginRecord | undefined {
   return readStore().find((r) => r.type === type);
 }
 
 export function getAdapterPluginsDir(): string {
+  assertExternalAdapterCodeAllowed();
   return ensureDirs();
 }
 
@@ -198,10 +185,7 @@ export function isAdapterDisabled(type: string): boolean {
 }
 
 export function setAdapterDisabled(type: string, disabled: boolean): boolean {
-  const settings = {
-    ...readSettings(),
-    disabledTypes: [...readSettings().disabledTypes],
-  };
+  const settings = { ...readSettings(), disabledTypes: [...readSettings().disabledTypes] };
   const idx = settings.disabledTypes.indexOf(type);
 
   if (disabled && idx < 0) {
