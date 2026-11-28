@@ -26,21 +26,21 @@ env \
   npm_config_cache="$PC_CACHE" \
   npm_config_userconfig="$PC_HOME/.npmrc" \
   PATH="$PC_HOME/.local/bin:$PATH" \
-  pnpm --dir "$REPO_ROOT" taskcore install --yes
+  pnpm --dir "$REPO_ROOT" khulnasoft install --yes
 
-test -x "$PC_HOME/.local/bin/taskcore"
+test -x "$PC_HOME/.local/bin/khulnasoft"
 test -L "$PC_HOME/.taskcore/cli/current"
 test -f "$PC_HOME/.taskcore/cli/install.json"
 
-env HOME="$PC_HOME" TASKCORE_HOME="$PC_HOME/.taskcore" PATH="$PC_HOME/.local/bin:$PATH" taskcore --version
-env HOME="$PC_HOME" TASKCORE_HOME="$PC_HOME/.taskcore" PATH="$PC_HOME/.local/bin:$PATH" taskcore doctor \
+env HOME="$PC_HOME" TASKCORE_HOME="$PC_HOME/.taskcore" PATH="$PC_HOME/.local/bin:$PATH" khulnasoft --version
+env HOME="$PC_HOME" TASKCORE_HOME="$PC_HOME/.taskcore" PATH="$PC_HOME/.local/bin:$PATH" khulnasoft doctor \
   --config "$PC_TEST_ROOT/missing-config.json" >/dev/null || true
 
 env \
   HOME="$PC_HOME" \
   TASKCORE_HOME="$PC_HOME/.taskcore" \
   PATH="$PC_HOME/.local/bin:$PATH" \
-  pnpm --dir "$REPO_ROOT" taskcore uninstall
+  pnpm --dir "$REPO_ROOT" khulnasoft uninstall
 
 test ! -e "$PC_HOME/.taskcore/cli"
-test ! -e "$PC_HOME/.local/bin/taskcore"
+test ! -e "$PC_HOME/.local/bin/khulnasoft"
