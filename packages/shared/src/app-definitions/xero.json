@@ -3,12 +3,16 @@
   "slug": "xero",
   "name": "Xero",
   "description": "Connect Xero's provider-hosted MCP server.",
-  "categories": ["commerce"],
+  "categories": [
+    "commerce"
+  ],
   "featured": false,
   "branding": {
     "logoUrl": "/brands/apps/xero.svg"
   },
-  "urlPatterns": ["https://mcp.xero.com/*"],
+  "urlPatterns": [
+    "https://mcp.xero.com/*"
+  ],
   "docsUrl": "https://developer.xero.com/ai",
   "redirectConstraints": "https-or-loopback-http",
   "methods": [
@@ -16,7 +20,9 @@
       "key": "mcp-own-oauth",
       "transport": "mcp_remote",
       "auth": "oauth",
-      "ownershipModes": ["customer"],
+      "ownershipModes": [
+        "customer"
+      ],
       "whenToUse": "Register an OAuth app with Xero, then enter its client ID and secret.",
       "defaults": {
         "serverUrl": "https://mcp.xero.com/mcp",
