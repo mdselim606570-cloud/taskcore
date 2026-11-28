@@ -2,7 +2,7 @@
  * @fileoverview Frontend API client for external adapter management.
  */
 
-import { api } from "./client";
+import { api, type RequestOptions } from "./client";
 
 /**
  * The safe scalar login fields the server projects for an adapter that declares
@@ -34,6 +34,10 @@ export interface AcpTargetDescriptor {
 }
 
 export interface AdapterInfo {
+  /** Exact operator-authorized candidates for the requested company and target. */
+  candidateHarnesses?: Array<{ agent: "antigravity"; model: string }>;
+  supportedRunners?: import("@taskcore/shared").AgentRunner[];
+  defaultRunner?: import("@taskcore/shared").AgentRunner;
   type: string;
   label: string;
   source: "builtin" | "external";
@@ -63,44 +67,35 @@ export interface AdapterInstallResult {
 
 export const adaptersApi = {
   /** List all registered adapters (built-in + external). */
-  list: () => api.get<AdapterInfo[]>("/adapters"),
+  list: (context?: { companyId: string; environmentId?: string | null }, options?: RequestOptions) => {
+    const query = new URLSearchParams();
+    if (context) {
+      query.set("companyId", context.companyId);
+      if (context.environmentId) query.set("environmentId", context.environmentId);
+    }
+    return api.get<AdapterInfo[]>(`/adapters${query.size ? `?${query}` : ""}`, options);
+  },
 
   /** Install an external adapter from npm or a local path. */
-  install: (params: {
-    packageName: string;
-    version?: string;
-    isLocalPath?: boolean;
-  }) => api.post<AdapterInstallResult>("/adapters/install", params),
+  install: (params: { packageName: string; version?: string; isLocalPath?: boolean }) =>
+    api.post<AdapterInstallResult>("/adapters/install", params),
 
   /** Remove an external adapter by type. */
-  remove: (type: string) =>
-    api.delete<{ type: string; removed: boolean }>(`/adapters/${type}`),
+  remove: (type: string) => api.delete<{ type: string; removed: boolean }>(`/adapters/${type}`),
 
   /** Enable or disable an adapter (disabled adapters hidden from agent menus). */
   setDisabled: (type: string, disabled: boolean) =>
-    api.patch<{ type: string; disabled: boolean; changed: boolean }>(
-      `/adapters/${type}`,
-      { disabled },
-    ),
+    api.patch<{ type: string; disabled: boolean; changed: boolean }>(`/adapters/${type}`, { disabled }),
 
   /** Pause or resume an external override of a builtin type. */
   setOverridePaused: (type: string, paused: boolean) =>
-    api.patch<{ type: string; paused: boolean; changed: boolean }>(
-      `/adapters/${type}/override`,
-      { paused },
-    ),
+    api.patch<{ type: string; paused: boolean; changed: boolean }>(`/adapters/${type}/override`, { paused }),
 
   /** Reload an external adapter (bust server + client caches). */
   reload: (type: string) =>
-    api.post<{ type: string; version?: string; reloaded: boolean }>(
-      `/adapters/${type}/reload`,
-      {},
-    ),
+    api.post<{ type: string; version?: string; reloaded: boolean }>(`/adapters/${type}/reload`, {}),
 
   /** Reinstall an npm-sourced adapter (pulls latest from registry, then reloads). */
   reinstall: (type: string) =>
-    api.post<{ type: string; version?: string; reinstalled: boolean }>(
-      `/adapters/${type}/reinstall`,
-      {},
-    ),
+    api.post<{ type: string; version?: string; reinstalled: boolean }>(`/adapters/${type}/reinstall`, {}),
 };
