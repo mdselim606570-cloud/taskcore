@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Network, Monitor } from "lucide-react";
 import {
+  aiConnectionCatalogSlug,
   aiProviderRoutingSchema,
   createAiConnectionSchema,
   type AiProvider,
@@ -11,11 +12,10 @@ import {
 } from "@taskcore/shared";
 import { aiConnectionsApi } from "@/api/ai-connections";
 import { agentsApi } from "@/api/agents";
+import { describeError } from "@/api/errors";
+import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { ConnectionChoiceList } from "@/features/connections/ConnectionChoiceList";
-import {
-  ConnectionAccessDefaults,
-  connectionDefaultSummarySentence,
-} from "@/features/connections/ConnectionSetupFlow";
+import { ConnectionAccessDefaults, connectionDefaultSummarySentence } from "@/features/connections/ConnectionSetupFlow";
 import { AppLogo } from "@/pages/apps/AppLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AiConnectionCredentialStep } from "./AiConnectionCredentialStep";
+import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { cn } from "@/lib/utils";
 
 const providers = [
   {
@@ -39,7 +41,7 @@ const providers = [
     name: "Anthropic",
     description: "Claude subscription or API key",
   },
-  { id: "google", name: "Google", description: "Gemini API key" },
+  { id: "google", name: "Antigravity", description: "Antigravity sign-in or Gemini API key" },
   { id: "xai", name: "xAI", description: "Grok subscription or API key" },
   {
     id: "openrouter",
@@ -66,7 +68,7 @@ const providers = [
     advanced: true,
   },
 ] as const;
-type ProviderChoice = (typeof providers)[number]["id"];
+type ProviderChoice = (typeof providers)[number]["id"] | "github";
 
 export function AiProviderSetup({
   companyId,
@@ -76,6 +78,9 @@ export function AiProviderSetup({
   initialProtocol,
   providerLabel,
   advancedOnly = false,
+  hideCancel = false,
+  hideProviderHeading = false,
+  submitLabel,
   reconnect,
   onCancel,
   onComplete,
@@ -87,6 +92,9 @@ export function AiProviderSetup({
   initialProtocol?: AiProviderRouting["protocol"];
   providerLabel?: string;
   advancedOnly?: boolean;
+  hideCancel?: boolean;
+  hideProviderHeading?: boolean;
+  submitLabel?: string;
   reconnect?: AiManagedConnectionSummary;
   onCancel: () => void;
   onComplete: (
@@ -127,23 +135,17 @@ export function AiProviderSetup({
     queryKey: ["ai-connections", companyId, agentId],
     queryFn: () => aiConnectionsApi.list(companyId, agentId),
   });
+  const accountsView = useQueryView(accounts);
   const canManageConnections = accounts.data?.canManageConnections ?? false;
-  const ownership =
-    reconnect?.ownership ??
-    ownershipChoice ??
-    (!agentId && canManageConnections ? "shared" : "personal");
+  const ownership = reconnect?.ownership ?? ownershipChoice ?? (!agentId && canManageConnections ? "shared" : "personal");
   const allAgents = allAgentsChoice ?? (!agentId && canManageConnections);
   const agents = useQuery({
     queryKey: ["agents", companyId, "provider-access"],
     queryFn: () => agentsApi.list(companyId),
   });
-  const label =
-    providerLabel ??
-    providers.find((p) => p.id === provider)?.name ??
-    "provider";
-  const advanced = reconnect
-    ? Boolean(reconnect.routing)
-    : ["openrouter", "bedrock", "gateway", "local"].includes(provider ?? "");
+  const agentsView = useQueryView(agents);
+  const label = providerLabel ?? providers.find((p) => p.id === provider)?.name ?? (provider === "github" ? "GitHub Copilot" : "provider");
+  const advanced = reconnect ? Boolean(reconnect.routing) : ["openrouter", "bedrock", "gateway", "local"].includes(provider ?? "");
   const nativeProvider: AiProvider =
     provider === "bedrock"
       ? "anthropic"
@@ -234,7 +236,7 @@ export function AiProviderSetup({
                 )}
               </span>
             ) : (
-              <AppLogo name={p.name} brandKey={p.id} />
+              <AppLogo name={p.name} brandKey={aiConnectionCatalogSlug(p.id)} />
             ),
         }))}
       onSelect={(id) => {
@@ -256,8 +258,8 @@ export function AiProviderSetup({
         disabled={Boolean(reconnect)}
       />
       <span className="block">
-        Use the provider’s model ID or your gateway’s alias. You can also enter
-        one on the agent.
+        Use the provider’s model ID or your gateway’s alias. You can
+        also enter one on the agent.
       </span>
     </label>
   );
@@ -266,95 +268,51 @@ export function AiProviderSetup({
       companyId={companyId}
       extra={advanced ? modelSettings : undefined}
       agents={agents.data ?? []}
-      sentence={connectionDefaultSummarySentence({
-        grantKind: ownership === "shared" ? "organization" : "user",
-        authKind: auth === "none" ? "none" : "api_key",
-        installChoice: allAgents ? "all" : "specific",
-        installCount: agentIds.size,
-      })}
-      capabilities={{
-        canCreateOrganizationGrant: canManageConnections,
-        canSetCompanyInstall: canManageConnections,
-      }}
+      sentence={connectionDefaultSummarySentence({ grantKind: ownership === "shared" ? "organization" : "user", authKind: auth === "none" ? "none" : "api_key", installChoice: allAgents ? "all" : "specific", installCount: agentIds.size })}
+      capabilities={{ canCreateOrganizationGrant: canManageConnections, canSetCompanyInstall: canManageConnections }}
       authKind={auth === "none" ? "none" : "api_key"}
       grantKind={ownership === "shared" ? "organization" : "user"}
       grantKinds={["user", "organization"]}
-      setGrantKind={(kind) =>
-        setOwnership(kind === "organization" ? "shared" : "personal")
-      }
+      setGrantKind={kind => setOwnership(kind === "organization" ? "shared" : "personal")}
       installChoice={allAgents ? "all" : "specific"}
-      setInstallChoice={(choice) => setAllAgents(choice === "all")}
+      setInstallChoice={choice => setAllAgents(choice === "all")}
       installAgentIds={agentIds}
       setInstallAgentIds={setAgentIds}
       disabled={save.isPending}
-      notice={
-        !canManageConnections
-          ? [
-              "Only a connection manager can share this credential with everyone or give every agent access.",
-            ]
-          : undefined
-      }
+      notice={!canManageConnections ? ["Only a connection manager can share this credential with everyone or give every agent access."] : undefined}
     />
   ) : undefined;
-  const cancel = () =>
-    reconnect || initialProvider ? onCancel() : setStep("provider");
-  if (!reconnect && accounts.isPending)
-    return <p role="status">Loading connection permissions…</p>;
-  if (!reconnect && accounts.isError)
-    return (
-      <p role="alert">
-        Could not load connection permissions.{" "}
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => void accounts.refetch()}
-        >
-          Retry
-        </Button>
-      </p>
-    );
+  const cancel = () => reconnect || initialProvider ? onCancel() : setStep("provider");
+  if (!reconnect && (accounts.isPending || accountsView.kind === "reconnecting")) return <p role="status">Loading connection permissions…</p>;
+  if (!reconnect && accountsView.kind === "error") return <QueryErrorState error={accounts.error} action="load connection permissions" onRetry={accountsView.retry} retrying={accountsView.isFetching} />;
   return (
-    <div
-      className="mx-auto w-full max-w-2xl space-y-6"
-      onSubmit={(event) => event.stopPropagation()}
-    >
-      <div className="space-y-2">
-        <h2 className="text-xl font-semibold">
-          {step === "provider"
-            ? "Connect a model provider"
-            : `${reconnect ? "Reconnect" : "Connect"} ${label}`}
-        </h2>
-      </div>
-      {agents.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load agents.{" "}
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => void agents.refetch()}
-          >
-            Retry
-          </Button>
-        </p>
+    <div className="mx-auto w-full max-w-2xl space-y-6" onSubmit={(event) => event.stopPropagation()}>
+      {!(step === "provider" && hideProviderHeading) && (
+        <div className="space-y-2">
+          <h2 className="text-xl font-semibold">
+            {step === "provider"
+              ? "Connect a model provider"
+              : `${reconnect ? "Reconnect" : "Connect"} ${label}`}
+          </h2>
+        </div>
       )}
+      {agentsView.kind === "error" && <QueryErrorState size="inline" error={agents.error} action="load agents" onRetry={agentsView.retry} retrying={agentsView.isFetching} />}
       {step === "provider" ? (
         <>
-          {advancedOnly ? (
-            choices(true)
-          ) : (
-            <>
-              {choices(false)}
-              <details>
-                <summary className="cursor-pointer text-sm text-muted-foreground">
-                  Advanced providers
-                </summary>
-                <div className="pt-4">{choices(true)}</div>
-              </details>
-            </>
+          {advancedOnly ? choices(true) : <>
+          {choices(false)}
+          <details>
+            <summary className="cursor-pointer text-sm text-muted-foreground">
+              Advanced providers
+            </summary>
+            <div className="pt-4">{choices(true)}</div>
+          </details>
+          </>}
+          {!hideCancel && (
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              Cancel
+            </Button>
           )}
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
         </>
       ) : !advanced ? (
         <AiConnectionCredentialStep
@@ -371,12 +329,7 @@ export function AiProviderSetup({
           environmentId={environmentId}
           onCancel={cancel}
           defaults={accessDefaults}
-          disabled={
-            !reconnect &&
-            ownership === "shared" &&
-            !allAgents &&
-            agentIds.size === 0
-          }
+          disabled={!reconnect && ownership === "shared" && !allAgents && agentIds.size === 0}
           onComplete={complete}
         />
       ) : (
@@ -414,10 +367,10 @@ export function AiProviderSetup({
                   }}
                   disabled={Boolean(reconnect) || Boolean(initialProtocol)}
                 >
-                  <SelectTrigger aria-label="API format" className="w-full">
+                  <SelectTrigger aria-label="API format" className={cn("w-full", ANALYTICS_MASK_CLASS)}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className={ANALYTICS_MASK_CLASS}>
                     <SelectItem value="responses">
                       OpenAI Responses · Codex
                     </SelectItem>
@@ -451,10 +404,10 @@ export function AiProviderSetup({
                 onValueChange={(v) => setAuth(v as typeof auth)}
                 disabled={Boolean(reconnect)}
               >
-                <SelectTrigger aria-label="Authentication" className="w-full">
+                <SelectTrigger aria-label="Authentication" className={cn("w-full", ANALYTICS_MASK_CLASS)}>
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className={ANALYTICS_MASK_CLASS}>
                   <SelectItem value="bearer">
                     {provider === "bedrock"
                       ? "Bedrock API key"
@@ -474,26 +427,21 @@ export function AiProviderSetup({
               </Select>
             </label>
           )}
-          {auth !== "none" && (
-            <label className="block space-y-2 text-xs text-muted-foreground">
-              API key
-              <Input
-                aria-label="API key"
-                type="password"
-                autoComplete="new-password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-            </label>
-          )}
-          {reconnect && (
-            <details>
-              <summary className="cursor-pointer text-sm text-muted-foreground">
-                Model settings
-              </summary>
-              {modelSettings}
-            </details>
-          )}
+          {
+            auth !== "none" && (
+              <label className="block space-y-2 text-xs text-muted-foreground">
+                API key
+                <Input
+                  aria-label="API key"
+                  type="password"
+                  autoComplete="new-password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+              </label>
+            )
+          }
+          {reconnect && <details><summary className="cursor-pointer text-sm text-muted-foreground">Model settings</summary>{modelSettings}</details>}
           <p className="text-xs text-muted-foreground">
             Test the connection with your chosen model in the agent’s execution
             environment after connecting.
@@ -502,7 +450,7 @@ export function AiProviderSetup({
             <p role="alert" className="text-sm text-destructive">
               {save.error instanceof Error && save.error.name === "ZodError"
                 ? "Check the URL, API format, and authentication fields."
-                : save.error.message}
+                : describeError(save.error).body}
             </p>
           )}
           {accessDefaults}
@@ -518,21 +466,16 @@ export function AiProviderSetup({
             <Button
               type="submit"
               disabled={
-                save.isPending ||
-                accounts.isPending ||
-                accounts.isError ||
-                (!reconnect &&
-                  ownership === "shared" &&
-                  !allAgents &&
-                  agentIds.size === 0) ||
+                save.isPending || accounts.isPending || accountsView.kind === "reconnecting" || accountsView.kind === "error" ||
+                (!reconnect && ownership === "shared" && !allAgents && agentIds.size === 0) ||
                 (auth !== "none" && !apiKey.trim())
               }
             >
               {save.isPending
-                ? "Connecting…"
+                ? submitLabel ? "Saving…" : "Connecting…"
                 : reconnect
                   ? "Reconnect"
-                  : "Connect"}
+                  : submitLabel ?? "Connect"}
             </Button>
           </div>
         </form>
