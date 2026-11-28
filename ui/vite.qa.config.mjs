@@ -19,11 +19,7 @@ const MOCK_GALLERY = {
       urlPatterns: ["https://zapier.com/*", "https://*.zapier.com/*"],
       logoUrl: null,
       credentialFields: [
-        {
-          configPath: "credentials.authorization",
-          label: "API key",
-          required: true,
-        },
+        { configPath: "credentials.authorization", label: "API key", required: true },
       ],
     },
   ],
@@ -33,10 +29,7 @@ const galleryMockPlugin = {
   name: "qa-mock-gallery",
   configureServer(server) {
     server.middlewares.use((req, res, next) => {
-      if (
-        req.url &&
-        /\/api\/companies\/[^/]+\/tools\/gallery(\?|$)/.test(req.url)
-      ) {
+      if (req.url && /\/api\/companies\/[^/]+\/tools\/gallery(\?|$)/.test(req.url)) {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify(MOCK_GALLERY));
         return;
