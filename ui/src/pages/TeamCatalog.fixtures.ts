@@ -7,13 +7,13 @@ import type {
 // ---------------------------------------------------------------------------
 // Shared Team Catalog fixtures.
 //
-// Used by both the Storybook stories (ui/storybook/stories/team-catalog.stories.tsx)
+// Used by both the Storybook stories (ui/storybook/stories/teams/team-catalog.stories.tsx)
 // and the in-app /design-guide showcase so the two surfaces stay in sync.
 // ---------------------------------------------------------------------------
 
 export const sampleTeam: CatalogTeam = {
-  id: "taskcore:bundled:company-defaults:core-exec-team",
-  key: "taskcore/bundled/company-defaults/core-exec-team",
+  id: "khulnasoft:bundled:company-defaults:core-exec-team",
+  key: "khulnasoft/bundled/company-defaults/core-exec-team",
   kind: "bundled",
   category: "company-defaults",
   slug: "core-exec-team",
@@ -39,72 +39,24 @@ export const sampleTeam: CatalogTeam = {
   agentSlugs: ["ceo", "cto", "cmo"],
   projectSlugs: ["launch"],
   requiredSkills: [
-    {
-      type: "catalog",
-      ref: "engineering/code-review",
-      agentSlugs: ["cto"],
-      resolved: true,
-      catalogSkillKey: "engineering/code-review",
-    },
-    {
-      type: "github",
-      ref: "acme/growth-playbook@v1.2.0",
-      agentSlugs: ["cmo"],
-      resolved: false,
-      sourceRef: "v1.2.0",
-    },
+    { type: "catalog", ref: "engineering/code-review", agentSlugs: ["cto"], resolved: true, catalogSkillKey: "engineering/code-review" },
+    { type: "github", ref: "acme/growth-playbook@v1.2.0", agentSlugs: ["cmo"], resolved: false, sourceRef: "v1.2.0" },
   ],
   envInputs: [
-    {
-      key: "OPENAI_API_KEY",
-      agentSlug: "cto",
-      projectSlug: null,
-      kind: "secret",
-      requirement: "required",
-    },
-    {
-      key: "DEFAULT_TIMEZONE",
-      agentSlug: null,
-      projectSlug: "launch",
-      kind: "plain",
-      requirement: "optional",
-    },
+    { key: "OPENAI_API_KEY", agentSlug: "cto", projectSlug: null, kind: "secret", requirement: "required" },
+    { key: "DEFAULT_TIMEZONE", agentSlug: null, projectSlug: "launch", kind: "plain", requirement: "optional" },
   ],
   sourceRefs: [
     { type: "github", ref: "acme/growth-playbook@v1.2.0", pinned: true },
-    {
-      type: "url",
-      ref: "https://example.com/policies/brand.md",
-      pinned: false,
-    },
+    { type: "url", ref: "https://example.com/policies/brand.md", pinned: false },
   ],
   files: [
     { path: "TEAM.md", kind: "team", sizeBytes: 2144, sha256: "a1" },
     { path: "README.md", kind: "readme", sizeBytes: 980, sha256: "a2" },
-    {
-      path: "agents/ceo/AGENTS.md",
-      kind: "agent",
-      sizeBytes: 1200,
-      sha256: "a3",
-    },
-    {
-      path: "agents/cto/AGENTS.md",
-      kind: "agent",
-      sizeBytes: 1100,
-      sha256: "a4",
-    },
-    {
-      path: "agents/cmo/AGENTS.md",
-      kind: "agent",
-      sizeBytes: 1050,
-      sha256: "a5",
-    },
-    {
-      path: "projects/launch/PROJECT.md",
-      kind: "project",
-      sizeBytes: 640,
-      sha256: "a6",
-    },
+    { path: "agents/ceo/AGENTS.md", kind: "agent", sizeBytes: 1200, sha256: "a3" },
+    { path: "agents/cto/AGENTS.md", kind: "agent", sizeBytes: 1100, sha256: "a4" },
+    { path: "agents/cmo/AGENTS.md", kind: "agent", sizeBytes: 1050, sha256: "a5" },
+    { path: "projects/launch/PROJECT.md", kind: "project", sizeBytes: 640, sha256: "a6" },
   ],
   trustLevel: "external_sources",
   compatibility: "compatible",
@@ -115,8 +67,8 @@ export const sampleTeam: CatalogTeam = {
 
 export const optionalTeam: CatalogTeam = {
   ...sampleTeam,
-  id: "taskcore:optional:software-development:platform-pod",
-  key: "taskcore/optional/software-development/platform-pod",
+  id: "khulnasoft:optional:software-development:platform-pod",
+  key: "khulnasoft/optional/software-development/platform-pod",
   kind: "optional",
   category: "software-development",
   slug: "platform-pod",
@@ -132,7 +84,7 @@ export const optionalTeam: CatalogTeam = {
 
 export const warnTeam: CatalogTeam = {
   ...sampleTeam,
-  id: "taskcore:optional:research:lab-with-local-source",
+  id: "khulnasoft:optional:research:lab-with-local-source",
   slug: "lab-with-local-source",
   name: "Research Lab (local source)",
   kind: "optional",
@@ -140,11 +92,7 @@ export const warnTeam: CatalogTeam = {
   trustLevel: "scripts_executables",
   sourceRefs: [
     { type: "url", ref: "https://example.com/unpinned.md", pinned: false },
-    {
-      type: "local_path",
-      ref: "/Users/dev/skills/secret-sauce",
-      pinned: false,
-    },
+    { type: "local_path", ref: "/Users/dev/skills/secret-sauce", pinned: false },
   ],
 };
 
@@ -168,28 +116,8 @@ export const currentInstalledState: InstalledCatalogTeam = {
 };
 
 export const sampleSkillPreparations: CatalogTeamSkillPreparation[] = [
-  {
-    type: "catalog",
-    ref: "engineering/code-review",
-    agentSlugs: ["cto"],
-    action: "already_in_package",
-    catalogSkillId: "skill-1",
-    catalogSkillKey: "engineering/code-review",
-    sourceLocator: null,
-    sourceRef: null,
-    reason: null,
-  },
-  {
-    type: "github",
-    ref: "acme/growth-playbook@v1.2.0",
-    agentSlugs: ["cmo"],
-    action: "external_import_required",
-    catalogSkillId: null,
-    catalogSkillKey: null,
-    sourceLocator: "github.com/acme/growth-playbook",
-    sourceRef: "v1.2.0",
-    reason: "Resolved from GitHub at install time",
-  },
+  { type: "catalog", ref: "engineering/code-review", agentSlugs: ["cto"], action: "already_in_package", catalogSkillId: "skill-1", catalogSkillKey: "engineering/code-review", sourceLocator: null, sourceRef: null, reason: null },
+  { type: "github", ref: "acme/growth-playbook@v1.2.0", agentSlugs: ["cmo"], action: "external_import_required", catalogSkillId: null, catalogSkillKey: null, sourceLocator: "github.com/acme/growth-playbook", sourceRef: "v1.2.0", reason: "Resolved from GitHub at install time" },
 ];
 
 // Onboarding "Pick a starter team" grid (design §6): `defaultInstall` bundled
@@ -201,31 +129,18 @@ export const onboardingTeams: CatalogTeam[] = [
     trustLevel: "markdown_only",
     sourceRefs: [],
     requiredSkills: [],
-    counts: {
-      ...sampleTeam.counts,
-      localSkills: 0,
-      catalogSkills: 0,
-      externalSkillSources: 0,
-    },
+    counts: { ...sampleTeam.counts, localSkills: 0, catalogSkills: 0, externalSkillSources: 0 },
   },
   {
     ...sampleTeam,
-    id: "taskcore:bundled:company-defaults:growth-pod",
-    key: "taskcore/bundled/company-defaults/growth-pod",
+    id: "khulnasoft:bundled:company-defaults:growth-pod",
+    key: "khulnasoft/bundled/company-defaults/growth-pod",
     slug: "growth-pod",
     name: "Growth Pod",
     description:
       "A lean growth squad: a head of growth managing a content marketer and a data analyst, wired to a launch project and a weekly metrics routine.",
     tags: ["growth", "marketing", "starter"],
-    counts: {
-      agents: 3,
-      projects: 1,
-      tasks: 0,
-      routines: 1,
-      localSkills: 0,
-      catalogSkills: 0,
-      externalSkillSources: 0,
-    },
+    counts: { agents: 3, projects: 1, tasks: 0, routines: 1, localSkills: 0, catalogSkills: 0, externalSkillSources: 0 },
     rootAgentSlugs: ["head-of-growth"],
     agentSlugs: ["head-of-growth", "content-marketer", "data-analyst"],
     trustLevel: "assets",
@@ -234,22 +149,13 @@ export const onboardingTeams: CatalogTeam[] = [
   },
   {
     ...sampleTeam,
-    id: "taskcore:bundled:company-defaults:support-pod",
-    key: "taskcore/bundled/company-defaults/support-pod",
+    id: "khulnasoft:bundled:company-defaults:support-pod",
+    key: "khulnasoft/bundled/company-defaults/support-pod",
     slug: "support-pod",
     name: "Support Pod",
-    description:
-      "A two-person support desk with a lead and an agent, plus a triage routine.",
+    description: "A two-person support desk with a lead and an agent, plus a triage routine.",
     tags: ["support", "ops"],
-    counts: {
-      agents: 2,
-      projects: 0,
-      tasks: 0,
-      routines: 1,
-      localSkills: 0,
-      catalogSkills: 0,
-      externalSkillSources: 0,
-    },
+    counts: { agents: 2, projects: 0, tasks: 0, routines: 1, localSkills: 0, catalogSkills: 0, externalSkillSources: 0 },
     rootAgentSlugs: ["support-lead"],
     agentSlugs: ["support-lead", "support-agent"],
     projectSlugs: [],
