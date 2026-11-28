@@ -16,8 +16,7 @@ const manifest: TaskcorePluginManifestV1 = {
   apiVersion: 1,
   version: PLUGIN_VERSION,
   displayName: "Hello World Widget (Example)",
-  description:
-    "Reference UI plugin that adds a simple Hello World widget to the Taskcore dashboard.",
+  description: "Reference UI plugin that adds a simple Hello World widget to the Taskcore dashboard.",
   author: "Taskcore",
   categories: ["ui"],
   capabilities: ["ui.dashboardWidget.register"],
