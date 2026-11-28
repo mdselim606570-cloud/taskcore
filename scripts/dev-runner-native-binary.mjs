@@ -1,5 +1,6 @@
-import { readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { runnerBinaryTarget } from "../packages/taskcore-runner/src/live/runner-binary.ts";
 
 export function resolveNativeRunnerRequirement({ exitCode, stdout }) {
   if (exitCode !== 0) {
@@ -14,10 +15,7 @@ export function resolveNativeRunnerRequirement({ exitCode, stdout }) {
     try {
       const payload = JSON.parse(jsonLines[index]);
       if (typeof payload?.nativeRunnerRequired === "boolean") {
-        return {
-          nativeRunnerRequired: payload.nativeRunnerRequired,
-          valid: true,
-        };
+        return { nativeRunnerRequired: payload.nativeRunnerRequired, valid: true };
       }
     } catch {
       // Keep scanning earlier JSON-looking output from pnpm and runtime logging.
@@ -41,24 +39,44 @@ function newestMtimeMs(target) {
   return newest;
 }
 
+export function resolveNativeRunnerDevBinary({
+  repoRoot,
+  platform = process.platform,
+  architecture = process.arch,
+}) {
+  const executable = platform === "win32" ? "taskcore-runnerd.exe" : "taskcore-runnerd";
+  const packageRoot = path.join(repoRoot, "packages", "taskcore-runner");
+  const target = path.join(packageRoot, "dist", "bin", `${platform}-${architecture}`, executable);
+  const flat = path.join(packageRoot, "dist", "bin", executable);
+  const targetStat = statSync(target, { throwIfNoEntry: false });
+  const flatStat = statSync(flat, { throwIfNoEntry: false });
+  if (flatStat?.isFile() && (!targetStat?.isFile() || flatStat.mtimeMs > targetStat.mtimeMs)
+    && runnerBinaryTarget(readFileSync(flat)) === `${platform}-${architecture}`) {
+    return { binary: flat, sourceBuild: true };
+  }
+  return targetStat?.isFile() ? { binary: target, sourceBuild: false } : null;
+}
+
 export function taskcoreRunnerBinaryNeedsBuild({
   repoRoot,
   nativeRunnerRequired,
   configuredBinary,
   platform = process.platform,
+  architecture = process.arch,
 }) {
   if (!nativeRunnerRequired) return false;
   if (configuredBinary?.trim()) return false;
 
-  const executable =
-    platform === "win32" ? "taskcore-runnerd.exe" : "taskcore-runnerd";
+  const selected = resolveNativeRunnerDevBinary({ repoRoot, platform, architecture });
+  if (!selected) return true;
+  const binaryStat = statSync(selected.binary);
   const packageRoot = path.join(repoRoot, "packages", "taskcore-runner");
-  const stagedBinary = path.join(packageRoot, "dist", "bin", executable);
-  const binaryStat = statSync(stagedBinary, { throwIfNoEntry: false });
-  if (!binaryStat?.isFile()) return true;
 
   const runnerRoot = path.join(packageRoot, "runner");
   const buildInputs = [
+    path.join(packageRoot, "antigravity-distributions.json"),
+    path.join(packageRoot, "rust-toolchain.toml"),
+    path.join(packageRoot, "protocol"),
     path.join(runnerRoot, "Cargo.toml"),
     path.join(runnerRoot, "Cargo.lock"),
     path.join(runnerRoot, ".cargo"),
