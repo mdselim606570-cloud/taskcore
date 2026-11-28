@@ -1,8 +1,6 @@
-import {
-  ASANA_CONNECTOR_SCOPES,
-  isAsanaConnectorProfileId,
-  type AsanaConnectorProfileId,
-} from "@taskcore/shared";
+import { assertMcpClientMirrorEnvelope } from "./public-mcp/client-mirror-wire.js";
+import { providerRetryAt } from "./provider-retry-after.js";
+import { SLACK_MANAGER_SCOPES, ASANA_CONNECTOR_SCOPES, appDefinitionForDeployment, isAsanaConnectorProfileId, type AsanaConnectorProfileId } from "@taskcore/shared";
 import {
   createDecipheriv,
   createHash,
@@ -21,6 +19,9 @@ import {
   GOOGLE_WORKSPACE_CONNECTOR_PROFILES,
   isGitHubConnectorProfileId,
   isGoogleWorkspaceConnectorProfileId,
+  isGoogleWorkspaceScopeGrant,
+  googleWorkspaceProfileWithinSubmittedScopes,
+  googleWorkspaceSubmittedScopesIn,
   type GitHubConnectorProfileId,
   type GoogleWorkspaceConnectorProfileId,
 } from "@taskcore/shared";
@@ -36,22 +37,10 @@ export const GMAIL_CONNECTOR_SCOPES = [
 ] as const;
 export { GOOGLE_WORKSPACE_CONNECTOR_PROFILES };
 
-export type TaskcoreCloudConnectorEnvironment =
-  "development" | "staging" | "production";
-export type TaskcoreCloudConnectorOperation =
-  | "status"
-  | "session"
-  | "claim"
-  | "refresh"
-  | "revoke"
-  | "webhook-bind"
-  | "event-lease"
-  | "event-ack";
-export type TaskcoreCloudConnectorProfileId =
-  | GoogleWorkspaceConnectorProfileId
-  | GitHubConnectorProfileId
-  | AsanaConnectorProfileId;
-export type TaskcoreCloudConnectorProvider = "google" | "github" | "asana";
+export type TaskcoreCloudConnectorEnvironment = "development" | "test" | "staging" | "production";
+export type TaskcoreCloudConnectorOperation = "status" | "session" | "claim" | "refresh" | "revoke" | "webhook-bind" | "event-lease" | "event-ack" | "github-app" | "slack-events" | "slack-forms" | "mcp-client-mirror" | "mcp-revocation-index";
+export type TaskcoreCloudConnectorProfileId = GoogleWorkspaceConnectorProfileId | GitHubConnectorProfileId | AsanaConnectorProfileId | "slack.manager" | "github.bot" | "tailscale.tailnet";
+export type TaskcoreCloudConnectorProvider = "google" | "github" | "asana" | "slack" | "tailscale";
 
 export type TaskcoreCloudConnectorConfig = {
   baseUrl: string;
@@ -76,11 +65,10 @@ export type SealedConnectorCredentials = {
   provider: TaskcoreCloudConnectorProvider;
   profile: string;
   appSlug?: string;
+  slackManager?: { appId: string; workspaceId: string; workspaceName: string; userId: string };
 };
 
-export type SealedGmailCredentials = SealedConnectorCredentials & {
-  provider: "google";
-};
+export type SealedGmailCredentials = SealedConnectorCredentials & { provider: "google" };
 export type SealedGoogleWorkspaceCredentials = SealedGmailCredentials;
 
 export type SealedConnectorEvents = {
@@ -90,7 +78,7 @@ export type SealedConnectorEvents = {
   leaseId: string;
   events: Array<{
     id: string;
-    provider: "github";
+    provider: "github" | "slack";
     event: string;
     action: string | null;
     installationId: string | null;
@@ -101,18 +89,21 @@ export type SealedConnectorEvents = {
   }>;
 };
 
+type SealedEnvelopeProfileId = TaskcoreCloudConnectorProfileId | "slack.events.v1" | "slack.form-open.v1" | "slack.callbacks.v1";
+
 type SealedEnvelope = {
   v: 1;
   alg: "X25519-HKDF-SHA256-A256GCM";
   purpose: "initial" | "access" | "events";
   provider: TaskcoreCloudConnectorProvider;
-  profile: TaskcoreCloudConnectorProfileId;
+  profile: SealedEnvelopeProfileId;
   epk: string;
   iv: string;
   ct: string;
 };
 
 type ConnectorResponse = {
+  slackManager?: unknown;
   confirmationUrl?: unknown;
   authorizationUrl?: unknown;
   handoff?: unknown;
@@ -128,9 +119,21 @@ type ConnectorResponse = {
   leaseId?: unknown;
   events?: unknown;
   acknowledged?: unknown;
+  formReceipts?: unknown;
+  githubApps?: { version: number };
+  slackEvents?: { version: number };
+  slackForm?: unknown;
+  enrollment?: unknown;
+  retirement?: unknown;
+  eventWakeVersion?: unknown;
 };
 
 const ENDPOINTS: Record<TaskcoreCloudConnectorOperation, string> = {
+  "mcp-client-mirror": "/v1/connector/mcp-client-mirror",
+  "mcp-revocation-index": "/v1/connector/mcp-revocation-index",
+  "slack-events": "/v1/connector/slack-events",
+  "slack-forms": "/v1/connector/slack-forms",
+  "github-app": "/v1/connector/github-apps",
   status: "/v1/connector/instance-status",
   session: "/v1/connector/sessions",
   claim: "/v1/connector/claims",
@@ -144,40 +147,33 @@ const JWS_TYP = "taskcore-cloud-connector-request+jwt";
 const SEAL_ALGORITHM = "X25519-HKDF-SHA256-A256GCM";
 const AES_TAG_BYTES = 16;
 const RAW_PRIVATE_KEY_BYTES = 32;
-const ED25519_PKCS8_PREFIX = Buffer.from(
-  "302e020100300506032b657004220420",
-  "hex",
-);
-const X25519_PKCS8_PREFIX = Buffer.from(
-  "302e020100300506032b656e04220420",
-  "hex",
-);
+const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
+const X25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b656e04220420", "hex");
 const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex");
 
 // Only fixed protocol codes may enter errors/logs. Never retain the broker's
 // message, request data, return URI, or an arbitrary error/code string.
 const BROKER_REJECTION_REASONS = new Set([
-  "RETURN_ORIGIN_NOT_ENROLLED",
-  "INVALID_RETURN_URI",
-  "INVALID_REQUEST",
-  "UNKNOWN_INSTANCE",
-  "INSTANCE_APPROVAL_REQUIRED",
-  "INSTANCE_SUSPENDED",
-  "ENVIRONMENT_MISMATCH",
-  "PROFILE_NOT_AVAILABLE",
-  "PROFILE_NOT_ELIGIBLE",
-  "REQUEST_EXPIRED",
-  "REQUEST_REPLAYED",
-  "SIGNATURE_REJECTED",
-  "AUDIENCE_MISMATCH",
-  "OPERATION_MISMATCH",
-  "PAYLOAD_MISMATCH",
-  "MALFORMED_REQUEST",
-  "UNSUPPORTED_ALGORITHM",
-  "RATE_LIMITED",
-  "PROVIDER_OPERATION_FAILED",
+  "RETURN_ORIGIN_NOT_ENROLLED", "INVALID_RETURN_URI", "INVALID_REQUEST",
+  "UNKNOWN_INSTANCE", "INSTANCE_APPROVAL_REQUIRED", "INSTANCE_SUSPENDED",
+  "ENVIRONMENT_MISMATCH", "PROFILE_NOT_AVAILABLE", "PROFILE_NOT_ELIGIBLE",
+  "REQUEST_EXPIRED", "REQUEST_REPLAYED", "SIGNATURE_REJECTED",
+  "AUDIENCE_MISMATCH", "OPERATION_MISMATCH", "PAYLOAD_MISMATCH",
+  "MALFORMED_REQUEST", "UNSUPPORTED_ALGORITHM", "RATE_LIMITED",
+  "PROVIDER_OPERATION_FAILED", "PROVIDER_REAUTHORIZATION_REQUIRED", "REVOCATION_NOT_AVAILABLE", "PROVIDER_CLOUD_ONLY",
+  "SLACK_ENROLLMENT_GENERATION_CHANGED", "SLACK_ENROLLMENT_IDENTITY_CHANGED",
+  "SLACK_ENROLLMENT_CHANGED", "SLACK_ENROLLMENT_UNSETTLED", "SLACK_ENROLLMENT_DISABLED",
+  "SLACK_COMPANY_MISMATCH", "SLACK_EVENTS_UNAVAILABLE",
+  "SLACK_FORM_SUBJECT_CHANGED", "SLACK_FORM_INSTANCE_CHANGED", "SLACK_FORM_ENROLLMENT_CHANGED", "SLACK_FORM_CREDENTIAL_CHANGED",
+  "SLACK_FORM_RETIREMENT_CHANGED", "SLACK_FORM_RETIREMENT_PROOF_MISSING", "SLACK_FORM_CUSTODY_CHANGED", "SLACK_FORM_RETIREMENT_SIGNER_UNAVAILABLE", "SLACK_FORM_CANONICAL_FACT_CHANGED", "SLACK_FORM_CANONICAL_FACT_BUDGET_CHANGED", "SLACK_FORM_CANONICAL_FACT_PENDING",
 ]);
 const UNKNOWN_BROKER_REASON = "UNKNOWN_BROKER_ERROR";
+
+export const TASKCORE_CLOUD_GRANT_REVOCATION_OUTCOMES = [
+  "revoked", "other_connections_remain", "provider_revocation_failed",
+  "binding_not_known", "provider_revocation_disabled", "revocation_in_progress",
+] as const;
+export type TaskcoreCloudGrantRevocationOutcome = typeof TASKCORE_CLOUD_GRANT_REVOCATION_OUTCOMES[number];
 
 async function readBrokerRejectionReason(response: Response): Promise<string> {
   if (response.bodyUsed || response.body?.locked) return UNKNOWN_BROKER_REASON;
@@ -196,17 +192,10 @@ async function readBrokerRejectionReason(response: Response): Promise<string> {
           if (size > 4_096) return UNKNOWN_BROKER_REASON;
           chunks.push(value);
         }
-        const body: unknown = JSON.parse(
-          Buffer.concat(chunks).toString("utf8"),
-        );
-        const reason =
-          body && typeof body === "object" && "error" in body
-            ? body.error
-            : null;
-        return typeof reason === "string" &&
-          BROKER_REJECTION_REASONS.has(reason)
-          ? reason
-          : UNKNOWN_BROKER_REASON;
+        const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const reason = body && typeof body === "object" && "error" in body ? body.error : null;
+        return typeof reason === "string" && BROKER_REJECTION_REASONS.has(reason)
+          ? reason : UNKNOWN_BROKER_REASON;
       })(),
       new Promise<string>((resolve) => {
         timer = setTimeout(() => resolve(UNKNOWN_BROKER_REASON), 500);
@@ -227,10 +216,37 @@ export class TaskcoreCloudConnectorError extends Error {
     message: string,
     readonly code: string,
     readonly status?: number,
+    readonly retryAt?: number,
+    readonly brokerReason?: string,
   ) {
     super(message);
     this.name = "TaskcoreCloudConnectorError";
   }
+}
+
+/**
+ * True when the broker never gave a verdict: it was unreachable, rate-limited
+ * the request, or failed on its side. Such a failure says nothing about the
+ * instance's enrollment or which sign-ins it has.
+ */
+export function isTransientTaskcoreCloudConnectorError(error: unknown): boolean {
+  if (!(error instanceof TaskcoreCloudConnectorError)) return false;
+  if (error.code === "CONNECTOR_UNAVAILABLE" || error.brokerReason === UNREADABLE_RESPONSE) return true;
+  const status = error.status ?? 0;
+  return status === 408 || status === 429 || status >= 500;
+}
+
+const UNREADABLE_RESPONSE = "UNREADABLE_RESPONSE";
+
+// Last answers the broker confirmed, per connector identity, for this process.
+// The generation stops a request that started before an invalidation from
+// saving its older answer over the newer state.
+const lastKnownCapabilities = new Map<string, TaskcoreCloudConnectorProfileId[]>();
+const lastKnownInstanceStatus = new Map<string, "active" | "suspended" | "removed">();
+let savedAnswerGeneration = 0;
+
+function connectorConfigKey(config: TaskcoreCloudConnectorConfig): string {
+  return `${config.baseUrl}|${config.instanceId}|${config.environment}`;
 }
 
 export function taskcoreCloudConnectorConfigFromEnv(
@@ -245,26 +261,14 @@ export function taskcoreCloudConnectorConfigFromEnv(
     env.TASKCORE_ID_CONNECTOR_BASE_URL,
   ].some((value) => Boolean(value?.trim()));
   const managedInstanceId = env.TASKCORE_CLOUD_CONNECTOR_INSTANCE_ID?.trim();
-  const managedSignPrivateKey =
-    env.TASKCORE_CLOUD_CONNECTOR_SIGN_PRIVATE_KEY?.trim();
-  const managedSealPrivateKey =
-    env.TASKCORE_CLOUD_CONNECTOR_SEAL_PRIVATE_KEY?.trim();
+  const managedSignPrivateKey = env.TASKCORE_CLOUD_CONNECTOR_SIGN_PRIVATE_KEY?.trim();
+  const managedSealPrivateKey = env.TASKCORE_CLOUD_CONNECTOR_SEAL_PRIVATE_KEY?.trim();
   const managedEnvironment = env.TASKCORE_CLOUD_CONNECTOR_ENVIRONMENT?.trim();
-  const hasManagedIdentityOverride = [
-    managedInstanceId,
-    managedSignPrivateKey,
-    managedSealPrivateKey,
-  ].some(Boolean);
-  const localStatus = hasManagedIdentityOverride
-    ? null
-    : taskcoreCloudConnectorEnrollmentStatus(env);
-  const hasActiveLocalIdentity =
-    localIdentity?.status === "active" && localStatus?.configured === true;
-  if (
-    !hasManagedIdentityOverride &&
-    !hasActiveLocalIdentity &&
-    legacyConfigured
-  ) {
+  const hasManagedIdentityOverride = [managedInstanceId, managedSignPrivateKey, managedSealPrivateKey]
+    .some(Boolean);
+  const localStatus = hasManagedIdentityOverride ? null : taskcoreCloudConnectorEnrollmentStatus(env);
+  const hasActiveLocalIdentity = localIdentity?.status === "active" && localStatus?.configured === true;
+  if (!hasManagedIdentityOverride && !hasActiveLocalIdentity && legacyConfigured) {
     throw new TaskcoreCloudConnectorError(
       "Taskcore ID connector settings use an incompatible legacy protocol; enroll this instance with Taskcore Cloud",
       "CONNECTOR_MIGRATION_REQUIRED",
@@ -272,65 +276,31 @@ export function taskcoreCloudConnectorConfigFromEnv(
   }
   if (!hasManagedIdentityOverride && !hasActiveLocalIdentity) return null;
 
-  const instanceId = hasManagedIdentityOverride
-    ? managedInstanceId
-    : localIdentity!.instanceId;
-  const signPrivateKey = hasManagedIdentityOverride
-    ? managedSignPrivateKey
-    : localIdentity!.signPrivateKey;
-  const sealPrivateKey = hasManagedIdentityOverride
-    ? managedSealPrivateKey
-    : localIdentity!.sealPrivateKey;
-  const environment = hasManagedIdentityOverride
-    ? managedEnvironment
-    : localIdentity!.environment;
-  const baseUrl =
-    env.TASKCORE_CLOUD_CONNECTOR_BASE_URL?.trim() ||
-    (hasActiveLocalIdentity ? localIdentity!.brokerBaseUrl : undefined) ||
-    "https://my.taskcore.app";
+  const instanceId = hasManagedIdentityOverride ? managedInstanceId : localIdentity!.instanceId;
+  const signPrivateKey = hasManagedIdentityOverride ? managedSignPrivateKey : localIdentity!.signPrivateKey;
+  const sealPrivateKey = hasManagedIdentityOverride ? managedSealPrivateKey : localIdentity!.sealPrivateKey;
+  const environment = hasManagedIdentityOverride ? managedEnvironment : localIdentity!.environment;
+  const baseUrl = env.TASKCORE_CLOUD_CONNECTOR_BASE_URL?.trim()
+    || (hasActiveLocalIdentity ? localIdentity!.brokerBaseUrl : undefined)
+    || "https://my.taskcore.app";
   const values = [instanceId, signPrivateKey, sealPrivateKey, environment];
   if (values.some((value) => !value)) {
-    throw new TaskcoreCloudConnectorError(
-      "Taskcore Cloud connector configuration is incomplete",
-      "CONNECTOR_CONFIG_INCOMPLETE",
-    );
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector configuration is incomplete", "CONNECTOR_CONFIG_INCOMPLETE");
   }
-  if (
-    environment !== "development" &&
-    environment !== "staging" &&
-    environment !== "production"
-  ) {
-    throw new TaskcoreCloudConnectorError(
-      "Taskcore Cloud connector environment is invalid",
-      "CONNECTOR_CONFIG_INVALID",
-    );
+  if (environment !== "development" && environment !== "test" && environment !== "staging" && environment !== "production") {
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector environment is invalid", "CONNECTOR_CONFIG_INVALID");
   }
   const parsedBaseUrl = new URL(baseUrl);
-  if (
-    parsedBaseUrl.protocol !== "https:" &&
-    !(parsedBaseUrl.protocol === "http:" && isLoopback(parsedBaseUrl.hostname))
-  ) {
-    throw new TaskcoreCloudConnectorError(
-      "Taskcore Cloud connector URL must use HTTPS",
-      "CONNECTOR_CONFIG_INVALID",
-    );
+  if (parsedBaseUrl.protocol !== "https:" && !(parsedBaseUrl.protocol === "http:" && isLoopback(parsedBaseUrl.hostname))) {
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector URL must use HTTPS", "CONNECTOR_CONFIG_INVALID");
   }
-  if (
-    parsedBaseUrl.username ||
-    parsedBaseUrl.password ||
-    parsedBaseUrl.search ||
-    parsedBaseUrl.hash
-  ) {
-    throw new TaskcoreCloudConnectorError(
-      "Taskcore Cloud connector URL is invalid",
-      "CONNECTOR_CONFIG_INVALID",
-    );
+  if (parsedBaseUrl.username || parsedBaseUrl.password || parsedBaseUrl.search || parsedBaseUrl.hash) {
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector URL is invalid", "CONNECTOR_CONFIG_INVALID");
   }
   const brokerHost = parsedBaseUrl.hostname.toLowerCase();
-  if (
-    (brokerHost === "my.taskcore.app" && environment !== "production") ||
-    (brokerHost === "my-staging.taskcore.app" && environment !== "staging")
-  ) {
+  if ((brokerHost === "my.taskcore.app" && environment !== "production")
+    || (brokerHost === "test.taskcore.app" && environment !== "test")
+    || (brokerHost === "my-staging.taskcore.app" && environment !== "staging")) {
     throw new TaskcoreCloudConnectorError(
       "Taskcore Cloud connector broker and environment do not match",
       "CONNECTOR_CONFIG_INVALID",
@@ -356,27 +326,20 @@ export function createTaskcoreCloudConnector(input: {
   const now = input.now ?? Date.now;
   const signingKey = privateKey(config.signPrivateKey, "ed25519");
   const sealKey = privateKey(config.sealPrivateKey, "x25519");
+  const configKey = connectorConfigKey(config);
+  function remember<T>(store: Map<string, T>, value: T, generation: number): T {
+    if (generation === savedAnswerGeneration) store.set(configKey, value);
+    return value;
+  }
+  let eventWakeVersion: 1 | null = null;
 
   async function call(
     operation: TaskcoreCloudConnectorOperation,
-    claims: {
-      subject: string;
-      companyId: string;
-      profile?: TaskcoreCloudConnectorProfileId;
-      returnUri?: string;
-      returnState?: string;
-      claimId?: string;
-      redemptionId?: string;
-    },
-    secret?: {
-      field: "refreshToken" | "token" | "binding" | "acknowledgement";
-      value: string;
-    },
+    claims: { subject: string; companyId: string; profile?: TaskcoreCloudConnectorProfileId; scopes?: string[]; returnUri?: string; returnState?: string; claimId?: string; redemptionId?: string; eventWakeVersion?: 0 | 1 },
+    secret?: { field: "refreshToken" | "token" | "binding" | "acknowledgement" | "enrollment" | "operation"; value: string },
+    timeoutMs = 15_000,
   ): Promise<ConnectorResponse> {
-    const endpoint = new URL(
-      ENDPOINTS[operation],
-      `${config.baseUrl}/`,
-    ).toString();
+    const endpoint = new URL(ENDPOINTS[operation], `${config.baseUrl}/`).toString();
     const issuedAt = Math.floor(now() / 1000);
     const payload: Record<string, unknown> = {
       iss: config.instanceId,
@@ -389,6 +352,7 @@ export function createTaskcoreCloudConnector(input: {
       exp: issuedAt + 60,
       jti: randomUUID(),
     };
+    if (claims.eventWakeVersion !== undefined) payload.ewv = claims.eventWakeVersion;
     if (claims.returnUri !== undefined) payload.ruri = claims.returnUri;
     if (claims.returnState !== undefined) payload.rst = claims.returnState;
     if (claims.claimId !== undefined) payload.cl = claims.claimId;
@@ -397,47 +361,54 @@ export function createTaskcoreCloudConnector(input: {
       const definition = connectorProfileDefinition(claims.profile);
       payload.prv = definition.provider;
       payload.prf = claims.profile;
-      payload.scp = [...definition.scopes];
+      if (claims.scopes && (claims.profile !== "workspace.all" || !isGoogleWorkspaceScopeGrant(claims.scopes))) {
+        throw new TaskcoreCloudConnectorError("Invalid requested service permissions", "CONNECTOR_CONFIG_INVALID");
+      }
+      payload.scp = [...(claims.scopes ?? definition.scopes)];
     }
     if (secret) payload.sh = await sha256Base64Url(secret.value);
     const body = {
       request: signRequest(payload, signingKey),
       ...(secret ? { [secret.field]: secret.value } : {}),
     };
+    const encodedBody = JSON.stringify(body);
+    if (operation === "mcp-client-mirror" && secret?.field === "binding") {
+      assertMcpClientMirrorEnvelope(body.request, secret.value, encodedBody);
+    }
     let response: Response;
     try {
       response = await request(endpoint, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json",
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: encodedBody,
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
-      throw new TaskcoreCloudConnectorError(
-        "Taskcore Cloud connector is unavailable",
-        "CONNECTOR_UNAVAILABLE",
-      );
+      throw new TaskcoreCloudConnectorError("Taskcore Cloud connector is unavailable", "CONNECTOR_UNAVAILABLE");
     }
     if (operation === "revoke" && response.status === 204) return {};
     if (!response.ok) {
       const reason = await readBrokerRejectionReason(response);
       throw new TaskcoreCloudConnectorError(
         `Taskcore Cloud connector rejected the request (operation=${operation}, status=${response.status}, reason=${reason})`,
-        response.status === 409
-          ? "REAUTHORIZATION_REQUIRED"
-          : "CONNECTOR_REQUEST_FAILED",
+        response.status === 409 ? "REAUTHORIZATION_REQUIRED" : "CONNECTOR_REQUEST_FAILED",
         response.status,
+        providerRetryAt(response.headers.get("retry-after"), now()),
+        reason,
       );
     }
     try {
-      return (await response.json()) as ConnectorResponse;
+      return await response.json() as ConnectorResponse;
     } catch {
+      // A body that is not JSON (for example a gateway page during an outage)
+      // is no verdict; a readable answer with the wrong shape stays a
+      // protocol error.
       throw new TaskcoreCloudConnectorError(
         "Taskcore Cloud connector returned an invalid response",
         "CONNECTOR_BAD_RESPONSE",
+        response.status,
+        undefined,
+        UNREADABLE_RESPONSE,
       );
     }
   }
@@ -448,14 +419,10 @@ export function createTaskcoreCloudConnector(input: {
     subject: string,
     companyId: string,
     profile: TaskcoreCloudConnectorProfileId,
+    requestedScopes?: string[],
   ): SealedConnectorCredentials {
     const definition = connectorProfileDefinition(profile);
-    const envelope = parseEnvelope(
-      response.sealed,
-      purpose,
-      definition.provider,
-      profile,
-    );
+    const envelope = parseEnvelope(response.sealed, purpose, definition.provider, profile);
     const credentials = unseal(
       envelope,
       sealKey,
@@ -463,212 +430,264 @@ export function createTaskcoreCloudConnector(input: {
       config.environment,
       definition.provider,
       profile,
-      definition.scopes,
+      requestedScopes ?? definition.scopes,
     );
     if (
-      credentials.instanceId !== config.instanceId ||
-      credentials.environment !== config.environment ||
-      credentials.subject !== subject ||
-      credentials.companyId !== companyId ||
-      credentials.provider !== definition.provider
+      credentials.instanceId !== config.instanceId
+      || credentials.environment !== config.environment
+      || credentials.subject !== subject
+      || credentials.companyId !== companyId
+      || credentials.provider !== definition.provider
     ) {
-      throw new TaskcoreCloudConnectorError(
-        "Taskcore Cloud credential binding did not match",
-        "CONNECTOR_BINDING_MISMATCH",
-      );
+      throw new TaskcoreCloudConnectorError("Taskcore Cloud credential binding did not match", "CONNECTOR_BINDING_MISMATCH");
     }
     if (credentials.profile !== profile) {
-      throw new TaskcoreCloudConnectorError(
-        "Taskcore Cloud connector profile binding did not match",
-        "CONNECTOR_BINDING_MISMATCH",
-      );
+      throw new TaskcoreCloudConnectorError("Taskcore Cloud connector profile binding did not match", "CONNECTOR_BINDING_MISMATCH");
     }
-    if (!sameStringSet(credentials.scopes, definition.scopes)) {
-      throw new TaskcoreCloudConnectorError(
-        "Taskcore Cloud scope grant did not match",
-        "REAUTHORIZATION_REQUIRED",
-      );
+    if (profile === "workspace.all") credentials.scopes = googleWorkspaceSubmittedScopesIn(credentials.scopes);
+    if (!(profile === "workspace.all" ? isGoogleWorkspaceScopeGrant(credentials.scopes) : sameStringSet(credentials.scopes, definition.scopes))) {
+      throw new TaskcoreCloudConnectorError("Taskcore Cloud scope grant did not match", "REAUTHORIZATION_REQUIRED");
     }
     return credentials;
   }
 
+  async function readCapabilities(): Promise<{ profiles: TaskcoreCloudConnectorProfileId[]; confirmed: boolean }> {
+    const generation = savedAnswerGeneration;
+    let response: ConnectorResponse;
+    try {
+      response = await call("status", {
+        subject: "instance-capabilities",
+        companyId: "instance-capabilities",
+      });
+    } catch (error) {
+      // A rate limit or outage says nothing about which sign-ins this
+      // instance has. Falling back to "none" hid managed sign-in and offered
+      // a pasted key instead, so keep the last confirmed list.
+      if (isTransientTaskcoreCloudConnectorError(error)) {
+        return { profiles: lastKnownCapabilities.get(configKey) ?? [], confirmed: false };
+      }
+      // A rejection (for example a removed registration) is an answer: a
+      // later outage must not bring the old sign-ins back.
+      return { profiles: remember(lastKnownCapabilities, [], generation), confirmed: false };
+    }
+    if (response.active !== true || response.status !== "active" || !Array.isArray(response.profiles)) {
+      return { profiles: remember(lastKnownCapabilities, [], generation), confirmed: true };
+    }
+    return {
+      profiles: remember(lastKnownCapabilities, [...new Set(response.profiles.flatMap((value) =>
+        typeof value === "string" && isTaskcoreCloudConnectorProfileId(value) ? [value] : []
+      ))], generation),
+      confirmed: true,
+    };
+  }
+
+  async function instanceStatus(): Promise<{ status: "active" | "suspended" | "removed"; confirmed: boolean }> {
+    const generation = savedAnswerGeneration;
+    const settle = (status: "active" | "suspended" | "removed") => {
+      remember(lastKnownInstanceStatus, status, generation);
+      // An inactive registration has no usable sign-ins either, including
+      // the gallery's cached list. Advancing both generations stops reads
+      // already in flight from saving or caching their pre-removal list.
+      // A response from before a later invalidation is stale: it must not
+      // fence out the answers of checks that started after it.
+      if (status !== "active" && generation === savedAnswerGeneration) {
+        remember(lastKnownCapabilities, [], generation);
+        savedAnswerGeneration += 1;
+        capabilityCacheGeneration += 1;
+        if (capabilityCache?.key === configKey) capabilityCache = null;
+      }
+      return status;
+    };
+    let response: ConnectorResponse;
+    try {
+      response = await call("status", {
+        subject: "instance-status",
+        companyId: "instance-status",
+      });
+    } catch (error) {
+      if (error instanceof TaskcoreCloudConnectorError && error.status === 401) return { status: settle("removed"), confirmed: false };
+      // A busy or unreachable broker gave no verdict on this instance. Keep
+      // the standing it last confirmed rather than reporting it unenrolled.
+      const known = lastKnownInstanceStatus.get(configKey);
+      if (known && isTransientTaskcoreCloudConnectorError(error)) return { status: known, confirmed: false };
+      throw error;
+    }
+    if (response.status === "active" && response.active === true) return { status: settle("active"), confirmed: true };
+    if (response.status === "suspended" && response.active === false) return { status: settle("suspended"), confirmed: true };
+    if (response.status === "removed" && response.active === false) return { status: settle("removed"), confirmed: true };
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid instance status", "CONNECTOR_BAD_RESPONSE");
+  }
+
   return {
+    instanceIdentity: () => Object.freeze({ instanceId: config.instanceId, environment: config.environment }),
+    async syncMcpClientMirror(serialized: string): Promise<unknown> {
+      const response = await call("mcp-client-mirror", {subject:"instance-client-metadata",companyId:"instance-client-metadata"}, {field:"binding",value:serialized});
+      return (response as ConnectorResponse & {mcpClientMirror?:unknown}).mcpClientMirror;
+    },
+    async syncMcpRevocationIndex(values: { subject: string; companyId: string; serialized: string }): Promise<unknown> {
+      const response = await call("mcp-revocation-index", values, { field: "binding", value: values.serialized });
+      return (response as ConnectorResponse & { mcpRevocationIndex?: unknown }).mcpRevocationIndex;
+    },
+    eventWakeVersion: () => eventWakeVersion,
+    async slackEventsAvailable() {
+      const response = await call("status", { subject: "instance-capabilities", companyId: "instance-capabilities" });
+      return response.active === true && response.slackEvents?.version === 1;
+    },
+    async slackFormOperation(values: { subject: string; companyId: string; operation: Record<string, unknown> }) {
+      const response = await call("slack-forms", values, { field: "operation", value: JSON.stringify(values.operation) });
+      if (!isRecord(response.slackForm)) throw badEnvelope();
+      if (values.operation.kind === "receipt" && values.operation.refreshAckReceipt !== undefined) {
+        if (values.operation.acceptedAckReceipt !== undefined || values.operation.releaseAckFact !== undefined
+          || Object.keys(response.slackForm).join() !== "ackReceiptJws" || typeof response.slackForm.ackReceiptJws !== "string"
+          || Buffer.byteLength(response.slackForm.ackReceiptJws, "ascii") > 12000
+          || !/^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$/.test(response.slackForm.ackReceiptJws)) throw badEnvelope();
+        return response.slackForm;
+      }
+      if (values.operation.kind === "receipt" && values.operation.releaseAckFact !== undefined) {
+        if (values.operation.acceptedAckReceipt !== undefined || Object.keys(response.slackForm).join() !== "releasedAckDigest"
+          || typeof response.slackForm.releasedAckDigest !== "string" || !/^[a-f0-9]{64}$/.test(response.slackForm.releasedAckDigest)) throw badEnvelope();
+        return response.slackForm;
+      }
+      if (values.operation.kind === "receipt" && values.operation.acceptedAckReceipt !== undefined) {
+        if (Object.keys(response.slackForm).sort().join() !== "acceptedReceiptDigest,needsTerminalOriginal" || typeof response.slackForm.acceptedReceiptDigest !== "string"
+          || !/^[a-f0-9]{64}$/.test(response.slackForm.acceptedReceiptDigest) || typeof response.slackForm.needsTerminalOriginal !== "boolean") throw badEnvelope();
+        return response.slackForm;
+      }
+      if (!["receipt", "terminal-ack"].includes(String(values.operation.kind))) return response.slackForm;
+      const envelope = parseEnvelope(response.slackForm.sealed, "events", "slack", "slack.form-open.v1");
+      const receipt = decryptEnvelope(envelope, sealKey, config.instanceId, config.environment, "slack", "slack.form-open.v1", []);
+      if (!isRecord(receipt) || receipt.version !== 1 || receipt.instanceId !== config.instanceId || receipt.environment !== config.environment) throw badEnvelope();
+      if (!isRecord(receipt.operation)) throw badEnvelope();
+      if (receipt.operation.closed !== null) {
+        if (!isRecord(receipt.operation.closed)) throw badEnvelope();
+        const closeEnvelope = parseEnvelope(receipt.operation.closed.evidence, "events", "slack", "slack.form-open.v1");
+        const evidence = decryptEnvelope(closeEnvelope, sealKey, config.instanceId, config.environment, "slack", "slack.form-open.v1", []);
+        if (!isRecord(evidence) || evidence.version !== 1 || !["close", "submission"].includes(String(evidence.kind)) || evidence.instanceId !== config.instanceId
+          || evidence.environment !== config.environment || evidence.operationId !== receipt.operation.id) throw badEnvelope();
+        receipt.operation.closed = { ...receipt.operation.closed, evidence };
+      }
+      if (receipt.operation.rejection !== null) {
+        if (!isRecord(receipt.operation.rejection)) throw badEnvelope();
+        const rejectionEnvelope = parseEnvelope(receipt.operation.rejection.evidence, "events", "slack", "slack.form-open.v1");
+        const evidence = decryptEnvelope(rejectionEnvelope, sealKey, config.instanceId, config.environment, "slack", "slack.form-open.v1", []);
+        if (!isRecord(evidence) || evidence.version !== 1 || evidence.kind !== "rejection" || evidence.instanceId !== config.instanceId
+          || evidence.environment !== config.environment || evidence.operationId !== receipt.operation.id
+          || evidence.responseDigest !== receipt.operation.rejection.responseDigest) throw badEnvelope();
+        receipt.operation.rejection = { ...receipt.operation.rejection, evidence };
+      }
+      return receipt;
+    },
+    async slackEventEnrollment(values: { subject: string; companyId: string; enrollment: Record<string, unknown> }) {
+      const response = await call("slack-events", values, { field: "enrollment", value: JSON.stringify(values.enrollment) });
+      return values.enrollment.active === false ? response.retirement : response.enrollment;
+    },
+    async githubAppsAvailable() {
+      const response = await call("status", { subject: "instance-capabilities", companyId: "instance-capabilities" });
+      return response.active === true && response.githubApps?.version === 2;
+    },
+    async githubApp(values: { subject: string; companyId: string; binding: Record<string, unknown> }) {
+      return await call("github-app", values, { field: "binding", value: JSON.stringify(values.binding) }) as unknown as import("@taskcore/shared").GitHubAppCloudState;
+    },
+    async claimGitHubApp(values: { subject: string; companyId: string; claimId: string; redemptionId: string }) {
+      const response = await call("claim", { ...values, profile: "github.bot" });
+      const envelope = parseEnvelope(response.sealed, "initial", "github", "github.bot");
+      const opened = decryptEnvelope(envelope, sealKey, config.instanceId, config.environment, "github", "github.bot", []) as Record<string, unknown>;
+      if (opened.v !== 1 || opened.instanceId !== config.instanceId || opened.environment !== config.environment
+        || opened.subject !== values.subject || opened.companyId !== values.companyId || opened.provider !== "github"
+        || opened.profile !== "github.bot" || !sameStringSet(opened.scopes, [])) throw badEnvelope();
+      return opened;
+    },
     async getInstanceStatus(): Promise<"active" | "suspended" | "removed"> {
-      let response: ConnectorResponse;
-      try {
-        response = await call("status", {
-          subject: "instance-status",
-          companyId: "instance-status",
-        });
-      } catch (error) {
-        if (
-          error instanceof TaskcoreCloudConnectorError &&
-          error.status === 401
-        )
-          return "removed";
-        throw error;
-      }
-      if (response.status === "active" && response.active === true)
-        return "active";
-      if (response.status === "suspended" && response.active === false)
-        return "suspended";
-      if (response.status === "removed" && response.active === false)
-        return "removed";
-      throw new TaskcoreCloudConnectorError(
-        "Taskcore Cloud connector returned an invalid instance status",
-        "CONNECTOR_BAD_RESPONSE",
-      );
+      return (await instanceStatus()).status;
     },
+    async getConfirmedInstanceStatus(): Promise<"active" | "suspended" | "removed" | "unknown_instance"> {
+      const { status, confirmed } = await instanceStatus();
+      return status === "removed" && !confirmed ? "unknown_instance" : status;
+    },
+    readCapabilities,
     async getCapabilities(): Promise<TaskcoreCloudConnectorProfileId[]> {
-      let response: ConnectorResponse;
-      try {
-        response = await call("status", {
-          subject: "instance-capabilities",
-          companyId: "instance-capabilities",
-        });
-      } catch {
-        return [];
-      }
-      if (
-        response.active !== true ||
-        response.status !== "active" ||
-        !Array.isArray(response.profiles)
-      )
-        return [];
-      return [
-        ...new Set(
-          response.profiles.flatMap((value) =>
-            typeof value === "string" &&
-            isTaskcoreCloudConnectorProfileId(value)
-              ? [value]
-              : [],
-          ),
-        ),
-      ];
+      return (await readCapabilities()).profiles;
     },
-    async startAuthorization(values: {
-      subject: string;
-      companyId: string;
-      profile?: TaskcoreCloudConnectorProfileId;
-      returnUri: string;
-      returnState: string;
-    }) {
+    async getSlackManagerAppId(): Promise<string | null> {
+      const response = await call("status", { subject: "instance-capabilities", companyId: "instance-capabilities" });
+      const manager = response.slackManager;
+      if (response.active !== true || response.status !== "active" || !Array.isArray(response.profiles) || !response.profiles.includes("slack.manager")
+        || !manager || typeof manager !== "object" || !("appId" in manager) || typeof manager.appId !== "string" || !/^A[A-Z0-9]+$/.test(manager.appId)) return null;
+      return manager.appId;
+    },
+    async startAuthorization(values: { subject: string; companyId: string; profile?: TaskcoreCloudConnectorProfileId; scopes?: string[]; returnUri: string; returnState: string }) {
       const profile = values.profile ?? "gmail.draft";
+      if (!taskcoreCloudConnectorConsentAllowed(profile)) {
+        throw new TaskcoreCloudConnectorError("This permission set is not offered through Taskcore's Google app", "CONNECTOR_CONFIG_INVALID");
+      }
       const response = await call("session", { ...values, profile });
-      if (
-        typeof response.confirmationUrl !== "string" ||
-        typeof response.expiresAt !== "string"
-      ) {
-        throw new TaskcoreCloudConnectorError(
-          "Taskcore Cloud connector returned an invalid session",
-          "CONNECTOR_BAD_RESPONSE",
-        );
+      if (typeof response.confirmationUrl !== "string" || typeof response.expiresAt !== "string") {
+        throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid session", "CONNECTOR_BAD_RESPONSE");
       }
       let confirmationUrl: URL;
       try {
         confirmationUrl = new URL(response.confirmationUrl);
       } catch {
-        throw new TaskcoreCloudConnectorError(
-          "Taskcore Cloud connector returned an invalid confirmation URL",
-          "CONNECTOR_BAD_RESPONSE",
-        );
+        throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid confirmation URL", "CONNECTOR_BAD_RESPONSE");
       }
       const expectedBroker = new URL(config.baseUrl);
       if (
-        confirmationUrl.origin !== expectedBroker.origin ||
-        confirmationUrl.pathname !== "/connections/confirm" ||
-        confirmationUrl.username ||
-        confirmationUrl.password ||
-        confirmationUrl.hash
+        confirmationUrl.origin !== expectedBroker.origin
+        || confirmationUrl.pathname !== "/connections/confirm"
+        || confirmationUrl.username
+        || confirmationUrl.password
+        || confirmationUrl.hash
       ) {
-        throw new TaskcoreCloudConnectorError(
-          "Taskcore Cloud connector returned an invalid confirmation URL",
-          "CONNECTOR_BAD_RESPONSE",
-        );
+        throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid confirmation URL", "CONNECTOR_BAD_RESPONSE");
       }
       let authorizationUrl: URL | undefined;
       if (response.authorizationUrl !== undefined) {
         if (typeof response.authorizationUrl !== "string") {
-          throw new TaskcoreCloudConnectorError(
-            "Taskcore Cloud connector returned an invalid provider URL",
-            "CONNECTOR_BAD_RESPONSE",
-          );
+          throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid provider URL", "CONNECTOR_BAD_RESPONSE");
         }
         try {
           authorizationUrl = new URL(response.authorizationUrl);
         } catch {
-          throw new TaskcoreCloudConnectorError(
-            "Taskcore Cloud connector returned an invalid provider URL",
-            "CONNECTOR_BAD_RESPONSE",
-          );
+          throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid provider URL", "CONNECTOR_BAD_RESPONSE");
         }
         if (
-          authorizationUrl.protocol !== "https:" ||
-          authorizationUrl.username ||
-          authorizationUrl.password ||
-          authorizationUrl.hash ||
-          !isExpectedProviderAuthorizationUrl(profile, authorizationUrl)
+          authorizationUrl.protocol !== "https:"
+          || authorizationUrl.username
+          || authorizationUrl.password
+          || authorizationUrl.hash
+          || !isExpectedProviderAuthorizationUrl(profile, authorizationUrl)
         ) {
-          throw new TaskcoreCloudConnectorError(
-            "Taskcore Cloud connector returned an invalid provider URL",
-            "CONNECTOR_BAD_RESPONSE",
-          );
+          throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid provider URL", "CONNECTOR_BAD_RESPONSE");
         }
       }
       const handoff = parseCloudHandoff(response.handoff);
       return {
-        authorizationUrl:
-          authorizationUrl?.toString() ?? confirmationUrl.toString(),
+        authorizationUrl: authorizationUrl?.toString() ?? confirmationUrl.toString(),
         expiresAt: response.expiresAt,
         ...(handoff ? { handoff } : {}),
       };
     },
-    async claim(values: {
-      subject: string;
-      companyId: string;
-      profile?: TaskcoreCloudConnectorProfileId;
-      claimId: string;
-      redemptionId: string;
-    }) {
+    async claim(values: { subject: string; companyId: string; profile?: TaskcoreCloudConnectorProfileId; scopes?: string[]; claimId: string; redemptionId: string }) {
       const profile = values.profile ?? "gmail.draft";
-      return openCredentials(
-        await call("claim", { ...values, profile }),
-        sealPurpose("initial", profile),
-        values.subject,
-        values.companyId,
-        profile,
-      );
+      return openCredentials(await call("claim", { ...values, profile }), sealPurpose("initial", profile), values.subject, values.companyId, profile, values.scopes);
     },
-    async refresh(values: {
-      subject: string;
-      companyId: string;
-      profile?: TaskcoreCloudConnectorProfileId;
-      refreshToken: string;
-    }) {
+    async refresh(values: { subject: string; companyId: string; profile?: TaskcoreCloudConnectorProfileId; refreshToken: string }) {
       const profile = values.profile ?? "gmail.draft";
       return openCredentials(
-        await call(
-          "refresh",
-          { ...values, profile },
-          { field: "refreshToken", value: values.refreshToken },
-        ),
+        await call("refresh", { ...values, profile }, { field: "refreshToken", value: values.refreshToken }),
         sealPurpose("access", profile),
         values.subject,
         values.companyId,
         profile,
       );
     },
-    async revoke(values: {
-      subject: string;
-      companyId: string;
-      profile?: TaskcoreCloudConnectorProfileId;
-      token: string;
-    }) {
-      await call(
-        "revoke",
-        { ...values, profile: values.profile ?? "gmail.draft" },
-        { field: "token", value: values.token },
-      );
+    async revoke(values: { subject: string; companyId: string; profile?: TaskcoreCloudConnectorProfileId; token: string; timeoutMs?: number }): Promise<{ outcome?: TaskcoreCloudGrantRevocationOutcome }> {
+      const { timeoutMs, ...claims } = values;
+      const response = await call("revoke", { ...claims, profile: claims.profile ?? "gmail.draft" }, { field: "token", value: claims.token }, timeoutMs);
+      const outcome = (response as ConnectorResponse & { outcome?: unknown }).outcome;
+      return typeof outcome === "string" && (TASKCORE_CLOUD_GRANT_REVOCATION_OUTCOMES as readonly string[]).includes(outcome)
+        ? { outcome: outcome as TaskcoreCloudGrantRevocationOutcome }
+        : {};
     },
     async setWebhookBinding(values: {
       subject: string;
@@ -694,126 +713,136 @@ export function createTaskcoreCloudConnector(input: {
         active: values.active,
         ...(values.active ? { accessToken: values.accessToken } : {}),
       });
-      await call(
-        "webhook-bind",
-        { ...values, profile: "github.code" },
-        { field: "binding", value: binding },
-      );
+      await call("webhook-bind", { ...values, profile: "github.code" }, { field: "binding", value: binding });
     },
-    async leaseEvents(values: { subject: string; companyId: string }): Promise<{
-      leaseId: string;
-      events: SealedConnectorEvents["events"];
-    } | null> {
+    async leaseEvents(values: { subject: string; companyId: string; eventWakeVersion?: 0 | 1 }): Promise<{ leaseId: string; events: SealedConnectorEvents["events"]; failedEventIds?: string[] } | null> {
       const response = await call("event-lease", values);
-      if (Array.isArray(response.events) && response.events.length === 0)
-        return null;
+      eventWakeVersion = response.eventWakeVersion === 1 && values.eventWakeVersion !== 0 ? 1 : null;
+      if (Array.isArray(response.events) && response.events.length === 0) return null;
       if (typeof response.leaseId !== "string") {
-        throw new TaskcoreCloudConnectorError(
-          "Taskcore Cloud connector returned an invalid event lease",
-          "CONNECTOR_BAD_RESPONSE",
-        );
+        throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid event lease", "CONNECTOR_BAD_RESPONSE");
       }
-      const envelope = parseEnvelope(
-        response.sealed,
-        "events",
-        "github",
-        "github.code",
-      );
-      const opened = unsealEvents(
-        envelope,
-        sealKey,
-        config.instanceId,
-        config.environment,
-      );
+      const envelope = parseEnvelope(response.sealed, "events", "github", "github.code");
+      const opened = unsealEvents(envelope, sealKey, config.instanceId, config.environment);
       if (opened.leaseId !== response.leaseId) {
-        throw new TaskcoreCloudConnectorError(
-          "Taskcore Cloud connector event lease did not match",
-          "CONNECTOR_BINDING_MISMATCH",
-        );
+        throw new TaskcoreCloudConnectorError("Taskcore Cloud connector event lease did not match", "CONNECTOR_BINDING_MISMATCH");
       }
-      return { leaseId: opened.leaseId, events: opened.events };
+      const events: SealedConnectorEvents["events"] = [];
+      const failedEventIds: string[] = [];
+      for (const event of opened.events) {
+        const packet = event.payload.githubApp;
+        try {
+          if (isRecord(packet) && packet.sealed !== undefined) {
+            const sealed = parseEnvelope(packet.sealed, "events", "github", "github.bot");
+            const delivery = decryptEnvelope(sealed, sealKey, config.instanceId, config.environment, "github", "github.bot", []) as Record<string, unknown>;
+            if (!isRecord(delivery) || delivery.v !== 1 || delivery.instanceId !== config.instanceId || delivery.environment !== config.environment
+              || delivery.registrationId !== packet.registrationId) throw badEnvelope();
+            event.payload = { githubApp: delivery };
+          }
+          if (event.provider === "slack") {
+            if (event.payload.slackCallback !== undefined) {
+              const packet = event.payload.slackCallback;
+              if (!isRecord(packet) || typeof packet.bindingId !== "string" || packet.sealed === undefined) throw badEnvelope();
+              const sealed = parseEnvelope(packet.sealed, "events", "slack", "slack.callbacks.v1");
+              const delivery = decryptEnvelope(sealed, sealKey, config.instanceId, config.environment, "slack", "slack.callbacks.v1", []);
+              if (!isRecord(delivery) || delivery.version !== 1 || delivery.instanceId !== config.instanceId || delivery.environment !== config.environment
+                || delivery.bindingId !== packet.bindingId || delivery.acceptedAt !== event.createdAt || delivery.lane !== event.event
+                || !["command", "action"].includes(String(delivery.lane))) throw badEnvelope();
+              event.payload = { slackCallback: delivery };
+            } else if (event.payload.slackFormOpen !== undefined) {
+              const packet = event.payload.slackFormOpen;
+              if (!isRecord(packet) || typeof packet.operationId !== "string" || packet.bindingId !== `slack-form-open:${packet.operationId}`) throw badEnvelope();
+              const sealed = parseEnvelope(packet.sealed, "events", "slack", "slack.form-open.v1");
+              const delivery = decryptEnvelope(sealed, sealKey, config.instanceId, config.environment, "slack", "slack.form-open.v1", []);
+              if (!isRecord(delivery) || delivery.version !== 1 || delivery.instanceId !== config.instanceId || delivery.environment !== config.environment
+                || !isRecord(delivery.operation) || delivery.operation.id !== packet.operationId || delivery.acceptedAt !== event.createdAt) throw badEnvelope();
+              event.payload = { slackFormOpen: delivery };
+            } else {
+            const packet = event.payload.slackEvent;
+            if (!isRecord(packet) || typeof packet.bindingId !== "string" || packet.sealed === undefined) throw badEnvelope();
+            const sealed = parseEnvelope(packet.sealed, "events", "slack", "slack.events.v1");
+            const delivery = decryptEnvelope(sealed, sealKey, config.instanceId, config.environment, "slack", "slack.events.v1", []);
+            if (!isRecord(delivery) || delivery.version !== 1 || delivery.instanceId !== config.instanceId
+              || delivery.environment !== config.environment || delivery.bindingId !== packet.bindingId
+              || delivery.acceptedAt !== event.createdAt) throw badEnvelope();
+            event.payload = { slackEvent: delivery };
+            }
+          }
+          events.push(event);
+        } catch {
+          failedEventIds.push(event.id);
+        }
+      }
+      return { leaseId: opened.leaseId, events, ...(failedEventIds.length ? { failedEventIds } : {}) };
     },
-    async acknowledgeEvents(values: {
-      subject: string;
-      companyId: string;
-      leaseId: string;
-      deliveryIds: string[];
-    }): Promise<number> {
-      const acknowledgement = JSON.stringify({
-        leaseId: values.leaseId,
-        deliveryIds: values.deliveryIds,
+    async acknowledgeEventsWithReceipts(values: { subject: string; companyId: string; leaseId: string; deliveryIds: string[] }): Promise<{ acknowledged: number; formReceipts: { deliveryId: string; receiptJws: string }[] }> {
+      const response = await call("event-ack", values, { field: "acknowledgement", value: JSON.stringify({ leaseId: values.leaseId, deliveryIds: values.deliveryIds }) });
+      if (typeof response.acknowledged !== "number" || !Number.isSafeInteger(response.acknowledged) || response.acknowledged < 0
+        || !Array.isArray(response.formReceipts) || response.formReceipts.length > 50) throw badEnvelope();
+      const seen = new Set<string>();
+      const formReceipts = response.formReceipts.map((value: unknown) => {
+        if (!isRecord(value) || Object.keys(value).sort().join() !== "deliveryId,receiptJws" || typeof value.deliveryId !== "string"
+          || !/^slack_form_[a-f0-9]{64}$/.test(value.deliveryId) || !values.deliveryIds.includes(value.deliveryId) || seen.has(value.deliveryId)
+          || typeof value.receiptJws !== "string" || Buffer.byteLength(value.receiptJws, "ascii") > 12000) throw badEnvelope();
+        seen.add(value.deliveryId); return { deliveryId: value.deliveryId, receiptJws: value.receiptJws };
       });
-      const response = await call("event-ack", values, {
-        field: "acknowledgement",
-        value: acknowledgement,
-      });
+      if (values.deliveryIds.filter(id => /^slack_form_[a-f0-9]{64}$/.test(id)).some(id => !seen.has(id))) throw badEnvelope();
+      return { acknowledged: response.acknowledged, formReceipts };
+    },
+    async acknowledgeEvents(values: { subject: string; companyId: string; leaseId: string; deliveryIds: string[] }): Promise<number> {
+      const acknowledgement = JSON.stringify({ leaseId: values.leaseId, deliveryIds: values.deliveryIds });
+      const response = await call("event-ack", values, { field: "acknowledgement", value: acknowledgement });
       const acknowledged = response.acknowledged;
-      if (
-        typeof acknowledged !== "number" ||
-        !Number.isSafeInteger(acknowledged) ||
-        acknowledged < 0
-      ) {
-        throw new TaskcoreCloudConnectorError(
-          "Taskcore Cloud connector returned an invalid acknowledgement",
-          "CONNECTOR_BAD_RESPONSE",
-        );
+      if (typeof acknowledged !== "number" || !Number.isSafeInteger(acknowledged) || acknowledged < 0) {
+        throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid acknowledgement", "CONNECTOR_BAD_RESPONSE");
       }
       return acknowledged;
     },
   };
 }
 
-function parseCloudHandoff(
-  value: unknown,
-): { kind: "taskcore_cloud"; session: string } | undefined {
+function parseCloudHandoff(value: unknown): { kind: "taskcore_cloud"; session: string } | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new TaskcoreCloudConnectorError(
-      "Taskcore Cloud connector returned an invalid handoff",
-      "CONNECTOR_BAD_RESPONSE",
-    );
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid handoff", "CONNECTOR_BAD_RESPONSE");
   }
   const record = value as Record<string, unknown>;
   const session = record.session;
   if (
-    record.kind !== "tenant_background" ||
-    typeof session !== "string" ||
-    session.length < 16 ||
-    session.length > 512 ||
-    !/^[A-Za-z0-9_-]+$/.test(session)
+    record.kind !== "tenant_background"
+    || typeof session !== "string"
+    || session.length < 16
+    || session.length > 512
+    || !/^[A-Za-z0-9_-]+$/.test(session)
   ) {
-    throw new TaskcoreCloudConnectorError(
-      "Taskcore Cloud connector returned an invalid handoff",
-      "CONNECTOR_BAD_RESPONSE",
-    );
+    throw new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid handoff", "CONNECTOR_BAD_RESPONSE");
   }
   return { kind: "taskcore_cloud", session };
 }
 
-export type TaskcoreCloudConnector = ReturnType<
-  typeof createTaskcoreCloudConnector
->;
+export type TaskcoreCloudConnector = Omit<ReturnType<typeof createTaskcoreCloudConnector>, "instanceIdentity" | "slackFormOperation" | "readCapabilities"> & {
+  readCapabilities?: ReturnType<typeof createTaskcoreCloudConnector>["readCapabilities"];
+  instanceIdentity?: () => Readonly<{ instanceId: string; environment: TaskcoreCloudConnectorEnvironment }>;
+  slackFormOperation?: ReturnType<typeof createTaskcoreCloudConnector>["slackFormOperation"];
+};
 export type TaskcoreCloudGoogleWorkspaceConnector = TaskcoreCloudConnector;
 
 /** Accept persisted Taskcore ID-era records while all new records use the Cloud strategy. */
 export function isTaskcoreCloudConnectorStrategy(value: unknown): boolean {
-  return (
-    value === "taskcore_cloud_connector" || value === "taskcore_id_connector"
-  );
+  return value === "taskcore_cloud_connector" || value === "taskcore_id_connector";
 }
 
 /** Use the same signed instance profiles for catalog display and setup validation. */
 export function appWithTaskcoreCloudConnectorAvailability(
   app: AppDefinition,
   profiles: readonly string[],
+  cloudHosted: boolean,
 ): AppDefinition {
   const enabledProfiles = new Set(profiles);
-  const methods = app.methods.filter(
-    (method) =>
-      !isTaskcoreCloudConnectorStrategy(method.oauthStrategy) ||
-      Boolean(
-        method.connectorProfile && enabledProfiles.has(method.connectorProfile),
-      ),
+  const methods = appDefinitionForDeployment(app, { cloudHosted }).methods.filter((method) =>
+    !isTaskcoreCloudConnectorStrategy(method.oauthStrategy)
+    || Boolean(method.connectorProfile && enabledProfiles.has(method.connectorProfile)
+      && taskcoreCloudConnectorConsentAllowed(method.connectorProfile))
   );
   return {
     ...app,
@@ -821,23 +850,25 @@ export function appWithTaskcoreCloudConnectorAvailability(
     ownershipAvailability: {
       ...DEFAULT_OWNERSHIP_AVAILABILITY,
       ...app.ownershipAvailability,
-      platform_shared: methods.some((method) =>
-        isTaskcoreCloudConnectorStrategy(method.oauthStrategy),
-      ),
+      platform_shared: methods.some((method) => isTaskcoreCloudConnectorStrategy(method.oauthStrategy)),
     },
   };
 }
 
-let capabilityCache: {
-  key: string;
-  expiresAt: number;
-  profiles: TaskcoreCloudConnectorProfileId[];
-} | null = null;
+export function taskcoreCloudConnectorConsentAllowed(profile: string): boolean {
+  return !isGoogleWorkspaceConnectorProfileId(profile) || googleWorkspaceProfileWithinSubmittedScopes(profile);
+}
+
+let capabilityCache: { key: string; expiresAt: number; profiles: TaskcoreCloudConnectorProfileId[] } | null = null;
 let capabilityCacheGeneration = 0;
+const UNCONFIRMED_CAPABILITIES_TTL_MS = 5_000;
 
 export function invalidateTaskcoreCloudConnectorCapabilities(): void {
   capabilityCacheGeneration += 1;
   capabilityCache = null;
+  savedAnswerGeneration += 1;
+  lastKnownCapabilities.clear();
+  lastKnownInstanceStatus.clear();
 }
 
 export async function taskcoreCloudConnectorCapabilitiesFromEnv(
@@ -855,14 +886,16 @@ export async function taskcoreCloudConnectorCapabilitiesFromEnv(
     throw error;
   }
   if (!config) return [];
-  const key = `${config.baseUrl}|${config.instanceId}|${config.environment}`;
-  if (capabilityCache?.key === key && capabilityCache.expiresAt > Date.now())
-    return capabilityCache.profiles;
+  const key = connectorConfigKey(config);
+  if (capabilityCache?.key === key && capabilityCache.expiresAt > Date.now()) return capabilityCache.profiles;
   const generation = capabilityCacheGeneration;
   const connector = createTaskcoreCloudConnector({ config });
-  const profiles = await connector.getCapabilities();
+  const { profiles, confirmed } = await connector.readCapabilities();
+  // An unanswered check keeps its fallback only briefly, so the next gallery
+  // read soon asks Cloud again without sending one request per read to a
+  // broker that is already failing.
   if (generation === capabilityCacheGeneration) {
-    capabilityCache = { key, expiresAt: Date.now() + 60_000, profiles };
+    capabilityCache = { key, expiresAt: Date.now() + (confirmed ? 60_000 : UNCONFIRMED_CAPABILITIES_TTL_MS), profiles };
   }
   return profiles;
 }
@@ -880,27 +913,18 @@ function privateKey(value: string, curve: "ed25519" | "x25519"): KeyObject {
       parsed = createPrivateKey(value);
     } else {
       const raw = Buffer.from(value, "base64url");
-      parsed =
-        raw.length === RAW_PRIVATE_KEY_BYTES
-          ? createPrivateKey({
-              key: Buffer.concat([
-                curve === "ed25519"
-                  ? ED25519_PKCS8_PREFIX
-                  : X25519_PKCS8_PREFIX,
-                raw,
-              ]),
-              format: "der",
-              type: "pkcs8",
-            })
-          : createPrivateKey({ key: raw, format: "der", type: "pkcs8" });
+      parsed = raw.length === RAW_PRIVATE_KEY_BYTES
+        ? createPrivateKey({
+        key: Buffer.concat([curve === "ed25519" ? ED25519_PKCS8_PREFIX : X25519_PKCS8_PREFIX, raw]),
+        format: "der",
+        type: "pkcs8",
+        })
+        : createPrivateKey({ key: raw, format: "der", type: "pkcs8" });
     }
     if (parsed.asymmetricKeyType !== curve) throw new Error("wrong key type");
     return parsed;
   } catch {
-    throw new TaskcoreCloudConnectorError(
-      `Taskcore Cloud ${curve} private key is invalid`,
-      "CONNECTOR_CONFIG_INVALID",
-    );
+    throw new TaskcoreCloudConnectorError(`Taskcore Cloud ${curve} private key is invalid`, "CONNECTOR_CONFIG_INVALID");
   }
 }
 
@@ -908,21 +932,13 @@ function parseEnvelope(
   value: unknown,
   purpose: SealedEnvelope["purpose"],
   provider: TaskcoreCloudConnectorProvider,
-  profile: TaskcoreCloudConnectorProfileId,
+  profile: SealedEnvelopeProfileId,
 ): SealedEnvelope {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw badEnvelope();
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw badEnvelope();
   const candidate = value as Partial<SealedEnvelope>;
-  if (
-    candidate.v !== 1 ||
-    candidate.alg !== SEAL_ALGORITHM ||
-    candidate.purpose !== purpose ||
-    candidate.provider !== provider ||
-    candidate.profile !== profile ||
-    typeof candidate.epk !== "string" ||
-    typeof candidate.iv !== "string" ||
-    typeof candidate.ct !== "string"
-  ) {
+  if (candidate.v !== 1 || candidate.alg !== SEAL_ALGORITHM || candidate.purpose !== purpose
+    || candidate.provider !== provider || candidate.profile !== profile
+    || typeof candidate.epk !== "string" || typeof candidate.iv !== "string" || typeof candidate.ct !== "string") {
     throw badEnvelope();
   }
   return candidate as SealedEnvelope;
@@ -938,45 +954,17 @@ function unseal(
   scopes: readonly string[],
 ): SealedConnectorCredentials {
   try {
-    const parsed = decryptEnvelope(
-      envelope,
-      recipientPrivateKey,
-      instanceId,
-      environment,
-      provider,
-      profile,
-      scopes,
-    ) as Partial<SealedConnectorCredentials>;
-    if (
-      parsed.v !== 1 ||
-      typeof parsed.accessToken !== "string" ||
-      parsed.accessToken.length === 0 ||
-      !(
-        parsed.refreshToken === null || typeof parsed.refreshToken === "string"
-      ) ||
-      typeof parsed.tokenType !== "string" ||
-      !(
-        parsed.accessTokenExpiresAt === null ||
-        typeof parsed.accessTokenExpiresAt === "string"
-      ) ||
-      !(
-        parsed.refreshTokenExpiresAt === null ||
-        typeof parsed.refreshTokenExpiresAt === "string"
-      ) ||
-      !Array.isArray(parsed.scopes) ||
-      !parsed.scopes.every((scope) => typeof scope === "string") ||
-      typeof parsed.subject !== "string" ||
-      typeof parsed.companyId !== "string" ||
-      typeof parsed.instanceId !== "string" ||
-      typeof parsed.environment !== "string" ||
-      !(
-        parsed.appSlug === undefined ||
-        (typeof parsed.appSlug === "string" &&
-          /^[a-z0-9-]{1,100}$/.test(parsed.appSlug))
-      ) ||
-      parsed.provider !== provider ||
-      parsed.profile !== profile
-    ) {
+    const parsed = decryptEnvelope(envelope, recipientPrivateKey, instanceId, environment, provider, profile, scopes) as Partial<SealedConnectorCredentials>;
+    if (parsed.v !== 1 || typeof parsed.accessToken !== "string" || parsed.accessToken.length === 0
+      || !(parsed.refreshToken === null || typeof parsed.refreshToken === "string")
+      || typeof parsed.tokenType !== "string"
+      || !(parsed.accessTokenExpiresAt === null || typeof parsed.accessTokenExpiresAt === "string")
+      || !(parsed.refreshTokenExpiresAt === null || typeof parsed.refreshTokenExpiresAt === "string")
+      || !Array.isArray(parsed.scopes) || !parsed.scopes.every((scope) => typeof scope === "string")
+      || typeof parsed.subject !== "string" || typeof parsed.companyId !== "string"
+      || typeof parsed.instanceId !== "string" || typeof parsed.environment !== "string"
+      || !(parsed.appSlug === undefined || (typeof parsed.appSlug === "string" && /^[a-z0-9-]{1,100}$/.test(parsed.appSlug)))
+      || parsed.provider !== provider || parsed.profile !== profile) {
       throw badEnvelope();
     }
     return parsed as SealedConnectorCredentials;
@@ -993,34 +981,13 @@ function unsealEvents(
   environment: TaskcoreCloudConnectorEnvironment,
 ): SealedConnectorEvents {
   try {
-    const parsed = decryptEnvelope(
-      envelope,
-      recipientPrivateKey,
-      instanceId,
-      environment,
-      "github",
-      "github.code",
-      [],
-    ) as Partial<SealedConnectorEvents>;
-    if (
-      parsed.v !== 1 ||
-      parsed.instanceId !== instanceId ||
-      parsed.environment !== environment ||
-      typeof parsed.leaseId !== "string" ||
-      !Array.isArray(parsed.events)
-    )
-      throw badEnvelope();
+    const parsed = decryptEnvelope(envelope, recipientPrivateKey, instanceId, environment, "github", "github.code", []) as Partial<SealedConnectorEvents>;
+    if (parsed.v !== 1 || parsed.instanceId !== instanceId || parsed.environment !== environment
+      || typeof parsed.leaseId !== "string" || !Array.isArray(parsed.events)) throw badEnvelope();
     for (const event of parsed.events) {
-      if (
-        !isRecord(event) ||
-        typeof event.id !== "string" ||
-        event.provider !== "github" ||
-        typeof event.event !== "string" ||
-        !isRecord(event.payload) ||
-        !Array.isArray(event.bindingIds) ||
-        !event.bindingIds.every((id) => typeof id === "string")
-      )
-        throw badEnvelope();
+      if (!isRecord(event) || typeof event.id !== "string" || !["github", "slack"].includes(event.provider)
+        || typeof event.event !== "string" || !isRecord(event.payload) || !Array.isArray(event.bindingIds)
+        || !event.bindingIds.every((id) => typeof id === "string")) throw badEnvelope();
     }
     return parsed as SealedConnectorEvents;
   } catch (error) {
@@ -1035,7 +1002,7 @@ function decryptEnvelope(
   instanceId: string,
   environment: string,
   provider: TaskcoreCloudConnectorProvider,
-  profile: TaskcoreCloudConnectorProfileId,
+  profile: SealedEnvelopeProfileId,
   scopes: readonly string[],
 ): unknown {
   const ephemeralRaw = Buffer.from(envelope.epk, "base64url");
@@ -1045,44 +1012,34 @@ function decryptEnvelope(
     format: "der",
     type: "spki",
   });
-  const recipientJwk = createPublicKey(recipientPrivateKey).export({
-    format: "jwk",
-  }) as { x?: string };
+  const recipientJwk = createPublicKey(recipientPrivateKey).export({ format: "jwk" }) as { x?: string };
   if (!recipientJwk.x) throw badEnvelope();
   const recipientRaw = Buffer.from(recipientJwk.x, "base64url");
-  if (envelope.provider !== provider || envelope.profile !== profile)
-    throw badEnvelope();
-  const aad = Buffer.from(
-    [
-      1,
-      SEAL_ALGORITHM,
-      envelope.purpose,
-      instanceId,
-      environment,
-      provider,
-      profile,
-      [...scopes].sort().join(" "),
-    ].join("\n"),
-    "utf8",
-  );
-  const key = Buffer.from(
-    hkdfSync(
-      "sha256",
-      diffieHellman({
-        privateKey: recipientPrivateKey,
-        publicKey: ephemeralKey,
-      }),
-      Buffer.concat([ephemeralRaw, recipientRaw]),
-      aad,
-      32,
-    ),
-  );
+  if (envelope.provider !== provider || envelope.profile !== profile) throw badEnvelope();
+  const aad = Buffer.from([
+    1,
+    SEAL_ALGORITHM,
+    envelope.purpose,
+    instanceId,
+    environment,
+    provider,
+    profile,
+    [...scopes].sort().join(" "),
+  ].join("\n"), "utf8");
+  const key = Buffer.from(hkdfSync(
+    "sha256",
+    diffieHellman({ privateKey: recipientPrivateKey, publicKey: ephemeralKey }),
+    Buffer.concat([ephemeralRaw, recipientRaw]),
+    // The combined profile's scope binding exceeds Node's 1024-byte HKDF-info
+    // limit. Its new wire contract hashes that binding; legacy profiles retain
+    // their original derivation. GCM still authenticates the complete AAD.
+    provider === "google" && profile === "workspace.all" ? createHash("sha256").update(aad).digest() : aad,
+    32,
+  ));
   const iv = Buffer.from(envelope.iv, "base64url");
   const combined = Buffer.from(envelope.ct, "base64url");
   if (iv.length !== 12 || combined.length <= AES_TAG_BYTES) throw badEnvelope();
-  const decipher = createDecipheriv("aes-256-gcm", key, iv, {
-    authTagLength: AES_TAG_BYTES,
-  });
+  const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: AES_TAG_BYTES });
   decipher.setAAD(aad);
   decipher.setAuthTag(combined.subarray(-AES_TAG_BYTES));
   const plaintext = Buffer.concat([
@@ -1093,10 +1050,7 @@ function decryptEnvelope(
 }
 
 function badEnvelope() {
-  return new TaskcoreCloudConnectorError(
-    "Taskcore Cloud connector returned an invalid sealed credential",
-    "CONNECTOR_BAD_RESPONSE",
-  );
+  return new TaskcoreCloudConnectorError("Taskcore Cloud connector returned an invalid sealed credential", "CONNECTOR_BAD_RESPONSE");
 }
 
 function sealPurpose(
@@ -1110,51 +1064,35 @@ function connectorProfileDefinition(profile: TaskcoreCloudConnectorProfileId): {
   provider: TaskcoreCloudConnectorProvider;
   scopes: readonly string[];
 } {
+  if (profile === "tailscale.tailnet") return { provider: "tailscale", scopes: ["auth_keys:create:once"] };
+  if (profile === "slack.manager") return { provider: "slack", scopes: SLACK_MANAGER_SCOPES };
+  if (profile === "github.bot") return { provider: "github", scopes: [] };
   if (isAsanaConnectorProfileId(profile)) {
     return { provider: "asana", scopes: ASANA_CONNECTOR_SCOPES };
   }
   if (isGitHubConnectorProfileId(profile)) {
-    return {
-      provider: "github",
-      scopes: GITHUB_CONNECTOR_PROFILES[profile].scopes,
-    };
+    return { provider: "github", scopes: GITHUB_CONNECTOR_PROFILES[profile].scopes };
   }
-  return {
-    provider: "google",
-    scopes: GOOGLE_WORKSPACE_CONNECTOR_PROFILES[profile].scopes,
-  };
+  return { provider: "google", scopes: GOOGLE_WORKSPACE_CONNECTOR_PROFILES[profile].scopes };
 }
 
 function isExpectedProviderAuthorizationUrl(
   profile: TaskcoreCloudConnectorProfileId,
   url: URL,
 ): boolean {
+  if (profile === "tailscale.tailnet") return url.origin === "https://login.tailscale.com" && url.pathname === "/a/oauth_authorize";
+  if (profile === "slack.manager") return url.origin === "https://slack.com" && url.pathname === "/oauth/v2/authorize";
   if (isAsanaConnectorProfileId(profile)) {
-    return (
-      url.origin === "https://app.asana.com" &&
-      url.pathname === "/-/oauth_authorize"
-    );
+    return url.origin === "https://app.asana.com" && url.pathname === "/-/oauth_authorize";
   }
   if (isGitHubConnectorProfileId(profile)) {
-    return (
-      url.origin === "https://github.com" &&
-      url.pathname === "/login/oauth/authorize"
-    );
+    return url.origin === "https://github.com" && url.pathname === "/login/oauth/authorize";
   }
-  return (
-    url.origin === "https://accounts.google.com" &&
-    url.pathname === "/o/oauth2/v2/auth"
-  );
+  return url.origin === "https://accounts.google.com" && url.pathname === "/o/oauth2/v2/auth";
 }
 
-function isTaskcoreCloudConnectorProfileId(
-  value: string,
-): value is TaskcoreCloudConnectorProfileId {
-  return (
-    isGoogleWorkspaceConnectorProfileId(value) ||
-    isGitHubConnectorProfileId(value) ||
-    isAsanaConnectorProfileId(value)
-  );
+function isTaskcoreCloudConnectorProfileId(value: string): value is TaskcoreCloudConnectorProfileId {
+  return value === "tailscale.tailnet" || value === "slack.manager" || isGoogleWorkspaceConnectorProfileId(value) || isGitHubConnectorProfileId(value) || isAsanaConnectorProfileId(value);
 }
 
 async function sha256Base64Url(value: string): Promise<string> {
@@ -1166,12 +1104,10 @@ function base64Url(value: string): string {
 }
 
 function sameStringSet(value: unknown, expected: readonly string[]): boolean {
-  return (
-    Array.isArray(value) &&
-    value.every((item) => typeof item === "string") &&
-    value.length === expected.length &&
-    expected.every((item) => value.includes(item))
-  );
+  return Array.isArray(value)
+    && value.every((item) => typeof item === "string")
+    && value.length === expected.length
+    && expected.every((item) => value.includes(item));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1179,10 +1115,5 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isLoopback(hostname: string): boolean {
-  return (
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]"
-  );
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 }
