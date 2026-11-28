@@ -14,9 +14,7 @@ export const DRAFT_DEBOUNCE_MS = 800;
 // Chat drafts and uncertain submissions belong to this browser tab. Sharing a
 // submission fence across tabs prevents intentional concurrent conversation turns.
 function draftStorage(draftKey: string): Storage {
-  return draftKey.startsWith("taskcore:agent-chat-draft:")
-    ? sessionStorage
-    : localStorage;
+  return draftKey.startsWith("taskcore:agent-chat-draft:") ? sessionStorage : localStorage;
 }
 
 export function loadDraft(draftKey: string): string {
@@ -37,30 +35,15 @@ export function loadDraftIfAvailable(draftKey: string): string | null {
 export function loadDraftRecoveryKey(draftKey: string): string | null {
   const key = `taskcore:agent-chat-draft:recovered:${draftKey}`;
   try {
-    return sessionStorage.getItem(`${key}:recovery:v1`) === draftKey
-      ? key
-      : null;
-  } catch {
-    return null;
-  }
+    return sessionStorage.getItem(`${key}:recovery:v1`) === draftKey ? key : null;
+  } catch { return null; }
 }
 
-export function preserveDraftInTab(
-  draftKey: string,
-  body: string,
-  attachments: unknown,
-): { key: string; persisted: boolean } {
+export function preserveDraftInTab(draftKey: string, body: string, attachments: unknown): { key: string; persisted: boolean } {
   const key = `taskcore:agent-chat-draft:recovered:${draftKey}`;
   try {
     sessionStorage.setItem(key, body);
-    sessionStorage.setItem(
-      `${key}:attachments:v1`,
-      JSON.stringify({
-        version: 1,
-        draftKey: key,
-        attachments: draftAttachments(attachments),
-      }),
-    );
+    sessionStorage.setItem(`${key}:attachments:v1`, JSON.stringify({ version: 1, draftKey: key, attachments: draftAttachments(attachments) }));
     sessionStorage.setItem(`${key}:recovery:v1`, draftKey);
     return { key, persisted: true };
   } catch {
@@ -72,11 +55,7 @@ function syncDraftRecoveryMarker(draftKey: string) {
   const prefix = "taskcore:agent-chat-draft:recovered:";
   if (!draftKey.startsWith(prefix)) return;
   const marker = `${draftKey}:recovery:v1`;
-  if (
-    loadDraft(draftKey).trim() ||
-    loadDraftAttachments(draftKey).length ||
-    loadDraftSubmission(draftKey)
-  ) {
+  if (loadDraft(draftKey).trim() || loadDraftAttachments(draftKey).length || loadDraftSubmission(draftKey)) {
     sessionStorage.setItem(marker, draftKey.slice(prefix.length));
   } else {
     sessionStorage.removeItem(marker);
@@ -114,12 +93,74 @@ export function clearDraft(draftKey: string, attemptId?: string) {
   }
 }
 
+/**
+ * The exact comment request, kept so a send that failed transiently or lost
+ * its receipt can be resent with the same `attemptId`. The server dedupes by
+ * that ID and rejects it for different content, so the body must be the one
+ * originally sent, not the editor text.
+ */
+export interface ComposerSendRequest {
+  body: string;
+  reopen?: boolean;
+  reassignment?: { assigneeAgentId: string | null; assigneeUserId: string | null };
+  attachmentIds?: string[];
+  /** Composer run settings, passed back unchanged. */
+  runSettings?: Record<string, unknown>;
+  /** A structured native command ("swarm"), resent unchanged so a retry stays a swarm request. */
+  nativeCommand?: "swarm";
+}
+
 export interface ComposerDraftSubmission {
   attemptId: string;
   reviewed: boolean;
   /** Start of text typed after the submitted body in a restored uncertain draft. */
   nextDraftOffset?: number;
   submittedAttachmentIds?: string[];
+  /** Present when the send can be replayed; older records have none. */
+  request?: ComposerSendRequest;
+  /** The account that made `request`; only that account may replay it (see `useDraftOwner`). */
+  requestOwner?: string;
+}
+
+/** The retained request, only for the account that made it: another account in this browser never replays it. */
+export function replayableRequest(
+  submission: ComposerDraftSubmission | null | undefined,
+  owner: string | undefined,
+): ComposerSendRequest | undefined {
+  const request = submission?.request;
+  if (owner === undefined || submission?.requestOwner !== owner || !request) return undefined;
+  if (request.reassignment !== undefined || request.runSettings !== undefined || request.reopen === true) return undefined;
+  return request;
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && value.length <= 128);
+}
+
+export function isComposerSendRequest(value: unknown): value is ComposerSendRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  if (!Object.keys(row).every((key) => ["body", "reopen", "reassignment", "attachmentIds", "runSettings", "nativeCommand"].includes(key))) return false;
+  if (typeof row.body !== "string") return false;
+  if (row.nativeCommand !== undefined && row.nativeCommand !== "swarm") return false;
+  if (row.reopen !== undefined && typeof row.reopen !== "boolean") return false;
+  if (row.reassignment !== undefined) {
+    const reassignment = row.reassignment as Record<string, unknown> | null;
+    if (
+      !reassignment || typeof reassignment !== "object" || Array.isArray(reassignment) ||
+      !isNullableString(reassignment.assigneeAgentId) || !isNullableString(reassignment.assigneeUserId)
+    ) return false;
+  }
+  if (
+    row.attachmentIds !== undefined &&
+    (!Array.isArray(row.attachmentIds) || row.attachmentIds.length > 256 ||
+      !row.attachmentIds.every((id) => typeof id === "string" && id.length <= 128))
+  ) return false;
+  if (
+    row.runSettings !== undefined &&
+    (!row.runSettings || typeof row.runSettings !== "object" || Array.isArray(row.runSettings))
+  ) return false;
+  return true;
 }
 
 /** Retained client request ID. It is not delivery proof until a matching
@@ -129,41 +170,23 @@ export function loadDraftSubmission(
 ): ComposerDraftSubmission | null {
   try {
     const raw = draftStorage(draftKey).getItem(`${draftKey}:submission:v1`);
-    if (!raw || raw.length > 16_384) return null;
+    if (!raw) return null;
     const record = JSON.parse(raw);
     return record?.version === 1 &&
       record.draftKey === draftKey &&
-      Object.keys(record).every((key) =>
-        [
-          "version",
-          "draftKey",
-          "attemptId",
-          "reviewed",
-          "nextDraftOffset",
-          "submittedAttachmentIds",
-        ].includes(key),
-      ) &&
+      Object.keys(record).every((key) => ["version", "draftKey", "attemptId", "reviewed", "nextDraftOffset", "submittedAttachmentIds", "request", "requestOwner"].includes(key)) &&
       typeof record.attemptId === "string" &&
       /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(record.attemptId) &&
       typeof record.reviewed === "boolean" &&
-      (record.nextDraftOffset === undefined ||
-        (Number.isSafeInteger(record.nextDraftOffset) &&
-          record.nextDraftOffset >= 0)) &&
-      (record.submittedAttachmentIds === undefined ||
-        (Array.isArray(record.submittedAttachmentIds) &&
-          record.submittedAttachmentIds.length <= 256 &&
-          record.submittedAttachmentIds.every(
-            (id: unknown) => typeof id === "string" && id.length <= 128,
-          )))
-      ? {
-          attemptId: record.attemptId,
-          reviewed: record.reviewed,
-          ...(record.nextDraftOffset !== undefined
-            ? { nextDraftOffset: record.nextDraftOffset }
-            : {}),
-          ...(record.submittedAttachmentIds !== undefined
-            ? { submittedAttachmentIds: record.submittedAttachmentIds }
-            : {}),
+      (record.nextDraftOffset === undefined || (Number.isSafeInteger(record.nextDraftOffset) && record.nextDraftOffset >= 0)) &&
+      (record.submittedAttachmentIds === undefined || (Array.isArray(record.submittedAttachmentIds) && record.submittedAttachmentIds.length <= 256 && record.submittedAttachmentIds.every((id: unknown) => typeof id === "string" && id.length <= 128))) &&
+      (record.request === undefined || isComposerSendRequest(record.request)) &&
+      (record.requestOwner === undefined || (typeof record.requestOwner === "string" && record.requestOwner.length <= 256))
+      ? { attemptId: record.attemptId, reviewed: record.reviewed,
+          ...(record.nextDraftOffset !== undefined ? { nextDraftOffset: record.nextDraftOffset } : {}),
+          ...(record.submittedAttachmentIds !== undefined ? { submittedAttachmentIds: record.submittedAttachmentIds } : {}),
+          ...(record.request !== undefined ? { request: record.request } : {}),
+          ...(record.requestOwner !== undefined ? { requestOwner: record.requestOwner } : {}),
         }
       : null;
   } catch {
@@ -201,24 +224,13 @@ export function clearDraftSubmission(draftKey: string, attemptId: string) {
 }
 
 /** A late response can settle only its own retained intent, never a newer draft. */
-export function settleDraftSubmission(
-  draftKey: string,
-  attemptId: string,
-  nextDraft?: string,
-): boolean {
+export function settleDraftSubmission(draftKey: string, attemptId: string, nextDraft?: string): boolean {
   const submission = loadDraftSubmission(draftKey);
   if (submission?.attemptId !== attemptId) return false;
-  nextDraft ??=
-    submission.nextDraftOffset === undefined
-      ? ""
-      : loadDraft(draftKey).slice(submission.nextDraftOffset);
-  const nextAttachments =
-    submission.submittedAttachmentIds === undefined
-      ? []
-      : loadDraftAttachments(draftKey).filter(
-          (item) =>
-            !submission.submittedAttachmentIds!.includes(item.attachmentId),
-        );
+  nextDraft ??= submission.nextDraftOffset === undefined
+    ? "" : loadDraft(draftKey).slice(submission.nextDraftOffset);
+  const nextAttachments = submission.submittedAttachmentIds === undefined ? []
+    : loadDraftAttachments(draftKey).filter(item => !submission.submittedAttachmentIds!.includes(item.attachmentId));
   clearDraft(draftKey, attemptId);
   if (nextDraft) saveDraft(draftKey, nextDraft);
   if (nextAttachments.length) saveDraftAttachments(draftKey, nextAttachments);
@@ -230,6 +242,7 @@ export interface ComposerDraftAttachment {
   name: string;
   size?: number;
   inline: boolean;
+  contentType?: string;
   contentPath: string;
 }
 
@@ -271,6 +284,7 @@ function draftAttachments(value: unknown): ComposerDraftAttachment[] {
       name: row.name,
       inline: row.inline,
       contentPath: row.contentPath,
+      ...(typeof row.contentType === "string" ? { contentType: row.contentType } : {}),
       ...(row.size === undefined ? {} : { size: row.size as number }),
     });
   }
@@ -296,11 +310,7 @@ export function loadDraftAttachments(
   }
 }
 
-export function saveDraftAttachments(
-  draftKey: string,
-  attachments: unknown,
-  attemptId?: string,
-) {
+export function saveDraftAttachments(draftKey: string, attachments: unknown, attemptId?: string) {
   try {
     // Only the owning pending request may persist newly uploaded receipts.
     // Generic effects and stale composer cleanups must not rewrite its snapshot.
