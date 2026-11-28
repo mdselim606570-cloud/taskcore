@@ -61,7 +61,12 @@ export async function resolveInstructionActor(
   }
   if (actor.runId) {
     const [run] = await db
-      .select()
+      .select({
+        id: heartbeatRuns.id,
+        companyId: heartbeatRuns.companyId,
+        responsibleUserId: heartbeatRuns.responsibleUserId,
+        activeIdentityContextId: heartbeatRuns.activeIdentityContextId,
+      })
       .from(heartbeatRuns)
       .where(
         and(
@@ -142,11 +147,7 @@ export async function authorizeInstructionRead(
 ) {
   const bound = await resolveInstructionActor(db, actor);
   const access = authorizationService(db);
-  const resource = {
-    type: "agent" as const,
-    companyId: target.companyId,
-    agentId: target.id,
-  };
+  const resource = { type: "agent" as const, companyId: target.companyId, agentId: target.id };
   const peer = bound.type === "agent" && bound.agentId !== target.id;
   const decision = await access.decide({
     actor: bound,
@@ -154,8 +155,7 @@ export async function authorizeInstructionRead(
     resource,
     scope: { targetAgentId: target.id },
   });
-  if (!decision.allowed)
-    throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
+  if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
   return bound;
 }
 
