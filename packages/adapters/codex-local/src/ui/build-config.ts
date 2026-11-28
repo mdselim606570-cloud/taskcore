@@ -6,6 +6,7 @@ import {
   resolveTaskcoreRunnerIdleTimeoutMs,
   resolveTaskcoreRunnerPermissionMode,
   resolveTaskcoreRunnerCursorMode,
+  resolveTaskcoreRunnerPiThinkingLevel,
   TASKCORE_RUNNER_ACPX_PROFILES,
   type CreateConfigValues,
 } from "@taskcore/adapter-utils";
@@ -23,29 +24,24 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
   if (!trimmed) return null;
   try {
     const parsed = JSON.parse(trimmed);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      return null;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
     return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
 }
 
-export function buildCodexLocalConfig(
-  v: CreateConfigValues,
-): Record<string, unknown> {
+export function buildCodexLocalConfig(v: CreateConfigValues): Record<string, unknown> {
   const ac: Record<string, unknown> = {};
   if (v.cwd) ac.cwd = v.cwd;
   if (v.instructionsFilePath) ac.instructionsFilePath = v.instructionsFilePath;
   if (v.model) ac.model = v.model;
   if (v.thinkingEffort) ac.modelReasoningEffort = v.thinkingEffort;
-  if (v.codexEngine === "cli" || v.codexEngine === "acp")
-    ac.engine = v.codexEngine;
+  if (v.codexEngine === "cli" || v.codexEngine === "acp") ac.engine = v.codexEngine;
   if (v.codexEngine === "acp") {
     if (v.codexAcpAgentCommand) ac.agentCommand = v.codexAcpAgentCommand;
     ac.mode = v.codexAcpMode ?? "persistent";
-    ac.nonInteractivePermissions =
-      v.codexAcpNonInteractivePermissions ?? "deny";
+    ac.nonInteractivePermissions = v.codexAcpNonInteractivePermissions ?? "deny";
     if (v.codexAcpStateDir) ac.stateDir = v.codexAcpStateDir;
     ac.warmHandleIdleMs = v.codexAcpWarmHandleIdleMs ?? 0;
   }
@@ -63,12 +59,8 @@ export function buildCodexLocalConfig(
     ac.workspaceStrategy = {
       type: "git_worktree",
       ...(v.workspaceBaseRef ? { baseRef: v.workspaceBaseRef } : {}),
-      ...(v.workspaceBranchTemplate
-        ? { branchTemplate: v.workspaceBranchTemplate }
-        : {}),
-      ...(v.worktreeParentDir
-        ? { worktreeParentDir: v.worktreeParentDir }
-        : {}),
+      ...(v.workspaceBranchTemplate ? { branchTemplate: v.workspaceBranchTemplate } : {}),
+      ...(v.worktreeParentDir ? { worktreeParentDir: v.worktreeParentDir } : {}),
     };
   }
   const runtimeServices = parseJsonObject(v.runtimeServicesJson ?? "");
@@ -81,13 +73,14 @@ export function buildCodexLocalConfig(
 }
 
 /** Build a provider profile accepted by the experimental Rust runner. */
-export function buildTaskcoreRunnerConfig(
-  v: CreateConfigValues,
-): Record<string, unknown> {
+export function buildTaskcoreRunnerConfig(v: CreateConfigValues, context?: {
+  candidateHarnesses?: readonly { agent: "antigravity"; model: string }[];
+}): Record<string, unknown> {
   const config = buildCodexLocalConfig(v);
-  const schemaValues = normalizeLegacyRunnerProvider({
-    ...(v.adapterSchemaValues ?? {}),
-  });
+  const schemaValues = normalizeLegacyRunnerProvider({ ...(v.adapterSchemaValues ?? {}) });
+  const configuredEffort = typeof v.thinkingEffort === "string"
+    ? v.thinkingEffort.trim()
+    : schemaValues.modelReasoningEffort || schemaValues.reasoningEffort || schemaValues.effort;
   for (const unsupportedKey of [
     "engine",
     "agentCommand",
@@ -110,57 +103,55 @@ export function buildTaskcoreRunnerConfig(
   const provider = isTaskcoreRunnerProvider(providerCandidate)
     ? providerCandidate
     : "codex";
+  if (provider === "muse") {
+    return { provider, lifecycleMode: "per_turn", allowUnmeteredProvider: schemaValues.allowUnmeteredProvider === true,
+      ...(typeof schemaValues.museBindingId === "string" ? { museBindingId: schemaValues.museBindingId } : {}) };
+  }
   if (provider === "openai_dot") {
-    return {
-      provider,
-      lifecycleMode: "per_turn",
-      allowUnmeteredProvider: schemaValues.allowUnmeteredProvider === true,
-      dotWorkspaceAccess: schemaValues.dotWorkspaceAccess === true,
-      dotAttachmentAccess: schemaValues.dotAttachmentAccess === true,
-      ...(typeof schemaValues.dotBindingId === "string"
-        ? { dotBindingId: schemaValues.dotBindingId }
-        : {}),
+    return { provider, lifecycleMode: "per_turn", allowUnmeteredProvider: schemaValues.allowUnmeteredProvider === true, dotWorkspaceAccess: schemaValues.dotWorkspaceAccess === true, dotAttachmentAccess: schemaValues.dotAttachmentAccess === true,
+      ...(typeof schemaValues.dotBindingId === "string" ? { dotBindingId: schemaValues.dotBindingId } : {}) };
+  }
+  if (provider === "cursor_cloud") {
+    const model = typeof config.model === "string" && config.model.trim()
+      ? config.model.trim() : typeof schemaValues.model === "string" ? schemaValues.model.trim() : "";
+    if (!model) throw new Error("Cursor Cloud requires an explicit model before saving.");
+    if (v.promptTemplate?.trim() || v.bootstrapPrompt?.trim()) throw new Error("Cursor Cloud with Taskcore Runner uses assigned instructions. Remove custom prompt templates before saving.");
+    const cloudKeys = ["repoUrl", "repoRef", "prUrl", "cloudEnvType", "cloudEnvName", "runtimeEnvType", "runtimeEnvName", "repoStartingRef", "repoPullRequestUrl", "workOnCurrentBranch", "autoCreatePR", "skipReviewerRequest", "cursorCloudTimeoutMs"];
+    return { provider, model, lifecycleMode: "per_turn",
+      ...(config.instructionsFilePath ? { instructionsFilePath: config.instructionsFilePath } : {}),
+      ...(config.env ? { env: config.env } : {}),
+      ...Object.fromEntries(cloudKeys.filter(key => schemaValues[key] !== undefined).map(key => [key, schemaValues[key]])),
     };
   }
-  const selectedAcpxProfile = TASKCORE_RUNNER_ACPX_PROFILES.find(
-    (profile) => profile.value === schemaValues.acpxAgent,
-  );
-  if (
-    provider === "acpx" &&
-    selectedAcpxProfile &&
-    !selectedAcpxProfile.qualified
-  ) {
-    throw new Error(
-      `${selectedAcpxProfile.label} is not enabled for production`,
-    );
+  const selectedAcpxProfile = TASKCORE_RUNNER_ACPX_PROFILES.find(profile => profile.value === schemaValues.acpxAgent);
+  const candidate = context?.candidateHarnesses?.find(candidate => candidate.agent === schemaValues.acpxAgent);
+  const selectedModel = typeof v.model === "string" && v.model ? v.model : schemaValues.model;
+  if (provider === "acpx" && selectedAcpxProfile && !selectedAcpxProfile.qualified
+    && !(candidate && candidate.model === selectedModel)) {
+    throw new Error(`${selectedAcpxProfile.label} is not enabled for production`);
   }
   const acpxAgent = selectedAcpxProfile?.value ?? "claude";
-  const cursorMode = resolveTaskcoreRunnerCursorMode(
-    provider,
-    acpxAgent,
-    schemaValues.acpxSessionMode,
-  );
+  const cursorMode = resolveTaskcoreRunnerCursorMode(provider, acpxAgent, schemaValues.acpxSessionMode);
+  const piThinkingLevel = resolveTaskcoreRunnerPiThinkingLevel(provider, acpxAgent, schemaValues.piThinkingLevel);
 
-  const schemaModel =
-    typeof schemaValues.model === "string" ? schemaValues.model.trim() : "";
-  const configuredModel =
-    typeof config.model === "string" ? config.model.trim() : "";
-  if (
-    provider === "acpx" &&
-    acpxAgent === "cursor" &&
-    !configuredModel &&
-    !schemaModel
-  ) {
+  const schemaModel = typeof schemaValues.model === "string"
+    ? schemaValues.model.trim()
+    : "";
+  const configuredModel = typeof config.model === "string"
+    ? config.model.trim()
+    : "";
+  if (provider === "acpx" && acpxAgent === "copilot" && (!configuredModel && !schemaModel || ["auto", "default"].includes((configuredModel || schemaModel).toLowerCase()))) {
+    throw new Error("Select an available Copilot model before saving.");
+  }
+  if (provider === "acpx" && ["cursor", "pi", "kimi", "antigravity"].includes(acpxAgent) && !configuredModel && !schemaModel) {
     throw new Error(`${acpxAgent} requires an explicit provider model`);
   }
-  const managedProfileId =
-    typeof schemaValues.managedProfileId === "string"
-      ? schemaValues.managedProfileId.trim()
-      : "";
-  const agentCoreProfileId =
-    typeof schemaValues.agentCoreProfileId === "string"
-      ? schemaValues.agentCoreProfileId.trim()
-      : "";
+  const managedProfileId = typeof schemaValues.managedProfileId === "string"
+    ? schemaValues.managedProfileId.trim()
+    : "";
+  const agentCoreProfileId = typeof schemaValues.agentCoreProfileId === "string"
+    ? schemaValues.agentCoreProfileId.trim()
+    : "";
   const maxSessionListCostUsd = Number(schemaValues.maxSessionListCostUsd ?? 1);
   const maxEstimatedSessionCostUsd = Number(
     schemaValues.maxEstimatedSessionCostUsd ?? 1,
@@ -177,10 +168,10 @@ export function buildTaskcoreRunnerConfig(
   ) => {
     if (value === undefined || value === null || value === "") return fallback;
     if (
-      typeof value !== "number" ||
-      !Number.isSafeInteger(value) ||
-      value <= 0 ||
-      value > maximum
+      typeof value !== "number"
+      || !Number.isSafeInteger(value)
+      || value <= 0
+      || value > maximum
     ) {
       throw new Error(`${label} must be an integer between 1 and ${maximum}.`);
     }
@@ -204,9 +195,9 @@ export function buildTaskcoreRunnerConfig(
     300,
     "AWS AgentCore timeoutSeconds",
   );
-  const lifecycleCandidate =
-    v.taskcoreRunnerLifecycleMode ?? schemaValues.lifecycleMode;
-  const lifecycleMode = lifecycleCandidate === "warm" ? "warm" : "per_turn";
+  const lifecycleCandidate = v.taskcoreRunnerLifecycleMode ?? schemaValues.lifecycleMode;
+  // No choice stores no lifecycleMode; the server applies the product default.
+  const lifecycleMode = lifecycleCandidate === "warm" || lifecycleCandidate === "per_turn" ? lifecycleCandidate : undefined;
   const configuredIdleTimeoutMs =
     v.taskcoreRunnerIdleTimeoutMs ?? schemaValues.idleTimeoutMs;
   const idleTimeoutMs = resolveTaskcoreRunnerIdleTimeoutMs(
@@ -215,9 +206,9 @@ export function buildTaskcoreRunnerConfig(
   const configuredCodexPermissionMode =
     v.adapterSchemaValues?.codexPermissionMode ?? v.codexPermissionMode;
   if (
-    provider === "codex" &&
-    configuredCodexPermissionMode !== undefined &&
-    configuredCodexPermissionMode !== "never"
+    provider === "codex"
+    && configuredCodexPermissionMode !== undefined
+    && configuredCodexPermissionMode !== "never"
   ) {
     throw new Error(
       "Taskcore Runner currently supports Codex only with codexPermissionMode set to never. Select Full auto (never ask) before saving.",
@@ -231,6 +222,7 @@ export function buildTaskcoreRunnerConfig(
     "opencodePermissionMode",
     "acpxPermissionMode",
     "acpxSessionMode",
+    "piThinkingLevel",
     "managedProfileId",
     "managedAgentsRetentionAcknowledged",
     "maxSessionListCostUsd",
@@ -263,12 +255,20 @@ export function buildTaskcoreRunnerConfig(
   ]) {
     delete schemaValues[normalizedKey];
   }
+  if (provider === "codex" || (provider === "acpx" && acpxAgent === "claude")) {
+    delete config.reasoningEffort;
+    delete config.effort;
+    delete schemaValues.reasoningEffort;
+    delete schemaValues.effort;
+  }
   return {
     ...config,
     ...schemaValues,
     provider,
     ...(provider === "codex"
-      ? { model: resolveTaskcoreRunnerModel("codex", config.model) }
+      ? { model: resolveTaskcoreRunnerModel("codex", config.model),
+          ...(v.search === false ? { search: false } : {}),
+          ...(configuredEffort ? { modelReasoningEffort: configuredEffort } : {}) }
       : {}),
     codexPermissionMode: "never",
     opencodePermissionMode: resolveTaskcoreRunnerPermissionMode(
@@ -281,22 +281,18 @@ export function buildTaskcoreRunnerConfig(
     ),
     ...(provider === "opencode"
       ? {
-          model:
-            schemaModel ||
-            configuredModel ||
-            "openrouter/deepseek/deepseek-v4-flash-0731",
+          model: schemaModel
+            || configuredModel
+            || "openrouter/deepseek/deepseek-v4-flash-0731",
         }
       : {}),
     ...(provider === "acpx"
       ? {
           acpxAgent,
+          ...(acpxAgent === "claude" && configuredEffort ? { modelReasoningEffort: configuredEffort } : {}),
           ...(cursorMode === undefined ? {} : { acpxSessionMode: cursorMode }),
-          model:
-            configuredModel ||
-            schemaModel ||
-            (acpxAgent === "grok"
-              ? "grok-4.7"
-              : resolveTaskcoreRunnerModel("acpx", undefined)),
+          ...(piThinkingLevel === undefined ? {} : { piThinkingLevel }),
+          model: configuredModel || schemaModel || (acpxAgent === "grok" ? "grok-4.7" : resolveTaskcoreRunnerModel("acpx", undefined)),
         }
       : {}),
     ...(provider === "claude_managed"
@@ -316,17 +312,18 @@ export function buildTaskcoreRunnerConfig(
           ...(agentCoreProfileId ? { agentCoreProfileId } : {}),
           model: configuredModel || "global.anthropic.claude-sonnet-4-6",
           maxEstimatedSessionCostUsd:
-            Number.isFinite(maxEstimatedSessionCostUsd) &&
-            maxEstimatedSessionCostUsd > 0
+            Number.isFinite(maxEstimatedSessionCostUsd)
+              && maxEstimatedSessionCostUsd > 0
               ? maxEstimatedSessionCostUsd
               : 1,
-          agentCoreRetentionAcknowledged: agentCoreRetentionAcknowledged,
+          agentCoreRetentionAcknowledged:
+            agentCoreRetentionAcknowledged,
           maxIterations,
           maxOutputTokens,
           timeoutSeconds,
         }
       : {}),
-    lifecycleMode,
+    ...(lifecycleMode ? { lifecycleMode } : {}),
     ...(lifecycleMode === "warm" ? { idleTimeoutMs } : {}),
   };
 }
