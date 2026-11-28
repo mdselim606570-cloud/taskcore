@@ -6,17 +6,25 @@ const transientDbConnectionCodes = new Set([
   "CONNECTION_DESTROYED",
 ]);
 
-export function isTransientDbConnectionError(error: unknown): boolean {
-  for (
-    let current: unknown = error;
-    current instanceof Error;
-    current = current.cause
-  ) {
+function hasDbConnectionErrorCode(error: unknown, matches: (code: string) => boolean): boolean {
+  for (let current: unknown = error; current instanceof Error; current = current.cause) {
     const code = (current as { code?: unknown }).code;
-    if (typeof code === "string" && transientDbConnectionCodes.has(code))
-      return true;
+    if (typeof code === "string" && matches(code)) return true;
   }
   return false;
+}
+
+export function isTransientDbConnectionError(error: unknown): boolean {
+  return hasDbConnectionErrorCode(error, (code) => transientDbConnectionCodes.has(code));
+}
+
+/**
+ * postgres.js rejects every query issued after this process called
+ * `sql.end()` with `CONNECTION_ENDED`. Unlike a dropped socket, it never comes
+ * from the database or the network: the pool was ended locally.
+ */
+export function isEndedDbPoolError(error: unknown): boolean {
+  return hasDbConnectionErrorCode(error, (code) => code === "CONNECTION_ENDED");
 }
 
 /**
@@ -29,9 +37,7 @@ export function isTransientDbConnectionError(error: unknown): boolean {
  * another stale socket. The pauses give the driver time to replace them.
  * Persistent failures still propagate after three total attempts.
  */
-export async function retryIdempotentDatabaseOperation<T>(
-  run: () => Promise<T>,
-): Promise<T> {
+export async function retryIdempotentDatabaseOperation<T>(run: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await run();
