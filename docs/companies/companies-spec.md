@@ -561,7 +561,7 @@ For Taskcore, this should be treated as a hard cutover in product direction rath
 
 ## 21. Minimal Example
 
-````text
+```text
 lean-dev-shop/
 ├── COMPANY.md
 ├── agents/
@@ -584,8 +584,7 @@ Optional:
 
 ```text
 .taskcore.yaml
-````
-
+```
 ```
 
 **Recommendation**
@@ -595,4 +594,3 @@ This is the direction I would take:
 - define `SKILL.md` compatibility as non-negotiable
 - treat this spec as an extension of Agent Skills, not a parallel format
 - make `companies.sh` a discovery layer for repos implementing this spec, not a publishing authority
-```
