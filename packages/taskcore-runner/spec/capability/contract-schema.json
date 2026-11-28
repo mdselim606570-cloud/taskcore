@@ -3,22 +3,12 @@
   "$id": "https://taskcore.ai/schemas/capability-row.json",
   "title": "Capability traceability row",
   "type": "object",
-  "required": [
-    "id",
-    "sourceAnchor",
-    "primaryDisposition",
-    "semanticOperation",
-    "expectedMockState"
-  ],
+  "required": ["id", "sourceAnchor", "primaryDisposition", "semanticOperation", "expectedMockState"],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "sourceAnchor": { "type": "string", "minLength": 1 },
     "primaryDisposition": {
-      "enum": [
-        "control_plane_owned",
-        "always_agent_tool",
-        "optional_agent_tool"
-      ]
+      "enum": ["control_plane_owned", "always_agent_tool", "optional_agent_tool"]
     },
     "semanticOperation": { "type": "string" },
     "expectedMockState": { "type": "string" }
