@@ -1,5 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ensureServiceShim,
   handleOnboardService,
   handoffToOnboardedService,
   isInstallableReleaseVersion,
@@ -7,14 +10,103 @@ import {
   shouldOfferForegroundStart,
 } from "../onboard-service.js";
 
-function dashboardConfig(
-  overrides: {
-    host?: string;
-    port?: number;
-    baseUrlMode?: "auto" | "explicit";
-    publicBaseUrl?: string;
-  } = {},
-) {
+import { readInstallManifest, resolveInstallStorePaths, writeManagedShim } from "../install-store.js";
+import { installCommand, runCommandWithDiagnostics, smokePayload } from "../commands/install.js";
+import { isExecutableFile, resolveServiceShimPath } from "../services/service-manager.js";
+
+vi.mock("../version.js", () => ({ packageVersion: "2026.924.0" }));
+vi.mock("../install-store.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../install-store.js")>(),
+  readInstallManifest: vi.fn(),
+  writeManagedShim: vi.fn(),
+}));
+vi.mock("../commands/install.js", () => ({
+  installCommand: vi.fn(),
+  runCommandWithDiagnostics: vi.fn(),
+  smokePayload: vi.fn(),
+}));
+vi.mock("../services/service-manager.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../services/service-manager.js")>(),
+  isExecutableFile: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+it("does not install a missing shim when installation is disabled", async () => {
+  vi.mocked(isExecutableFile).mockResolvedValue(false);
+
+  await expect(ensureServiceShim({ installIfMissing: false })).resolves.toEqual({
+    ok: false,
+    installedNow: false,
+    reason: `no executable exists at ${resolveServiceShimPath()}`,
+  });
+  expect(installCommand).not.toHaveBeenCalled();
+});
+
+it("restores a missing shim without reinstalling the managed payload", async () => {
+  vi.mocked(readInstallManifest).mockReturnValueOnce({
+    schemaVersion: 1,
+    source: "npm",
+    version: "2026.824.1",
+    channel: "latest",
+    payloadPath: "/managed/payload",
+    installedAt: "2026-08-24T00:00:00.000Z",
+    previous: [],
+  });
+  vi.mocked(isExecutableFile).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+  const entrypoint = path.join(resolveInstallStorePaths().currentPath, "node_modules", "taskcore", "dist", "index.js");
+  const existsSync = vi.spyOn(fs, "existsSync").mockImplementation((filePath) => filePath === entrypoint);
+  try {
+    await expect(ensureServiceShim()).resolves.toEqual({ ok: true, installedNow: true });
+    expect(smokePayload).toHaveBeenCalledExactlyOnceWith(
+      resolveInstallStorePaths().currentPath, "2026.824.1", runCommandWithDiagnostics,
+    );
+    expect(writeManagedShim).toHaveBeenCalledExactlyOnceWith();
+    expect(vi.mocked(smokePayload).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(writeManagedShim).mock.invocationCallOrder[0]);
+    expect(installCommand).not.toHaveBeenCalled();
+  } finally {
+    existsSync.mockRestore();
+  }
+});
+
+it("does not restore a shim when the managed payload smoke check fails", async () => {
+  vi.mocked(readInstallManifest).mockReturnValueOnce({
+    schemaVersion: 1,
+    source: "npm",
+    version: "2026.824.1",
+    channel: "latest",
+    payloadPath: "/managed/payload",
+    installedAt: "2026-08-24T00:00:00.000Z",
+    previous: [],
+  });
+  vi.mocked(isExecutableFile).mockResolvedValue(false);
+  vi.mocked(smokePayload).mockRejectedValueOnce(new Error("payload dependency is missing"));
+
+  const entrypoint = path.join(resolveInstallStorePaths().currentPath, "node_modules", "taskcore", "dist", "index.js");
+  const existsSync = vi.spyOn(fs, "existsSync").mockImplementation((filePath) => filePath === entrypoint);
+  try {
+    await expect(ensureServiceShim()).resolves.toEqual({
+      ok: false,
+      installedNow: false,
+      reason: "payload dependency is missing",
+    });
+    expect(writeManagedShim).not.toHaveBeenCalled();
+    expect(installCommand).not.toHaveBeenCalled();
+  } finally {
+    existsSync.mockRestore();
+  }
+});
+
+function dashboardConfig(overrides: {
+  host?: string;
+  port?: number;
+  baseUrlMode?: "auto" | "explicit";
+  publicBaseUrl?: string;
+} = {}) {
   return {
     server: {
       host: overrides.host ?? "127.0.0.1",
@@ -23,9 +115,7 @@ function dashboardConfig(
     auth: {
       baseUrlMode: overrides.baseUrlMode ?? "auto",
       disableSignUp: false,
-      ...(overrides.publicBaseUrl
-        ? { publicBaseUrl: overrides.publicBaseUrl }
-        : {}),
+      ...(overrides.publicBaseUrl ? { publicBaseUrl: overrides.publicBaseUrl } : {}),
     },
   };
 }
@@ -65,18 +155,12 @@ describe("onboard service policy", () => {
 
     const installed = await handleOnboardService(
       { yes: true },
-      {
-        detect: vi.fn(async () => detection),
-        isInteractive: () => false,
-        info,
-      },
+      { detect: vi.fn(async () => detection), isInteractive: () => false, info },
     );
 
     expect(installed).toBe(false);
     expect(detection.manager.install).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledWith(
-      expect.stringContaining("--install-service"),
-    );
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("--install-service"));
   });
 
   it("installs when --yes explicitly opts in", async () => {
@@ -87,18 +171,12 @@ describe("onboard service policy", () => {
       {
         detect: vi.fn(async () => detection),
         isInteractive: () => false,
-        ensureServiceShim: vi.fn(async () => ({
-          ok: true,
-          installedNow: false,
-        })),
+        ensureServiceShim: vi.fn(async () => ({ ok: true, installedNow: false })),
       },
     );
 
     expect(installed).toBe(true);
-    expect(detection.manager.install).toHaveBeenCalledWith({
-      startNow: true,
-      startOnLogin: true,
-    });
+    expect(detection.manager.install).toHaveBeenCalledWith({ startNow: true, startOnLogin: true });
   });
 
   it("asks during interactive onboarding", async () => {
@@ -111,10 +189,7 @@ describe("onboard service policy", () => {
         detect: vi.fn(async () => detection),
         isInteractive: () => true,
         confirm,
-        ensureServiceShim: vi.fn(async () => ({
-          ok: true,
-          installedNow: false,
-        })),
+        ensureServiceShim: vi.fn(async () => ({ ok: true, installedNow: false })),
       },
     );
 
@@ -139,30 +214,17 @@ describe("onboard service policy", () => {
   it("materializes the managed shim before installing the service", async () => {
     const detection = supportedDetection();
     const success = vi.fn();
-    const ensureServiceShim = vi.fn(async () => ({
-      ok: true,
-      installedNow: true,
-    }));
+    const ensureServiceShim = vi.fn(async () => ({ ok: true, installedNow: true }));
 
     const installed = await handleOnboardService(
       { yes: true, installService: true },
-      {
-        detect: vi.fn(async () => detection),
-        isInteractive: () => false,
-        ensureServiceShim,
-        success,
-      },
+      { detect: vi.fn(async () => detection), isInteractive: () => false, ensureServiceShim, success },
     );
 
     expect(installed).toBe(true);
     expect(ensureServiceShim).toHaveBeenCalledOnce();
-    expect(success).toHaveBeenCalledWith(
-      expect.stringContaining("managed taskcore payload"),
-    );
-    expect(detection.manager.install).toHaveBeenCalledWith({
-      startNow: true,
-      startOnLogin: true,
-    });
+    expect(success).toHaveBeenCalledWith(expect.stringContaining("managed taskcore payload"));
+    expect(detection.manager.install).toHaveBeenCalledWith({ startNow: true, startOnLogin: true });
   });
 
   it("declines instead of installing a service without a binary", async () => {
@@ -174,11 +236,7 @@ describe("onboard service policy", () => {
       {
         detect: vi.fn(async () => detection),
         isInteractive: () => false,
-        ensureServiceShim: vi.fn(async () => ({
-          ok: false,
-          installedNow: false,
-          reason: "npm exploded",
-        })),
+        ensureServiceShim: vi.fn(async () => ({ ok: false, installedNow: false, reason: "npm exploded" })),
         warn,
       },
     );
@@ -186,10 +244,9 @@ describe("onboard service policy", () => {
     expect(installed).toBe(false);
     expect(detection.manager.install).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("npm exploded"));
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("taskcore install"),
-    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("taskcore install"));
   });
+
 });
 
 describe("isInstallableReleaseVersion", () => {
@@ -203,25 +260,17 @@ describe("isInstallableReleaseVersion", () => {
 
 describe("onboarded service dashboard handoff", () => {
   it("resolves a reachable local dashboard URL", () => {
-    expect(
-      resolveOnboardServiceDashboardUrl(
-        dashboardConfig({ host: "0.0.0.0", port: 4321 }),
-      ),
-    ).toBe("http://127.0.0.1:4321");
-    expect(
-      resolveOnboardServiceDashboardUrl(dashboardConfig({ host: "::1" })),
-    ).toBe("http://[::1]:3100");
+    expect(resolveOnboardServiceDashboardUrl(dashboardConfig({ host: "0.0.0.0", port: 4321 })))
+      .toBe("http://127.0.0.1:4321");
+    expect(resolveOnboardServiceDashboardUrl(dashboardConfig({ host: "::1" })))
+      .toBe("http://[::1]:3100");
   });
 
   it("uses the configured public URL when auth requires one", () => {
-    expect(
-      resolveOnboardServiceDashboardUrl(
-        dashboardConfig({
-          baseUrlMode: "explicit",
-          publicBaseUrl: "https://taskcore.example.com/",
-        }),
-      ),
-    ).toBe("https://taskcore.example.com");
+    expect(resolveOnboardServiceDashboardUrl(dashboardConfig({
+      baseUrlMode: "explicit",
+      publicBaseUrl: "https://taskcore.example.com/",
+    }))).toBe("https://taskcore.example.com");
   });
 
   it("prints the dashboard URL without opening a browser in non-interactive runs", async () => {
@@ -244,9 +293,7 @@ describe("onboarded service dashboard handoff", () => {
       info,
     });
 
-    expect(info).toHaveBeenCalledWith(
-      expect.stringContaining("http://127.0.0.1:3100"),
-    );
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("http://127.0.0.1:3100"));
     expect(waitUntilReady).toHaveBeenCalledOnce();
     expect(openDashboard).not.toHaveBeenCalled();
   });
@@ -290,45 +337,30 @@ describe("onboarded service dashboard handoff", () => {
     });
 
     expect(openDashboard).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("taskcore service logs"),
-    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("taskcore service logs"));
   });
 });
 
 describe("shouldOfferForegroundStart", () => {
-  const base = {
-    serviceInstalled: false,
-    startAlreadyDecided: false,
-    invokedByRun: false,
-    interactive: true,
-  };
+  const base = { serviceInstalled: false, startAlreadyDecided: false, invokedByRun: false, interactive: true };
 
   it("offers a foreground start on a plain interactive onboard", () => {
     expect(shouldOfferForegroundStart(base)).toBe(true);
   });
 
   it("never prompts after the service was installed and started", () => {
-    expect(
-      shouldOfferForegroundStart({ ...base, serviceInstalled: true }),
-    ).toBe(false);
+    expect(shouldOfferForegroundStart({ ...base, serviceInstalled: true })).toBe(false);
   });
 
   it("never prompts when the start decision was already made by flags", () => {
-    expect(
-      shouldOfferForegroundStart({ ...base, startAlreadyDecided: true }),
-    ).toBe(false);
+    expect(shouldOfferForegroundStart({ ...base, startAlreadyDecided: true })).toBe(false);
   });
 
   it("never prompts when run itself invoked onboarding", () => {
-    expect(shouldOfferForegroundStart({ ...base, invokedByRun: true })).toBe(
-      false,
-    );
+    expect(shouldOfferForegroundStart({ ...base, invokedByRun: true })).toBe(false);
   });
 
   it("never prompts without an interactive terminal", () => {
-    expect(shouldOfferForegroundStart({ ...base, interactive: false })).toBe(
-      false,
-    );
+    expect(shouldOfferForegroundStart({ ...base, interactive: false })).toBe(false);
   });
 });
