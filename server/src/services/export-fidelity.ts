@@ -19,10 +19,7 @@ import {
   labels,
 } from "@taskcore/db";
 
-export async function collectExportFidelityCounts(
-  db: Db,
-  companyId: string,
-): Promise<ExportFidelityCounts> {
+export async function collectExportFidelityCounts(db: Db, companyId: string): Promise<ExportFidelityCounts> {
   const [
     labelDefinitions,
     issueLabelReferences,
@@ -35,65 +32,26 @@ export async function collectExportFidelityCounts(
     activityLogEntries,
     issueMonitors,
   ] = await Promise.all([
-    db
-      .select({ count: count() })
-      .from(labels)
-      .where(eq(labels.companyId, companyId))
-      .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(issueLabels)
-      .where(eq(issueLabels.companyId, companyId))
-      .then(firstCount),
+    db.select({ count: count() }).from(labels).where(eq(labels.companyId, companyId)).then(firstCount),
+    db.select({ count: count() }).from(issueLabels).where(eq(issueLabels.companyId, companyId)).then(firstCount),
     db
       .select({ count: count() })
       .from(issueRelations)
-      .where(
-        and(
-          eq(issueRelations.companyId, companyId),
-          eq(issueRelations.type, "blocks"),
-        ),
-      )
+      .where(and(eq(issueRelations.companyId, companyId), eq(issueRelations.type, "blocks")))
       .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(issueDocuments)
-      .where(eq(issueDocuments.companyId, companyId))
-      .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(issueWorkProducts)
-      .where(eq(issueWorkProducts.companyId, companyId))
-      .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(issueAttachments)
-      .where(eq(issueAttachments.companyId, companyId))
-      .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(approvals)
-      .where(eq(approvals.companyId, companyId))
-      .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(costEvents)
-      .where(eq(costEvents.companyId, companyId))
-      .then(firstCount),
-    db
-      .select({ count: count() })
-      .from(activityLog)
-      .where(eq(activityLog.companyId, companyId))
-      .then(firstCount),
+    db.select({ count: count() }).from(issueDocuments).where(eq(issueDocuments.companyId, companyId)).then(firstCount),
+    db.select({ count: count() }).from(issueWorkProducts).where(eq(issueWorkProducts.companyId, companyId)).then(firstCount),
+    db.select({ count: count() }).from(issueAttachments).where(eq(issueAttachments.companyId, companyId)).then(firstCount),
+    db.select({ count: count() }).from(approvals).where(eq(approvals.companyId, companyId)).then(firstCount),
+    db.select({ count: count() }).from(costEvents).where(eq(costEvents.companyId, companyId)).then(firstCount),
+    db.select({ count: count() }).from(activityLog).where(eq(activityLog.companyId, companyId)).then(firstCount),
     db
       .select({ count: count() })
       .from(issues)
-      .where(
-        and(
-          eq(issues.companyId, companyId),
-          sql`(${issues.monitorNextCheckAt} is not null or ${issues.monitorScheduledBy} is not null)`,
-        ),
-      )
+      .where(and(
+        eq(issues.companyId, companyId),
+        sql`(${issues.monitorNextCheckAt} is not null or ${issues.monitorScheduledBy} is not null)`,
+      ))
       .then(firstCount),
   ]);
   return {
@@ -110,10 +68,7 @@ export async function collectExportFidelityCounts(
   };
 }
 
-export function buildExportFidelityReport(
-  companyId: string,
-  counts: ExportFidelityCounts,
-): ExportFidelityReport {
+export function buildExportFidelityReport(companyId: string, counts: ExportFidelityCounts): ExportFidelityReport {
   return {
     schema: EXPORT_FIDELITY_REPORT_SCHEMA,
     companyId,
