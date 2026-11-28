@@ -34,14 +34,21 @@ const mockDocumentsService = vi.hoisted(() => ({
 }));
 
 const mockExecutionWorkspaceService = vi.hoisted(() => ({
-  getById: vi.fn(),
+  getById: vi.fn(() => { throw new Error("Task routes must not inspect a workspace"); }),
+  getStoredById: vi.fn(),
 }));
 
-const mockAccessService = vi.hoisted(() => ({
-  canUser: vi.fn(),
-  decide: vi.fn(),
-  hasPermission: vi.fn(),
-}));
+const mockAccessService = vi.hoisted(() => {
+  const decide = vi.fn();
+  return {
+    canUser: vi.fn(),
+    decide,
+    // The batched read asks the mocked decision once per task.
+    decideReads: async (actor: unknown, resources: unknown[]) =>
+      Promise.all(resources.map((resource) => decide({ actor, action: "issue:read", resource }))),
+    hasPermission: vi.fn(),
+  };
+});
 
 const mockAgentService = vi.hoisted(() => ({
   getById: vi.fn(),
@@ -49,11 +56,7 @@ const mockAgentService = vi.hoisted(() => ({
 
 const mockFeedbackService = vi.hoisted(() => ({
   listIssueVotesForUser: vi.fn(async () => []),
-  saveIssueVote: vi.fn(async () => ({
-    vote: null,
-    consentEnabledNow: false,
-    sharingEnabled: false,
-  })),
+  saveIssueVote: vi.fn(async () => ({ vote: null, consentEnabledNow: false, sharingEnabled: false })),
 }));
 
 const mockHeartbeatService = vi.hoisted(() => ({
@@ -103,6 +106,12 @@ const mockDb = vi.hoisted(() => ({
   execute: vi.fn(),
 }));
 
+vi.mock("../services/task-interruption-presentation.js", () => ({
+  taskInterruptionPresentation: vi.fn(async () => null),
+  taskInterruptionPresentations: vi.fn(async () => new Map()),
+  taskRetryRefusal: vi.fn(async () => null),
+}));
+
 vi.mock("../services/index.js", () => ({
   companyService: () => ({
     getById: vi.fn(async () => ({ id: "company-1" })),
@@ -112,9 +121,7 @@ vi.mock("../services/index.js", () => ({
   companySkillService: () => ({
     completeTestRunForIssue: vi.fn(async () => null),
   }),
-  documentAnnotationService: () => ({
-    remapOpenThreadsForDocument: async () => [],
-  }),
+  documentAnnotationService: () => ({ remapOpenThreadsForDocument: async () => [] }),
   documentService: () => mockDocumentsService,
   environmentService: () => mockEnvironmentService,
   executionWorkspaceService: () => mockExecutionWorkspaceService,
@@ -207,10 +214,7 @@ describe("issue goal context routes", () => {
     });
     mockIssueService.getById.mockResolvedValue(legacyProjectLinkedIssue);
     mockIssueService.getAncestors.mockResolvedValue([]);
-    mockIssueService.getRelationSummaries.mockResolvedValue({
-      blockedBy: [],
-      blocks: [],
-    });
+    mockIssueService.getRelationSummaries.mockResolvedValue({ blockedBy: [], blocks: [] });
     mockIssueService.findMentionedProjectIds.mockResolvedValue([]);
     mockIssueService.getCommentCursor.mockResolvedValue({
       totalComments: 0,
@@ -225,7 +229,7 @@ describe("issue goal context routes", () => {
     mockIssueService.listAttachments.mockResolvedValue([]);
     mockDocumentsService.getIssueDocumentPayload.mockResolvedValue({});
     mockDocumentsService.getIssueDocumentByKey.mockResolvedValue(null);
-    mockExecutionWorkspaceService.getById.mockResolvedValue(null);
+    mockExecutionWorkspaceService.getStoredById.mockResolvedValue(null);
     const emptyQuery: any = {};
     emptyQuery.from = vi.fn(() => emptyQuery);
     emptyQuery.innerJoin = vi.fn(() => emptyQuery);
@@ -233,10 +237,8 @@ describe("issue goal context routes", () => {
     emptyQuery.where = vi.fn(() => emptyQuery);
     emptyQuery.orderBy = vi.fn(() => emptyQuery);
     emptyQuery.limit = vi.fn(async () => []);
-    emptyQuery.then = (
-      resolve: (rows: unknown[]) => unknown,
-      reject?: (error: unknown) => unknown,
-    ) => Promise.resolve([]).then(resolve, reject);
+    emptyQuery.then = (resolve: (rows: unknown[]) => unknown, reject?: (error: unknown) => unknown) =>
+      Promise.resolve([]).then(resolve, reject);
     mockDb.select.mockReturnValue(emptyQuery);
     mockDb.execute.mockResolvedValue([]);
     mockProjectService.getById.mockResolvedValue({
@@ -279,33 +281,26 @@ describe("issue goal context routes", () => {
     mockGoalService.getDefaultCompanyGoal.mockResolvedValue(null);
   });
 
-  it.each(["", "/heartbeat-context"])(
-    "reads historical review tasks without computed productivity fields: %s",
-    async (suffix) => {
-      mockIssueService.getById.mockResolvedValue({
-        ...legacyProjectLinkedIssue,
-        originKind: "issue_productivity_review",
-        originId: "historical-source",
-      });
-      const res = await request(createApp()).get(
-        `/api/issues/${legacyProjectLinkedIssue.id}${suffix}`,
-      );
-      expect(res.status).toBe(200);
-      const issue = suffix ? res.body.issue : res.body;
-      expect(issue).toMatchObject({
-        originKind: "issue_productivity_review",
-        originId: "historical-source",
-        assigneeAgentId: legacyProjectLinkedIssue.assigneeAgentId,
-        status: legacyProjectLinkedIssue.status,
-      });
-      expect(issue).not.toHaveProperty("productivityReview");
-    },
-  );
+  it.each(["", "/heartbeat-context"])("reads historical review tasks without computed productivity fields: %s", async (suffix) => {
+    mockIssueService.getById.mockResolvedValue({
+      ...legacyProjectLinkedIssue,
+      originKind: "issue_productivity_review",
+      originId: "historical-source",
+    });
+    const res = await request(createApp()).get(`/api/issues/${legacyProjectLinkedIssue.id}${suffix}`);
+    expect(res.status).toBe(200);
+    const issue = suffix ? res.body.issue : res.body;
+    expect(issue).toMatchObject({
+      originKind: "issue_productivity_review",
+      originId: "historical-source",
+      assigneeAgentId: legacyProjectLinkedIssue.assigneeAgentId,
+      status: legacyProjectLinkedIssue.status,
+    });
+    expect(issue).not.toHaveProperty("productivityReview");
+  });
 
   it("surfaces the project goal from GET /issues/:id when the issue has no direct goal", async () => {
-    const res = await request(createApp()).get(
-      "/api/issues/11111111-1111-4111-8111-111111111111",
-    );
+    const res = await request(createApp()).get("/api/issues/11111111-1111-4111-8111-111111111111");
 
     expect(res.status).toBe(200);
     expect(res.body.goalId).toBe(projectGoal.id);
@@ -317,7 +312,7 @@ describe("issue goal context routes", () => {
     );
     expect(mockIssueService.findMentionedProjectIds).toHaveBeenCalledWith(
       "11111111-1111-4111-8111-111111111111",
-      { includeCommentBodies: false },
+      { includeCommentBodies: false, issue: expect.objectContaining({ id: "11111111-1111-4111-8111-111111111111" }) },
     );
     expect(mockGoalService.getDefaultCompanyGoal).not.toHaveBeenCalled();
   });
@@ -374,19 +369,9 @@ describe("issue goal context routes", () => {
           remoteProvider: null,
           remoteWorkspaceRef: null,
           sharedWorkspaceKey: null,
-          metadata: {
-            huge: "project workspace metadata should not be embedded",
-          },
-          runtimeConfig: {
-            services: [{ name: "Dev server", command: "pnpm dev" }],
-          },
-          runtimeServices: [
-            {
-              ...runtimeServiceBase,
-              id: "project-service-stopped",
-              status: "stopped",
-            },
-          ],
+          metadata: { huge: "project workspace metadata should not be embedded" },
+          runtimeConfig: { services: [{ name: "Dev server", command: "pnpm dev" }] },
+          runtimeServices: [{ ...runtimeServiceBase, id: "project-service-stopped", status: "stopped" }],
           isPrimary: true,
           createdAt: new Date("2026-03-20T00:00:00Z"),
           updatedAt: new Date("2026-03-20T00:00:00Z"),
@@ -409,22 +394,14 @@ describe("issue goal context routes", () => {
         remoteWorkspaceRef: null,
         sharedWorkspaceKey: null,
         metadata: { huge: "primary workspace metadata should not be embedded" },
-        runtimeConfig: {
-          services: [{ name: "Dev server", command: "pnpm dev" }],
-        },
-        runtimeServices: [
-          {
-            ...runtimeServiceBase,
-            id: "primary-service-stopped",
-            status: "stopped",
-          },
-        ],
+        runtimeConfig: { services: [{ name: "Dev server", command: "pnpm dev" }] },
+        runtimeServices: [{ ...runtimeServiceBase, id: "primary-service-stopped", status: "stopped" }],
         isPrimary: true,
         createdAt: new Date("2026-03-20T00:00:00Z"),
         updatedAt: new Date("2026-03-20T00:00:00Z"),
       },
     });
-    mockExecutionWorkspaceService.getById.mockResolvedValueOnce({
+    mockExecutionWorkspaceService.getStoredById.mockResolvedValueOnce({
       id: workspaceId,
       companyId: "company-1",
       projectId: legacyProjectLinkedIssue.projectId,
@@ -451,9 +428,7 @@ describe("issue goal context routes", () => {
         provisionCommand: "bash setup.sh",
         teardownCommand: null,
         cleanupCommand: null,
-        workspaceRuntime: {
-          services: [{ name: "Dev server", command: "pnpm dev" }],
-        },
+        workspaceRuntime: { services: [{ name: "Dev server", command: "pnpm dev" }] },
         desiredState: null,
         serviceStates: null,
       },
@@ -466,32 +441,22 @@ describe("issue goal context routes", () => {
       updatedAt: new Date("2026-03-24T12:00:00Z"),
     });
 
-    const res = await request(createApp()).get(
-      "/api/issues/11111111-1111-4111-8111-111111111111",
-    );
+    const res = await request(createApp()).get("/api/issues/11111111-1111-4111-8111-111111111111");
 
     expect(res.status).toBe(200);
     expect(res.body.project.env).toBeNull();
     expect(res.body.project.workspaces[0]).not.toHaveProperty("metadata");
-    expect(res.body.project.workspaces[0]).not.toHaveProperty(
-      "runtimeServices",
-    );
+    expect(res.body.project.workspaces[0]).not.toHaveProperty("runtimeServices");
     expect(res.body.project.primaryWorkspace).not.toHaveProperty("metadata");
-    expect(res.body.project.primaryWorkspace).not.toHaveProperty(
-      "runtimeServices",
-    );
+    expect(res.body.project.primaryWorkspace).not.toHaveProperty("runtimeServices");
     expect(res.body.currentExecutionWorkspace.metadata).toBeNull();
     expect(res.body.currentExecutionWorkspace.runtimeServices).toHaveLength(1);
-    expect(res.body.currentExecutionWorkspace.runtimeServices[0]).toMatchObject(
-      {
-        id: "service-running",
-        status: "running",
-        url: "http://localhost:3100",
-      },
-    );
-    expect(
-      res.body.currentExecutionWorkspace.runtimeServices[0],
-    ).not.toHaveProperty("metadata");
+    expect(res.body.currentExecutionWorkspace.runtimeServices[0]).toMatchObject({
+      id: "service-running",
+      status: "running",
+      url: "http://localhost:3100",
+    });
+    expect(res.body.currentExecutionWorkspace.runtimeServices[0]).not.toHaveProperty("metadata");
   });
 
   it("surfaces the project goal from GET /issues/:id/heartbeat-context", async () => {
@@ -511,11 +476,7 @@ describe("issue goal context routes", () => {
     expect(mockGoalService.getDefaultCompanyGoal).not.toHaveBeenCalled();
     expect(res.body.attachments).toEqual([]);
     expect(res.body.taskQuestionContext).toEqual({
-      questions: [],
-      truncated: false,
-      guidance: expect.stringContaining(
-        "Historical questions remain answerable",
-      ),
+      questions: [], truncated: false, guidance: expect.stringContaining("Historical questions remain answerable"),
     });
   });
 
@@ -538,12 +499,10 @@ describe("issue goal context routes", () => {
       "11111111-1111-4111-8111-111111111111",
       "continuation-summary",
     );
-    expect(res.body.continuationSummary).toEqual(
-      expect.objectContaining({
-        key: "continuation-summary",
-        body: "# Handoff",
-      }),
-    );
+    expect(res.body.continuationSummary).toEqual(expect.objectContaining({
+      key: "continuation-summary",
+      body: "# Handoff",
+    }));
   });
 
   it("surfaces blocker summaries on GET /issues/:id/heartbeat-context", async () => {
@@ -575,12 +534,12 @@ describe("issue goal context routes", () => {
     ]);
   });
 
-  it("surfaces the current execution workspace from GET /issues/:id/heartbeat-context", async () => {
+  it.each(["", "/heartbeat-context"])("reads stored workspace context without Git inspection: %s", async (suffix) => {
     mockIssueService.getById.mockResolvedValue({
       ...legacyProjectLinkedIssue,
       executionWorkspaceId: "55555555-5555-4555-8555-555555555555",
     });
-    mockExecutionWorkspaceService.getById.mockResolvedValue({
+    mockExecutionWorkspaceService.getStoredById.mockResolvedValue({
       id: "55555555-5555-4555-8555-555555555555",
       name: "PAP-581 workspace",
       mode: "isolated_workspace",
@@ -598,24 +557,21 @@ describe("issue goal context routes", () => {
     });
 
     const res = await request(createApp()).get(
-      "/api/issues/11111111-1111-4111-8111-111111111111/heartbeat-context",
+      `/api/issues/11111111-1111-4111-8111-111111111111${suffix}`,
     );
 
     expect(res.status).toBe(200);
-    expect(mockExecutionWorkspaceService.getById).toHaveBeenCalledWith(
-      "55555555-5555-4555-8555-555555555555",
-    );
-    expect(res.body.currentExecutionWorkspace).toEqual(
-      expect.objectContaining({
-        id: "55555555-5555-4555-8555-555555555555",
-        mode: "isolated_workspace",
-        runtimeServices: [
-          expect.objectContaining({
-            serviceName: "web",
-            url: "http://127.0.0.1:5173",
-          }),
-        ],
-      }),
-    );
+    expect(mockExecutionWorkspaceService.getById).not.toHaveBeenCalled();
+    expect(mockExecutionWorkspaceService.getStoredById).toHaveBeenCalledWith("company-1", "55555555-5555-4555-8555-555555555555", { includeRuntimeServices: true });
+    expect(res.body.currentExecutionWorkspace).toEqual(expect.objectContaining({
+      id: "55555555-5555-4555-8555-555555555555",
+      mode: "isolated_workspace",
+      runtimeServices: [
+        expect.objectContaining({
+          serviceName: "web",
+          url: "http://127.0.0.1:5173",
+        }),
+      ],
+    }));
   });
 });
