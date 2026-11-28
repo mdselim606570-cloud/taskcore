@@ -16,34 +16,23 @@ import {
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(
-    temporaryDirectories
-      .splice(0)
-      .map((directory) => fs.rm(directory, { recursive: true, force: true })),
-  );
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
   delete process.env.TASKCORE_SERVICE_MANAGED;
 });
 
 async function temporaryDirectory(): Promise<string> {
-  const directory = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-service-test-"),
-  );
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-service-test-"));
   temporaryDirectories.push(directory);
   return directory;
 }
 
 describe("service definition generation", () => {
   it("generates a stable systemd notify unit without secrets", () => {
-    const unit = renderSystemdUnit({
-      instanceId: "team-a",
-      shimPath: "/home/alice/.local/bin/taskcore",
-      homeDir: "/home/alice/.taskcore",
-    });
+    const unit = renderSystemdUnit({ instanceId: "team-a", shimPath: "/home/alice/.local/bin/taskcore", homeDir: "/home/alice/.taskcore" });
     expect(unit).toContain("Type=notify");
     expect(unit).toContain("NotifyAccess=all");
-    expect(unit).toContain(
-      'ExecStart="/home/alice/.local/bin/taskcore" run --instance "team-a"',
-    );
+    expect(unit).toContain("KillMode=mixed");
+    expect(unit).toContain('ExecStart="/home/alice/.local/bin/taskcore" run --instance "team-a"');
     expect(unit).toContain("Restart=always");
     expect(unit).toContain("TimeoutStopSec=300");
     expect(unit).not.toContain("API_KEY");
@@ -56,54 +45,20 @@ describe("service definition generation", () => {
       homeDir: "/home/$USER/%i/.taskcore",
     });
 
-    expect(unit).toContain(
-      'ExecStart="/home/$$USER/%%i/taskcore" run --instance "team-$$USER-%%i"',
-    );
-    expect(unit).toContain(
-      'Environment="TASKCORE_HOME=/home/$$USER/%%i/.taskcore"',
-    );
+    expect(unit).toContain('ExecStart="/home/$$USER/%%i/taskcore" run --instance "team-$$USER-%%i"');
+    expect(unit).toContain('Environment="TASKCORE_HOME=/home/$$USER/%%i/.taskcore"');
   });
 
   it.each([
-    [
-      "instanceId",
-      {
-        instanceId: "team-a\nExecStartPre=/tmp/attack",
-        shimPath: "/home/alice/.local/bin/taskcore",
-        homeDir: "/home/alice/.taskcore",
-      },
-    ],
-    [
-      "shimPath",
-      {
-        instanceId: "team-a",
-        shimPath: "/home/alice/bin/taskcore\r\nExecStartPre=/tmp/attack",
-        homeDir: "/home/alice/.taskcore",
-      },
-    ],
-    [
-      "homeDir",
-      {
-        instanceId: "team-a",
-        shimPath: "/home/alice/.local/bin/taskcore",
-        homeDir: "/home/alice/.taskcore\nEnvironment=ATTACK=1",
-      },
-    ],
+    ["instanceId", { instanceId: "team-a\nExecStartPre=/tmp/attack", shimPath: "/home/alice/.local/bin/taskcore", homeDir: "/home/alice/.taskcore" }],
+    ["shimPath", { instanceId: "team-a", shimPath: "/home/alice/bin/taskcore\r\nExecStartPre=/tmp/attack", homeDir: "/home/alice/.taskcore" }],
+    ["homeDir", { instanceId: "team-a", shimPath: "/home/alice/.local/bin/taskcore", homeDir: "/home/alice/.taskcore\nEnvironment=ATTACK=1" }],
   ])("rejects line breaks in the systemd %s", (_field, input) => {
-    expect(() => renderSystemdUnit(input)).toThrow(
-      "Systemd service values must not contain line breaks",
-    );
+    expect(() => renderSystemdUnit(input)).toThrow("Systemd service values must not contain line breaks");
   });
 
   it("generates a launchd agent with keepalive and instance logs", () => {
-    const plist = renderLaunchdPlist({
-      instanceId: "team-a",
-      shimPath: "/Users/alice/.local/bin/taskcore",
-      homeDir: "/Users/alice/.taskcore",
-      stdoutPath: "/Users/alice/.taskcore/instances/team-a/logs/service.log",
-      stderrPath:
-        "/Users/alice/.taskcore/instances/team-a/logs/service.err.log",
-    });
+    const plist = renderLaunchdPlist({ instanceId: "team-a", shimPath: "/Users/alice/.local/bin/taskcore", homeDir: "/Users/alice/.taskcore", stdoutPath: "/Users/alice/.taskcore/instances/team-a/logs/service.log", stderrPath: "/Users/alice/.taskcore/instances/team-a/logs/service.err.log" });
     expect(plist).toContain("ing.taskcore.taskcore.team-a");
     expect(plist).toContain("<key>RunAtLoad</key><true/>");
     expect(plist).toContain("<key>KeepAlive</key><true/>");
@@ -119,56 +74,27 @@ describe("systemd drift regeneration", () => {
       calls.push([command, ...args].join(" "));
       return { stdout: "", stderr: "" };
     };
-    const manager = new SystemdServiceManager(
-      "default",
-      runner,
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new SystemdServiceManager("default", runner, path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
     await fs.mkdir(path.dirname(manager.definitionPath), { recursive: true });
     await fs.writeFile(manager.definitionPath, "stale\n", "utf8");
 
-    const result = await manager.install({
-      startNow: false,
-      startOnLogin: false,
-    });
+    const result = await manager.install({ startNow: false, startOnLogin: false });
 
     expect(result.changed).toBe(true);
-    expect(await fs.readFile(manager.definitionPath, "utf8")).toBe(
-      manager.renderDefinition(),
-    );
+    expect(await fs.readFile(manager.definitionPath, "utf8")).toBe(manager.renderDefinition());
     expect(calls).toContain("systemctl --user daemon-reload");
   });
 
   it("keeps the unit installed when stopping an active service fails", async () => {
     const userHome = await temporaryDirectory();
     const runner: CommandRunner = async (command, args) => {
-      if (
-        args.includes("--property=LoadState,ActiveState,UnitFileState,MainPID")
-      )
-        return {
-          stdout:
-            "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nMainPID=42\n",
-          stderr: "",
-        };
-      if (command === "systemctl" && args.includes("stop"))
-        throw new Error("stop failed");
+      if (args.includes("--property=LoadState,ActiveState,UnitFileState,MainPID")) return { stdout: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nMainPID=42\n", stderr: "" };
+      if (command === "systemctl" && args.includes("stop")) throw new Error("stop failed");
       return { stdout: "", stderr: "" };
     };
-    const manager = new SystemdServiceManager(
-      "default",
-      runner,
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new SystemdServiceManager("default", runner, path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
     await fs.mkdir(path.dirname(manager.definitionPath), { recursive: true });
-    await fs.writeFile(
-      manager.definitionPath,
-      manager.renderDefinition(),
-      "utf8",
-    );
+    await fs.writeFile(manager.definitionPath, manager.renderDefinition(), "utf8");
 
     await expect(manager.uninstall()).rejects.toThrow("stop failed");
     await expect(fs.access(manager.definitionPath)).resolves.toBeUndefined();
@@ -177,40 +103,22 @@ describe("systemd drift regeneration", () => {
 
 describe("service adapter dispatch", () => {
   it("selects launchd on macOS", async () => {
-    const detection = await detectServiceManager({
-      platform: "darwin",
-      instanceId: "default",
-    });
+    const detection = await detectServiceManager({ platform: "darwin", instanceId: "default" });
     expect(detection.supported).toBe(true);
-    if (detection.supported)
-      expect(detection.manager).toBeInstanceOf(LaunchdServiceManager);
+    if (detection.supported) expect(detection.manager).toBeInstanceOf(LaunchdServiceManager);
   });
 
   it("selects systemd only when the user manager is reachable", async () => {
     const runner: CommandRunner = async () => ({ stdout: "", stderr: "" });
-    const detection = await detectServiceManager({
-      platform: "linux",
-      instanceId: "default",
-      runner,
-    });
+    const detection = await detectServiceManager({ platform: "linux", instanceId: "default", runner });
     expect(detection.supported).toBe(true);
-    if (detection.supported)
-      expect(detection.manager).toBeInstanceOf(SystemdServiceManager);
+    if (detection.supported) expect(detection.manager).toBeInstanceOf(SystemdServiceManager);
   });
 
   it("returns a foreground-run skip on unsupported hosts", async () => {
-    const runner: CommandRunner = async () => {
-      throw new Error("no bus");
-    };
-    const detection = await detectServiceManager({
-      platform: "linux",
-      instanceId: "default",
-      runner,
-    });
-    expect(detection).toEqual({
-      supported: false,
-      reason: expect.stringContaining("taskcore run"),
-    });
+    const runner: CommandRunner = async () => { throw new Error("no bus"); };
+    const detection = await detectServiceManager({ platform: "linux", instanceId: "default", runner });
+    expect(detection).toEqual({ supported: false, reason: expect.stringContaining("taskcore run") });
   });
 });
 
@@ -220,29 +128,15 @@ describe("launchd lifecycle", () => {
     const calls: string[] = [];
     const runner: CommandRunner = async (command, args) => {
       calls.push([command, ...args].join(" "));
-      if (args[0] === "print-disabled")
-        return {
-          stdout: `\"ing.taskcore.taskcore.team-a\" => true`,
-          stderr: "",
-        };
+      if (args[0] === "print-disabled") return { stdout: `\"ing.taskcore.taskcore.team-a\" => true`, stderr: "" };
       return { stdout: "", stderr: "" };
     };
-    const manager = new LaunchdServiceManager(
-      "team-a",
-      runner,
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new LaunchdServiceManager("team-a", runner, path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
 
     await manager.start();
 
-    expect(calls).toContain(
-      `launchctl disable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`,
-    );
-    expect(calls).not.toContain(
-      `launchctl enable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`,
-    );
+    expect(calls).toContain(`launchctl disable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`);
+    expect(calls).not.toContain(`launchctl enable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`);
   });
 
   it("preserves disabled state when the service name contains regex metacharacters", async () => {
@@ -251,26 +145,15 @@ describe("launchd lifecycle", () => {
     const serviceName = "ing.taskcore.taskcore.team[qa]+";
     const runner: CommandRunner = async (command, args) => {
       calls.push([command, ...args].join(" "));
-      if (args[0] === "print-disabled")
-        return { stdout: `"${serviceName}" => true`, stderr: "" };
+      if (args[0] === "print-disabled") return { stdout: `"${serviceName}" => true`, stderr: "" };
       return { stdout: "", stderr: "" };
     };
-    const manager = new LaunchdServiceManager(
-      "team[qa]+",
-      runner,
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new LaunchdServiceManager("team[qa]+", runner, path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
 
     await manager.start();
 
-    expect(calls).toContain(
-      `launchctl disable gui/${process.getuid?.() ?? 0}/${serviceName}`,
-    );
-    expect(calls).not.toContain(
-      `launchctl enable gui/${process.getuid?.() ?? 0}/${serviceName}`,
-    );
+    expect(calls).toContain(`launchctl disable gui/${process.getuid?.() ?? 0}/${serviceName}`);
+    expect(calls).not.toContain(`launchctl enable gui/${process.getuid?.() ?? 0}/${serviceName}`);
   });
 
   it("disables login startup and unloads the keepalive job when stopped", async () => {
@@ -280,23 +163,13 @@ describe("launchd lifecycle", () => {
       calls.push([command, ...args].join(" "));
       return { stdout: "", stderr: "" };
     };
-    const manager = new LaunchdServiceManager(
-      "team-a",
-      runner,
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new LaunchdServiceManager("team-a", runner, path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
 
     await manager.install({ startNow: false, startOnLogin: false });
     await manager.stop();
 
-    expect(calls).toContain(
-      `launchctl disable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`,
-    );
-    expect(calls).toContain(
-      `launchctl bootout gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`,
-    );
+    expect(calls).toContain(`launchctl disable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`);
+    expect(calls).toContain(`launchctl bootout gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`);
     expect(calls.some((call) => call.includes("launchctl kill"))).toBe(false);
   });
 
@@ -307,66 +180,38 @@ describe("launchd lifecycle", () => {
       calls.push([command, ...args].join(" "));
       return { stdout: "", stderr: "" };
     };
-    const manager = new LaunchdServiceManager(
-      "team-a",
-      runner,
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new LaunchdServiceManager("team-a", runner, path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
 
     await manager.uninstall();
 
-    expect(calls).toContain(
-      `launchctl disable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`,
-    );
+    expect(calls).toContain(`launchctl disable gui/${process.getuid?.() ?? 0}/ing.taskcore.taskcore.team-a`);
   });
 });
 
 describe("single-writer guard", () => {
-  const activeManager = {
-    status: async () => ({ active: true, serviceName: "taskcore.service" }),
-  } as unknown as ServiceManager;
-  const detector = async () => ({
-    supported: true as const,
-    manager: activeManager,
-  });
+  const activeManager = { status: async () => ({ active: true, serviceName: "taskcore.service" }) } as unknown as ServiceManager;
+  const detector = async () => ({ supported: true as const, manager: activeManager });
 
   it("refuses a second foreground writer", async () => {
-    await expect(
-      assertForegroundRunAllowed("default", false, detector),
-    ).rejects.toThrow("already running");
+    await expect(assertForegroundRunAllowed("default", false, detector)).rejects.toThrow("already running");
   });
 
   it("allows an explicit force override", async () => {
-    await expect(
-      assertForegroundRunAllowed("default", true, detector),
-    ).resolves.toBeUndefined();
+    await expect(assertForegroundRunAllowed("default", true, detector)).resolves.toBeUndefined();
   });
 
   it("allows the supervisor-owned process", async () => {
     process.env.TASKCORE_SERVICE_MANAGED = "1";
-    await expect(
-      assertForegroundRunAllowed("default", false, detector),
-    ).resolves.toBeUndefined();
+    await expect(assertForegroundRunAllowed("default", false, detector)).resolves.toBeUndefined();
   });
 
   it("refuses to replace a symlinked service definition", async () => {
     const userHome = await temporaryDirectory();
-    const manager = new SystemdServiceManager(
-      "default",
-      async () => ({ stdout: "", stderr: "" }),
-      path.join(userHome, ".taskcore"),
-      path.join(userHome, ".local/bin/taskcore"),
-      userHome,
-    );
+    const manager = new SystemdServiceManager("default", async () => ({ stdout: "", stderr: "" }), path.join(userHome, ".taskcore"), path.join(userHome, ".local/bin/taskcore"), userHome);
     await fs.mkdir(path.dirname(manager.definitionPath), { recursive: true });
-    const target = path.join(userHome, "target.service");
-    await fs.writeFile(target, "preserve\n");
-    await fs.symlink(target, manager.definitionPath);
-    await expect(
-      manager.install({ startNow: false, startOnLogin: false }),
-    ).rejects.toThrow("unsafe service definition");
+    const target = path.join(userHome, "target.service"); await fs.writeFile(target, "preserve\n"); await fs.symlink(target, manager.definitionPath);
+    await expect(manager.install({ startNow: false, startOnLogin: false })).rejects.toThrow("unsafe service definition");
     expect(await fs.readFile(target, "utf8")).toBe("preserve\n");
   });
+
 });
