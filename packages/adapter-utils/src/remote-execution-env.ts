@@ -16,18 +16,12 @@ const REMOTE_EXECUTION_ENV_IDENTITY_KEYS = new Set([
   "XDG_RUNTIME_DIR",
 ]);
 
-function readEnvValueCaseInsensitive(
-  env: NodeJS.ProcessEnv,
-  key: string,
-): string | undefined {
+function readEnvValueCaseInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
   const direct = env[key];
   if (typeof direct === "string") return direct;
   const upper = key.toUpperCase();
   for (const [candidateKey, candidateValue] of Object.entries(env)) {
-    if (
-      candidateKey.toUpperCase() === upper &&
-      typeof candidateValue === "string"
-    ) {
+    if (candidateKey.toUpperCase() === upper && typeof candidateValue === "string") {
       return candidateValue;
     }
   }
@@ -52,4 +46,15 @@ export function sanitizeRemoteExecutionEnv(
     sanitized[key] = value;
   }
   return sanitized;
+}
+import path from "node:path";
+
+export function managedRemoteHomeEnvironment(home: string): Record<string, string> {
+  return {
+    HOME: home,
+    XDG_CONFIG_HOME: path.posix.join(home, ".config"),
+    XDG_DATA_HOME: path.posix.join(home, ".local", "share"),
+    XDG_CACHE_HOME: path.posix.join(home, ".cache"),
+    XDG_STATE_HOME: path.posix.join(home, ".local", "state"),
+  };
 }
