@@ -1,4 +1,49 @@
 import { createHash } from "node:crypto";
+import type { ManagedExperimentalFeatureKey } from "@taskcore/shared";
+
+const CLOUD_STAGING_EXPERIMENTAL_KEYS: ReadonlySet<string> = new Set([
+  "autoRestartDevServerWhenIdle",
+  "enableAgentChat",
+  "enableBetaSkills",
+  "enableBuiltInAgents",
+  "enableCases",
+  "enableArtifactsV1",
+  "enableChatConnectors",
+  "enableClassicTaskInterface",
+  "enableCombinedInboxTasks",
+  "enableConferenceRoomChat",
+  "enableDecisions",
+  "enableEnvironments",
+  "enableExperimentalFileViewer",
+  "enableExternalObjects",
+  "enableFastResponses",
+  "enableFirstTaskPlanProposal",
+  "enableCloudTrialInference",
+  "enableGoogleWorkspaceConnector",
+  "enableAwsConnector",
+  "enableGoalsSidebarLink",
+  "enableGrokBot",
+  "enableIsolatedWorkspaces",
+  "enableIsolatedWorkspacesByDefault",
+  "enableIssuePlanDecompositions",
+  "enableMemoryConnectors",
+  "enableMuse",
+  "enableNativeRunner",
+  "enableOpenAiDot",
+  "enableTaskcoreDeveloperMode",
+  "enableResponsibilities",
+  "enableServerInfoDebugView",
+  "enableSimplifiedEnglishInteractions",
+  "enableSmokeLab",
+  "enableStatusCards",
+  "enableStreamlinedUi",
+  "enableSummaries",
+  "enableWorktreeRunExecution",
+] satisfies ManagedExperimentalFeatureKey[]);
+
+export function isCloudStagingExperimentalSetting(key: string): boolean {
+  return CLOUD_STAGING_EXPERIMENTAL_KEYS.has(key);
+}
 
 export type CloudInstanceEnv = Record<string, string | undefined>;
 
@@ -27,9 +72,14 @@ export function isCloudManagedInstance(
   env: CloudInstanceEnv = process.env,
 ): boolean {
   return (
-    normalizeOptionalEnvValue(env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN) !==
-      null || env.TASKCORE_MANAGED_CONFIG !== undefined
+    normalizeOptionalEnvValue(env.TASKCORE_CLOUD_TENANT_SERVER_TOKEN) !== null ||
+    env.TASKCORE_MANAGED_CONFIG !== undefined
   );
+}
+
+export function isCloudStagingInstance(env: CloudInstanceEnv = process.env): boolean {
+  const host = normalizeOptionalEnvValue(env.TASKCORE_PRIMARY_HOST);
+  return isCloudManagedInstance(env) && host !== null && /^[a-z0-9-]+\.staging\.taskcore\.app$/i.test(host);
 }
 
 /**
@@ -47,9 +97,7 @@ export function getCloudStackContext(
   return {
     stackId: normalizeOptionalEnvValue(env.TASKCORE_CLOUD_STACK_ID),
     stackSlug: normalizeOptionalEnvValue(env.TASKCORE_STACK_SLUG),
-    accountGroupId: normalizeOptionalEnvValue(
-      env.TASKCORE_CLOUD_ACCOUNT_GROUP_ID,
-    ),
+    accountGroupId: normalizeOptionalEnvValue(env.TASKCORE_CLOUD_ACCOUNT_GROUP_ID),
     primaryHost: normalizeOptionalEnvValue(env.TASKCORE_PRIMARY_HOST),
     cloudOrigin: normalizeOptionalEnvValue(env.TASKCORE_CLOUD_API_ORIGIN),
   };
@@ -62,9 +110,7 @@ export function getCloudStackContext(
  * these ids. middleware/auth.ts delegates here; this is the one definition.
  */
 export function cloudTenantPrimaryCompanyId(stackId: string): string {
-  const bytes = createHash("sha256")
-    .update(`taskcore-cloud-tenant-company:${stackId}`)
-    .digest();
+  const bytes = createHash("sha256").update(`taskcore-cloud-tenant-company:${stackId}`).digest();
   bytes[6] = (bytes[6]! & 0x0f) | 0x50;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = bytes.subarray(0, 16).toString("hex");
