@@ -20,21 +20,14 @@ const {
     stdout: [
       JSON.stringify({ type: "system", session_id: "cursor-session-1" }),
       JSON.stringify({ type: "assistant", text: "hello" }),
-      JSON.stringify({
-        type: "result",
-        is_error: false,
-        result: "hello",
-        session_id: "cursor-session-1",
-      }),
+      JSON.stringify({ type: "result", is_error: false, result: "hello", session_id: "cursor-session-1" }),
     ].join("\n"),
     stderr: "",
     pid: 123,
     startedAt: new Date().toISOString(),
   })),
   ensureCommandResolvable: vi.fn(async () => undefined),
-  resolveCommandForLogs: vi.fn(
-    async () => "ssh://fixture@127.0.0.1:2222/remote/workspace :: agent",
-  ),
+  resolveCommandForLogs: vi.fn(async () => "ssh://fixture@127.0.0.1:2222/remote/workspace :: agent"),
   prepareWorkspaceForSshExecution: vi.fn(async () => ({ gitBacked: false })),
   restoreWorkspaceFromSshExecution: vi.fn(async () => undefined),
   runSshCommand: vi.fn(async () => ({
@@ -54,9 +47,9 @@ const {
 }));
 
 vi.mock("@taskcore/adapter-utils/server-utils", async () => {
-  const actual = await vi.importActual<
-    typeof import("@taskcore/adapter-utils/server-utils")
-  >("@taskcore/adapter-utils/server-utils");
+  const actual = await vi.importActual<typeof import("@taskcore/adapter-utils/server-utils")>(
+    "@taskcore/adapter-utils/server-utils",
+  );
   return {
     ...actual,
     ensureCommandResolvable,
@@ -66,9 +59,9 @@ vi.mock("@taskcore/adapter-utils/server-utils", async () => {
 });
 
 vi.mock("@taskcore/adapter-utils/ssh", async () => {
-  const actual = await vi.importActual<
-    typeof import("@taskcore/adapter-utils/ssh")
-  >("@taskcore/adapter-utils/ssh");
+  const actual = await vi.importActual<typeof import("@taskcore/adapter-utils/ssh")>(
+    "@taskcore/adapter-utils/ssh",
+  );
   return {
     ...actual,
     prepareWorkspaceForSshExecution,
@@ -79,9 +72,9 @@ vi.mock("@taskcore/adapter-utils/ssh", async () => {
 });
 
 vi.mock("@taskcore/adapter-utils/execution-target", async () => {
-  const actual = await vi.importActual<
-    typeof import("@taskcore/adapter-utils/execution-target")
-  >("@taskcore/adapter-utils/execution-target");
+  const actual = await vi.importActual<typeof import("@taskcore/adapter-utils/execution-target")>(
+    "@taskcore/adapter-utils/execution-target",
+  );
   return {
     ...actual,
     startAdapterExecutionTargetTaskcoreBridge,
@@ -103,17 +96,14 @@ describe("cursor remote execution", () => {
   });
 
   it("prepares the workspace, syncs Cursor skills, and restores workspace changes for remote SSH execution", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-cursor-remote-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-cursor-remote-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     const alternateWorkspaceDir = path.join(rootDir, "workspace-other");
     await mkdir(workspaceDir, { recursive: true });
     await mkdir(alternateWorkspaceDir, { recursive: true });
 
-    const managedRemoteWorkspace =
-      "/remote/workspace/.taskcore-runtime/runs/run-1/workspace";
+    const managedRemoteWorkspace = "/remote/workspace/.taskcore-runtime/runs/run-1/workspace";
     const result = await execute({
       runId: "run-1",
       agent: {
@@ -180,27 +170,17 @@ describe("cursor remote execution", () => {
     });
     expect(prepareWorkspaceForSshExecution).toHaveBeenCalledTimes(1);
     expect(syncDirectoryToSsh).toHaveBeenCalledTimes(1);
-    expect(syncDirectoryToSsh).toHaveBeenCalledWith(
-      expect.objectContaining({
-        remoteDir: `${managedRemoteWorkspace}/.taskcore-runtime/cursor/skills`,
-        followSymlinks: true,
-      }),
-    );
+    expect(syncDirectoryToSsh).toHaveBeenCalledWith(expect.objectContaining({
+      remoteDir: `${managedRemoteWorkspace}/.taskcore-runtime/cursor/skills`,
+      followSymlinks: true,
+    }));
     expect(runSshCommand).toHaveBeenCalledWith(
       expect.anything(),
       expect.stringContaining(".cursor/skills"),
       expect.anything(),
     );
     const call = runChildProcess.mock.calls[0] as unknown as
-      | [
-          string,
-          string,
-          string[],
-          {
-            env: Record<string, string>;
-            remoteExecution?: { remoteCwd: string } | null;
-          },
-        ]
+      | [string, string, string[], { env: Record<string, string>; remoteExecution?: { remoteCwd: string } | null }]
       | undefined;
     expect(call?.[2]).toContain("--workspace");
     expect(call?.[2]).toContain(managedRemoteWorkspace);
@@ -226,15 +206,12 @@ describe("cursor remote execution", () => {
   });
 
   it("resumes saved Cursor sessions for remote SSH execution only when the identity matches", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-cursor-remote-resume-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-cursor-remote-resume-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     await mkdir(workspaceDir, { recursive: true });
 
-    const managedRemoteWorkspace =
-      "/remote/workspace/.taskcore-runtime/runs/run-ssh-resume/workspace";
+    const managedRemoteWorkspace = "/remote/workspace/.taskcore-runtime/runs/run-ssh-resume/workspace";
     await execute({
       runId: "run-ssh-resume",
       agent: {
@@ -284,61 +261,56 @@ describe("cursor remote execution", () => {
       onLog: async () => {},
     });
 
-    const call = runChildProcess.mock.calls[0] as unknown as
-      [string, string, string[]] | undefined;
+    const call = runChildProcess.mock.calls[0] as unknown as [string, string, string[]] | undefined;
     expect(call?.[2]).toContain("--resume");
     expect(call?.[2]).toContain("session-123");
   });
 
   it("restores the remote workspace if skills sync fails after workspace prep", async () => {
-    const rootDir = await mkdtemp(
-      path.join(os.tmpdir(), "taskcore-cursor-remote-sync-fail-"),
-    );
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "taskcore-cursor-remote-sync-fail-"));
     cleanupDirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
     await mkdir(workspaceDir, { recursive: true });
     syncDirectoryToSsh.mockRejectedValueOnce(new Error("sync failed"));
 
-    await expect(
-      execute({
-        runId: "run-sync-fail",
-        agent: {
-          id: "agent-1",
-          companyId: "company-1",
-          name: "Cursor Builder",
-          adapterType: "cursor",
-          adapterConfig: {},
+    await expect(execute({
+      runId: "run-sync-fail",
+      agent: {
+        id: "agent-1",
+        companyId: "company-1",
+        name: "Cursor Builder",
+        adapterType: "cursor",
+        adapterConfig: {},
+      },
+      runtime: {
+        sessionId: null,
+        sessionParams: null,
+        sessionDisplayId: null,
+        taskKey: null,
+      },
+      config: {
+        command: "agent",
+      },
+      context: {
+        taskcoreWorkspace: {
+          cwd: workspaceDir,
+          source: "project_primary",
         },
-        runtime: {
-          sessionId: null,
-          sessionParams: null,
-          sessionDisplayId: null,
-          taskKey: null,
+      },
+      executionTransport: {
+        remoteExecution: {
+          host: "127.0.0.1",
+          port: 2222,
+          username: "fixture",
+          remoteWorkspacePath: "/remote/workspace",
+          remoteCwd: "/remote/workspace",
+          privateKey: "PRIVATE KEY",
+          knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
+          strictHostKeyChecking: true,
         },
-        config: {
-          command: "agent",
-        },
-        context: {
-          taskcoreWorkspace: {
-            cwd: workspaceDir,
-            source: "project_primary",
-          },
-        },
-        executionTransport: {
-          remoteExecution: {
-            host: "127.0.0.1",
-            port: 2222,
-            username: "fixture",
-            remoteWorkspacePath: "/remote/workspace",
-            remoteCwd: "/remote/workspace",
-            privateKey: "PRIVATE KEY",
-            knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
-            strictHostKeyChecking: true,
-          },
-        },
-        onLog: async () => {},
-      }),
-    ).rejects.toThrow("sync failed");
+      },
+      onLog: async () => {},
+    })).rejects.toThrow("sync failed");
 
     expect(prepareWorkspaceForSshExecution).toHaveBeenCalledTimes(1);
     expect(restoreWorkspaceFromSshExecution).toHaveBeenCalledTimes(1);
