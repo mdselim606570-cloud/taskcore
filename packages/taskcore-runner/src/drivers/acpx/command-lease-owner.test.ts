@@ -27,10 +27,7 @@ describe("ACPX verified command lease owner", () => {
     expect(open).not.toHaveBeenCalled();
     owner.command.spawn();
     expect(() => owner.command.spawn()).toThrow("already consumed");
-    await Promise.all([
-      owner.refreshConsumedCommand(),
-      owner.refreshConsumedCommand(),
-    ]);
+    await Promise.all([owner.refreshConsumedCommand(), owner.refreshConsumedCommand()]);
     expect(open).toHaveBeenCalledOnce();
     owner.command.spawn();
     expect(second.spawn).toHaveBeenCalledOnce();
@@ -49,16 +46,13 @@ describe("ACPX verified command lease owner", () => {
     let acquired!: (value: VerifiedAcpxCommandLease) => void;
     const owner = createAcpxCommandLeaseOwner(
       first,
-      () =>
-        new Promise((resolve) => {
-          acquired = resolve;
-        }),
+      () => new Promise((resolve) => {
+        acquired = resolve;
+      }),
     );
     owner.command.spawn();
     const refresh = owner.refreshConsumedCommand();
-    const rejectedRefresh = expect(refresh).rejects.toThrow(
-      "closed during refresh",
-    );
+    const rejectedRefresh = expect(refresh).rejects.toThrow("closed during refresh");
     await Promise.resolve();
     const close = owner.command.close();
     const rejectedClose = expect(close).rejects.toThrow("leases did not close");
@@ -77,11 +71,38 @@ describe("ACPX verified command lease owner", () => {
       throw new Error("installation changed");
     });
     owner.command.spawn();
-    await expect(owner.refreshConsumedCommand()).rejects.toThrow(
-      "installation changed",
-    );
+    await expect(owner.refreshConsumedCommand()).rejects.toThrow("installation changed");
     expect(() => owner.command.spawn()).toThrow("already consumed");
     await owner.command.close();
+    expect(initial.close).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a pending refresh and joins its partial-copy cleanup before retiring ownership", async () => {
+    const initial = lease();
+    let signal!: AbortSignal;
+    let entered!: () => void; let drained!: () => void;
+    const acquiring = new Promise<void>(resolve => { entered = resolve; });
+    const cleanup = new Promise<void>(resolve => { drained = resolve; });
+    const owner = createAcpxCommandLeaseOwner(initial, async activeSignal => {
+      signal = activeSignal; entered();
+      await new Promise<void>(resolve => activeSignal.addEventListener("abort", () => resolve(), { once: true }));
+      await cleanup;
+      activeSignal.throwIfAborted();
+      throw new Error("cancelled acquisition cannot return a lease");
+    });
+    owner.command.spawn();
+    const refresh = owner.refreshConsumedCommand();
+    const rejectedRefresh = expect(refresh).rejects.toThrow("owner is closing");
+    await acquiring;
+    let retired = false;
+    const close = owner.command.close().then(() => { retired = true; });
+    expect(signal.aborted).toBe(true);
+    await Promise.resolve();
+    expect(retired).toBe(false);
+    expect(initial.close).not.toHaveBeenCalled();
+    drained();
+    await rejectedRefresh; await close;
+    expect(retired).toBe(true);
     expect(initial.close).toHaveBeenCalledOnce();
   });
 });
