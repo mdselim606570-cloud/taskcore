@@ -1,36 +1,15 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
-import {
-  deriveAgentUrlKey,
-  deriveProjectUrlKey,
-  normalizeProjectUrlKey,
-  hasNonAsciiContent,
-} from "@taskcore/shared";
-import type {
-  BillingType,
-  FinanceDirection,
-  FinanceEventKind,
-} from "@taskcore/shared";
+import { deriveAgentUrlKey, deriveProjectUrlKey, normalizeProjectUrlKey, hasNonAsciiContent } from "@taskcore/shared";
+import type { BillingType, FinanceDirection, FinanceEventKind } from "@taskcore/shared";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/**
- * Classes for a sidebar row label when the sidebar is collapsed to the icon rail
- * (PAP-10676). Unlike `sr-only` (which is `position: absolute` and therefore
- * removes the label from flow), this keeps the label in flow so it still
- * contributes its line-height to the row. That guarantees a row is the *exact*
- * same height collapsed as expanded, so the icons never shift vertically between
- * states. The label is clipped to zero visible width and rendered transparent,
- * but stays in the DOM and the a11y tree as the link's accessible name.
- */
-export const SIDEBAR_RAIL_HIDDEN_LABEL =
-  "block w-0 min-w-0 overflow-hidden whitespace-nowrap text-transparent select-none";
-
 export function asObject(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? value as Record<string, unknown>
     : {};
 }
 
@@ -48,18 +27,10 @@ export function formatCents(cents: number, currency = "USD"): string {
   if (!/^[a-z]{3}$/i.test(currency)) {
     return `${currency} ${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
-  return (cents / 100).toLocaleString("en-US", {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return (cents / 100).toLocaleString("en-US", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export function formatNumber(
-  n: number,
-  options?: Intl.NumberFormatOptions,
-): string {
+export function formatNumber(n: number, options?: Intl.NumberFormatOptions): string {
   return n.toLocaleString("en-US", options);
 }
 
@@ -67,10 +38,7 @@ export function formatNumber(
  * Format a project's budget for the projects list view (IA Phase 4 — PAP-60).
  * Monthly budgets render a `/mo` suffix; lifetime budgets show the bare amount.
  */
-export function formatProjectBudget(budget: {
-  amountCents: number;
-  windowKind: string;
-}): string {
+export function formatProjectBudget(budget: { amountCents: number; windowKind: string }): string {
   const amount = formatCents(budget.amountCents);
   return budget.windowKind === "calendar_month_utc" ? `${amount}/mo` : amount;
 }
@@ -85,7 +53,7 @@ export function formatDate(date: Date | string): string {
 
 export function formatDateTime(
   date: Date | string,
-  options: { includeSeconds?: boolean; includeYear?: boolean } = {},
+  options: { includeSeconds?: boolean; includeYear?: boolean; includeTimeZone?: boolean } = {},
 ): string {
   return new Date(date).toLocaleString("en-US", {
     month: "short",
@@ -94,6 +62,7 @@ export function formatDateTime(
     hour: "numeric",
     minute: "2-digit",
     ...(options.includeSeconds ? { second: "2-digit" as const } : {}),
+    ...(options.includeTimeZone ? { timeZoneName: "short" as const } : {}),
   });
 }
 
@@ -132,14 +101,11 @@ export function formatDurationMs(ms: number): string {
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  if (minutes < 60)
-    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  if (minutes < 60) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   const remainingMinutes = minutes % 60;
   if (hours < 24) {
-    return remainingMinutes > 0
-      ? `${hours}h ${remainingMinutes}m`
-      : `${hours}h`;
+    return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
   }
   const days = Math.floor(hours / 24);
   const remainingHours = hours % 24;
@@ -153,6 +119,8 @@ export function providerDisplayName(provider: string): string {
     aws_bedrock: "AWS Bedrock",
     openai: "OpenAI",
     openrouter: "OpenRouter",
+    ollama: "Ollama",
+    "ollama-cloud": "Ollama Cloud",
     chatgpt: "ChatGPT",
     google: "Google",
     cursor: "Cursor",
@@ -177,7 +145,7 @@ export function quotaSourceDisplayName(source: string): string {
   const map: Record<string, string> = {
     "anthropic-oauth": "Anthropic OAuth",
     "claude-cli": "Claude CLI",
-    bedrock: "AWS Bedrock",
+    "bedrock": "AWS Bedrock",
     "codex-rpc": "Codex app server",
     "codex-wham": "ChatGPT WHAM",
   };
@@ -198,27 +166,12 @@ function coerceBillingType(value: unknown): BillingType | null {
   return null;
 }
 
-function readRunCostUsd(
-  payload: Record<string, unknown> | null,
-): number | null {
+function readRunCostUsd(payload: Record<string, unknown> | null): number | null {
   if (!payload) return null;
-  for (const key of [
-    "cacheAdjustedCostUsd",
-    "costUsdExact",
-    "costUsd",
-    "cost_usd",
-    "total_cost_usd",
-  ] as const) {
+  for (const key of ["cacheAdjustedCostUsd", "costUsdExact", "costUsd", "cost_usd", "total_cost_usd"] as const) {
     const value = payload[key];
-    if (
-      key === "costUsdExact" &&
-      typeof value === "string" &&
-      /^\d+(?:\.\d+)?$/.test(value) &&
-      Number.isFinite(Number(value))
-    )
-      return Number(value);
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0)
-      return value;
+    if (key === "costUsdExact" && typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value))) return Number(value);
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
   }
   return null;
 }
@@ -227,56 +180,51 @@ function readRunCostUsd(
  * separately. OpenCode/Pi persist their provider-qualified model IDs and also
  * separate cache reads. Older Codex input already includes cached tokens.
  * Unknown legacy formats retain their input-plus-output interpretation. */
-export function visibleRunTokenTotal(
-  usage: Record<string, unknown> | null | undefined,
-): number {
+export function visibleRunTokenTotal(usage: Record<string, unknown> | null | undefined): number {
   const count = (...keys: string[]) => {
     for (const key of keys) {
       const value = usage?.[key];
-      if (typeof value === "number" && Number.isFinite(value))
-        return Math.max(0, value);
+      if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, value);
     }
     return 0;
   };
   const input = count("inputTokens", "input_tokens");
   const output = count("outputTokens", "output_tokens");
-  const cached = count(
-    "cachedInputTokens",
-    "cached_input_tokens",
-    "cache_read_input_tokens",
-  );
+  const cached = count("cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens");
   const provider = typeof usage?.provider === "string" ? usage.provider : "";
   const model = typeof usage?.model === "string" ? usage.model : "";
   // Use the saved model convention, not the agent's current adapter: an agent
   // can change adapters after a historical run. Codex saves an unqualified ID.
-  const qualifiedModel =
-    provider !== "" &&
-    provider !== "unknown" &&
-    model.startsWith(`${provider}/`) &&
-    model.length > provider.length + 1;
-  const inputExcludesCached =
-    usage?.provider === "anthropic" ||
-    usage?.provider === "google" ||
-    qualifiedModel ||
-    (typeof usage?.accountingReceiptId === "string" &&
-      usage.accountingReceiptId.length > 0);
+  const qualifiedModel = provider !== "" && provider !== "unknown"
+    && model.startsWith(`${provider}/`) && model.length > provider.length + 1;
+  const inputExcludesCached = usage?.provider === "anthropic"
+    || usage?.provider === "google"
+    || qualifiedModel
+    || (typeof usage?.accountingReceiptId === "string" && usage.accountingReceiptId.length > 0);
   return input + output + (inputExcludesCached ? cached : 0);
+}
+
+/** Muse exposes Taskcore bridge events, not raw private provider traffic. */
+export function supportsRawProviderTrace(adapterType: string, adapterConfig: Record<string, unknown> | null | undefined): boolean {
+  return adapterType !== "taskcore_runner" || adapterConfig?.provider !== "muse";
+}
+
+/** Persisted accounting facts belong to this run, even after its agent changes provider. */
+export function hasUnavailableProviderAccounting(result: Record<string, unknown> | null | undefined): boolean {
+  const accounting = asObject(result?.providerAccounting);
+  return accounting.externallyBilled === true && accounting.usage === null && accounting.cost === null;
 }
 
 export function visibleRunCostUsd(
   usage: Record<string, unknown> | null,
   result: Record<string, unknown> | null = null,
 ): number {
-  const billingType =
-    coerceBillingType(usage?.billingType) ??
-    coerceBillingType(result?.billingType);
+  const billingType = coerceBillingType(usage?.billingType) ?? coerceBillingType(result?.billingType);
   if (billingType === "subscription_included") return 0;
   return readRunCostUsd(usage) ?? readRunCostUsd(result) ?? 0;
 }
 
-export function financeEventKindDisplayName(
-  eventKind: FinanceEventKind,
-): string {
+export function financeEventKindDisplayName(eventKind: FinanceEventKind): string {
   const map: Record<FinanceEventKind, string> = {
     inference_charge: "Inference charge",
     platform_fee: "Platform fee",
@@ -296,60 +244,35 @@ export function financeEventKindDisplayName(
   return map[eventKind];
 }
 
-export function financeDirectionDisplayName(
-  direction: FinanceDirection,
-): string {
+export function financeDirectionDisplayName(direction: FinanceDirection): string {
   return direction === "credit" ? "Credit" : "Debit";
 }
 
 /** Build an issue URL using the human-readable identifier when available. */
-export function issueUrl(issue: {
-  id: string;
-  identifier?: string | null;
-}): string {
+export function issueUrl(issue: { id: string; identifier?: string | null }): string {
   return `/issues/${issue.identifier ?? issue.id}`;
 }
 
 /** Build an agent route URL using the short URL key when available. */
-export function agentRouteRef(agent: {
-  id: string;
-  urlKey?: string | null;
-  name?: string | null;
-}): string {
+export function agentRouteRef(agent: { id: string; urlKey?: string | null; name?: string | null }): string {
   return agent.urlKey ?? deriveAgentUrlKey(agent.name, agent.id);
 }
 
 /** Build an agent URL using the short URL key when available. */
-export function agentUrl(agent: {
-  id: string;
-  urlKey?: string | null;
-  name?: string | null;
-}): string {
+export function agentUrl(agent: { id: string; urlKey?: string | null; name?: string | null }): string {
   return `/agents/${agentRouteRef(agent)}`;
 }
 
 /** Build a project route reference, falling back to UUID when the derived key is ambiguous. */
-export function projectRouteRef(project: {
-  id: string;
-  urlKey?: string | null;
-  name?: string | null;
-}): string {
+export function projectRouteRef(project: { id: string; urlKey?: string | null; name?: string | null }): string {
   const key = project.urlKey ?? deriveProjectUrlKey(project.name, project.id);
   // Guard for rolling deploys or legacy data where the server returned a bare slug without UUID suffix.
-  if (
-    key === normalizeProjectUrlKey(project.name) &&
-    hasNonAsciiContent(project.name)
-  )
-    return project.id;
+  if (key === normalizeProjectUrlKey(project.name) && hasNonAsciiContent(project.name)) return project.id;
   return key;
 }
 
 /** Build a project URL using the short URL key when available. */
-export function projectUrl(project: {
-  id: string;
-  urlKey?: string | null;
-  name?: string | null;
-}): string {
+export function projectUrl(project: { id: string; urlKey?: string | null; name?: string | null }): string {
   return `/projects/${projectRouteRef(project)}`;
 }
 
@@ -363,10 +286,5 @@ export function projectWorkspaceUrl(
 
 /** Preserve sub-cent inference charges instead of showing a misleading $0.00. */
 export function formatDetailedCents(cents: string | number): string {
-  return (Number(cents) / 100).toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 9,
-  });
+  return (Number(cents) / 100).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 9 });
 }
