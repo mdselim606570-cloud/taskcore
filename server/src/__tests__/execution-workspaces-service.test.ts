@@ -1,3 +1,6 @@
+import { resolveExternalTestDatabaseUrl } from "./helpers/external-test-database.js";
+import * as localServiceSupervisor from "../services/local-service-supervisor.js";
+import { EMBEDDED_POSTGRES_TEST_TIMEOUT_MS } from "@taskcore/db";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -5,21 +8,15 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
   activityLog,
+  applyPendingMigrations,
   agents,
   companies,
   createDb,
+  databaseWorkPending,
   executionWorkspaces,
   heartbeatRuns,
   issueComments,
@@ -29,6 +26,7 @@ import {
   issues,
   projectWorkspaces,
   projects,
+  subscribeDatabaseWork,
   workspaceRuntimeServices,
 } from "@taskcore/db";
 import {
@@ -47,6 +45,8 @@ import {
   readMetadataReopenPendingConsumptionSince,
 } from "../services/execution-workspaces.ts";
 import { issueService } from "../services/issues.ts";
+import { workProductService } from "../services/work-products.js";
+import { DELIVERY_QUEUES } from "../services/delivery-work-notifications.js";
 import {
   startRuntimeServicesForWorkspaceControl,
   stopRuntimeServicesForExecutionWorkspace,
@@ -57,42 +57,10 @@ const execFileAsync = promisify(execFile);
 
 describe("execution workspace delivery state", () => {
   it.each([
-    [
-      {
-        sourceIssueTerminal: true,
-        mergedPullRequest: true,
-        pullRequestStateUnknown: false,
-        isMergedIntoBase: false,
-      },
-      "merged_via_pr",
-    ],
-    [
-      {
-        sourceIssueTerminal: false,
-        mergedPullRequest: false,
-        pullRequestStateUnknown: false,
-        isMergedIntoBase: true,
-      },
-      "merged_by_ancestry",
-    ],
-    [
-      {
-        sourceIssueTerminal: true,
-        mergedPullRequest: false,
-        pullRequestStateUnknown: false,
-        isMergedIntoBase: false,
-      },
-      "unmerged",
-    ],
-    [
-      {
-        sourceIssueTerminal: true,
-        mergedPullRequest: false,
-        pullRequestStateUnknown: true,
-        isMergedIntoBase: false,
-      },
-      "unknown",
-    ],
+    [{ sourceIssueTerminal: true, mergedPullRequest: true, pullRequestStateUnknown: false, isMergedIntoBase: false }, "merged_via_pr"],
+    [{ sourceIssueTerminal: false, mergedPullRequest: false, pullRequestStateUnknown: false, isMergedIntoBase: true }, "merged_by_ancestry"],
+    [{ sourceIssueTerminal: true, mergedPullRequest: false, pullRequestStateUnknown: false, isMergedIntoBase: false }, "unmerged"],
+    [{ sourceIssueTerminal: true, mergedPullRequest: false, pullRequestStateUnknown: true, isMergedIntoBase: false }, "unknown"],
   ] as const)("derives %s as %s", (input, expected) => {
     expect(deriveExecutionWorkspaceDeliveryState(input)).toBe(expected);
   });
@@ -100,21 +68,19 @@ describe("execution workspace delivery state", () => {
 
 describe("execution workspace config helpers", () => {
   it("reads typed config from persisted metadata", () => {
-    expect(
-      readExecutionWorkspaceConfig({
-        source: "project_primary",
-        config: {
-          environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
-          provisionCommand: "bash ./scripts/provision-worktree.sh",
-          runtimeProvisionCommand: "bash ./scripts/provision-runtime.sh",
-          teardownCommand: "bash ./scripts/teardown-worktree.sh",
-          cleanupCommand: "pkill -f vite || true",
-          workspaceRuntime: {
-            services: [{ name: "web", command: "pnpm dev", port: 3100 }],
-          },
+    expect(readExecutionWorkspaceConfig({
+      source: "project_primary",
+      config: {
+        environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
+        provisionCommand: "bash ./scripts/provision-worktree.sh",
+        runtimeProvisionCommand: "bash ./scripts/provision-runtime.sh",
+        teardownCommand: "bash ./scripts/teardown-worktree.sh",
+        cleanupCommand: "pkill -f vite || true",
+        workspaceRuntime: {
+          services: [{ name: "web", command: "pnpm dev", port: 3100 }],
         },
-      }),
-    ).toEqual({
+      },
+    })).toEqual({
       environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
       provisionCommand: "bash ./scripts/provision-worktree.sh",
       runtimeProvisionCommand: "bash ./scripts/provision-runtime.sh",
@@ -129,27 +95,25 @@ describe("execution workspace config helpers", () => {
   });
 
   it("merges config patches without dropping unrelated metadata", () => {
-    expect(
-      mergeExecutionWorkspaceConfig(
-        {
-          source: "project_primary",
-          createdByRuntime: false,
-          config: {
-            environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
-            provisionCommand: "bash ./scripts/provision-worktree.sh",
-            runtimeProvisionCommand: "bash ./scripts/provision-runtime.sh",
-            cleanupCommand: "pkill -f vite || true",
-          },
+    expect(mergeExecutionWorkspaceConfig(
+      {
+        source: "project_primary",
+        createdByRuntime: false,
+        config: {
+          environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
+          provisionCommand: "bash ./scripts/provision-worktree.sh",
+          runtimeProvisionCommand: "bash ./scripts/provision-runtime.sh",
+          cleanupCommand: "pkill -f vite || true",
         },
-        {
-          environmentId: "6286d5a9-9ea7-42b9-98b3-18ee904c26d7",
-          teardownCommand: "bash ./scripts/teardown-worktree.sh",
-          workspaceRuntime: {
-            services: [{ name: "web", command: "pnpm dev" }],
-          },
+      },
+      {
+        environmentId: "6286d5a9-9ea7-42b9-98b3-18ee904c26d7",
+        teardownCommand: "bash ./scripts/teardown-worktree.sh",
+        workspaceRuntime: {
+          services: [{ name: "web", command: "pnpm dev" }],
         },
-      ),
-    ).toEqual({
+      },
+    )).toEqual({
       source: "project_primary",
       createdByRuntime: false,
       config: {
@@ -168,44 +132,39 @@ describe("execution workspace config helpers", () => {
   });
 
   it("clears a persisted environment selection when patching it to null", () => {
-    expect(
-      mergeExecutionWorkspaceConfig(
-        {
-          source: "project_primary",
-          config: {
-            environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
-          },
+    expect(mergeExecutionWorkspaceConfig(
+      {
+        source: "project_primary",
+        config: {
+          environmentId: "32e0464c-2a0b-4ce9-886d-2cc99e6f3e7b",
         },
-        {
-          environmentId: null,
-        },
-      ),
-    ).toEqual({
+      },
+      {
+        environmentId: null,
+      },
+    )).toEqual({
       source: "project_primary",
     });
   });
 
   it("clears the nested config block when requested", () => {
-    expect(
-      mergeExecutionWorkspaceConfig(
-        {
-          source: "project_primary",
-          config: {
-            provisionCommand: "bash ./scripts/provision-worktree.sh",
-          },
+    expect(mergeExecutionWorkspaceConfig(
+      {
+        source: "project_primary",
+        config: {
+          provisionCommand: "bash ./scripts/provision-worktree.sh",
         },
-        null,
-      ),
-    ).toEqual({
+      },
+      null,
+    )).toEqual({
       source: "project_primary",
     });
   });
 });
 
-const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const externalUrl = resolveExternalTestDatabaseUrl("TASKCORE_EXECUTION_WORKSPACES_TEST_DATABASE_URL");
+const embeddedPostgresSupport = externalUrl ? { supported: true, reason: undefined } : await getEmbeddedPostgresTestSupport();
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 if (!embeddedPostgresSupport.supported) {
   console.warn(
@@ -223,9 +182,7 @@ async function readGit(cwd: string, args: string[]) {
 }
 
 async function createTempRepo() {
-  const repoRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "taskcore-execution-workspace-"),
-  );
+  const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-execution-workspace-"));
   await runGit(repoRoot, ["init"]);
   await runGit(repoRoot, ["config", "user.name", "Taskcore Test"]);
   await runGit(repoRoot, ["config", "user.email", "test@taskcore.local"]);
@@ -255,12 +212,7 @@ function stableStringifyForTest(value: unknown): string {
   }
   if (value && typeof value === "object") {
     const rec = value as Record<string, unknown>;
-    return `{${Object.keys(rec)
-      .sort()
-      .map(
-        (key) => `${JSON.stringify(key)}:${stableStringifyForTest(rec[key])}`,
-      )
-      .join(",")}}`;
+    return `{${Object.keys(rec).sort().map((key) => `${JSON.stringify(key)}:${stableStringifyForTest(rec[key])}`).join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -273,47 +225,26 @@ async function fingerprintWorkspaceBranchIncoherenceForTest(input: {
   expectedBranch: string;
   actualBranch: string | null;
 }) {
-  const status = await execFileAsync(
-    "git",
-    [
-      "-C",
-      input.worktreePath,
-      "status",
-      "--porcelain",
-      "--untracked-files=all",
-    ],
-    {
-      cwd: input.worktreePath,
-    },
-  )
-    .then((output) => output.stdout)
+  const status = await execFileAsync("git", ["-C", input.worktreePath, "status", "--porcelain", "--untracked-files=all"], {
+    cwd: input.worktreePath,
+  }).then((output) => output.stdout).catch(() => null);
+  const expectedHeadSha = await readGit(input.repoRoot, ["rev-parse", "--verify", `refs/heads/${input.expectedBranch}^{commit}`])
     .catch(() => null);
-  const expectedHeadSha = await readGit(input.repoRoot, [
-    "rev-parse",
-    "--verify",
-    `refs/heads/${input.expectedBranch}^{commit}`,
-  ]).catch(() => null);
-  const actualHeadSha = await readGit(input.worktreePath, [
-    "rev-parse",
-    "HEAD",
-  ]).catch(() => null);
-  const cleanliness =
-    status === null ? "unknown" : status.trim().length > 0 ? "dirty" : "clean";
+  const actualHeadSha = await readGit(input.worktreePath, ["rev-parse", "HEAD"]).catch(() => null);
+  const cleanliness = status === null ? "unknown" : status.trim().length > 0 ? "dirty" : "clean";
   const digest = createHash("sha256")
-    .update(
-      stableStringifyForTest({
-        version: 1,
-        reason: "git_worktree_branch_incoherence",
-        sourceIssueId: input.sourceIssueId,
-        executionWorkspaceId: input.executionWorkspaceId,
-        worktreePath: path.resolve(input.worktreePath),
-        expectedBranch: input.expectedBranch,
-        actualBranch: input.actualBranch,
-        cleanliness,
-        expectedHeadSha,
-        actualHeadSha,
-      }),
-    )
+    .update(stableStringifyForTest({
+      version: 1,
+      reason: "git_worktree_branch_incoherence",
+      sourceIssueId: input.sourceIssueId,
+      executionWorkspaceId: input.executionWorkspaceId,
+      worktreePath: path.resolve(input.worktreePath),
+      expectedBranch: input.expectedBranch,
+      actualBranch: input.actualBranch,
+      cleanliness,
+      expectedHeadSha,
+      actualHeadSha,
+    }))
     .digest("hex");
   return `workspace_incoherence:v1:sha256:${digest}`;
 }
@@ -321,41 +252,32 @@ async function fingerprintWorkspaceBranchIncoherenceForTest(input: {
 describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
   let db!: ReturnType<typeof createDb>;
   let svc!: ReturnType<typeof executionWorkspaceService>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
   const tempDirs = new Set<string>();
-  const pullRequestDetailsByKey = new Map<
-    string,
-    {
-      state: "merged" | "open" | "unknown";
-      headRef: string | null;
-      headSha: string | null;
-    }
-  >();
+  const pullRequestDetailsByKey = new Map<string, {
+    state: "merged" | "open" | "unknown";
+    headRef: string | null;
+    headSha: string | null;
+  }>();
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-execution-workspaces-service-",
-    );
-    db = createDb(tempDb.connectionString);
+    if (externalUrl) await applyPendingMigrations(externalUrl);
+    else tempDb = await startEmbeddedPostgresTestDatabase("taskcore-execution-workspaces-service-");
+    db = createDb(externalUrl ?? tempDb!.connectionString);
+    await resetDatabase();
     svc = executionWorkspaceService(db, {
-      resolvePullRequestDetails: vi.fn(
-        async (companyId, reference) =>
-          pullRequestDetailsByKey.get(`${companyId}:${reference.number}`) ?? {
-            state: "unknown",
-            headRef: null,
-            headSha: null,
-          },
+      resolvePullRequestDetails: vi.fn(async (companyId, reference) =>
+        pullRequestDetailsByKey.get(`${companyId}:${reference.number}`)
+        ?? { state: "unknown" as const, headRef: null, headSha: null }
       ),
       // Disable the reaper cooldown for the delivery, terminal, race, and
       // cleanup tests. They assert immediate reaping. The cooldown gets its own
       // tests further down.
       workspaceReaperCooldownDays: 0,
     });
-  }, 20_000);
+  }, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS);
 
-  afterEach(async () => {
+  async function resetDatabase() {
     await db.delete(workspaceRuntimeServices);
     await db.delete(activityLog);
     await db.delete(issueRecoveryActions);
@@ -369,6 +291,10 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     await db.delete(heartbeatRuns);
     await db.delete(agents);
     await db.delete(companies);
+  }
+
+  afterEach(async () => {
+    await resetDatabase();
     pullRequestDetailsByKey.clear();
 
     for (const dir of tempDirs) {
@@ -378,16 +304,113 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
   });
 
   afterAll(async () => {
+    await db?.$client.end({ timeout: 1 });
     await tempDb?.cleanup();
   });
 
-  async function seedTerminalWorkspace(
-    options: {
-      mergedPr?: boolean;
-      activeRun?: boolean;
-      childStatus?: "done" | "todo";
-    } = {},
-  ) {
+  function insertBlockedSourceTask(issueId: string, companyId: string, projectId: string) {
+    return db.insert(issues).values({
+      id: issueId,
+      companyId,
+      projectId,
+      title: "Source task",
+      status: "blocked",
+      priority: "medium",
+    });
+  }
+
+  function insertBoardWorkspaceRecovery(companyId: string, issueId: string, fingerprint: string) {
+    return db.insert(issueRecoveryActions).values({
+      companyId,
+      sourceIssueId: issueId,
+      kind: "workspace_validation",
+      status: "active",
+      ownerType: "board",
+      cause: "workspace_validation_failed",
+      fingerprint,
+      evidence: {
+        workspaceValidation: {
+          fingerprint,
+        },
+      },
+      nextAction: "Repair the source issue workspace link.",
+    });
+  }
+
+  function insertMissingRecordedBranchWorkspace(executionWorkspaceId: string, companyId: string, projectId: string, issueId: string, worktreePath: string) {
+    return db.insert(executionWorkspaces).values({
+      id: executionWorkspaceId,
+      companyId,
+      projectId,
+      sourceIssueId: issueId,
+      mode: "isolated_workspace",
+      strategyType: "git_worktree",
+      name: "feature/never-created",
+      status: "idle",
+      providerType: "git_worktree",
+      cwd: worktreePath,
+      providerRef: worktreePath,
+      branchName: "feature/never-created",
+      baseRef: "main",
+    });
+  }
+
+  function insertRecordedBranchWorkspace(executionWorkspaceId: string, companyId: string, projectId: string, projectWorkspaceId: string, issueId: string, worktreePath: string) {
+    return db.insert(executionWorkspaces).values({
+      id: executionWorkspaceId,
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      sourceIssueId: issueId,
+      mode: "isolated_workspace",
+      strategyType: "git_worktree",
+      name: "feature/recorded",
+      status: "active",
+      providerType: "git_worktree",
+      cwd: worktreePath,
+      providerRef: worktreePath,
+      branchName: "feature/recorded",
+      baseRef: "main",
+    });
+  }
+
+  function insertRunningWorkspaceService(runtimeServiceId: string, companyId: string, projectId: string, executionWorkspaceId: string, issueId: string, worktreePath: string) {
+    return db.insert(workspaceRuntimeServices).values({
+      id: runtimeServiceId,
+      companyId,
+      projectId,
+      executionWorkspaceId,
+      issueId,
+      scopeType: "execution_workspace",
+      serviceName: "web",
+      status: "running",
+      lifecycle: "shared",
+      command: "pnpm dev",
+      cwd: worktreePath,
+      provider: "local_process",
+      healthStatus: "healthy",
+    });
+  }
+
+  function insertActiveCodexCoder(agentId: string, companyId: string) {
+    return db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Codex Coder",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+  }
+
+  async function seedTerminalWorkspace(options: {
+    mergedPr?: boolean;
+    activeRun?: boolean;
+    childStatus?: "done" | "todo";
+  } = {}) {
     const companyId = randomUUID();
     const projectId = randomUUID();
     const executionWorkspaceId = randomUUID();
@@ -395,24 +418,12 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const issuePrefix = `P${companyId.slice(0, 8).toUpperCase()}`;
     const identifier = `${issuePrefix}-1`;
     const repoRoot = await createTempRepo();
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-terminal-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-terminal-${randomUUID()}`);
     tempDirs.add(repoRoot);
     tempDirs.add(worktreePath);
     await runGit(repoRoot, ["branch", "PAP-16015-delivery"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "PAP-16015-delivery",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "delivered.txt"),
-      "delivered\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "PAP-16015-delivery"]);
+    await fs.writeFile(path.join(worktreePath, "delivered.txt"), "delivered\n", "utf8");
     await runGit(worktreePath, ["add", "delivered.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Delivered change"]);
     const headSha = await readGit(worktreePath, ["rev-parse", "HEAD"]);
@@ -517,63 +528,260 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         agentId,
         status: "running",
       });
-      await db
-        .update(issues)
-        .set({ checkoutRunId: runId })
-        .where(eq(issues.id, sourceIssueId));
+      await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, sourceIssueId));
     }
-    return {
-      companyId,
-      projectId,
-      executionWorkspaceId,
-      sourceIssueId,
-      identifier,
-      repoRoot,
-      worktreePath,
-      headSha,
-    };
+    return { companyId, projectId, executionWorkspaceId, sourceIssueId, identifier, repoRoot, worktreePath, headSha };
   }
 
-  it("reports a squash cross-branch delivery as merged_via_pr and suppresses the ancestry warning", async () => {
-    const repoRoot = await createTempRepo();
-    tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-delivery-${randomUUID()}`,
-    );
-    tempDirs.add(worktreePath);
-    await runGit(repoRoot, ["branch", "PAP-16015-delivery"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "PAP-16015-delivery",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "delivered.txt"),
-      "delivered\n",
-      "utf8",
-    );
-    await runGit(worktreePath, ["add", "delivered.txt"]);
-    await runGit(worktreePath, ["commit", "-m", "Delivered change"]);
+  it("skips nonterminal trees, cooldowns, and active runs without a Git scan", async () => {
+    await seedTerminalWorkspace({ childStatus: "todo" });
+    const recent = await seedTerminalWorkspace({ mergedPr: true });
+    const running = await seedTerminalWorkspace({ activeRun: true });
+    await db.update(issues).set({ completedAt: new Date("2020-01-01") }).where(eq(issues.id, running.sourceIssueId));
+    await db.update(issues).set({ completedAt: new Date() }).where(eq(issues.id, recent.sourceIssueId));
+    const service = executionWorkspaceService(db, { workspaceReaperCooldownDays: 7 });
+    const scan = vi.spyOn(workspaceGitOperationScheduler, "run");
+    try {
+      expect(await service.sweepTerminalWorkspaces()).toMatchObject({
+        archived: 0, skippedNonTerminalTree: 1, skippedCooldown: 1, skippedActiveRun: 1,
+      });
+      expect(scan).not.toHaveBeenCalled();
+    } finally { scan.mockRestore(); }
+  });
 
-    const seeded = await seedTerminalWorkspace();
-    pullRequestDetailsByKey.set(`${seeded.companyId}:10623`, {
-      state: "merged",
-      headRef: "PAP-16015-delivery",
-      headSha: await readGit(worktreePath, ["rev-parse", "HEAD"]),
+  it("derives cooldown deadlines from the full company-scoped terminal tree", async () => {
+    const seed = await seedTerminalWorkspace({ childStatus: "done" });
+    const [child] = await db.select().from(issues).where(eq(issues.parentId, seed.sourceIssueId));
+    const sourceDone = new Date("2026-01-01T00:00:00Z"), childCancelled = new Date("2026-01-02T00:00:00Z");
+    await db.update(issues).set({ completedAt: sourceDone }).where(eq(issues.id, seed.sourceIssueId));
+    await db.update(issues).set({ status: "cancelled", cancelledAt: childCancelled }).where(eq(issues.id, child!.id));
+    const unrelated = await seedTerminalWorkspace();
+    await db.update(issues).set({ parentId: seed.sourceIssueId, status: "todo" }).where(eq(issues.id, unrelated.sourceIssueId));
+    const service = executionWorkspaceService(db, {
+      workspaceReaperCooldownDays: 7, now: () => new Date("2026-01-03T00:00:00Z"),
     });
-    await db
-      .update(executionWorkspaces)
-      .set({
-        cwd: worktreePath,
-        providerRef: worktreePath,
-        providerType: "git_worktree",
-        baseRef: "main",
-        repoUrl: "https://github.com/khulnasoft/taskcore.git",
-        branchName: "PAP-16015-delivery",
-      })
-      .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
+    await service.sweepTerminalWorkspaces();
+    const select = vi.spyOn(db, "select");
+    try {
+      expect(await service.nextTerminalWorkspaceSweepAt()).toBe(childCancelled.getTime() + 7 * 86_400_000);
+      expect(await service.nextTerminalWorkspaceSweepAt()).toBe(childCancelled.getTime() + 7 * 86_400_000);
+      expect(select).not.toHaveBeenCalled();
+    } finally { select.mockRestore(); }
+    await db.update(issues).set({ status: "todo" }).where(eq(issues.id, child!.id));
+    await service.sweepTerminalWorkspaces();
+    expect(await service.nextTerminalWorkspaceSweepAt()).toBeNull();
+    await db.update(issues).set({ status: "done", completedAt: null, updatedAt: sourceDone }).where(eq(issues.id, child!.id));
+    await service.sweepTerminalWorkspaces();
+    expect(await service.nextTerminalWorkspaceSweepAt()).toBe(sourceDone.getTime() + 7 * 86_400_000);
+  });
+
+  it("checks current Git state before removal after a metadata read", async () => {
+    const seed = await seedTerminalWorkspace({ mergedPr: true });
+    await svc.getById(seed.executionWorkspaceId);
+    await fs.writeFile(path.join(seed.worktreePath, "unsaved.txt"), "keep this work\n");
+    expect(await svc.sweepTerminalWorkspaces()).toMatchObject({ archived: 0, skippedUndelivered: 1 });
+    expect(await fs.readFile(path.join(seed.worktreePath, "unsaved.txt"), "utf8")).toBe("keep this work\n");
+  });
+
+  it("shares compatible Git inspections within a batch while keeping branch and company decisions separate", async () => {
+    const first = await seedTerminalWorkspace();
+    const otherCompany = await seedTerminalWorkspace();
+    const [original] = await db.select().from(executionWorkspaces)
+      .where(eq(executionWorkspaces.id, first.executionWorkspaceId));
+    await db.insert(executionWorkspaces).values([
+      { ...original!, id: randomUUID(), name: "Same directory", updatedAt: new Date("2020-01-01") },
+      { ...original!, id: randomUUID(), name: "Different base", baseRef: "other-base", updatedAt: new Date("2020-01-01") },
+    ]);
+    await db.update(executionWorkspaces).set({
+      cwd: first.worktreePath,
+      providerRef: first.worktreePath,
+      branchName: original!.branchName,
+      baseRef: original!.baseRef,
+    }).where(eq(executionWorkspaces.id, otherCompany.executionWorkspaceId));
+    const service = executionWorkspaceService(db, { workspaceReaperCooldownDays: 0 });
+    const scan = vi.spyOn(workspaceGitOperationScheduler, "run");
+    const select = vi.spyOn(db, "select");
+    try {
+      expect(await service.sweepTerminalWorkspaces()).toMatchObject({ checked: 4, archived: 0 });
+      expect(scan.mock.calls.filter(([input]) => input.operation === "execution_workspaces.close_readiness_status"))
+        .toHaveLength(3);
+      expect(select.mock.calls.filter(([fields]) => fields && "completedAt" in fields && "cancelledAt" in fields))
+        .toHaveLength(1);
+    } finally {
+      scan.mockRestore();
+      select.mockRestore();
+    }
+  });
+
+  it("backs off unchanged terminal candidates while unrelated commits wake the worker", async () => {
+    await seedTerminalWorkspace();
+    let clock = Date.now();
+    const service = executionWorkspaceService(db, {
+      workspaceReaperCooldownDays: 0, terminalWorkspaceInspectionBackoffMs: 300_000,
+      now: () => new Date(clock),
+    });
+    const scan = vi.spyOn(workspaceGitOperationScheduler, "run");
+    try {
+      expect(await service.sweepTerminalWorkspaces()).toMatchObject({ archived: 0, skippedUndelivered: 1 });
+      const initial = scan.mock.calls.length;
+      expect(initial).toBeGreaterThan(0);
+      service.terminalWorkspaceWorkSettled(new Set(["issue:unrelated"]));
+      expect(await service.sweepTerminalWorkspaces()).toMatchObject({ skippedBackoff: 1 });
+      expect(scan).toHaveBeenCalledTimes(initial);
+      clock += 240_000;
+      expect(await service.nextTerminalWorkspaceSweepAt()).toBe(clock + 60_000);
+      clock += 60_000;
+      await service.sweepTerminalWorkspaces();
+      expect(scan).toHaveBeenCalledTimes(initial * 2);
+    } finally { scan.mockRestore(); }
+  });
+
+  it("invalidates a candidate backoff after its real PR producer commits", async () => {
+    const seed = await seedTerminalWorkspace();
+    const service = executionWorkspaceService(db, {
+      workspaceReaperCooldownDays: 0, terminalWorkspaceInspectionBackoffMs: 300_000,
+      resolvePullRequestDetails: async () => ({ state: "merged", headRef: "PAP-16015-delivery", headSha: seed.headSha }),
+    });
+    expect(await service.sweepTerminalWorkspaces()).toMatchObject({ archived: 0, skippedUndelivered: 1 });
+    const unsubscribe = subscribeDatabaseWork(db, DELIVERY_QUEUES.terminalWorkspaces, (event, hints) => {
+      if (event === "settled") service.terminalWorkspaceWorkSettled(hints);
+    });
+    try {
+      await workProductService(db).createForIssue(seed.sourceIssueId, seed.companyId, {
+        type: "pull_request", provider: "github", title: "PR", status: "merged",
+        url: "https://github.com/khulnasoft/taskcore/pull/10623", executionWorkspaceId: seed.executionWorkspaceId,
+      });
+      expect(await service.sweepTerminalWorkspaces()).toMatchObject({ archived: 1 });
+      await expect(fs.access(seed.worktreePath)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally { unsubscribe(); }
+  });
+
+  it("rescans committed changes that arrive behind a bounded recovery cursor", async () => {
+    const seed = await seedTerminalWorkspace();
+    const service = executionWorkspaceService(db, {
+      workspaceReaperCooldownDays: 0,
+      resolvePullRequestDetails: async () => ({ state: "merged", headRef: "PAP-16015-delivery", headSha: seed.headSha }),
+    });
+    expect(await service.sweepTerminalWorkspaces(1)).toMatchObject({ checked: 1, skippedUndelivered: 1 });
+    await workProductService(db).createForIssue(seed.sourceIssueId, seed.companyId, {
+      type: "pull_request", provider: "github", title: "PR", status: "merged",
+      url: "https://github.com/khulnasoft/taskcore/pull/10623",
+    });
+    service.terminalWorkspaceWorkSettled(new Set([`issue:${seed.sourceIssueId}`]));
+    expect(await service.sweepTerminalWorkspaces(1)).toMatchObject({ checked: 0 });
+    expect(service.hasTerminalWorkspaceSweepContinuation()).toBe(true);
+    expect(await service.sweepTerminalWorkspaces(2)).toMatchObject({ checked: 1, archived: 1 });
+    expect(service.hasTerminalWorkspaceSweepContinuation()).toBe(false);
+    expect(await service.nextTerminalWorkspaceSweepAt()).toBeNull();
+  });
+
+  it("inspects only the workspaces a hint reaches, however many trees stay open", async () => {
+    const open = [await seedTerminalWorkspace({ childStatus: "todo" }), await seedTerminalWorkspace({ childStatus: "todo" }),
+      await seedTerminalWorkspace({ childStatus: "todo" })];
+    const seed = await seedTerminalWorkspace({ mergedPr: true, childStatus: "done" });
+    const [child] = await db.select().from(issues).where(eq(issues.parentId, seed.sourceIssueId));
+    const service = executionWorkspaceService(db, {
+      workspaceReaperCooldownDays: 0,
+      resolvePullRequestDetails: async () => ({ state: "merged", headRef: "PAP-16015-delivery", headSha: seed.headSha }),
+    });
+    const original = db.select.bind(db);
+    let treeReads = 0;
+    const select = vi.spyOn(db, "select").mockImplementation(((fields: any) => {
+      if (fields?.completedAt && fields?.cancelledAt) treeReads += 1;
+      return original(fields);
+    }) as typeof db.select);
+    try {
+      expect(await service.sweepTerminalWorkspaces(50, undefined, { targets: { workspaceIds: [], issueIds: [child!.id] } }))
+        .toMatchObject({ checked: 1, archived: 1 });
+      expect(treeReads).toBe(1);
+      expect(await service.sweepTerminalWorkspaces(50, undefined, {
+        targets: { workspaceIds: [open[0]!.executionWorkspaceId], issueIds: [] } })).toMatchObject({ checked: 1, skippedNonTerminalTree: 1 });
+      expect(treeReads).toBe(2);
+    } finally { select.mockRestore(); }
+  });
+
+  it("hints the former parent and workspace when a task moves or is removed", async () => {
+    const seed = await seedTerminalWorkspace({ childStatus: "todo" });
+    const [child] = await db.select().from(issues).where(eq(issues.parentId, seed.sourceIssueId));
+    await db.update(issues).set({ executionWorkspaceId: seed.executionWorkspaceId }).where(eq(issues.id, child!.id));
+    const hints: string[] = [];
+    const unsubscribe = subscribeDatabaseWork(db, DELIVERY_QUEUES.terminalWorkspaces, (event, values) => {
+      if (event === "settled") hints.push(...values ?? []);
+    });
+    try {
+      await issueService(db).update(child!.id, { parentId: null });
+      expect(hints).toEqual(expect.arrayContaining([`issue:${child!.id}`, `issue:${seed.sourceIssueId}`]));
+      await db.update(issues).set({ parentId: seed.sourceIssueId }).where(eq(issues.id, child!.id));
+      hints.length = 0;
+      await issueService(db).remove(child!.id);
+      expect(hints).toEqual(expect.arrayContaining([`issue:${child!.id}`, `issue:${seed.sourceIssueId}`,
+        `workspace:${seed.executionWorkspaceId}`]));
+    } finally { unsubscribe(); }
+  });
+
+  it("retries unread rows from a failed full page before it can park recovery", async () => {
+    const seed = await seedTerminalWorkspace({ mergedPr: true });
+    await seedTerminalWorkspace({ childStatus: "todo" });
+    await db.update(executionWorkspaces).set({ updatedAt: new Date("2019-01-01") })
+      .where(eq(executionWorkspaces.id, seed.executionWorkspaceId));
+    const service = executionWorkspaceService(db, {
+      workspaceReaperCooldownDays: 0,
+      resolvePullRequestDetails: async () => ({ state: "merged", headRef: "PAP-16015-delivery", headSha: seed.headSha }),
+    });
+    const original = db.select.bind(db);
+    let fail = true;
+    const select = vi.spyOn(db, "select").mockImplementation(((fields: any) => {
+      if (fail && fields?.completedAt && fields?.cancelledAt) {
+        fail = false;
+        throw new Error("task tree read failed");
+      }
+      return original(fields);
+    }) as typeof db.select);
+    try {
+      await expect(service.sweepTerminalWorkspaces(1)).rejects.toThrow("task tree read failed");
+      expect(service.hasTerminalWorkspaceSweepContinuation()).toBe(true);
+      expect(await service.sweepTerminalWorkspaces(1)).toMatchObject({ checked: 1, archived: 1 });
+      expect(await service.sweepTerminalWorkspaces(1)).toMatchObject({ checked: 1, skippedNonTerminalTree: 1 });
+      expect(await service.sweepTerminalWorkspaces(1)).toMatchObject({ checked: 0 });
+      expect(service.hasTerminalWorkspaceSweepContinuation()).toBe(false);
+      expect(await service.nextTerminalWorkspaceSweepAt()).toBeNull();
+      await expect(fs.access(seed.worktreePath)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally { select.mockRestore(); }
+  });
+
+  it("signals real issue producers before writes and waits for the outer transaction", async () => {
+    const seed = await seedTerminalWorkspace();
+    const events: string[] = [];
+    const unsubscribe = subscribeDatabaseWork(db, DELIVERY_QUEUES.terminalWorkspaces, event => events.push(event));
+    try {
+      await db.transaction(async tx => {
+        await issueService(db).update(seed.sourceIssueId, { status: "cancelled" }, tx);
+        expect(events).toEqual(["intent"]);
+        expect(databaseWorkPending(db, DELIVERY_QUEUES.terminalWorkspaces)).toBe(true);
+        const [outside] = await db.select().from(issues).where(eq(issues.id, seed.sourceIssueId));
+        expect(outside?.status).toBe("done");
+      });
+      expect(events).toEqual(["intent", "settled"]);
+      expect(databaseWorkPending(db, DELIVERY_QUEUES.terminalWorkspaces)).toBe(false);
+      await workProductService(db).createForIssue(seed.sourceIssueId, seed.companyId, {
+        type: "pull_request", provider: "github", title: "PR", status: "merged", url: "https://github.com/khulnasoft/taskcore/pull/10623",
+      });
+      expect(events.slice(-2)).toEqual(["intent", "settled"]);
+      await svc.update(seed.executionWorkspaceId, { status: "idle" });
+      expect(events).toHaveLength(6);
+    } finally { unsubscribe(); }
+  });
+
+  it("reports a squash cross-branch delivery as merged_via_pr and suppresses the ancestry warning", async () => {
+    const seeded = await seedTerminalWorkspace();
+    await db.update(executionWorkspaces).set({
+      cwd: seeded.worktreePath,
+      providerRef: seeded.worktreePath,
+      providerType: "git_worktree",
+      baseRef: "main",
+      repoUrl: "https://github.com/khulnasoft/taskcore.git",
+      branchName: "PAP-16015-delivery",
+    }).where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
     await db.insert(issueWorkProducts).values({
       companyId: seeded.companyId,
       issueId: seeded.sourceIssueId,
@@ -604,25 +812,112 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .then((rows) => rows[0]);
 
     expect(sweep.archived).toBe(1);
-    expect(archived).toMatchObject({
-      status: "archived",
-      cleanupReason: "issue_terminal",
-    });
+    expect(archived).toMatchObject({ status: "archived", cleanupReason: "issue_terminal" });
     expect(archived?.cleanupEligibleAt).toBeInstanceOf(Date);
   }, 20_000);
 
-  async function seedAncestryTerminalWorkspace(
-    overrides: { updatedAt?: Date } = {},
-  ) {
+  describe("delivery reads after a pooled disconnect", () => {
+    const issueTreeFields = "id,status,completedAt,cancelledAt,updatedAt";
+    const pullRequestProductFields = "id,url,externalId,title,summary,metadata";
+
+    function disconnected() {
+      return new Error("Failed query", {
+        cause: Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" }),
+      });
+    }
+
+    // Fails the first `failuresPerRead` awaits of each delivery read, like a
+    // stale pooled socket, and counts every attempt by projection. Each
+    // attempt builds a fresh query, so recovery must rebuild the read.
+    function flakyDeliveryDb(failuresPerRead: number) {
+      const attempts = new Map<string, number>();
+      const errors: Error[] = [];
+      function failingQuery<T extends object>(query: T, key: string): T {
+        return new Proxy(query, {
+          get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, target);
+            if (typeof value !== "function") return value;
+            if (prop === "then") {
+              return (resolve: (rows: unknown) => unknown, reject: (error: unknown) => unknown) => {
+                const attempt = attempts.get(key) ?? 0;
+                attempts.set(key, attempt + 1);
+                if (attempt >= failuresPerRead) return value.call(target, resolve, reject);
+                const error = disconnected();
+                errors.push(error);
+                return Promise.reject(error).then(resolve, reject);
+              };
+            }
+            return (...args: unknown[]) => {
+              const result = value.apply(target, args);
+              return result === target ? receiver : result;
+            };
+          },
+        });
+      }
+      const flaky = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop !== "select") return Reflect.get(target, prop, receiver);
+          return (fields?: Record<string, unknown>) => {
+            const builder = target.select(fields as never);
+            const key = fields ? Object.keys(fields).join(",") : "";
+            if (key !== issueTreeFields && key !== pullRequestProductFields) return builder;
+            return new Proxy(builder, {
+              get(inner, builderProp) {
+                const value = Reflect.get(inner, builderProp, inner);
+                if (builderProp !== "from" || typeof value !== "function") return value;
+                return (...args: unknown[]) => failingQuery(value.apply(inner, args) as object, key);
+              },
+            });
+          };
+        },
+      });
+      return { db: flaky, attempts, errors };
+    }
+
+    function serviceFor(flakyDb: typeof db) {
+      return executionWorkspaceService(flakyDb, {
+        resolvePullRequestDetails: vi.fn(async (companyId, reference) =>
+          pullRequestDetailsByKey.get(`${companyId}:${reference.number}`)
+          ?? { state: "unknown" as const, headRef: null, headSha: null }
+        ),
+        workspaceReaperCooldownDays: 0,
+      });
+    }
+
+    it("rebuilds the issue tree and pull request reads in close readiness", async () => {
+      const seeded = await seedTerminalWorkspace({ mergedPr: true });
+      const expected = await svc.getCloseReadiness(seeded.executionWorkspaceId);
+      const flaky = flakyDeliveryDb(1);
+
+      const readiness = await serviceFor(flaky.db).getCloseReadiness(seeded.executionWorkspaceId);
+
+      expect(readiness).toEqual(expected);
+      expect(readiness?.deliveryState).toBe("merged_via_pr");
+      expect(flaky.errors).toHaveLength(2);
+      expect(flaky.attempts.get(issueTreeFields)).toBe(2);
+      expect(flaky.attempts.get(pullRequestProductFields)).toBe(2);
+    }, 20_000);
+
+    it("propagates a persistent disconnect after three issue tree attempts", async () => {
+      const seeded = await seedTerminalWorkspace({ mergedPr: true });
+      const flaky = flakyDeliveryDb(3);
+
+      const failure = await serviceFor(flaky.db).getCloseReadiness(seeded.executionWorkspaceId)
+        .then(() => null, (error: unknown) => error);
+      expect(flaky.errors).toHaveLength(3);
+      expect(failure).toBe(flaky.errors[2]);
+      expect(flaky.attempts.get(issueTreeFields)).toBe(3);
+      expect(flaky.attempts.get(pullRequestProductFields)).toBeUndefined();
+    }, 20_000);
+  });
+
+  async function seedAncestryTerminalWorkspace(overrides: { updatedAt?: Date } = {}) {
     // Build a worktree whose HEAD equals the base ref, so HEAD is an ancestor
     // of the base. This workspace landed by ancestry and carries no tracked
     // pull request, so delivery derives to merged_by_ancestry.
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-ancestry-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-ancestry-${randomUUID()}`);
     tempDirs.add(worktreePath);
     const branchName = `ancestry-${randomUUID().slice(0, 8)}`;
     await runGit(repoRoot, ["branch", branchName]);
@@ -672,18 +967,9 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
     await db
       .update(executionWorkspaces)
-      .set({
-        sourceIssueId,
-        ...(overrides.updatedAt ? { updatedAt: overrides.updatedAt } : {}),
-      })
+      .set({ sourceIssueId, ...(overrides.updatedAt ? { updatedAt: overrides.updatedAt } : {}) })
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
-    return {
-      companyId,
-      projectId,
-      executionWorkspaceId,
-      sourceIssueId,
-      worktreePath,
-    };
+    return { companyId, projectId, executionWorkspaceId, sourceIssueId, worktreePath };
   }
 
   it("archives a terminal workspace delivered by ancestry with no pull request", async () => {
@@ -695,30 +981,85 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
     const sweep = await svc.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        cleanupReason: executionWorkspaces.cleanupReason,
-      })
+      .select({ status: executionWorkspaces.status, cleanupReason: executionWorkspaces.cleanupReason })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     expect(sweep).toMatchObject({ archived: 1, cleanupFailed: 0 });
-    expect(workspace).toMatchObject({
-      status: "archived",
-      cleanupReason: "issue_terminal",
-    });
+    expect(workspace).toMatchObject({ status: "archived", cleanupReason: "issue_terminal" });
   }, 20_000);
+
+  it("reads workspace details and company-scoped execution configuration without live Git inspection", async () => {
+    const seed = await seedAncestryTerminalWorkspace();
+    const service = executionWorkspaceService(db, {
+      inspectGitCloseReadiness: async () => { throw new Error("Git inspection unavailable"); },
+    });
+    const config = { provisionCommand: "echo prepare", environmentId: randomUUID() };
+    await db.update(executionWorkspaces).set({ metadata: { config } })
+      .where(eq(executionWorkspaces.id, seed.executionWorkspaceId));
+
+    expect(await service.getStoredById(seed.companyId, seed.executionWorkspaceId)).toMatchObject({
+      id: seed.executionWorkspaceId, companyId: seed.companyId,
+      cwd: seed.worktreePath, baseRef: "main", config,
+      deliveryState: "unknown", runtimeServices: [],
+    });
+    const runtimeServiceId = randomUUID();
+    const [workspace] = await db.select().from(executionWorkspaces).where(eq(executionWorkspaces.id, seed.executionWorkspaceId));
+    await insertRunningWorkspaceService(runtimeServiceId, seed.companyId, workspace!.projectId!, seed.executionWorkspaceId, workspace!.sourceIssueId!, seed.worktreePath);
+    expect(await service.getStoredById(seed.companyId, seed.executionWorkspaceId, { includeRuntimeServices: true })).toMatchObject({
+      deliveryState: "unknown", runtimeServices: [{ id: runtimeServiceId, status: "running", healthStatus: "healthy" }],
+    });
+    await expect(service.getStoredById(randomUUID(), seed.executionWorkspaceId, { includeRuntimeServices: true }))
+      .rejects.toThrow("Task workspace access is no longer available");
+    await expect(service.getStoredById(randomUUID(), seed.executionWorkspaceId))
+      .rejects.toThrow("Task workspace access is no longer available");
+    expect(await service.getStoredById(seed.companyId, randomUUID())).toBeNull();
+    await expect(service.getById(seed.executionWorkspaceId)).resolves.toMatchObject({
+      id: seed.executionWorkspaceId, deliveryState: "unknown", config,
+      runtimeServices: [{ id: runtimeServiceId, status: "running" }],
+    });
+    await expect(service.getCloseReadiness(seed.executionWorkspaceId)).rejects.toThrow("Git inspection unavailable");
+  });
+
+  it("derives ancestry from the existing comparison and stays unknown for an invalid base", async () => {
+    const seed = await seedAncestryTerminalWorkspace();
+    const traceDir = await fs.mkdtemp(path.join(os.tmpdir(), "workspace-git-trace-"));
+    tempDirs.add(traceDir);
+    const tracePath = path.join(traceDir, "git.trace");
+    const previousTrace = process.env.GIT_TRACE;
+    process.env.GIT_TRACE = tracePath;
+    try {
+      const merged = await svc.getCloseReadiness(seed.executionWorkspaceId);
+      expect(merged?.git).toMatchObject({ aheadCount: 0, behindCount: 0, isMergedIntoBase: true });
+      expect(await fs.readFile(tracePath, "utf8")).not.toContain("merge-base");
+
+      await fs.writeFile(path.join(seed.worktreePath, "new.txt"), "Undelivered work\n");
+      await runGit(seed.worktreePath, ["add", "new.txt"]);
+      await runGit(seed.worktreePath, ["commit", "-m", "Undelivered work"]);
+      const ahead = await svc.getCloseReadiness(seed.executionWorkspaceId);
+      expect(ahead?.git).toMatchObject({ aheadCount: 1, behindCount: 0, isMergedIntoBase: false });
+      expect(ahead?.deliveryState).toBe("unmerged");
+
+      await db.update(executionWorkspaces).set({ baseRef: "missing-base" })
+        .where(eq(executionWorkspaces.id, seed.executionWorkspaceId));
+      const unknown = await svc.getCloseReadiness(seed.executionWorkspaceId);
+      expect(unknown?.git).toMatchObject({ aheadCount: null, behindCount: null, isMergedIntoBase: null });
+      expect(unknown?.deliveryState).toBe("unknown");
+      expect(await svc.sweepTerminalWorkspaces()).toMatchObject({ archived: 0, skippedUndelivered: 1 });
+      await expect(fs.access(seed.worktreePath)).resolves.toBeUndefined();
+    } finally {
+      if (previousTrace === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = previousTrace;
+    }
+  });
 
   it("fails closed before archive when git status inspection is unavailable", async () => {
     const seeded = await seedAncestryTerminalWorkspace();
-    const statusSpy = vi
-      .spyOn(workspaceGitOperationScheduler, "run")
+    const statusSpy = vi.spyOn(workspaceGitOperationScheduler, "run")
       .mockRejectedValue(new Error("scan queue unavailable"));
 
     try {
-      const readiness = await svc.getCloseReadiness(
-        seeded.executionWorkspaceId,
-      );
+      const readiness = await svc.getCloseReadiness(seeded.executionWorkspaceId);
       expect(readiness).toMatchObject({
         state: "blocked",
         isDestructiveCloseAllowed: false,
@@ -742,12 +1083,9 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
   it("fails the final cleanup fence when a later git status scan is unavailable", async () => {
     const seeded = await seedAncestryTerminalWorkspace();
-    const originalRun = workspaceGitOperationScheduler.run.bind(
-      workspaceGitOperationScheduler,
-    );
+    const originalRun = workspaceGitOperationScheduler.run.bind(workspaceGitOperationScheduler);
     let statusScanCount = 0;
-    const statusSpy = vi
-      .spyOn(workspaceGitOperationScheduler, "run")
+    const statusSpy = vi.spyOn(workspaceGitOperationScheduler, "run")
       .mockImplementation(async (input) => {
         statusScanCount += 1;
         if (statusScanCount > 1) throw new Error("scan timed out");
@@ -777,11 +1115,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const firstSweep = await firstSweepPromise;
 
     // The concurrent sweep inspected no candidate and changed no state.
-    expect(concurrentSweep).toMatchObject({
-      checked: 0,
-      archived: 0,
-      eligible: 0,
-    });
+    expect(concurrentSweep).toMatchObject({ checked: 0, archived: 0, eligible: 0 });
     // The first sweep archived the eligible workspace.
     expect(firstSweep.archived).toBe(1);
 
@@ -845,44 +1179,31 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       });
       await db
         .update(executionWorkspaces)
-        .set({
-          sourceIssueId: openIssueId,
-          updatedAt: new Date(Date.UTC(2020, 0, index + 1)),
-        })
+        .set({ sourceIssueId: openIssueId, updatedAt: new Date(Date.UTC(2020, 0, index + 1)) })
         .where(eq(executionWorkspaces.id, workspaceId));
     }
+    await db.execute(sql`update execution_workspaces set updated_at = updated_at + interval '456 microseconds'
+      where id in (${sql.join(skippedWorkspaceIds.map(id => sql`${id}::uuid`), sql`, `)})`);
     // The eligible workspace is newest, so it sorts after the whole skipped page.
-    const eligible = await seedAncestryTerminalWorkspace({
-      updatedAt: new Date(Date.UTC(2020, 0, 9)),
-    });
+    const eligible = await seedAncestryTerminalWorkspace({ updatedAt: new Date(Date.UTC(2020, 0, 9)) });
 
     // A fresh service starts with an empty scan cursor, so each call inspects
     // one row and advances. A single-row page never lands on the eligible
     // workspace first.
     const service = executionWorkspaceService(db, {
-      resolvePullRequestDetails: async () => ({
-        state: "unknown",
-        headRef: null,
-        headSha: null,
-      }),
+      resolvePullRequestDetails: async () => ({ state: "unknown", headRef: null, headSha: null }),
       workspaceReaperCooldownDays: 0,
     });
 
     const firstSweep = await service.sweepTerminalWorkspaces(1);
-    expect(firstSweep).toMatchObject({
-      checked: 1,
-      archived: 0,
-      skippedNonTerminalTree: 1,
-    });
+    expect(firstSweep).toMatchObject({ checked: 1, archived: 0, skippedNonTerminalTree: 1 });
     const [afterFirst] = await db
       .select({ status: executionWorkspaces.status })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, eligible.executionWorkspaceId));
     expect(afterFirst?.status).toBe("active");
 
-    let archivedSweep: Awaited<
-      ReturnType<typeof service.sweepTerminalWorkspaces>
-    > | null = null;
+    let archivedSweep: Awaited<ReturnType<typeof service.sweepTerminalWorkspaces>> | null = null;
     for (let attempt = 0; attempt < 4 && !archivedSweep; attempt += 1) {
       const sweep = await service.sweepTerminalWorkspaces(1);
       if (sweep.archived > 0) archivedSweep = sweep;
@@ -890,17 +1211,9 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
     expect(archivedSweep).toMatchObject({ archived: 1 });
     const workspaces = await db
-      .select({
-        id: executionWorkspaces.id,
-        status: executionWorkspaces.status,
-      })
+      .select({ id: executionWorkspaces.id, status: executionWorkspaces.status })
       .from(executionWorkspaces)
-      .where(
-        inArray(executionWorkspaces.id, [
-          eligible.executionWorkspaceId,
-          ...skippedWorkspaceIds,
-        ]),
-      );
+      .where(inArray(executionWorkspaces.id, [eligible.executionWorkspaceId, ...skippedWorkspaceIds]));
     const byId = new Map(workspaces.map((row) => [row.id, row.status]));
     expect(byId.get(eligible.executionWorkspaceId)).toBe("archived");
     for (const skippedId of skippedWorkspaceIds) {
@@ -918,20 +1231,14 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     // cover a finite set, so the cursor resets and the workspace is archived.
     let clockMs = Date.UTC(2021, 6, 1);
     const service = executionWorkspaceService(db, {
-      resolvePullRequestDetails: async () => ({
-        state: "unknown",
-        headRef: null,
-        headSha: null,
-      }),
+      resolvePullRequestDetails: async () => ({ state: "unknown", headRef: null, headSha: null }),
       now: () => new Date(clockMs),
       workspaceReaperCooldownDays: 0,
     });
 
     // An eligible ancestry workspace with an old updatedAt. Its source issue
     // starts non-terminal, so the first sweeps skip it and pass the cursor.
-    const eligible = await seedAncestryTerminalWorkspace({
-      updatedAt: new Date(Date.UTC(2021, 0, 2)),
-    });
+    const eligible = await seedAncestryTerminalWorkspace({ updatedAt: new Date(Date.UTC(2021, 0, 2)) });
     await db
       .update(issues)
       .set({ status: "in_progress" })
@@ -963,10 +1270,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
     await db
       .update(executionWorkspaces)
-      .set({
-        sourceIssueId: olderOpenIssueId,
-        updatedAt: new Date(Date.UTC(2021, 0, 1)),
-      })
+      .set({ sourceIssueId: olderOpenIssueId, updatedAt: new Date(Date.UTC(2021, 0, 1)) })
       .where(eq(executionWorkspaces.id, olderSkippedId));
 
     // Sweep once per row so the cursor lands on the eligible workspace while it
@@ -1039,11 +1343,8 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     function cooldownService(cooldownDays: number) {
       return executionWorkspaceService(db, {
         resolvePullRequestDetails: async (companyId, reference) =>
-          pullRequestDetailsByKey.get(`${companyId}:${reference.number}`) ?? {
-            state: "unknown",
-            headRef: null,
-            headSha: null,
-          },
+          pullRequestDetailsByKey.get(`${companyId}:${reference.number}`)
+          ?? { state: "unknown" as const, headRef: null, headSha: null },
         now: () => new Date(nowMs),
         workspaceReaperCooldownDays: cooldownDays,
       });
@@ -1223,11 +1524,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
   it("does not trust a previously merged PR after new workspace commits", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true });
-    await fs.writeFile(
-      path.join(seeded.worktreePath, "new-work.txt"),
-      "not delivered\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(seeded.worktreePath, "new-work.txt"), "not delivered\n", "utf8");
     await runGit(seeded.worktreePath, ["add", "new-work.txt"]);
     await runGit(seeded.worktreePath, ["commit", "-m", "New undelivered work"]);
 
@@ -1248,11 +1545,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
   it("does not reap uncommitted work after the workspace HEAD was delivered", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true });
-    await fs.writeFile(
-      path.join(seeded.worktreePath, "uncommitted.txt"),
-      "not delivered\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(seeded.worktreePath, "uncommitted.txt"), "not delivered\n", "utf8");
 
     const readiness = await svc.getCloseReadiness(seeded.executionWorkspaceId);
     const sweep = await svc.sweepTerminalWorkspaces();
@@ -1262,108 +1555,66 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     expect(readiness?.deliveryState).toBe("merged_via_pr");
-    expect(readiness?.warnings).toContain(
-      "The workspace has 1 untracked file.",
-    );
+    expect(readiness?.warnings).toContain("The workspace has 1 untracked file.");
     expect(sweep).toMatchObject({ archived: 0, skippedUndelivered: 1 });
     expect(workspace?.status).toBe("active");
   });
 
   it("counts large untracked worktrees without allowing destructive cleanup", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true });
-    const directory = path.join(
-      seeded.worktreePath,
-      ".worktrees",
-      "task-retry",
-    );
+    const directory = path.join(seeded.worktreePath, ".worktrees", "task-retry");
     await fs.mkdir(directory, { recursive: true });
     for (let offset = 0; offset < 5_000; offset += 100) {
-      await Promise.all(
-        Array.from({ length: 100 }, (_, index) =>
-          fs.writeFile(
-            path.join(directory, `${offset + index}-${"source".repeat(32)}.ts`),
-            "uncommitted\n",
-          ),
-        ),
-      );
+      await Promise.all(Array.from({ length: 100 }, (_, index) =>
+        fs.writeFile(path.join(directory, `${offset + index}-${"source".repeat(32)}.ts`), "uncommitted\n"),
+      ));
     }
 
     const status = await execFileAsync(
       "git",
-      [
-        "-C",
-        seeded.worktreePath,
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-      ],
+      ["-C", seeded.worktreePath, "status", "--porcelain", "--untracked-files=all"],
       { maxBuffer: 2 * 1024 * 1024 },
     );
-    expect(Buffer.byteLength(status.stdout, "utf8")).toBeGreaterThan(
-      1024 * 1024,
-    );
+    expect(Buffer.byteLength(status.stdout, "utf8")).toBeGreaterThan(1024 * 1024);
 
     const readiness = await svc.getCloseReadiness(seeded.executionWorkspaceId);
-    expect(readiness?.git).toMatchObject({
-      hasUntrackedFiles: true,
-      untrackedEntryCount: 5_000,
-    });
-    expect(readiness?.warnings).toContain(
-      "The workspace has 5000 untracked files.",
-    );
+    expect(readiness?.git).toMatchObject({ hasUntrackedFiles: true, untrackedEntryCount: 5_000 });
+    expect(readiness?.warnings).toContain("The workspace has 5000 untracked files.");
     expect(readiness?.blockingReasons).not.toContain(
       "Taskcore could not verify the workspace git status. Retry before destructive cleanup.",
     );
-    expect(await svc.sweepTerminalWorkspaces()).toMatchObject({
-      archived: 0,
-      skippedUndelivered: 1,
-    });
+    expect(await svc.sweepTerminalWorkspaces()).toMatchObject({ archived: 0, skippedUndelivered: 1 });
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
   }, 20_000);
 
   it("refuses cleanup when the worktree changes after delivery assessment", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true });
-    await db
-      .update(executionWorkspaces)
-      .set({
-        metadata: {
-          createdByRuntime: true,
-          config: { cleanupCommand: "rm -f late-work.txt" },
-        },
-      })
-      .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
+    await db.update(executionWorkspaces).set({
+      metadata: {
+        createdByRuntime: true,
+        config: { cleanupCommand: "rm -f late-work.txt" },
+      },
+    }).where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
     const racingService = executionWorkspaceService(db, {
       resolvePullRequestDetails: async (_companyId, reference) =>
-        pullRequestDetailsByKey.get(
-          `${seeded.companyId}:${reference.number}`,
-        ) ?? { state: "unknown" },
+        pullRequestDetailsByKey.get(`${seeded.companyId}:${reference.number}`) ?? { state: "unknown" as const, headRef: null, headSha: null },
       workspaceReaperCooldownDays: 0,
       beforeTerminalWorkspaceCleanup: async () => {
-        await fs.writeFile(
-          path.join(seeded.worktreePath, "late-work.txt"),
-          "not delivered\n",
-          "utf8",
-        );
+        await fs.writeFile(path.join(seeded.worktreePath, "late-work.txt"), "not delivered\n", "utf8");
       },
     });
 
     const sweep = await racingService.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        cleanupReason: executionWorkspaces.cleanupReason,
-      })
+      .select({ status: executionWorkspaces.status, cleanupReason: executionWorkspaces.cleanupReason })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     expect(sweep).toMatchObject({ archived: 0, cleanupFailed: 1 });
     expect(workspace?.status).toBe("cleanup_failed");
-    expect(workspace?.cleanupReason).toContain(
-      "git worktree changed after delivery was verified",
-    );
-    await expect(
-      fs.readFile(path.join(seeded.worktreePath, "late-work.txt"), "utf8"),
-    ).resolves.toBe("not delivered\n");
+    expect(workspace?.cleanupReason).toContain("git worktree changed after delivery was verified");
+    await expect(fs.readFile(path.join(seeded.worktreePath, "late-work.txt"), "utf8"))
+      .resolves.toBe("not delivered\n");
   });
 
   it("does not write stale cleanup-failure state onto a newer archive lifecycle", async () => {
@@ -1376,9 +1627,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const newerReason = "newer_archive_lifecycle_marker";
     const racingService = executionWorkspaceService(db, {
       resolvePullRequestDetails: async (_companyId, reference) =>
-        pullRequestDetailsByKey.get(
-          `${seeded.companyId}:${reference.number}`,
-        ) ?? { state: "unknown" },
+        pullRequestDetailsByKey.get(`${seeded.companyId}:${reference.number}`) ?? { state: "unknown" as const, headRef: null, headSha: null },
       workspaceReaperCooldownDays: 0,
       beforeTerminalWorkspaceCleanup: async (workspace) => {
         // Stand in for a reopen and a fresh archive that ran after this sweep
@@ -1389,9 +1638,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
           .set({
             status: "archived",
             cleanupReason: newerReason,
-            metadata: {
-              [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 2,
-            },
+            metadata: { [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 2 },
             updatedAt: new Date(),
           })
           .where(eq(executionWorkspaces.id, workspace.id));
@@ -1415,28 +1662,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(workspace?.status).toBe("archived");
     expect(workspace?.cleanupReason).toBe(newerReason);
     expect(
-      (workspace?.metadata as Record<string, unknown> | null)?.[
-        EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY
-      ],
+      (workspace?.metadata as Record<string, unknown> | null)?.[EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY],
     ).toBe(2);
   });
 
   it("archives terminal workspaces without running configured cleanup hooks", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true });
-    const cleanupMarker = path.join(
-      path.dirname(seeded.worktreePath),
-      `cleanup-marker-${randomUUID()}`,
-    );
+    const cleanupMarker = path.join(path.dirname(seeded.worktreePath), `cleanup-marker-${randomUUID()}`);
     tempDirs.add(cleanupMarker);
-    await db
-      .update(executionWorkspaces)
-      .set({
-        metadata: {
-          createdByRuntime: true,
-          config: { cleanupCommand: `touch ${cleanupMarker}` },
-        },
-      })
-      .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
+    await db.update(executionWorkspaces).set({
+      metadata: {
+        createdByRuntime: true,
+        config: { cleanupCommand: `touch ${cleanupMarker}` },
+      },
+    }).where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     const sweep = await svc.sweepTerminalWorkspaces();
     const [workspace] = await db
@@ -1468,29 +1707,21 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
           [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 4,
           [EXECUTION_WORKSPACE_REOPEN_PENDING_METADATA_KEY]: true,
           // A fresh timestamp marks the reopen as in flight, so the sweep skips it.
-          [EXECUTION_WORKSPACE_REOPEN_PENDING_SINCE_METADATA_KEY]:
-            new Date().toISOString(),
+          [EXECUTION_WORKSPACE_REOPEN_PENDING_SINCE_METADATA_KEY]: new Date().toISOString(),
         },
       })
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     const sweep = await svc.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        metadata: executionWorkspaces.metadata,
-      })
+      .select({ status: executionWorkspaces.status, metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     expect(sweep).toMatchObject({ archived: 0, skippedReopened: 1 });
     expect(workspace?.status).toBe("active");
     // The reopen flag stays until the source issue leaves the terminal state.
-    expect(
-      metadataHasReopenPendingConsumption(
-        workspace?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(true);
+    expect(metadataHasReopenPendingConsumption(workspace?.metadata as Record<string, unknown> | null)).toBe(true);
     // The rebuilt worktree is intact.
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
   });
@@ -1513,33 +1744,22 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
           createdByRuntime: true,
           [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 4,
           [EXECUTION_WORKSPACE_REOPEN_PENDING_METADATA_KEY]: true,
-          [EXECUTION_WORKSPACE_REOPEN_PENDING_SINCE_METADATA_KEY]:
-            strandedSince,
+          [EXECUTION_WORKSPACE_REOPEN_PENDING_SINCE_METADATA_KEY]: strandedSince,
         },
       })
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     const firstSweep = await svc.sweepTerminalWorkspaces();
     const [afterClear] = await db
-      .select({
-        status: executionWorkspaces.status,
-        metadata: executionWorkspaces.metadata,
-      })
+      .select({ status: executionWorkspaces.status, metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     // The first sweep clears the stranded flag but keeps the row active, so a
     // retried resume can still reuse the rebuilt worktree.
-    expect(firstSweep).toMatchObject({
-      archived: 0,
-      clearedStaleReopenPending: 1,
-    });
+    expect(firstSweep).toMatchObject({ archived: 0, clearedStaleReopenPending: 1 });
     expect(afterClear?.status).toBe("active");
-    expect(
-      metadataHasReopenPendingConsumption(
-        afterClear?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(false);
+    expect(metadataHasReopenPendingConsumption(afterClear?.metadata as Record<string, unknown> | null)).toBe(false);
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
 
     // A later sweep archives the reclaimed workspace through the normal path.
@@ -1559,10 +1779,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     // stale by age. A live run owns the fence, so the sweep must not clear it.
     // If the sweep cleared it, a later sweep could archive and destroy the
     // rebuilt worktree under the running request.
-    const seeded = await seedTerminalWorkspace({
-      mergedPr: true,
-      activeRun: true,
-    });
+    const seeded = await seedTerminalWorkspace({ mergedPr: true, activeRun: true });
     const staleSince = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     await db
       .update(executionWorkspaces)
@@ -1582,26 +1799,15 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
     const sweep = await svc.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        metadata: executionWorkspaces.metadata,
-      })
+      .select({ status: executionWorkspaces.status, metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     // The live run holds the fence, so the sweep skips the workspace and keeps
     // the flag. It clears nothing.
-    expect(sweep).toMatchObject({
-      archived: 0,
-      skippedReopened: 1,
-      clearedStaleReopenPending: 0,
-    });
+    expect(sweep).toMatchObject({ archived: 0, skippedReopened: 1, clearedStaleReopenPending: 0 });
     expect(workspace?.status).toBe("active");
-    expect(
-      metadataHasReopenPendingConsumption(
-        workspace?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(true);
+    expect(metadataHasReopenPendingConsumption(workspace?.metadata as Record<string, unknown> | null)).toBe(true);
     // The rebuilt worktree is intact.
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
   });
@@ -1645,32 +1851,19 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     );
     // The re-stamp moved the timestamp forward, so the flag no longer looks stale.
     expect(refreshedSince).not.toBeNull();
-    expect(refreshedSince!.getTime()).toBeGreaterThan(
-      new Date(staleSince).getTime(),
-    );
+    expect(refreshedSince!.getTime()).toBeGreaterThan(new Date(staleSince).getTime());
 
     const sweep = await svc.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        metadata: executionWorkspaces.metadata,
-      })
+      .select({ status: executionWorkspaces.status, metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     // The fresh flag keeps the fence, so the sweep skips the workspace and clears
     // nothing, even though no heartbeat run owns it.
-    expect(sweep).toMatchObject({
-      archived: 0,
-      skippedReopened: 1,
-      clearedStaleReopenPending: 0,
-    });
+    expect(sweep).toMatchObject({ archived: 0, skippedReopened: 1, clearedStaleReopenPending: 0 });
     expect(workspace?.status).toBe("active");
-    expect(
-      metadataHasReopenPendingConsumption(
-        workspace?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(true);
+    expect(metadataHasReopenPendingConsumption(workspace?.metadata as Record<string, unknown> | null)).toBe(true);
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
   });
 
@@ -1740,11 +1933,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .select({ metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
-    expect(
-      metadataHasReopenPendingConsumption(
-        afterRefresh?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(false);
+    expect(metadataHasReopenPendingConsumption(afterRefresh?.metadata as Record<string, unknown> | null)).toBe(false);
   });
 
   it("clears the reopen flag once the source issue leaves the terminal state", async () => {
@@ -1769,20 +1958,13 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
     const sweep = await svc.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        metadata: executionWorkspaces.metadata,
-      })
+      .select({ status: executionWorkspaces.status, metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     expect(sweep).toMatchObject({ archived: 0, skippedNonTerminalTree: 1 });
     expect(workspace?.status).toBe("active");
-    expect(
-      metadataHasReopenPendingConsumption(
-        workspace?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(false);
+    expect(metadataHasReopenPendingConsumption(workspace?.metadata as Record<string, unknown> | null)).toBe(false);
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
   });
 
@@ -1828,15 +2010,9 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     // The row stays active, keeps the flag, and keeps its generation.
     expect(workspace?.status).toBe("active");
     expect(workspace?.closedAt).toBeNull();
+    expect(metadataHasReopenPendingConsumption(workspace?.metadata as Record<string, unknown> | null)).toBe(true);
     expect(
-      metadataHasReopenPendingConsumption(
-        workspace?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(true);
-    expect(
-      (workspace?.metadata as Record<string, unknown> | null)?.[
-        EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY
-      ],
+      (workspace?.metadata as Record<string, unknown> | null)?.[EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY],
     ).toBe(4);
     // The rebuilt worktree is intact.
     await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
@@ -1957,10 +2133,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(skipped).toBeNull();
 
     const [row] = await db
-      .select({
-        status: executionWorkspaces.status,
-        cleanupReason: executionWorkspaces.cleanupReason,
-      })
+      .select({ status: executionWorkspaces.status, cleanupReason: executionWorkspaces.cleanupReason })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
     // The reopened active row survives; the stale cleanup patch did not land.
@@ -1995,24 +2168,19 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         },
       })
       .where(eq(executionWorkspaces.id, clearSeed.executionWorkspaceId));
-    const clearResult =
-      await svc.clearReopenPendingConsumptionForUnconsumedReopen({
-        workspaceId: clearSeed.executionWorkspaceId,
-        issue: { id: clearSeed.sourceIssueId, companyId: clearSeed.companyId },
-        actor: { agentId: null, actorType: "user" },
-        expectedGeneration: 5,
-      });
+    const clearResult = await svc.clearReopenPendingConsumptionForUnconsumedReopen({
+      workspaceId: clearSeed.executionWorkspaceId,
+      issue: { id: clearSeed.sourceIssueId, companyId: clearSeed.companyId },
+      actor: { agentId: null, actorType: "user" },
+      expectedGeneration: 5,
+    });
     expect(clearResult).toEqual({ cleared: false });
     const [afterClear] = await db
       .select({ metadata: executionWorkspaces.metadata })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, clearSeed.executionWorkspaceId));
     // The newer owner keeps its flag, so the stale clear did not touch the fence.
-    expect(
-      metadataHasReopenPendingConsumption(
-        afterClear?.metadata as Record<string, unknown> | null,
-      ),
-    ).toBe(true);
+    expect(metadataHasReopenPendingConsumption(afterClear?.metadata as Record<string, unknown> | null)).toBe(true);
 
     // Writer 2 (refreshReopenPendingConsumptionUnderLock), reached through
     // refreshReopenPendingConsumption. A refresh that presents the stale
@@ -2027,9 +2195,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, clearSeed.executionWorkspaceId));
     expect(
-      readMetadataReopenPendingConsumptionSince(
-        afterRefresh?.metadata as Record<string, unknown> | null,
-      )?.toISOString(),
+      readMetadataReopenPendingConsumptionSince(afterRefresh?.metadata as Record<string, unknown> | null)?.toISOString(),
     ).toBe(clearSince);
 
     // Writer 3 (cleanupTerminalWorkspace) runs its destructive cleanup through the
@@ -2065,9 +2231,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const newerReason = "newer_archive_lifecycle_marker";
     const racingService = executionWorkspaceService(db, {
       resolvePullRequestDetails: async (_companyId, reference) =>
-        pullRequestDetailsByKey.get(
-          `${failSeed.companyId}:${reference.number}`,
-        ) ?? { state: "unknown" },
+        pullRequestDetailsByKey.get(`${failSeed.companyId}:${reference.number}`) ?? { state: "unknown" as const, headRef: null, headSha: null },
       workspaceReaperCooldownDays: 0,
       beforeTerminalWorkspaceCleanup: async (workspace) => {
         await db
@@ -2075,9 +2239,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
           .set({
             status: "archived",
             cleanupReason: newerReason,
-            metadata: {
-              [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 2,
-            },
+            metadata: { [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 2 },
             updatedAt: new Date(),
           })
           .where(eq(executionWorkspaces.id, workspace.id));
@@ -2099,82 +2261,50 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(afterFail?.status).toBe("archived");
     expect(afterFail?.cleanupReason).toBe(newerReason);
     expect(
-      (afterFail?.metadata as Record<string, unknown> | null)?.[
-        EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY
-      ],
+      (afterFail?.metadata as Record<string, unknown> | null)?.[EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY],
     ).toBe(2);
   });
 
   it("holds Git index and ref locks across terminal cleanup", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true });
-    await db
-      .update(executionWorkspaces)
-      .set({
-        metadata: {
-          createdByRuntime: true,
-          gitBranchOwnershipVersion: 1,
-        },
-      })
-      .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
+    await db.update(executionWorkspaces).set({
+      metadata: {
+        createdByRuntime: true,
+        gitBranchOwnershipVersion: 1,
+      },
+    }).where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
     let commitFailure = "";
     let refUpdateFailure = "";
     const lockingService = executionWorkspaceService(db, {
       resolvePullRequestDetails: async (_companyId, reference) =>
-        pullRequestDetailsByKey.get(
-          `${seeded.companyId}:${reference.number}`,
-        ) ?? { state: "unknown" },
+        pullRequestDetailsByKey.get(`${seeded.companyId}:${reference.number}`) ?? { state: "unknown" as const, headRef: null, headSha: null },
       workspaceReaperCooldownDays: 0,
       beforeTerminalWorkspaceCleanup: async () => {
         try {
-          await runGit(seeded.worktreePath, [
-            "commit",
-            "--allow-empty",
-            "-m",
-            "Late commit",
-          ]);
+          await runGit(seeded.worktreePath, ["commit", "--allow-empty", "-m", "Late commit"]);
         } catch (error) {
-          commitFailure =
-            error instanceof Error ? error.message : String(error);
+          commitFailure = error instanceof Error ? error.message : String(error);
         }
         try {
-          await runGit(seeded.worktreePath, [
-            "update-ref",
-            "HEAD",
-            seeded.headSha,
-          ]);
+          await runGit(seeded.worktreePath, ["update-ref", "HEAD", seeded.headSha!]);
         } catch (error) {
-          refUpdateFailure =
-            error instanceof Error ? error.message : String(error);
+          refUpdateFailure = error instanceof Error ? error.message : String(error);
         }
       },
     });
 
     const sweep = await lockingService.sweepTerminalWorkspaces();
     const [workspace] = await db
-      .select({
-        status: executionWorkspaces.status,
-        cleanupReason: executionWorkspaces.cleanupReason,
-      })
+      .select({ status: executionWorkspaces.status, cleanupReason: executionWorkspaces.cleanupReason })
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
     expect(commitFailure).toContain("index.lock");
-    expect(refUpdateFailure).toMatch(
-      /HEAD\.lock|refs\/heads\/PAP-16015-delivery\.lock/,
-    );
+    expect(refUpdateFailure).toMatch(/HEAD\.lock|refs\/heads\/PAP-16015-delivery\.lock/);
     expect(sweep).toMatchObject({ archived: 1, cleanupFailed: 0 });
-    expect(workspace).toMatchObject({
-      status: "archived",
-      cleanupReason: "issue_terminal",
-    });
+    expect(workspace).toMatchObject({ status: "archived", cleanupReason: "issue_terminal" });
     await expect(fs.access(seeded.worktreePath)).rejects.toThrow();
-    expect(
-      await readGit(seeded.repoRoot, [
-        "branch",
-        "--list",
-        "PAP-16015-delivery",
-      ]),
-    ).toBeNull();
+    expect(await readGit(seeded.repoRoot, ["branch", "--list", "PAP-16015-delivery"])).toBeNull();
   });
 
   it("does not treat a descendant PR on the shared workspace as parent delivery evidence", async () => {
@@ -2214,68 +2344,33 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
   });
 
   it("reaps only fully-terminal delivered workspaces without active checkout runs", async () => {
-    const eligible = await seedTerminalWorkspace({
-      mergedPr: true,
-      childStatus: "done",
-    });
-    const activeRun = await seedTerminalWorkspace({
-      mergedPr: true,
-      activeRun: true,
-    });
-    const openDescendant = await seedTerminalWorkspace({
-      mergedPr: true,
-      childStatus: "todo",
-    });
+    const eligible = await seedTerminalWorkspace({ mergedPr: true, childStatus: "done" });
+    const activeRun = await seedTerminalWorkspace({ mergedPr: true, activeRun: true });
+    const openDescendant = await seedTerminalWorkspace({ mergedPr: true, childStatus: "todo" });
     const undelivered = await seedTerminalWorkspace();
 
     const result = await svc.sweepTerminalWorkspaces();
     const rows = await db
-      .select({
-        id: executionWorkspaces.id,
-        status: executionWorkspaces.status,
-        cleanupEligibleAt: executionWorkspaces.cleanupEligibleAt,
-        cleanupReason: executionWorkspaces.cleanupReason,
-      })
+      .select({ id: executionWorkspaces.id, status: executionWorkspaces.status, cleanupEligibleAt: executionWorkspaces.cleanupEligibleAt, cleanupReason: executionWorkspaces.cleanupReason })
       .from(executionWorkspaces)
-      .where(
-        inArray(executionWorkspaces.id, [
-          eligible.executionWorkspaceId,
-          activeRun.executionWorkspaceId,
-          openDescendant.executionWorkspaceId,
-          undelivered.executionWorkspaceId,
-        ]),
-      );
+      .where(inArray(executionWorkspaces.id, [
+        eligible.executionWorkspaceId,
+        activeRun.executionWorkspaceId,
+        openDescendant.executionWorkspaceId,
+        undelivered.executionWorkspaceId,
+      ]));
     const byId = new Map(rows.map((row) => [row.id, row]));
 
-    expect(result).toMatchObject({
-      archived: 1,
-      skippedActiveRun: 1,
-      skippedNonTerminalTree: 1,
-      skippedUndelivered: 1,
-    });
-    expect(byId.get(eligible.executionWorkspaceId)).toMatchObject({
-      status: "archived",
-      cleanupReason: "issue_terminal",
-    });
-    expect(
-      byId.get(eligible.executionWorkspaceId)?.cleanupEligibleAt,
-    ).toBeInstanceOf(Date);
+    expect(result).toMatchObject({ archived: 1, skippedActiveRun: 1, skippedNonTerminalTree: 1, skippedUndelivered: 1 });
+    expect(byId.get(eligible.executionWorkspaceId)).toMatchObject({ status: "archived", cleanupReason: "issue_terminal" });
+    expect(byId.get(eligible.executionWorkspaceId)?.cleanupEligibleAt).toBeInstanceOf(Date);
     expect(byId.get(activeRun.executionWorkspaceId)?.status).toBe("active");
-    expect(byId.get(openDescendant.executionWorkspaceId)?.status).toBe(
-      "active",
-    );
+    expect(byId.get(openDescendant.executionWorkspaceId)?.status).toBe("active");
     expect(byId.get(undelivered.executionWorkspaceId)?.status).toBe("active");
 
     const second = await svc.sweepTerminalWorkspaces();
     expect(second.archived).toBe(0);
-    expect(
-      (
-        await db
-          .select()
-          .from(executionWorkspaces)
-          .where(eq(executionWorkspaces.id, eligible.executionWorkspaceId))
-      )[0]?.status,
-    ).toBe("archived");
+    expect((await db.select().from(executionWorkspaces).where(eq(executionWorkspaces.id, eligible.executionWorkspaceId)))[0]?.status).toBe("archived");
 
     await issueService(db).update(eligible.sourceIssueId, {
       status: "todo",
@@ -2291,9 +2386,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(activityLog)
       .where(eq(activityLog.entityId, eligible.executionWorkspaceId));
     expect(reopenedWorkspace?.status).toBe("archived");
-    expect(reopenActivities).toContainEqual({
-      action: "execution_workspace.source_issue_reopened",
-    });
+    expect(reopenActivities).toContainEqual({ action: "execution_workspace.source_issue_reopened" });
   }, 20_000);
 
   it("allows archiving shared workspace sessions with warnings even when issues are still open", async () => {
@@ -2364,11 +2457,132 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       isDestructiveCloseAllowed: true,
     });
     expect(readiness?.blockingReasons).toEqual([]);
-    expect(readiness?.warnings).toEqual(
-      expect.arrayContaining([
-        "This workspace is still linked to an open issue. Archiving it will detach this shared workspace session from those issues, but keep the underlying project workspace available.",
-        "This shared workspace session points at project workspace infrastructure. Archiving it only removes the session record.",
-      ]),
+    expect(readiness?.warnings).toEqual(expect.arrayContaining([
+      "This workspace is still linked to an open issue. Archiving it will detach this shared workspace session from those issues, but keep the underlying project workspace available.",
+      "This shared workspace session points at project workspace infrastructure. Archiving it only removes the session record.",
+    ]));
+  });
+
+  async function seedSharedLocalWorkspace(cwd: string, options: { metadata?: Record<string, unknown> } = {}) {
+    const companyId = randomUUID();
+    const projectId = randomUUID();
+    const projectWorkspaceId = randomUUID();
+    const executionWorkspaceId = randomUUID();
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Taskcore",
+      issuePrefix: "PAP",
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Workspaces",
+      status: "in_progress",
+      executionWorkspacePolicy: { enabled: true },
+    });
+    await db.insert(projectWorkspaces).values({
+      id: projectWorkspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      sourceType: "local_path",
+      isPrimary: true,
+      cwd,
+    });
+    await db.insert(executionWorkspaces).values({
+      id: executionWorkspaceId,
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      mode: "shared_workspace",
+      strategyType: "project_primary",
+      name: "Shared workspace",
+      status: "active",
+      providerType: "local_fs",
+      cwd,
+      metadata: options.metadata ?? null,
+    });
+    return { executionWorkspaceId };
+  }
+
+  it("treats an existing workspace directory that is not a git repository as ready", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-non-git-workspace-"));
+    tempDirs.add(workspaceDir);
+    await fs.writeFile(path.join(workspaceDir, "notes.txt"), "plain files\n", "utf8");
+    const { executionWorkspaceId } = await seedSharedLocalWorkspace(workspaceDir);
+
+    const readiness = await svc.getCloseReadiness(executionWorkspaceId);
+
+    expect(readiness).toMatchObject({
+      state: "ready_with_warnings",
+      isDestructiveCloseAllowed: true,
+      git: { repoRoot: null, hasDirtyTrackedFiles: false, hasUntrackedFiles: false },
+    });
+    expect(readiness?.blockingReasons).toEqual([]);
+    expect(readiness?.warnings.some((warning) => warning.startsWith("Could not inspect git status"))).toBe(false);
+  });
+
+  it("plans removal of a runtime-created plain workspace directory", async () => {
+    const parentDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-non-git-runtime-"));
+    tempDirs.add(parentDir);
+    const workspaceDir = path.join(parentDir, "task");
+    await fs.mkdir(workspaceDir);
+    const { executionWorkspaceId } = await seedSharedLocalWorkspace(workspaceDir, {
+      metadata: { createdByRuntime: true },
+    });
+    await db.update(projectWorkspaces).set({ cwd: path.join(parentDir, "primary") })
+      .where(eq(projectWorkspaces.cwd, workspaceDir));
+
+    const readiness = await svc.getCloseReadiness(executionWorkspaceId);
+
+    expect(readiness?.blockingReasons).toEqual([]);
+    expect(readiness?.git).toMatchObject({ repoRoot: null, createdByRuntime: true });
+    expect(readiness?.plannedActions.map((action) => action.kind)).toContain("remove_local_directory");
+  });
+
+  it("still blocks close when an ancestor directory holds an unreadable .git marker", async () => {
+    const parentDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-ancestor-git-workspace-"));
+    tempDirs.add(parentDir);
+    await fs.writeFile(path.join(parentDir, ".git"), `gitdir: ${path.join(parentDir, "missing-git-dir")}\n`, "utf8");
+    const workspaceDir = path.join(parentDir, "nested", "task");
+    await fs.mkdir(workspaceDir, { recursive: true });
+    const { executionWorkspaceId } = await seedSharedLocalWorkspace(workspaceDir);
+
+    const readiness = await svc.getCloseReadiness(executionWorkspaceId);
+
+    expect(readiness).toMatchObject({ state: "blocked", isDestructiveCloseAllowed: false });
+    expect(readiness?.blockingReasons).toContain(
+      "Taskcore could not verify the workspace git status. Retry before destructive cleanup.",
+    );
+  });
+
+  it("still blocks close when the workspace .git marker is a dangling symlink", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-dangling-git-workspace-"));
+    tempDirs.add(workspaceDir);
+    await fs.symlink(path.join(workspaceDir, "unmounted-repo", ".git"), path.join(workspaceDir, ".git"));
+    const { executionWorkspaceId } = await seedSharedLocalWorkspace(workspaceDir);
+
+    const readiness = await svc.getCloseReadiness(executionWorkspaceId);
+
+    expect(readiness).toMatchObject({ state: "blocked", isDestructiveCloseAllowed: false });
+    expect(readiness?.blockingReasons).toContain(
+      "Taskcore could not verify the workspace git status. Retry before destructive cleanup.",
+    );
+  });
+
+  it("still blocks close when a workspace git repository cannot be inspected", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskcore-broken-git-workspace-"));
+    tempDirs.add(workspaceDir);
+    // A worktree-style .git pointer whose git dir is missing: git refuses to read it.
+    await fs.writeFile(path.join(workspaceDir, ".git"), `gitdir: ${path.join(workspaceDir, "missing-git-dir")}\n`, "utf8");
+    const { executionWorkspaceId } = await seedSharedLocalWorkspace(workspaceDir);
+
+    const readiness = await svc.getCloseReadiness(executionWorkspaceId);
+
+    expect(readiness).toMatchObject({ state: "blocked", isDestructiveCloseAllowed: false });
+    expect(readiness?.blockingReasons).toContain(
+      "Taskcore could not verify the workspace git status. Retry before destructive cleanup.",
     );
   });
 
@@ -2447,10 +2661,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       },
     ]);
 
-    const cleared = await svc.clearEnvironmentSelection(
-      companyId,
-      environmentId,
-    );
+    const cleared = await svc.clearEnvironmentSelection(companyId, environmentId);
 
     expect(cleared).toBe(1);
 
@@ -2460,34 +2671,17 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         metadata: executionWorkspaces.metadata,
       })
       .from(executionWorkspaces)
-      .where(
-        inArray(executionWorkspaces.id, [
-          matchingWorkspaceId,
-          otherWorkspaceId,
-          untouchedWorkspaceId,
-        ]),
-      );
+      .where(inArray(executionWorkspaces.id, [matchingWorkspaceId, otherWorkspaceId, untouchedWorkspaceId]));
 
-    const byId = new Map(
-      rows.map((row) => [
-        row.id,
-        row.metadata as Record<string, unknown> | null,
-      ]),
-    );
-    expect(
-      readExecutionWorkspaceConfig(byId.get(matchingWorkspaceId) ?? null),
-    ).toMatchObject({
+    const byId = new Map(rows.map((row) => [row.id, row.metadata as Record<string, unknown> | null]));
+    expect(readExecutionWorkspaceConfig(byId.get(matchingWorkspaceId) ?? null)).toMatchObject({
       environmentId: null,
       cleanupCommand: "echo clean",
     });
-    expect(
-      readExecutionWorkspaceConfig(byId.get(otherWorkspaceId) ?? null),
-    ).toMatchObject({
+    expect(readExecutionWorkspaceConfig(byId.get(otherWorkspaceId) ?? null)).toMatchObject({
       environmentId: expect.any(String),
     });
-    expect(
-      readExecutionWorkspaceConfig(byId.get(untouchedWorkspaceId) ?? null),
-    ).toBeNull();
+    expect(readExecutionWorkspaceConfig(byId.get(untouchedWorkspaceId) ?? null)).toBeNull();
   });
 
   it("limits reusable summaries to open non-shared execution workspaces", async () => {
@@ -2567,28 +2761,60 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     ]);
   });
 
+  it("limits summaries to the requested ids while keeping company scope and the read condition", async () => {
+    const companyId = randomUUID();
+    const otherCompanyId = randomUUID();
+    const projectId = randomUUID();
+    const otherProjectId = randomUUID();
+    const requestedId = randomUUID();
+    const hiddenId = randomUUID();
+    const unrequestedId = randomUUID();
+    const otherCompanyWorkspaceId = randomUUID();
+
+    await db.insert(companies).values([
+      { id: companyId, name: "Taskcore", issuePrefix: `I${companyId.slice(0, 5).toUpperCase()}`, requireBoardApprovalForNewAgents: false },
+      { id: otherCompanyId, name: "Other", issuePrefix: `O${otherCompanyId.slice(0, 5).toUpperCase()}`, requireBoardApprovalForNewAgents: false },
+    ]);
+    await db.insert(projects).values([
+      { id: projectId, companyId, name: "Ids", status: "in_progress" },
+      { id: otherProjectId, companyId: otherCompanyId, name: "Other ids", status: "in_progress" },
+    ]);
+    const workspace = (id: string, owner: string, project: string, name: string) => ({
+      id,
+      companyId: owner,
+      projectId: project,
+      mode: "isolated_workspace",
+      strategyType: "git_worktree",
+      name,
+      status: "active",
+      providerType: "git_worktree",
+      cwd: `/tmp/${id}`,
+    });
+    await db.insert(executionWorkspaces).values([
+      workspace(requestedId, companyId, projectId, "Requested"),
+      workspace(hiddenId, companyId, projectId, "Hidden by read condition"),
+      workspace(unrequestedId, companyId, projectId, "Not requested"),
+      workspace(otherCompanyWorkspaceId, otherCompanyId, otherProjectId, "Other company"),
+    ]);
+
+    const summaries = await svc.listSummaries(companyId, {
+      ids: [requestedId, hiddenId, otherCompanyWorkspaceId],
+      readCondition: sql<boolean>`${executionWorkspaces.id} <> ${hiddenId}`,
+    });
+
+    expect(summaries.map((summary) => summary.id)).toEqual([requestedId]);
+  });
+
   it("reconciles a forward branch record, comments on the source issue, and resolves matching workspace recovery", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -2596,12 +2822,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const projectId = randomUUID();
     const issueId = randomUUID();
     const executionWorkspaceId = randomUUID();
-    const actualBranch = await readGit(worktreePath, [
-      "symbolic-ref",
-      "--quiet",
-      "--short",
-      "HEAD",
-    ]);
+    const actualBranch = await readGit(worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     const fingerprint = await fingerprintWorkspaceBranchIncoherenceForTest({
       repoRoot,
       worktreePath,
@@ -2647,35 +2868,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       branchName: "feature/recorded",
       baseRef: "main",
     });
-    await db.insert(issueRecoveryActions).values({
-      companyId,
-      sourceIssueId: issueId,
-      kind: "workspace_validation",
-      status: "active",
-      ownerType: "board",
-      cause: "workspace_validation_failed",
-      fingerprint,
-      evidence: {
-        workspaceValidation: {
-          fingerprint,
-        },
-      },
-      nextAction: "Repair the source issue workspace link.",
-    });
+    await insertBoardWorkspaceRecovery(companyId, issueId, fingerprint);
 
-    const result = await svc.reconcileExecutionWorkspaceBranch(
-      executionWorkspaceId,
-      {
-        mode: "forward",
-        reason: null,
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
+    const result = await svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "forward",
+      reason: null,
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
       },
-    );
+    });
 
     expect(result.workspace.branchName).toBe("feature/current");
     expect(result.workspace.name).toBe("feature/current");
@@ -2707,9 +2911,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(comment?.body).toContain("- From branch: `feature/recorded`");
     expect(comment?.body).toContain("- To branch: `feature/current`");
     expect(comment?.body).toContain(`- Fingerprint: \`${fingerprint}\``);
-    expect(comment?.body).toContain(
-      `- Recovery action: \`${result.recoveryAction?.id}\``,
-    );
+    expect(comment?.body).toContain(`- Recovery action: \`${result.recoveryAction?.id}\``);
 
     const [recoveryAction] = await db
       .select()
@@ -2718,33 +2920,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(recoveryAction).toMatchObject({
       status: "resolved",
       outcome: "restored",
-      resolutionNote:
-        'Execution workspace branch record reconciled from "feature/recorded" to "feature/current".',
+      resolutionNote: "Execution workspace branch record reconciled from \"feature/recorded\" to \"feature/current\".",
     });
   }, 20_000);
 
   it("reconciles forward when the recorded branch has no resolvable commit and the worktree is clean", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-missing-recorded-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-missing-recorded-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      "feature/current",
-      worktreePath,
-      "HEAD",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", "feature/current", worktreePath, "HEAD"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -2774,35 +2961,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       status: "blocked",
       priority: "medium",
     });
-    await db.insert(executionWorkspaces).values({
-      id: executionWorkspaceId,
-      companyId,
-      projectId,
-      sourceIssueId: issueId,
-      mode: "isolated_workspace",
-      strategyType: "git_worktree",
-      name: "feature/never-created",
-      status: "idle",
-      providerType: "git_worktree",
-      cwd: worktreePath,
-      providerRef: worktreePath,
-      branchName: "feature/never-created",
-      baseRef: "main",
-    });
+    await insertMissingRecordedBranchWorkspace(executionWorkspaceId, companyId, projectId, issueId, worktreePath);
 
-    const result = await svc.reconcileExecutionWorkspaceBranch(
-      executionWorkspaceId,
-      {
-        mode: "forward",
-        reason: null,
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
+    const result = await svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "forward",
+      reason: null,
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
       },
-    );
+    });
 
     expect(result.workspace.branchName).toBe("feature/current");
     expect(result.workspace.name).toBe("feature/current");
@@ -2826,25 +2996,11 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
   it("keeps forward reconciliation fail-closed when the recorded branch is missing but the worktree is dirty", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-missing-recorded-dirty-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-missing-recorded-dirty-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      "feature/current",
-      worktreePath,
-      "HEAD",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "uncommitted.txt"),
-      "dirty work\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", "feature/current", worktreePath, "HEAD"]);
+    await fs.writeFile(path.join(worktreePath, "uncommitted.txt"), "dirty work\n", "utf8");
 
     const companyId = randomUUID();
     const projectId = randomUUID();
@@ -2872,73 +3028,35 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       status: "blocked",
       priority: "medium",
     });
-    await db.insert(executionWorkspaces).values({
-      id: executionWorkspaceId,
-      companyId,
-      projectId,
-      sourceIssueId: issueId,
-      mode: "isolated_workspace",
-      strategyType: "git_worktree",
-      name: "feature/never-created",
-      status: "idle",
-      providerType: "git_worktree",
-      cwd: worktreePath,
-      providerRef: worktreePath,
-      branchName: "feature/never-created",
-      baseRef: "main",
-    });
+    await insertMissingRecordedBranchWorkspace(executionWorkspaceId, companyId, projectId, issueId, worktreePath);
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "forward",
-        reason: null,
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "forward",
+      reason: null,
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message: expect.stringContaining(
-        "requires the recorded branch to be an ancestor",
-      ),
+      message: expect.stringContaining("requires the recorded branch to be an ancestor"),
     });
   }, 20_000);
 
   it("keeps forward reconciliation fail-closed when the checked-out branch ref does not resolve either", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-missing-both-refs-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-missing-both-refs-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     // An empty tree keeps the worktree clean even after its branch ref is
     // deleted, so this exercises the adoption gate rather than cleanliness.
-    const emptyTreeSha = (await readGit(repoRoot, [
-      "hash-object",
-      "-t",
-      "tree",
-      "/dev/null",
-    ]))!;
-    const emptyCommitSha = (await readGit(repoRoot, [
-      "commit-tree",
-      emptyTreeSha,
-      "-m",
-      "empty base",
-    ]))!;
+    const emptyTreeSha = (await readGit(repoRoot, ["hash-object", "-t", "tree", "/dev/null"]))!;
+    const emptyCommitSha = (await readGit(repoRoot, ["commit-tree", emptyTreeSha, "-m", "empty base"]))!;
     await runGit(repoRoot, ["branch", "empty-base", emptyCommitSha]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      "feature/current",
-      worktreePath,
-      "empty-base",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", "-b", "feature/current", worktreePath, "empty-base"]);
     // Deleting the local ref while it is checked out leaves symbolic-ref still
     // reporting the branch name even though nothing resolves to a commit.
     await runGit(repoRoot, ["update-ref", "-d", "refs/heads/feature/current"]);
@@ -2969,69 +3087,33 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       status: "blocked",
       priority: "medium",
     });
-    await db.insert(executionWorkspaces).values({
-      id: executionWorkspaceId,
-      companyId,
-      projectId,
-      sourceIssueId: issueId,
-      mode: "isolated_workspace",
-      strategyType: "git_worktree",
-      name: "feature/never-created",
-      status: "idle",
-      providerType: "git_worktree",
-      cwd: worktreePath,
-      providerRef: worktreePath,
-      branchName: "feature/never-created",
-      baseRef: "main",
-    });
+    await insertMissingRecordedBranchWorkspace(executionWorkspaceId, companyId, projectId, issueId, worktreePath);
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "forward",
-        reason: null,
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "forward",
+      reason: null,
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message: expect.stringContaining(
-        "requires the recorded branch to be an ancestor",
-      ),
+      message: expect.stringContaining("requires the recorded branch to be an ancestor"),
     });
   }, 20_000);
 
   it("quarantine_restore rescues dirty live-branch work, resolves recovery, and returns the source issue to todo", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-quarantine-restore-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-quarantine-restore-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      "feature/live",
-      worktreePath,
-      "feature/recorded",
-    ]);
-    await fs.appendFile(
-      path.join(worktreePath, "README.md"),
-      "dirty tracked work\n",
-      "utf8",
-    );
-    await fs.writeFile(
-      path.join(worktreePath, "untracked.txt"),
-      "dirty untracked work\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", "feature/live", worktreePath, "feature/recorded"]);
+    await fs.appendFile(path.join(worktreePath, "README.md"), "dirty tracked work\n", "utf8");
+    await fs.writeFile(path.join(worktreePath, "untracked.txt"), "dirty untracked work\n", "utf8");
 
     const companyId = randomUUID();
     const agentId = randomUUID();
@@ -3039,12 +3121,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const projectWorkspaceId = randomUUID();
     const issueId = randomUUID();
     const executionWorkspaceId = randomUUID();
-    const actualBranch = await readGit(worktreePath, [
-      "symbolic-ref",
-      "--quiet",
-      "--short",
-      "HEAD",
-    ]);
+    const actualBranch = await readGit(worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     const fingerprint = await fingerprintWorkspaceBranchIncoherenceForTest({
       repoRoot,
       worktreePath,
@@ -3060,17 +3137,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       issuePrefix: "PAP",
       requireBoardApprovalForNewAgents: false,
     });
-    await db.insert(agents).values({
-      id: agentId,
-      companyId,
-      name: "Codex Coder",
-      role: "engineer",
-      status: "active",
-      adapterType: "codex_local",
-      adapterConfig: {},
-      runtimeConfig: {},
-      permissions: {},
-    });
+    await insertActiveCodexCoder(agentId, companyId);
     await db.insert(projects).values({
       id: projectId,
       companyId,
@@ -3096,51 +3163,19 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       priority: "medium",
       assigneeAgentId: agentId,
     });
-    await db.insert(executionWorkspaces).values({
-      id: executionWorkspaceId,
-      companyId,
-      projectId,
-      projectWorkspaceId,
-      sourceIssueId: issueId,
-      mode: "isolated_workspace",
-      strategyType: "git_worktree",
-      name: "feature/recorded",
-      status: "active",
-      providerType: "git_worktree",
-      cwd: worktreePath,
-      providerRef: worktreePath,
-      branchName: "feature/recorded",
-      baseRef: "main",
-    });
-    await db.insert(issueRecoveryActions).values({
-      companyId,
-      sourceIssueId: issueId,
-      kind: "workspace_validation",
-      status: "active",
-      ownerType: "board",
-      cause: "workspace_validation_failed",
-      fingerprint,
-      evidence: {
-        workspaceValidation: {
-          fingerprint,
-        },
-      },
-      nextAction: "Repair the source issue workspace link.",
-    });
+    await insertRecordedBranchWorkspace(executionWorkspaceId, companyId, projectId, projectWorkspaceId, issueId, worktreePath);
+    await insertBoardWorkspaceRecovery(companyId, issueId, fingerprint);
 
-    const result = await svc.reconcileExecutionWorkspaceBranch(
-      executionWorkspaceId,
-      {
-        mode: "quarantine_restore",
-        reason: "rescue dirty work and restore recorded branch",
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
+    const result = await svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "quarantine_restore",
+      reason: "rescue dirty work and restore recorded branch",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
       },
-    );
+    });
 
     expect(result.workspace.branchName).toBe("feature/recorded");
     expect(result.inspection).toMatchObject({
@@ -3150,9 +3185,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       fingerprint,
     });
     expect(result.rescueRef).toMatchObject({
-      branchName: expect.stringMatching(
-        /^taskcore\/rescue\/PAP-124\/\d{8}T\d{6}Z$/,
-      ),
+      branchName: expect.stringMatching(/^taskcore\/rescue\/PAP-124\/\d{8}T\d{6}Z$/),
       fileCount: 2,
     });
     expect(result.restoredSourceIssue).toMatchObject({
@@ -3169,20 +3202,11 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
 
     const rescueRef = result.rescueRef!.branchName;
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe("feature/recorded");
-    await expect(
-      readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]),
-    ).resolves.toBeNull();
-    await expect(
-      readGit(repoRoot, ["show", `${rescueRef}:untracked.txt`]),
-    ).resolves.toBe("dirty untracked work");
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe("feature/recorded");
+    await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.toBeNull();
+    await expect(readGit(repoRoot, ["show", `${rescueRef}:untracked.txt`])).resolves.toBe("dirty untracked work");
 
-    const [sourceIssue] = await db
-      .select()
-      .from(issues)
-      .where(eq(issues.id, issueId));
+    const [sourceIssue] = await db.select().from(issues).where(eq(issues.id, issueId));
     expect(sourceIssue).toMatchObject({
       status: "todo",
       checkoutRunId: null,
@@ -3205,13 +3229,9 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .where(eq(issueComments.issueId, issueId))
       .orderBy(issueComments.createdAt);
     expect(comments).toHaveLength(2);
-    expect(comments[0]?.body).toContain(
-      "Execution workspace dirty worktree quarantined before restore.",
-    );
+    expect(comments[0]?.body).toContain("Execution workspace dirty worktree quarantined before restore.");
     expect(comments[0]?.body).toContain(`Rescue branch: \`${rescueRef}\``);
-    expect(comments[1]?.body).toContain(
-      "Execution workspace branch reconciled.",
-    );
+    expect(comments[1]?.body).toContain("Execution workspace branch reconciled.");
     expect(comments[1]?.body).toContain("- Mode: `quarantine_restore`");
     expect(comments[1]?.body).toContain(`- Rescue ref: \`${rescueRef}\``);
   }, 20_000);
@@ -3219,26 +3239,12 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
   it("quarantine_restore rejects active runtime services before creating a rescue branch", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-quarantine-running-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-quarantine-running-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      "feature/live",
-      worktreePath,
-      "feature/recorded",
-    ]);
-    await fs.appendFile(
-      path.join(worktreePath, "README.md"),
-      "dirty tracked work\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", "-b", "feature/live", worktreePath, "feature/recorded"]);
+    await fs.appendFile(path.join(worktreePath, "README.md"), "dirty tracked work\n", "utf8");
 
     const companyId = randomUUID();
     const projectId = randomUUID();
@@ -3282,36 +3288,19 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       branchName: "feature/recorded",
       baseRef: "main",
     });
-    await db.insert(workspaceRuntimeServices).values({
-      id: runtimeServiceId,
-      companyId,
-      projectId,
-      executionWorkspaceId,
-      issueId,
-      scopeType: "execution_workspace",
-      serviceName: "web",
-      status: "running",
-      lifecycle: "shared",
-      command: "pnpm dev",
-      cwd: worktreePath,
-      provider: "local_process",
-      healthStatus: "healthy",
-    });
+    await insertRunningWorkspaceService(runtimeServiceId, companyId, projectId, executionWorkspaceId, issueId, worktreePath);
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "quarantine_restore",
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "quarantine_restore",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message:
-        "Execution workspace branch reconciliation requires all runtime services to be stopped",
+      message: "Execution workspace branch reconciliation requires all runtime services to be stopped",
       details: {
         inspection: expect.objectContaining({
           cleanliness: "dirty",
@@ -3328,222 +3317,158 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       },
     });
 
-    await expect(
-      readGit(worktreePath, ["branch", "--show-current"]),
-    ).resolves.toBe("feature/live");
-    await expect(
-      readGit(repoRoot, [
-        "for-each-ref",
-        "--format=%(refname:short)",
-        "refs/heads/taskcore/rescue",
-      ]),
-    ).resolves.toBeNull();
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe("feature/live");
+    await expect(readGit(
+      repoRoot,
+      ["for-each-ref", "--format=%(refname:short)", "refs/heads/taskcore/rescue"],
+    )).resolves.toBeNull();
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it.each(["review", "approval"] as const)(
     "quarantine_restore preserves pending execution-%s semantics on the source issue",
     async (stageType) => {
-      const repoRoot = await createTempRepo();
-      tempDirs.add(repoRoot);
-      const worktreePath = path.join(
-        path.dirname(repoRoot),
-        `taskcore-quarantine-${stageType}-${randomUUID()}`,
-      );
-      tempDirs.add(worktreePath);
+    const repoRoot = await createTempRepo();
+    tempDirs.add(repoRoot);
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-quarantine-${stageType}-${randomUUID()}`);
+    tempDirs.add(worktreePath);
 
-      await runGit(repoRoot, ["branch", "feature/recorded"]);
-      await runGit(repoRoot, [
-        "worktree",
-        "add",
-        "-b",
-        "feature/live",
-        worktreePath,
-        "feature/recorded",
-      ]);
-      await fs.appendFile(
-        path.join(worktreePath, "README.md"),
-        "dirty tracked review work\n",
-        "utf8",
-      );
+    await runGit(repoRoot, ["branch", "feature/recorded"]);
+    await runGit(repoRoot, ["worktree", "add", "-b", "feature/live", worktreePath, "feature/recorded"]);
+    await fs.appendFile(path.join(worktreePath, "README.md"), "dirty tracked review work\n", "utf8");
 
-      const companyId = randomUUID();
-      const coderAgentId = randomUUID();
-      const reviewerAgentId = randomUUID();
-      const projectId = randomUUID();
-      const projectWorkspaceId = randomUUID();
-      const issueId = randomUUID();
-      const executionWorkspaceId = randomUUID();
-      const reviewStageId = randomUUID();
-      const actualBranch = await readGit(worktreePath, [
-        "symbolic-ref",
-        "--quiet",
-        "--short",
-        "HEAD",
-      ]);
-      const fingerprint = await fingerprintWorkspaceBranchIncoherenceForTest({
-        repoRoot,
-        worktreePath,
-        sourceIssueId: issueId,
-        executionWorkspaceId,
-        expectedBranch: "feature/recorded",
-        actualBranch,
-      });
+    const companyId = randomUUID();
+    const coderAgentId = randomUUID();
+    const reviewerAgentId = randomUUID();
+    const projectId = randomUUID();
+    const projectWorkspaceId = randomUUID();
+    const issueId = randomUUID();
+    const executionWorkspaceId = randomUUID();
+    const reviewStageId = randomUUID();
+    const actualBranch = await readGit(worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const fingerprint = await fingerprintWorkspaceBranchIncoherenceForTest({
+      repoRoot,
+      worktreePath,
+      sourceIssueId: issueId,
+      executionWorkspaceId,
+      expectedBranch: "feature/recorded",
+      actualBranch,
+    });
 
-      await db.insert(companies).values({
-        id: companyId,
-        name: "Taskcore",
-        issuePrefix: "PAP",
-        requireBoardApprovalForNewAgents: false,
-      });
-      await db.insert(agents).values([
-        {
-          id: coderAgentId,
-          companyId,
-          name: "Codex Coder",
-          role: "engineer",
-          status: "active",
-          adapterType: "codex_local",
-          adapterConfig: {},
-          runtimeConfig: {},
-          permissions: {},
-        },
-        {
-          id: reviewerAgentId,
-          companyId,
-          name: "QA Reviewer",
-          role: "qa",
-          status: "active",
-          adapterType: "codex_local",
-          adapterConfig: {},
-          runtimeConfig: {},
-          permissions: {},
-        },
-      ]);
-      await db.insert(projects).values({
-        id: projectId,
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Taskcore",
+      issuePrefix: "PAP",
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(agents).values([
+      {
+        id: coderAgentId,
         companyId,
-        name: "Branch reconcile",
-        status: "in_progress",
-      });
-      await db.insert(projectWorkspaces).values({
-        id: projectWorkspaceId,
-        companyId,
-        projectId,
-        name: "Primary",
-        cwd: repoRoot,
-        isPrimary: true,
-      });
-      await db.insert(issues).values({
-        id: issueId,
-        companyId,
-        projectId,
-        projectWorkspaceId,
-        title: "Source task awaiting review",
-        identifier: "PAP-125",
-        status: "blocked",
-        priority: "medium",
-        assigneeAgentId: coderAgentId,
-        executionPolicy: {
-          stages: [
-            {
-              id: reviewStageId,
-              type: stageType,
-              participants: [{ type: "agent", agentId: reviewerAgentId }],
-            },
-          ],
-        },
-        executionState: {
-          status: "pending",
-          currentStageId: reviewStageId,
-          currentStageIndex: 0,
-          currentStageType: stageType,
-          currentParticipant: { type: "agent", agentId: reviewerAgentId },
-          returnAssignee: { type: "agent", agentId: coderAgentId },
-          reviewRequest: null,
-          completedStageIds: [],
-          lastDecisionId: null,
-          lastDecisionOutcome: null,
-        },
-      });
-      await db.insert(executionWorkspaces).values({
-        id: executionWorkspaceId,
-        companyId,
-        projectId,
-        projectWorkspaceId,
-        sourceIssueId: issueId,
-        mode: "isolated_workspace",
-        strategyType: "git_worktree",
-        name: "feature/recorded",
+        name: "Codex Coder",
+        role: "engineer",
         status: "active",
-        providerType: "git_worktree",
-        cwd: worktreePath,
-        providerRef: worktreePath,
-        branchName: "feature/recorded",
-        baseRef: "main",
-      });
-      await db.insert(issueRecoveryActions).values({
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      },
+      {
+        id: reviewerAgentId,
         companyId,
-        sourceIssueId: issueId,
-        kind: "workspace_validation",
+        name: "QA Reviewer",
+        role: "qa",
         status: "active",
-        ownerType: "board",
-        cause: "workspace_validation_failed",
-        fingerprint,
-        evidence: {
-          workspaceValidation: {
-            fingerprint,
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      },
+    ]);
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Branch reconcile",
+      status: "in_progress",
+    });
+    await db.insert(projectWorkspaces).values({
+      id: projectWorkspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      cwd: repoRoot,
+      isPrimary: true,
+    });
+    await db.insert(issues).values({
+      id: issueId,
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      title: "Source task awaiting review",
+      identifier: "PAP-125",
+      status: "blocked",
+      priority: "medium",
+      assigneeAgentId: coderAgentId,
+      executionPolicy: {
+        stages: [
+          {
+            id: reviewStageId,
+            type: stageType,
+            participants: [{ type: "agent", agentId: reviewerAgentId }],
           },
-        },
-        nextAction: "Repair the source issue workspace link.",
-      });
-
-      const result = await svc.reconcileExecutionWorkspaceBranch(
-        executionWorkspaceId,
-        {
-          mode: "quarantine_restore",
-          reason: "rescue dirty work and restore recorded branch",
-          actor: {
-            actorType: "user",
-            actorId: "local-board",
-            agentId: null,
-            runId: null,
-          },
-        },
-      );
-
-      expect(result.restoredSourceIssue).toMatchObject({
-        id: issueId,
-        status: "in_review",
-        assigneeAgentId: reviewerAgentId,
-      });
-      expect(result.sourceIssueStatusChanged).toBe(true);
-
-      const [sourceIssue] = await db
-        .select()
-        .from(issues)
-        .where(eq(issues.id, issueId));
-      expect(sourceIssue).toMatchObject({
-        status: "in_review",
-        assigneeAgentId: reviewerAgentId,
-        assigneeUserId: null,
-        checkoutRunId: null,
-        executionRunId: null,
-      });
-      expect(sourceIssue?.executionState).toMatchObject({
+        ],
+      },
+      executionState: {
         status: "pending",
         currentStageId: reviewStageId,
+        currentStageIndex: 0,
         currentStageType: stageType,
         currentParticipant: { type: "agent", agentId: reviewerAgentId },
         returnAssignee: { type: "agent", agentId: coderAgentId },
-      });
-    },
-    20_000,
-  );
+        reviewRequest: null,
+        completedStageIds: [],
+        lastDecisionId: null,
+        lastDecisionOutcome: null,
+      },
+    });
+    await insertRecordedBranchWorkspace(executionWorkspaceId, companyId, projectId, projectWorkspaceId, issueId, worktreePath);
+    await insertBoardWorkspaceRecovery(companyId, issueId, fingerprint);
+
+    const result = await svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "quarantine_restore",
+      reason: "rescue dirty work and restore recorded branch",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    });
+
+    expect(result.restoredSourceIssue).toMatchObject({
+      id: issueId,
+      status: "in_review",
+      assigneeAgentId: reviewerAgentId,
+    });
+    expect(result.sourceIssueStatusChanged).toBe(true);
+
+    const [sourceIssue] = await db.select().from(issues).where(eq(issues.id, issueId));
+    expect(sourceIssue).toMatchObject({
+      status: "in_review",
+      assigneeAgentId: reviewerAgentId,
+      assigneeUserId: null,
+      checkoutRunId: null,
+      executionRunId: null,
+    });
+    expect(sourceIssue?.executionState).toMatchObject({
+      status: "pending",
+      currentStageId: reviewStageId,
+      currentStageType: stageType,
+      currentParticipant: { type: "agent", agentId: reviewerAgentId },
+      returnAssignee: { type: "agent", agentId: coderAgentId },
+    });
+  }, 20_000);
 
   it.each([
     {
@@ -3560,38 +3485,16 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     },
   ])(
     "quarantine_restore refuses dirty repair when the live branch has a $claimantLabel claimant",
-    async ({
-      claimantIssueIdentifier,
-      claimantHasActiveRun,
-      expectedReason,
-    }) => {
+    async ({ claimantIssueIdentifier, claimantHasActiveRun, expectedReason }) => {
       const repoRoot = await createTempRepo();
       tempDirs.add(repoRoot);
-      const worktreePath = path.join(
-        path.dirname(repoRoot),
-        `taskcore-quarantine-claimant-${randomUUID()}`,
-      );
+      const worktreePath = path.join(path.dirname(repoRoot), `taskcore-quarantine-claimant-${randomUUID()}`);
       tempDirs.add(worktreePath);
 
       await runGit(repoRoot, ["branch", "feature/recorded"]);
-      await runGit(repoRoot, [
-        "worktree",
-        "add",
-        "-b",
-        "feature/live",
-        worktreePath,
-        "feature/recorded",
-      ]);
-      await fs.appendFile(
-        path.join(worktreePath, "README.md"),
-        "dirty tracked work\n",
-        "utf8",
-      );
-      await fs.writeFile(
-        path.join(worktreePath, "untracked.txt"),
-        "dirty untracked work\n",
-        "utf8",
-      );
+      await runGit(repoRoot, ["worktree", "add", "-b", "feature/live", worktreePath, "feature/recorded"]);
+      await fs.appendFile(path.join(worktreePath, "README.md"), "dirty tracked work\n", "utf8");
+      await fs.writeFile(path.join(worktreePath, "untracked.txt"), "dirty untracked work\n", "utf8");
 
       const companyId = randomUUID();
       const agentId = randomUUID();
@@ -3602,10 +3505,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       const executionWorkspaceId = randomUUID();
       const claimantWorkspaceId = randomUUID();
       const claimantRunId = claimantHasActiveRun ? randomUUID() : null;
-      const claimantWorkspacePath = path.join(
-        path.dirname(repoRoot),
-        `taskcore-claimant-${randomUUID()}`,
-      );
+      const claimantWorkspacePath = path.join(path.dirname(repoRoot), `taskcore-claimant-${randomUUID()}`);
       const now = new Date();
 
       await db.insert(companies).values({
@@ -3614,17 +3514,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         issuePrefix: "PAP",
         requireBoardApprovalForNewAgents: false,
       });
-      await db.insert(agents).values({
-        id: agentId,
-        companyId,
-        name: "Codex Coder",
-        role: "engineer",
-        status: "active",
-        adapterType: "codex_local",
-        adapterConfig: {},
-        runtimeConfig: {},
-        permissions: {},
-      });
+      await insertActiveCodexCoder(agentId, companyId);
       await db.insert(projects).values({
         id: projectId,
         companyId,
@@ -3716,18 +3606,16 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         .set({ executionWorkspaceId: claimantWorkspaceId })
         .where(eq(issues.id, claimantIssueId));
 
-      await expect(
-        svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-          mode: "quarantine_restore",
-          reason: "should refuse branch claimant",
-          actor: {
-            actorType: "user",
-            actorId: "local-board",
-            agentId: null,
-            runId: null,
-          },
-        }),
-      ).rejects.toMatchObject({
+      await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+        mode: "quarantine_restore",
+        reason: "should refuse branch claimant",
+        actor: {
+          actorType: "user",
+          actorId: "local-board",
+          agentId: null,
+          runId: null,
+        },
+      })).rejects.toMatchObject({
         status: 422,
         details: {
           code: "workspace_validation_failed",
@@ -3752,16 +3640,8 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         },
       });
 
-      await expect(
-        readGit(worktreePath, ["branch", "--show-current"]),
-      ).resolves.toBe("feature/live");
-      await expect(
-        readGit(worktreePath, [
-          "status",
-          "--porcelain",
-          "--untracked-files=all",
-        ]),
-      ).resolves.not.toBeNull();
+      await expect(readGit(worktreePath, ["branch", "--show-current"])).resolves.toBe("feature/live");
+      await expect(readGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"])).resolves.not.toBeNull();
     },
     20_000,
   );
@@ -3769,32 +3649,16 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
   it("rejects branch reconciliation when the worktree is dirty", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-dirty-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-dirty-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
-    await fs.writeFile(
-      path.join(worktreePath, "dirty.txt"),
-      "not safe to mutate\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(worktreePath, "dirty.txt"), "not safe to mutate\n", "utf8");
 
     const companyId = randomUUID();
     const projectId = randomUUID();
@@ -3813,14 +3677,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -3837,21 +3694,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       baseRef: "main",
     });
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "override",
-        reason: "operator override still requires idle clean workspace",
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "override",
+      reason: "operator override still requires idle clean workspace",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message:
-        "Execution workspace branch reconciliation requires a clean worktree",
+      message: "Execution workspace branch reconciliation requires a clean worktree",
       details: {
         inspection: expect.objectContaining({
           cleanliness: "dirty",
@@ -3867,35 +3721,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
     expect(workspace?.branchName).toBe("feature/recorded");
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it("rejects branch reconciliation while the workspace lifecycle is active", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-active-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-active-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -3916,14 +3755,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -3940,21 +3772,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       baseRef: "main",
     });
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "override",
-        reason: "operator override still requires idle workspace",
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "override",
+      reason: "operator override still requires idle workspace",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message:
-        "Execution workspace branch reconciliation requires the workspace to be idle",
+      message: "Execution workspace branch reconciliation requires the workspace to be idle",
       details: {
         workspaceStatus: "active",
         inspection: expect.objectContaining({
@@ -3970,35 +3799,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
     expect(workspace?.branchName).toBe("feature/recorded");
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it("rejects branch reconciliation if the workspace becomes active before the branch record update", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-race-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-race-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -4019,14 +3833,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -4044,35 +3851,29 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
 
     const originalTransaction = db.transaction.bind(db);
-    const transactionSpy = vi
-      .spyOn(db, "transaction")
-      .mockImplementation((async (
-        ...args: Parameters<typeof db.transaction>
-      ) => {
+    const transactionSpy = vi.spyOn(db, "transaction").mockImplementation(
+      (async (...args: Parameters<typeof db.transaction>) => {
         await db
           .update(executionWorkspaces)
           .set({ status: "active", updatedAt: new Date() })
           .where(eq(executionWorkspaces.id, executionWorkspaceId));
         return originalTransaction(...args);
-      }) as typeof db.transaction);
+      }) as typeof db.transaction,
+    );
 
     try {
-      await expect(
-        svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-          mode: "override",
-          reason:
-            "operator override still requires idle workspace at write time",
-          actor: {
-            actorType: "user",
-            actorId: "local-board",
-            agentId: null,
-            runId: null,
-          },
-        }),
-      ).rejects.toMatchObject({
+      await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+        mode: "override",
+        reason: "operator override still requires idle workspace at write time",
+        actor: {
+          actorType: "user",
+          actorId: "local-board",
+          agentId: null,
+          runId: null,
+        },
+      })).rejects.toMatchObject({
         status: 422,
-        message:
-          "Execution workspace branch reconciliation requires the workspace to be idle",
+        message: "Execution workspace branch reconciliation requires the workspace to be idle",
         details: {
           workspaceStatus: "active",
           inspection: expect.objectContaining({
@@ -4094,35 +3895,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       status: "active",
       branchName: "feature/recorded",
     });
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it("rejects branch reconciliation while runtime services are active", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-running-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-running-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -4144,14 +3930,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -4167,37 +3946,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       branchName: "feature/recorded",
       baseRef: "main",
     });
-    await db.insert(workspaceRuntimeServices).values({
-      id: runtimeServiceId,
-      companyId,
-      projectId,
-      executionWorkspaceId,
-      issueId,
-      scopeType: "execution_workspace",
-      serviceName: "web",
-      status: "running",
-      lifecycle: "shared",
-      command: "pnpm dev",
-      cwd: worktreePath,
-      provider: "local_process",
-      healthStatus: "healthy",
-    });
+    await insertRunningWorkspaceService(runtimeServiceId, companyId, projectId, executionWorkspaceId, issueId, worktreePath);
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "override",
-        reason: "operator override still requires stopped services",
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "override",
+      reason: "operator override still requires stopped services",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message:
-        "Execution workspace branch reconciliation requires all runtime services to be stopped",
+      message: "Execution workspace branch reconciliation requires all runtime services to be stopped",
       details: {
         inspection: expect.objectContaining({
           cleanliness: "clean",
@@ -4219,35 +3981,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
     expect(workspace?.branchName).toBe("feature/recorded");
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it("rejects branch reconciliation when a runtime service starts before the locked update", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-raced-service-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-raced-service-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -4269,14 +4016,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -4293,7 +4033,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       baseRef: "main",
     });
 
-    let releaseBlockingTransaction: (() => void) | null = null;
+    let releaseBlockingTransaction = null as (() => void) | null;
     const releaseBlockingTransactionPromise = new Promise<void>((resolve) => {
       releaseBlockingTransaction = resolve;
     });
@@ -4303,9 +4043,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
 
     const blockingTransaction = db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select id from ${executionWorkspaces} where ${executionWorkspaces.id} = ${executionWorkspaceId} for update`,
-      );
+      await tx.execute(sql`select id from ${executionWorkspaces} where ${executionWorkspaces.id} = ${executionWorkspaceId} for update`);
       await tx.insert(workspaceRuntimeServices).values({
         id: runtimeServiceId,
         companyId,
@@ -4327,21 +4065,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
 
     await blockingTransactionReady;
 
-    const reconcileExpectation = expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "override",
-        reason: "operator override still requires stopped services",
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    const reconcileExpectation = expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "override",
+      reason: "operator override still requires stopped services",
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
-      message:
-        "Execution workspace branch reconciliation requires all runtime services to be stopped",
+      message: "Execution workspace branch reconciliation requires all runtime services to be stopped",
       details: {
         inspection: expect.objectContaining({
           cleanliness: "clean",
@@ -4368,35 +4103,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
     expect(workspace?.branchName).toBe("feature/recorded");
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it("rejects branch reconciliation when runtime service activation is already spawning", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-spawning-service-reconcile-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-spawning-service-reconcile-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "feature/recorded"]);
     await runGit(repoRoot, ["branch", "feature/current", "feature/recorded"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "current branch\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Current branch work"]);
 
@@ -4404,10 +4124,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const projectId = randomUUID();
     const issueId = randomUUID();
     const executionWorkspaceId = randomUUID();
-    const runtimeStartedMarker = path.join(
-      os.tmpdir(),
-      `taskcore-runtime-started-${randomUUID()}.marker`,
-    );
+    const runtimeStartedMarker = path.join(os.tmpdir(), `taskcore-runtime-started-${randomUUID()}.marker`);
 
     await db.insert(companies).values({
       id: companyId,
@@ -4421,14 +4138,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -4448,17 +4158,18 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const serverScript = [
       `require("node:fs").writeFileSync(${JSON.stringify(runtimeStartedMarker)}, "started");`,
       "setTimeout(() => {",
-      '  require("node:http")',
-      '    .createServer((_req, res) => { res.end("ok"); })',
-      '    .listen(Number(process.env.PORT), "127.0.0.1");',
+      "  require(\"node:http\")",
+      "    .createServer((_req, res) => { res.end(\"ok\"); })",
+      "    .listen(Number(process.env.PORT), \"127.0.0.1\");",
       "}, 600);",
       "setInterval(() => {}, 1000);",
     ].join(" ");
     const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(serverScript)}`;
 
-    let startedServices: Awaited<
-      ReturnType<typeof startRuntimeServicesForWorkspaceControl>
-    > = [];
+    const portOwner = vi.spyOn(localServiceSupervisor, "readLocalServicePortOwner").mockResolvedValue(null);
+    const adoption = vi.spyOn(localServiceSupervisor, "findAdoptableLocalService").mockResolvedValue(null);
+    const runtimeOutput: string[] = [];
+    let startedServices: Awaited<ReturnType<typeof startRuntimeServicesForWorkspaceControl>> = [];
     try {
       const startPromise = startRuntimeServicesForWorkspaceControl({
         db,
@@ -4484,6 +4195,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
           cwd: worktreePath,
           branchName: "feature/current",
           worktreePath,
+          branchCreatedByRuntime: false,
           warnings: [],
           created: false,
         },
@@ -4504,47 +4216,48 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
           },
         },
         adapterEnv: {},
+        onLog: async (stream, chunk) => { runtimeOutput.push(`${stream}: ${chunk}`); },
       });
 
-      await Promise.race([
+      try {
+        await Promise.race([
         waitForPath(runtimeStartedMarker),
         startPromise.then(
           () => {
-            throw new Error(
-              "Runtime service activation finished before the process-start marker was observed",
-            );
+            throw new Error("Runtime service activation finished before the process-start marker was observed");
           },
           (error) => {
             throw error;
           },
         ),
-      ]);
+        ]);
+      } catch (error) {
+        const activity = await db.execute(sql`select state, wait_event_type, wait_event,
+          left(query, 240) as query from pg_stat_activity
+          where datname = current_database() and pid <> pg_backend_pid()`);
+        throw new Error(`Runtime activation did not reach its process marker. Output: ${runtimeOutput.join("") || "<none>"}. Database activity: ${JSON.stringify(activity)}`, { cause: error });
+      }
 
-      const reconcileErrorPromise = svc
-        .reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-          mode: "override",
-          reason: "operator override still requires stopped services",
-          actor: {
-            actorType: "user",
-            actorId: "local-board",
-            agentId: null,
-            runId: null,
-          },
-        })
-        .then(
-          () => {
-            throw new Error(
-              "Branch reconciliation unexpectedly succeeded while a runtime service was starting",
-            );
-          },
-          (error) => error,
-        );
+      const reconcileErrorPromise = svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+        mode: "override",
+        reason: "operator override still requires stopped services",
+        actor: {
+          actorType: "user",
+          actorId: "local-board",
+          agentId: null,
+          runId: null,
+        },
+      }).then(
+        () => {
+          throw new Error("Branch reconciliation unexpectedly succeeded while a runtime service was starting");
+        },
+        (error) => error,
+      );
 
       startedServices = await startPromise;
       await expect(reconcileErrorPromise).resolves.toMatchObject({
         status: 422,
-        message:
-          "Execution workspace branch reconciliation requires all runtime services to be stopped",
+        message: "Execution workspace branch reconciliation requires all runtime services to be stopped",
         details: {
           inspection: expect.objectContaining({
             cleanliness: "clean",
@@ -4561,12 +4274,17 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         },
       });
     } finally {
-      await stopRuntimeServicesForExecutionWorkspace({
-        db,
-        executionWorkspaceId,
-        workspaceCwd: worktreePath,
-      });
-      await fs.rm(runtimeStartedMarker, { force: true });
+      try {
+        await stopRuntimeServicesForExecutionWorkspace({
+          db,
+          executionWorkspaceId,
+          workspaceCwd: worktreePath,
+        });
+        await fs.rm(runtimeStartedMarker, { force: true });
+      } finally {
+        portOwner.mockRestore();
+        adoption.mockRestore();
+      }
     }
 
     const [workspace] = await db
@@ -4574,46 +4292,27 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
     expect(workspace?.branchName).toBe("feature/recorded");
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
   it("rejects forward branch reconciliation for diverged branches", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-diverged-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-diverged-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["checkout", "-b", "feature/recorded"]);
-    await fs.writeFile(
-      path.join(repoRoot, "recorded.txt"),
-      "recorded branch\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "recorded.txt"), "recorded branch\n", "utf8");
     await runGit(repoRoot, ["add", "recorded.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Recorded branch work"]);
     await runGit(repoRoot, ["checkout", "main"]);
     await runGit(repoRoot, ["checkout", "-b", "feature/current"]);
-    await fs.writeFile(
-      path.join(repoRoot, "current.txt"),
-      "current branch\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(repoRoot, "current.txt"), "current branch\n", "utf8");
     await runGit(repoRoot, ["add", "current.txt"]);
     await runGit(repoRoot, ["commit", "-m", "Current branch work"]);
     await runGit(repoRoot, ["checkout", "main"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "feature/current",
-    ]);
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "feature/current"]);
 
     const companyId = randomUUID();
     const projectId = randomUUID();
@@ -4632,14 +4331,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       name: "Branch reconcile",
       status: "in_progress",
     });
-    await db.insert(issues).values({
-      id: issueId,
-      companyId,
-      projectId,
-      title: "Source task",
-      status: "blocked",
-      priority: "medium",
-    });
+    await insertBlockedSourceTask(issueId, companyId, projectId);
     await db.insert(executionWorkspaces).values({
       id: executionWorkspaceId,
       companyId,
@@ -4656,18 +4348,16 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       baseRef: "main",
     });
 
-    await expect(
-      svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
-        mode: "forward",
-        reason: null,
-        actor: {
-          actorType: "user",
-          actorId: "local-board",
-          agentId: null,
-          runId: null,
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(svc.reconcileExecutionWorkspaceBranch(executionWorkspaceId, {
+      mode: "forward",
+      reason: null,
+      actor: {
+        actorType: "user",
+        actorId: "local-board",
+        agentId: null,
+        runId: null,
+      },
+    })).rejects.toMatchObject({
       status: 422,
       details: {
         inspection: expect.objectContaining({
@@ -4683,10 +4373,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, executionWorkspaceId));
     expect(workspace?.branchName).toBe("feature/recorded");
-    const comments = await db
-      .select()
-      .from(issueComments)
-      .where(eq(issueComments.issueId, issueId));
+    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
   }, 20_000);
 
@@ -4718,25 +4405,20 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       cwd: "/tmp/workspace-scale-regression",
     });
 
-    const workspaceRows = Array.from(
-      { length: workspaceCount },
-      (_, index) => ({
-        id: randomUUID(),
-        companyId,
-        projectId,
-        projectWorkspaceId,
-        mode: "shared_workspace" as const,
-        strategyType: "project_primary" as const,
-        name: `Shared workspace ${index + 1}`,
-        status: "idle" as const,
-        providerType: "local_fs" as const,
-        cwd: "/tmp/workspace-scale-regression",
-      }),
-    );
+    const workspaceRows = Array.from({ length: workspaceCount }, (_, index) => ({
+      id: randomUUID(),
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      mode: "shared_workspace" as const,
+      strategyType: "project_primary" as const,
+      name: `Shared workspace ${index + 1}`,
+      status: "idle" as const,
+      providerType: "local_fs" as const,
+      cwd: "/tmp/workspace-scale-regression",
+    }));
     for (let offset = 0; offset < workspaceRows.length; offset += 400) {
-      await db
-        .insert(executionWorkspaces)
-        .values(workspaceRows.slice(offset, offset + 400));
+      await db.insert(executionWorkspaces).values(workspaceRows.slice(offset, offset + 400));
     }
     await db.insert(workspaceRuntimeServices).values(
       Array.from({ length: 163 }, (_, index) => ({
@@ -4760,9 +4442,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const inspectGitCloseReadiness = vi.fn(async () => {
       throw new Error("collection inventory must not inspect git worktrees");
     });
-    const inventoryService = executionWorkspaceService(db, {
-      inspectGitCloseReadiness,
-    });
+    const inventoryService = executionWorkspaceService(db, { inspectGitCloseReadiness });
     const inventoryPromise = inventoryService.list(companyId);
     const healthResponsive = await Promise.race([
       db.execute(sql`select 1 as ok`).then(() => true),
@@ -4773,15 +4453,8 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(healthResponsive).toBe(true);
     expect(inspectGitCloseReadiness).not.toHaveBeenCalled();
     expect(workspaces).toHaveLength(workspaceCount);
-    expect(
-      workspaces.every((workspace) => workspace.deliveryState === "unknown"),
-    ).toBe(true);
-    expect(
-      workspaces.reduce(
-        (count, workspace) => count + (workspace.runtimeServices?.length ?? 0),
-        0,
-      ),
-    ).toBe(0);
+    expect(workspaces.every((workspace) => workspace.deliveryState === "unknown")).toBe(true);
+    expect(workspaces.reduce((count, workspace) => count + (workspace.runtimeServices?.length ?? 0), 0)).toBe(0);
     expect(JSON.stringify(workspaces).length).toBeLessThan(12_000_000);
 
     const overview = await svc.listOverview(companyId, { limit: 1, offset: 0 });
@@ -4936,10 +4609,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       }),
     ]);
 
-    const overview = await svc.listOverview(companyId, {
-      limit: 10,
-      offset: 0,
-    });
+    const overview = await svc.listOverview(companyId, { limit: 10, offset: 0 });
     expect(overview.items[0]).toMatchObject({
       serviceCount: 2,
       runningServiceCount: 1,
@@ -4992,9 +4662,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       cwd: "/tmp/https-url-serialization",
       metadata: {
         runtimeConfig: {
-          workspaceRuntime: {
-            services: [{ name: "taskcore-dev", command: "pnpm dev" }],
-          },
+          workspaceRuntime: { services: [{ name: "taskcore-dev", command: "pnpm dev" }] },
           desiredState: "running",
         },
       },
@@ -5097,40 +4765,25 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const workspaces = await svc.list(companyId);
     const readyService = workspaces
       .find((workspace) => workspace.id === readyWorkspaceId)
-      ?.runtimeServices.find((service) => service.id === readyServiceId);
+      ?.runtimeServices?.find((service) => service.id === readyServiceId);
     expect(readyService).toMatchObject({
       url: httpsUrl,
       port: 42_010,
-      exposure: {
-        provider: "tailscale_https",
-        state: "ready",
-        publicUrl: httpsUrl,
-        hostname,
-      },
+      exposure: { provider: "tailscale_https", state: "ready", publicUrl: httpsUrl, hostname },
     });
     // Lease handles are server-private and must never reach a serialized DTO.
     expect(readyService).not.toHaveProperty("exposureHandle");
 
     const provisioningService = workspaces
       .find((workspace) => workspace.id === provisioningWorkspaceId)
-      ?.runtimeServices.find((service) => service.id === provisioningServiceId);
+      ?.runtimeServices?.find((service) => service.id === provisioningServiceId);
     expect(provisioningService?.url).toBeNull();
-    expect(provisioningService?.exposure).toMatchObject({
-      state: "pending",
-      publicUrl: null,
-    });
-    expect(JSON.stringify(provisioningService)).not.toContain(
-      "http://127.0.0.1:42020",
-    );
+    expect(provisioningService?.exposure).toMatchObject({ state: "pending", publicUrl: null });
+    expect(JSON.stringify(provisioningService)).not.toContain("http://127.0.0.1:42020");
 
     // The overview feeds the workspace list launch links.
-    const overview = await svc.listOverview(companyId, {
-      limit: 10,
-      offset: 0,
-    });
-    const readyItem = overview.items.find(
-      (item) => item.workspaceId === readyWorkspaceId,
-    );
+    const overview = await svc.listOverview(companyId, { limit: 10, offset: 0 });
+    const readyItem = overview.items.find((item) => item.workspaceId === readyWorkspaceId);
     expect(readyItem?.primaryService).toMatchObject({
       id: readyServiceId,
       status: "running",
@@ -5139,18 +4792,14 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
     expect(new URL(readyItem!.primaryService!.url!).protocol).toBe("https:");
 
-    const provisioningItem = overview.items.find(
-      (item) => item.workspaceId === provisioningWorkspaceId,
-    );
+    const provisioningItem = overview.items.find((item) => item.workspaceId === provisioningWorkspaceId);
     expect(provisioningItem?.primaryService).toMatchObject({
       id: provisioningServiceId,
       status: "running",
       url: null,
       exposure: { state: "pending" },
     });
-    expect(JSON.stringify(provisioningItem)).not.toContain(
-      "http://127.0.0.1:42020",
-    );
+    expect(JSON.stringify(provisioningItem)).not.toContain("http://127.0.0.1:42020");
   }, 30_000);
 
   it("returns a bounded company-scoped workspace overview with service and linked issue summaries", async () => {
@@ -5161,8 +4810,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     const workspaceBId = "22222222-2222-4222-8222-222222222222";
     const archivedWorkspaceId = "33333333-3333-4333-8333-333333333333";
     const otherWorkspaceId = "44444444-4444-4444-8444-444444444444";
-    const crossCompanyProjectWorkspaceId =
-      "55555555-5555-4555-8555-555555555555";
+    const crossCompanyProjectWorkspaceId = "55555555-5555-4555-8555-555555555555";
 
     await db.insert(companies).values([
       {
@@ -5339,19 +4987,10 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
 
     expect(overview.total).toBe(2);
-    expect(overview.items.map((item) => item.workspaceId)).toEqual([
-      workspaceAId,
-      workspaceBId,
-    ]);
-    expect(overview.items.map((item) => item.workspaceId)).not.toContain(
-      archivedWorkspaceId,
-    );
-    expect(overview.items.map((item) => item.workspaceId)).not.toContain(
-      otherWorkspaceId,
-    );
-    expect(overview.items.map((item) => item.workspaceId)).not.toContain(
-      crossCompanyProjectWorkspaceId,
-    );
+    expect(overview.items.map((item) => item.workspaceId)).toEqual([workspaceAId, workspaceBId]);
+    expect(overview.items.map((item) => item.workspaceId)).not.toContain(archivedWorkspaceId);
+    expect(overview.items.map((item) => item.workspaceId)).not.toContain(otherWorkspaceId);
+    expect(overview.items.map((item) => item.workspaceId)).not.toContain(crossCompanyProjectWorkspaceId);
     expect(overview.hasMore).toBe(false);
 
     const activeA = overview.items[0]!;
@@ -5457,9 +5096,7 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
 
     expect(secondPage.total).toBe(2);
-    expect(secondPage.items.map((item) => item.workspaceId)).toEqual([
-      idleWorkspaceId,
-    ]);
+    expect(secondPage.items.map((item) => item.workspaceId)).toEqual([idleWorkspaceId]);
     expect(secondPage.hasMore).toBe(false);
     expect(secondPage.nextOffset).toBeNull();
 
@@ -5470,39 +5107,21 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     });
 
     expect(archivedOnly.total).toBe(1);
-    expect(archivedOnly.items.map((item) => item.workspaceId)).toEqual([
-      archivedWorkspaceId,
-    ]);
+    expect(archivedOnly.items.map((item) => item.workspaceId)).toEqual([archivedWorkspaceId]);
   });
 
   it("warns about dirty and unmerged git worktrees and reports cleanup actions", async () => {
     const repoRoot = await createTempRepo();
     tempDirs.add(repoRoot);
-    const worktreePath = path.join(
-      path.dirname(repoRoot),
-      `taskcore-worktree-${randomUUID()}`,
-    );
+    const worktreePath = path.join(path.dirname(repoRoot), `taskcore-worktree-${randomUUID()}`);
     tempDirs.add(worktreePath);
 
     await runGit(repoRoot, ["branch", "taskcore-close-check"]);
-    await runGit(repoRoot, [
-      "worktree",
-      "add",
-      worktreePath,
-      "taskcore-close-check",
-    ]);
-    await fs.writeFile(
-      path.join(worktreePath, "feature.txt"),
-      "hello\n",
-      "utf8",
-    );
+    await runGit(repoRoot, ["worktree", "add", worktreePath, "taskcore-close-check"]);
+    await fs.writeFile(path.join(worktreePath, "feature.txt"), "hello\n", "utf8");
     await runGit(worktreePath, ["add", "feature.txt"]);
     await runGit(worktreePath, ["commit", "-m", "Feature commit"]);
-    await fs.writeFile(
-      path.join(worktreePath, "untracked.txt"),
-      "left behind\n",
-      "utf8",
-    );
+    await fs.writeFile(path.join(worktreePath, "untracked.txt"), "left behind\n", "utf8");
 
     const companyId = randomUUID();
     const projectId = randomUUID();
@@ -5582,32 +5201,23 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
         isMergedIntoBase: false,
       },
     });
-    expect(readiness?.warnings).toEqual(
-      expect.arrayContaining([
-        "The workspace has 1 untracked file.",
-        "This workspace is 1 commit ahead of main and is not merged.",
-      ]),
-    );
-    expect(readiness?.plannedActions.map((action) => action.kind)).toEqual(
-      expect.arrayContaining([
-        "archive_record",
-        "cleanup_command",
-        "teardown_command",
-        "git_worktree_remove",
-        "git_branch_delete",
-      ]),
-    );
+    expect(readiness?.warnings).toEqual(expect.arrayContaining([
+      "The workspace has 1 untracked file.",
+      "This workspace is 1 commit ahead of main and is not merged.",
+    ]));
+    expect(readiness?.plannedActions.map((action) => action.kind)).toEqual(expect.arrayContaining([
+      "archive_record",
+      "cleanup_command",
+      "teardown_command",
+      "git_worktree_remove",
+      "git_branch_delete",
+    ]));
 
-    await db
-      .update(executionWorkspaces)
-      .set({
-        metadata: { createdByRuntime: true },
-      })
-      .where(eq(executionWorkspaces.id, executionWorkspaceId));
+    await db.update(executionWorkspaces).set({
+      metadata: { createdByRuntime: true },
+    }).where(eq(executionWorkspaces.id, executionWorkspaceId));
     const legacyReadiness = await svc.getCloseReadiness(executionWorkspaceId);
     expect(legacyReadiness?.git?.createdByRuntime).toBe(false);
-    expect(
-      legacyReadiness?.plannedActions.map((action) => action.kind),
-    ).not.toContain("git_branch_delete");
+    expect(legacyReadiness?.plannedActions.map((action) => action.kind)).not.toContain("git_branch_delete");
   }, 20_000);
 });
