@@ -6,7 +6,7 @@ MIN_NODE_MINOR=11
 MIN_NODE_PATCH=0
 MIN_NODE_VERSION="${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.${MIN_NODE_PATCH}"
 DEFAULT_NODE_MAJOR=24
-TASKCORE_PACKAGE="taskcore"
+TASKCORE_PACKAGE="khulnasoft"
 PUBLIC_NPM_REGISTRY="https://registry.npmjs.org"
 HOMEBREW_INSTALL_COMMIT="99e13e96cbbdc1ac1ac09c0a40b450bf219ef3aa"
 HOMEBREW_INSTALL_SHA256="99287f194a8b3c9e6b0203a11a5fa54518be57209343e6bb954dec4635796d9d"
@@ -35,9 +35,9 @@ usage() {
 Install Taskcore on macOS, Linux, or WSL2.
 
 Usage:
-  curl -fsSLO https://taskcore.ing/install.sh
+  curl -fsSLO https://taskcore.khulnasoft.com/install.sh
   bash install.sh [options]
-  curl -fsSL https://taskcore.ing/install.sh | bash -s -- --no-prompt [options]
+  curl -fsSL https://taskcore.khulnasoft.com/install.sh | bash -s -- --no-prompt [options]
 
 Options:
   --canary                 Install the canary channel
@@ -53,7 +53,7 @@ Every option also has a TASKCORE_INSTALL_* environment equivalent, for example
 TASKCORE_INSTALL_VERSION=2026.722.0 and TASKCORE_INSTALL_NO_PROMPT=1.
 
 To install from a git branch, tag, or commit, use the Taskcore CLI directly:
-npx taskcore install --ref <ref>
+npx khulnasoft install --ref <ref>
 EOF
 }
 
@@ -165,7 +165,7 @@ if [ "$CANARY" = "1" ] && [ -n "$VERSION" ]; then
 fi
 
 if [ -n "$REF" ] || [ -n "$REPO" ]; then
-  fail "git-ref installs are not supported by install.sh; run 'npx taskcore install --ref <ref>' instead"
+  fail "git-ref installs are not supported by install.sh; run 'npx khulnasoft install --ref <ref>' instead"
 fi
 
 if { [ ! -t 0 ] || [ ! -t 1 ]; } && [ "$NO_PROMPT" != "1" ]; then
@@ -373,7 +373,7 @@ INSTALL_ARGS=(install)
 [ "$NO_PROMPT" = "1" ] && INSTALL_ARGS+=(--yes)
 ensure_temp_dir
 NPM_USERCONFIG="$TEMP_DIR/npmrc"
-printf 'registry=%s\n@taskcore:registry=%s\n' "$PUBLIC_NPM_REGISTRY" "$PUBLIC_NPM_REGISTRY" >"$NPM_USERCONFIG"
+printf 'registry=%s\n@khulnasoft:registry=%s\n' "$PUBLIC_NPM_REGISTRY" "$PUBLIC_NPM_REGISTRY" >"$NPM_USERCONFIG"
 chmod 600 "$NPM_USERCONFIG"
 NPM_ENV=(env "NPM_CONFIG_REGISTRY=$PUBLIC_NPM_REGISTRY" "npm_config_registry=$PUBLIC_NPM_REGISTRY" "NPM_CONFIG_USERCONFIG=$NPM_USERCONFIG" "npm_config_userconfig=$NPM_USERCONFIG")
 INSTALL_COMMAND=("${NPM_ENV[@]}" npx --yes "--registry=$PUBLIC_NPM_REGISTRY" "$PACKAGE_SPEC" "${INSTALL_ARGS[@]}")
@@ -394,17 +394,17 @@ if [ "$INSTALL_SERVICE" = "1" ]; then
 fi
 
 if [ "$NO_ONBOARD" = "0" ] && [ -t 0 ] && [ -t 1 ]; then
-  if command -v taskcore >/dev/null 2>&1; then
-    exec taskcore onboard
-  elif [ -x "${HOME:-}/.local/bin/taskcore" ]; then
-    exec "${HOME}/.local/bin/taskcore" onboard
+  if command -v khulnasoft >/dev/null 2>&1; then
+    exec khulnasoft onboard
+  elif [ -x "${HOME:-}/.local/bin/khulnasoft" ]; then
+    exec "${HOME}/.local/bin/khulnasoft" onboard
   else
-    fail "Taskcore was installed, but 'taskcore' is not available on PATH. Open a new shell and run 'taskcore onboard'."
+    fail "Taskcore was installed, but 'khulnasoft' is not available on PATH. Open a new shell and run 'khulnasoft onboard'."
   fi
 fi
 
 if [ "$NO_ONBOARD" = "0" ]; then
-  log "Installation complete. Next: taskcore onboard"
+  log "Installation complete. Next: khulnasoft onboard"
 else
   log "Installation complete."
 fi
