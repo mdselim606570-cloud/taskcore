@@ -1,25 +1,15 @@
 import { z } from "zod";
 
 export const DOT_RUNNER_MCP_PATH = "/mcp/runner";
-export const DOT_RUNNER_MCP_SCOPES = [
-  "taskcore:agent",
-  "offline_access",
-] as const;
+export const DOT_RUNNER_MCP_SCOPES = ["taskcore:agent", "offline_access"] as const;
 export const PUBLIC_MCP_PATH = "/mcp/taskcore";
-export const PUBLIC_MCP_SCOPES = [
-  "taskcore:read",
-  "taskcore:write",
-  "taskcore:configure",
-  "offline_access",
-] as const;
-export const mcpConsentSchema = z
-  .object({
-    decision: z.enum(["approve", "deny"]),
-    companyId: z.string().uuid().optional(),
-    allowWrites: z.boolean().default(false),
-    allowConfiguration: z.boolean().default(false),
-  })
-  .strict();
+export const PUBLIC_MCP_SCOPES = ["taskcore:read", "taskcore:write", "taskcore:configure", "offline_access"] as const;
+export const mcpConsentSchema = z.object({
+  decision: z.enum(["approve", "deny"]),
+  companyId: z.string().uuid().optional(),
+  allowWrites: z.boolean().default(false),
+  allowConfiguration: z.boolean().default(false),
+}).strict();
 
 export interface McpConnectionRequest {
   id: string;
@@ -33,12 +23,7 @@ export interface McpConnectionRequest {
   requiresSignIn: boolean;
   /** Fixed by the authorization request; null permits direct-instance selection. */
   requestedCompanyId: string | null;
-  companies: Array<{
-    id: string;
-    name: string;
-    logoUrl: string | null;
-    canWrite: boolean;
-  }>;
+  companies: Array<{ id: string; name: string; logoUrl: string | null; canWrite: boolean }>;
   setupUrl: string | null;
 }
 
@@ -50,6 +35,8 @@ export interface McpConnectionSetup {
 }
 
 export interface McpConnection {
+  companyPrefix?: string;
+  agent?: { id: string; name: string; provider: string } | null;
   id: string;
   companyId: string;
   clientName: string;
@@ -63,6 +50,8 @@ export interface McpConnection {
 
 /** Code-scoped details shown before activating an operator-approved Dot agent. */
 export interface McpDotPairingPreview {
+  providerKind?: "openai_dot" | "grok_bot";
+  authorizingPerson?: string;
   company: { id: string; name: string };
   agent: { id: string; name: string };
   permissions: string;
