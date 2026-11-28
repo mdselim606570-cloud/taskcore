@@ -8,6 +8,7 @@ import type {
   WorkspaceOperation,
   WorkspaceRuntimeControlTarget,
 } from "@taskcore/shared";
+import { EXECUTION_WORKSPACE_SUMMARY_IDS_MAX } from "@taskcore/shared";
 import { api } from "./client";
 import { sanitizeWorkspaceRuntimeControlTarget } from "./workspace-runtime-control";
 
@@ -18,9 +19,7 @@ type WorkspaceOverviewFilters = {
   offset?: number;
 };
 
-function normalizeWorkspaceOverview(
-  response: WorkspaceOverviewResponse,
-): WorkspaceOverviewResponse {
+function normalizeWorkspaceOverview(response: WorkspaceOverviewResponse): WorkspaceOverviewResponse {
   return {
     ...response,
     items: response.items.map((item) => ({
@@ -41,17 +40,12 @@ function normalizeWorkspaceOverview(
 }
 
 export const executionWorkspacesApi = {
-  listOverview: async (
-    companyId: string,
-    filters?: WorkspaceOverviewFilters,
-  ) => {
+  listOverview: async (companyId: string, filters?: WorkspaceOverviewFilters) => {
     const params = new URLSearchParams();
     if (filters?.projectId) params.set("projectId", filters.projectId);
     if (filters?.status?.length) params.set("status", filters.status.join(","));
-    if (filters?.limit !== undefined)
-      params.set("limit", String(filters.limit));
-    if (filters?.offset !== undefined)
-      params.set("offset", String(filters.offset));
+    if (filters?.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters?.offset !== undefined) params.set("offset", String(filters.offset));
     const qs = params.toString();
     const response = await api.get<WorkspaceOverviewResponse>(
       `/companies/${companyId}/workspace-overview${qs ? `?${qs}` : ""}`,
@@ -66,20 +60,34 @@ export const executionWorkspacesApi = {
       issueId?: string;
       status?: string;
       reuseEligible?: boolean;
+      selectableForTask?: boolean;
+      ids?: readonly string[];
     },
   ) => {
     const params = new URLSearchParams();
+    if (filters?.ids) params.set("ids", filters.ids.join(","));
     if (filters?.projectId) params.set("projectId", filters.projectId);
-    if (filters?.projectWorkspaceId)
-      params.set("projectWorkspaceId", filters.projectWorkspaceId);
+    if (filters?.projectWorkspaceId) params.set("projectWorkspaceId", filters.projectWorkspaceId);
     if (filters?.issueId) params.set("issueId", filters.issueId);
     if (filters?.status) params.set("status", filters.status);
     if (filters?.reuseEligible) params.set("reuseEligible", "true");
+    if (filters?.selectableForTask) params.set("selectableForTask", "true");
     params.set("summary", "true");
     const qs = params.toString();
     return api.get<ExecutionWorkspaceSummary[]>(
       `/companies/${companyId}/execution-workspaces${qs ? `?${qs}` : ""}`,
     );
+  },
+  /** Summaries for specific workspaces, read in server-sized chunks of ids. */
+  listSummariesByIds: async (companyId: string, ids: readonly string[]) => {
+    const chunks: string[][] = [];
+    for (let index = 0; index < ids.length; index += EXECUTION_WORKSPACE_SUMMARY_IDS_MAX) {
+      chunks.push(ids.slice(index, index + EXECUTION_WORKSPACE_SUMMARY_IDS_MAX));
+    }
+    const pages = await Promise.all(
+      chunks.map((chunk) => executionWorkspacesApi.listSummaries(companyId, { ids: chunk })),
+    );
+    return pages.flat();
   },
   list: (
     companyId: string,
@@ -93,26 +101,18 @@ export const executionWorkspacesApi = {
   ) => {
     const params = new URLSearchParams();
     if (filters?.projectId) params.set("projectId", filters.projectId);
-    if (filters?.projectWorkspaceId)
-      params.set("projectWorkspaceId", filters.projectWorkspaceId);
+    if (filters?.projectWorkspaceId) params.set("projectWorkspaceId", filters.projectWorkspaceId);
     if (filters?.issueId) params.set("issueId", filters.issueId);
     if (filters?.status) params.set("status", filters.status);
     if (filters?.reuseEligible) params.set("reuseEligible", "true");
     const qs = params.toString();
-    return api.get<ExecutionWorkspace[]>(
-      `/companies/${companyId}/execution-workspaces${qs ? `?${qs}` : ""}`,
-    );
+    return api.get<ExecutionWorkspace[]>(`/companies/${companyId}/execution-workspaces${qs ? `?${qs}` : ""}`);
   },
-  get: (id: string) =>
-    api.get<ExecutionWorkspace>(`/execution-workspaces/${id}`),
+  get: (id: string) => api.get<ExecutionWorkspace>(`/execution-workspaces/${id}`),
   getCloseReadiness: (id: string) =>
-    api.get<ExecutionWorkspaceCloseReadiness>(
-      `/execution-workspaces/${id}/close-readiness`,
-    ),
+    api.get<ExecutionWorkspaceCloseReadiness>(`/execution-workspaces/${id}/close-readiness`),
   listWorkspaceOperations: (id: string) =>
-    api.get<WorkspaceOperation[]>(
-      `/execution-workspaces/${id}/workspace-operations`,
-    ),
+    api.get<WorkspaceOperation[]>(`/execution-workspaces/${id}/workspace-operations`),
   controlRuntimeServices: (
     id: string,
     action: "start" | "stop" | "restart",
@@ -148,8 +148,7 @@ export const executionWorkspacesApi = {
       `/execution-workspaces/${id}/login-handoff`,
       next ? { next } : {},
     ),
-  update: (id: string, data: Record<string, unknown>) =>
-    api.patch<ExecutionWorkspace>(`/execution-workspaces/${id}`, data),
+  update: (id: string, data: Record<string, unknown>) => api.patch<ExecutionWorkspace>(`/execution-workspaces/${id}`, data),
   /**
    * Reconcile a git-worktree branch divergence via the S4 (`PAP-1586`) op.
    *
@@ -169,13 +168,6 @@ export const executionWorkspacesApi = {
    */
   reconcile: (
     id: string,
-    body:
-      | { mode: "forward" }
-      | { mode: "override"; reason: string }
-      | { mode: "quarantine_restore" },
-  ) =>
-    api.post<ExecutionWorkspace>(
-      `/execution-workspaces/${id}/reconcile-branch`,
-      body,
-    ),
+    body: { mode: "forward" } | { mode: "override"; reason: string } | { mode: "quarantine_restore" },
+  ) => api.post<ExecutionWorkspace>(`/execution-workspaces/${id}/reconcile-branch`, body),
 };
