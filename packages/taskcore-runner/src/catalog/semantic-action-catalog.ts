@@ -1,10 +1,25 @@
+import { getTaskHistoryAction } from "../protocol-actions/get-task-history.js";
+import { taskDocumentKeySchema } from "../protocol-actions/task-document-key-schema.js";
+import { getWorkspaceAction } from "../protocol-actions/get-workspace.js";
+import { handoffCaseAction } from "../protocol-actions/handoff-case.js";
+import { createCaseAction, readCaseAction, updateCaseAction } from "../protocol-actions/case-data.js";
+import { createWorkflowAction, listWorkflowsAction, readWorkflowAction, updateWorkflowAction } from "../protocol-actions/workflows.js";
+import { listWorkspacesAction } from "../protocol-actions/list-workspaces.js";
+import { selectWorkspaceAction } from "../protocol-actions/select-workspace.js";
+import { prepareRepositoryAction } from "../protocol-actions/prepare-repository.js";
 import { setTaskMonitorInputSchema } from "../protocol-actions/set-task-monitor.js";
-import {
-  listProjectsDescription,
-  listProjectsInputSchema,
-} from "../protocol-actions/list-projects.js";
+import { listProjectsDescription, listProjectsInputSchema } from "../protocol-actions/list-projects.js";
 import { setTaskTitleAction } from "../protocol-actions/set-task-title.js";
+import { sendChatMessageAction } from "../protocol-actions/send-chat-message.js";
 import { reassignTaskAction } from "../protocol-actions/reassign-task.js";
+import { listRoutinesAction } from "../protocol-actions/list-routines.js";
+import { updateRoutineAction } from "../protocol-actions/update-routine.js";
+import { updateSkillDetailsAction } from "../protocol-actions/update-skill-details.js";
+import {
+  createAreaAction, createResponsibilityAction, deleteAreaAction, deleteResponsibilityAction, fileUnderResponsibilityAction,
+  findResponsibilitiesForAction, getResponsibilityAction, listResponsibilitiesAction, removeFromResponsibilityAction,
+  updateAreaAction, updateResponsibilityAction,
+} from "../protocol-actions/responsibilities.js";
 import type {
   TaskcoreJsonSchema,
   TaskcoreSemanticActionDescriptor,
@@ -14,16 +29,20 @@ import type {
 import { createSkillAction } from "../protocol-actions/create-skill.js";
 import { searchApiAction } from "../protocol-actions/search-api.js";
 import { callApiAction } from "../protocol-actions/call-api.js";
+import { projectIconSchema, projectRepositoryUrlSchema } from "../protocol-actions/create-project.js";
 import {
-  projectIconSchema,
-  projectRepositoryUrlSchema,
-} from "../protocol-actions/create-project.js";
+  REQUEST_HUMAN_INPUT_PROMPT_MAX_LENGTH,
+  REQUEST_HUMAN_INPUT_TITLE_MAX_LENGTH,
+} from "../protocol-actions/request-human-input.js";
 
 const ALL_MODES = ["standard", "ask", "planning", "skill_test"] as const;
 const WORK_MODES = ["standard", "planning", "skill_test"] as const;
 const STANDARD_MODE = ["standard", "skill_test"] as const;
 
-const text = (description: string, maxLength = 20_000): TaskcoreJsonSchema => ({
+const text = (
+  description: string,
+  maxLength = 20_000,
+): TaskcoreJsonSchema => ({
   type: "string",
   description,
   minLength: 1,
@@ -116,24 +135,18 @@ function descriptor(input: DescriptorInput): TaskcoreSemanticActionDescriptor {
 }
 
 const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
-  descriptor({
-    ...createSkillAction.live.descriptor,
+  descriptor({ ...createSkillAction.live.descriptor, placement: "optional", effect: "write" }),
+  ...[searchApiAction, callApiAction].map(action => descriptor({
+    operationId: action.id,
+    title: action.live.descriptor.title,
+    description: action.live.descriptor.description,
     placement: "optional",
-    effect: "write",
-  }),
-  ...[searchApiAction, callApiAction].map((action) =>
-    descriptor({
-      operationId: action.id,
-      title: action.live.descriptor.title,
-      description: action.live.descriptor.description,
-      placement: "optional",
-      effect: action.id === "search_api" ? "read" : "write",
-      requiredClaims: action.live.descriptor.requiredClaims,
-      allowedModes: action.live.descriptor.allowedModes,
-      inputSchema: action.live.descriptor.inputSchema,
-      outputSchema: action.live.descriptor.outputSchema,
-    }),
-  ),
+    effect: action.id === "search_api" ? "read" : "write",
+    requiredClaims: action.live.descriptor.requiredClaims,
+    allowedModes: action.live.descriptor.allowedModes,
+    inputSchema: action.live.descriptor.inputSchema,
+    outputSchema: action.live.descriptor.outputSchema,
+  })),
   descriptor({
     operationId: "get_task_context",
     title: "Get active task context",
@@ -143,7 +156,7 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
   descriptor({
     operationId: "get_task_history",
     title: "Get active task history",
-    description: "Read bounded comments on the active task.",
+    description: getTaskHistoryAction.live.descriptor.description,
     inputSchema: object({
       limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
     }),
@@ -157,7 +170,7 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     operationId: "read_document",
     title: "Read task document",
     description: "Read the current revision of one active-task document.",
-    inputSchema: object({ key: text("Stable issue-document key.", 120) }, [
+    inputSchema: object({ key: taskDocumentKeySchema }, [
       "key",
     ]),
   }),
@@ -167,7 +180,7 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     description: "Read bounded revision history for one active-task document.",
     inputSchema: object(
       {
-        key: text("Stable issue-document key.", 120),
+        key: taskDocumentKeySchema,
         limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
       },
       ["key"],
@@ -194,6 +207,12 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     outputSchema: operationReceipt,
   }),
   descriptor({
+    operationId: "send_chat_message", title: "Send message to your chat",
+    description: sendChatMessageAction.documentation.description, effect: "write",
+    allowedModes: ["standard"], inputSchema: sendChatMessageAction.live.descriptor.inputSchema,
+    outputSchema: openObject,
+  }),
+  descriptor({
     operationId: "answer_status_question",
     title: "Answer status question",
     description:
@@ -215,7 +234,7 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     inputSchema: object(
       {
         ...idempotency,
-        key: text("Stable issue-document key.", 120),
+        key: taskDocumentKeySchema,
         title: text("Document title.", 300),
         body: text("Markdown document body.", 200_000),
         baseRevisionId: nullableText(
@@ -246,9 +265,10 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
             "item_verdicts",
           ],
         },
-        title: text("Interaction card title.", 300),
-        prompt: text("Question or decision prompt.", 10_000),
+        title: text("Interaction card title.", REQUEST_HUMAN_INPUT_TITLE_MAX_LENGTH),
+        prompt: text("Question or decision prompt.", REQUEST_HUMAN_INPUT_PROMPT_MAX_LENGTH),
         payload: openObject,
+        resolverPolicy: { const: "human_only", description: "Optionally require an authenticated human response." },
         targetRevisionId: nullableText(
           "Optional bound document revision.",
           240,
@@ -357,31 +377,12 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
       {
         name: text("Name for the new teammate.", 200),
         role: {
-          enum: [
-            "ceo",
-            "cto",
-            "cmo",
-            "cfo",
-            "security",
-            "engineer",
-            "designer",
-            "pm",
-            "qa",
-            "devops",
-            "researcher",
-            "general",
-          ],
+          enum: ["ceo", "cto", "cmo", "cfo", "security", "engineer", "designer", "pm", "qa", "devops", "researcher", "general"],
           default: "general",
         },
         title: nullableText("Optional teammate title.", 300),
-        capabilities: nullableText(
-          "Optional concise capability summary.",
-          2_000,
-        ),
-        instructions: nullableText(
-          "Optional persona or task instructions.",
-          20_000,
-        ),
+        capabilities: nullableText("Optional concise capability summary.", 2_000),
+        instructions: nullableText("Optional persona or task instructions.", 20_000),
       },
       ["name"],
     ),
@@ -480,9 +481,7 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     outputSchema: operationReceipt,
   }),
   descriptor({
-    ...reassignTaskAction.live.descriptor,
-    placement: "optional",
-    effect: "write",
+    ...reassignTaskAction.live.descriptor, placement: "optional", effect: "write",
   }),
   descriptor({
     operationId: "set_dependencies",
@@ -501,6 +500,16 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     ),
     outputSchema: operationReceipt,
   }),
+  descriptor({ ...handoffCaseAction.live.descriptor, placement: "optional", effect: "write" }),
+  ...[createCaseAction, readCaseAction, updateCaseAction, createWorkflowAction, listWorkflowsAction, readWorkflowAction, updateWorkflowAction].map(action => descriptor({
+    ...action.live.descriptor,
+    placement: "optional",
+    effect: action.canonical.sideEffectClass === "read" ? "read" : "write",
+  })),
+  descriptor({ ...getWorkspaceAction.live.descriptor, placement: "optional" }),
+  descriptor({ ...listWorkspacesAction.live.descriptor, placement: "optional" }),
+  descriptor({ ...selectWorkspaceAction.live.descriptor, placement: "optional" }),
+  descriptor({ ...prepareRepositoryAction.live.descriptor, placement: "optional" }),
   descriptor({
     operationId: "list_projects",
     title: "List projects",
@@ -512,58 +521,50 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
   descriptor({
     operationId: "list_project_repositories",
     title: "List available repositories",
-    description:
-      "List authorized repositories with stable IDs and names. Consider appropriate repositories before creating a project; never invent IDs.",
+    description: "List authorized repositories with stable IDs and names. Consider appropriate repositories before creating a project; never invent IDs.",
     placement: "optional",
     inputSchema: object({}),
   }),
+  ...[
+    listResponsibilitiesAction, getResponsibilityAction, findResponsibilitiesForAction,
+    createAreaAction, updateAreaAction, deleteAreaAction,
+    createResponsibilityAction, updateResponsibilityAction, deleteResponsibilityAction,
+    fileUnderResponsibilityAction, removeFromResponsibilityAction,
+    listRoutinesAction, updateRoutineAction, updateSkillDetailsAction,
+  ].map((action) => descriptor({
+    operationId: action.id,
+    title: action.documentation.title,
+    description: action.documentation.description,
+    placement: "optional",
+    effect: action.canonical.sideEffectClass === "read" ? "read" : "write",
+    requiredClaims: action.live.descriptor.requiredClaims,
+    allowedModes: action.live.descriptor.allowedModes,
+    inputSchema: action.live.descriptor.inputSchema,
+    outputSchema: openObject,
+  })),
   descriptor({
     operationId: "create_project",
     title: "Create project",
-    description:
-      "Create a project after considering existing projects and available repositories. repositoryIds and repositoryUrls accept multiple existing repositories. Use HTTPS GitHub repositoryUrls when an accessible repo is not in the catalog; this registers project repositories, not remote GitHub repositories. Non-code projects may omit repositories. Cannot combine repositoryIds/repositoryUrls with workspace. Reuse the idempotency key on retries.",
-    placement: "optional",
-    effect: "write",
-    allowedModes: STANDARD_MODE,
-    inputSchema: object(
-      {
-        ...idempotency,
-        name: text("Project name.", 500),
-        description: nullableText("Project outcome and context."),
-        repositoryIds: stringArray(
-          "Authorized repository IDs from list_project_repositories; may contain multiple repositories.",
-        ),
-        repositoryUrls: {
-          type: "array",
-          items: projectRepositoryUrlSchema,
-          maxItems: 100,
-          uniqueItems: true,
-          description:
-            "Existing HTTPS GitHub repository URLs, including repos absent from the catalog.",
-        },
-        workspace: openObject,
-        status: {
-          enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
-        },
-        goalId: nullableText("Goal ID."),
-        goalIds: stringArray("Goal IDs."),
-        leadAgentId: nullableText("Lead agent ID."),
-        targetDate: nullableText("Target date."),
-        color: nullableText("Project color."),
-        icon: projectIconSchema,
-        env: openObject,
-        executionWorkspacePolicy: openObject,
-        archivedAt: nullableText("Archive timestamp."),
+    description: "Create a project after considering existing projects and available repositories. repositoryIds and repositoryUrls accept multiple existing repositories. Use HTTPS GitHub repositoryUrls when an accessible repo is not in the catalog; this registers project repositories, not remote GitHub repositories. Non-code projects may omit repositories. Cannot combine repositoryIds/repositoryUrls with workspace. Reuse the idempotency key on retries.",
+    placement: "optional", effect: "write", allowedModes: STANDARD_MODE,
+    inputSchema: object({
+      ...idempotency, name: text("Project name.", 500), description: nullableText("Project outcome and context."),
+      repositoryIds: stringArray("Authorized repository IDs from list_project_repositories; may contain multiple repositories."),
+      repositoryUrls: {
+        type: "array", items: projectRepositoryUrlSchema, maxItems: 100, uniqueItems: true,
+        description: "Existing HTTPS GitHub repository URLs, including repos absent from the catalog.",
       },
-      ["idempotencyKey", "name"],
-    ),
+      workspace: openObject, status: { enum: ["backlog", "planned", "in_progress", "completed", "cancelled"] },
+      goalId: nullableText("Goal ID."), goalIds: stringArray("Goal IDs."), leadAgentId: nullableText("Lead agent ID."),
+      targetDate: nullableText("Target date."), color: nullableText("Project color."), icon: projectIconSchema,
+      env: openObject, executionWorkspacePolicy: openObject, archivedAt: nullableText("Archive timestamp."),
+    }, ["idempotencyKey", "name"]),
     outputSchema: openObject,
   }),
   descriptor({
     operationId: "create_task",
     title: "Create task",
-    description:
-      "Create an assigned task. In a conversation, create a project task with no parent; otherwise create a child of the active task. Include initialPlan to persist its plan before execution. Set status to backlog when the user wants to save or plan work without starting it; backlog tasks never wake an agent. Omitted status means todo, subject to blockers.",
+    description: "Create a task. When the user names an existing teammate or project, resolve their IDs with list_agents or list_projects and set assigneeActorId or projectId in this creation call. A todo task can start its assignee immediately; creating it for yourself and reassigning later can start the wrong agent. Persist initialPlan before execution. Use backlog to save or plan without starting work; backlog tasks never wake an agent. Omitted status means todo, subject to blockers. Include required inputs and constraints in self-contained task instructions.",
     placement: "optional",
     effect: "write",
     requiredClaims: ["delegation:tasks:create"],
@@ -572,24 +573,16 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
       {
         ...idempotency,
         title: text("Task title.", 500),
-        projectId: nullableText("Project identifier for the new task."),
-        initialPlan: nullableText(
-          "Remaining execution steps to persist as the task plan. Exclude completed planning, approval, and handoff steps; cite the source plan revision and approval. A copied plan is not a new approval gate.",
-        ),
-        description: nullableText("Child task description."),
-        assigneeActorId: nullableText(
-          "Optional actor assignee. Mutually exclusive with assigneeUserId.",
-          200,
-        ),
-        assigneeUserId: nullableText(
-          "Company person ID from list_people. Mutually exclusive with assigneeActorId.",
-          200,
-        ),
-        status: {
-          enum: ["backlog", "todo"],
-          description:
-            "Initial status. Use backlog to save work without execution. Defaults to todo (blocked when dependencies are unresolved).",
-        },
+        projectId: nullableText("Project ID from list_projects. Set the requested project in this creation call so the task does not inherit a different project."),
+        initialPlan: nullableText("Remaining execution steps to persist as the task plan. Exclude completed planning, approval, and handoff steps; cite the source plan revision and approval. A copied plan is not a new approval gate."),
+        description: nullableText("Task description."),
+        requiredQualityReview: object({
+          version: { const: 1 },
+          deliverables: { type: "array", minItems: 1, maxItems: 10, items: object({ key: text("Stable output key, e.g. copy or visual.", 80), label: text("Human-readable output name.", 120) }, ["key", "label"]) },
+        }, ["version", "deliverables"]),
+        assigneeActorId: nullableText("Existing company agent ID from list_agents. Set the requested teammate here during creation. Omit or use null to assign the current agent; a todo task can start that agent before a later reassignment. Mutually exclusive with assigneeUserId.", 200),
+        assigneeUserId: nullableText("Company person ID from list_people. Mutually exclusive with assigneeActorId.", 200),
+        status: { enum: ["backlog", "todo"], description: "Initial status. Use backlog to save work without execution. Defaults to todo (blocked when dependencies are unresolved)." },
         priority: { enum: ["critical", "high", "medium", "low"] },
         blockedByTaskIds: stringArray("Initial blocker task identifiers."),
       },
@@ -653,16 +646,10 @@ const descriptors: readonly TaskcoreSemanticActionDescriptor[] = [
     outputSchema: operationReceipt,
   }),
   descriptor({
-    operationId: "set_task_monitor",
-    title: "Set task monitor",
-    description:
-      "Schedule, replace or clear a persisted one-shot monitor on an owned task.",
-    placement: "optional",
-    effect: "write",
-    requiredClaims: [],
-    allowedModes: ["standard"],
-    inputSchema: setTaskMonitorInputSchema,
-    outputSchema: openObject,
+    operationId: "set_task_monitor", title: "Set task monitor",
+    description: "Schedule, replace or clear a persisted one-shot monitor on an owned task.",
+    placement: "optional", effect: "write", requiredClaims: [], allowedModes: ["standard"],
+    inputSchema: setTaskMonitorInputSchema, outputSchema: openObject,
   }),
   descriptor({
     operationId: "schedule_wake",
