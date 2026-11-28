@@ -8,7 +8,7 @@ ClipHub is the public registry where people share, discover, and download Taskco
 
 ## What It Is
 
-ClipHub is to Taskcore what a package registry is to a programming language. Taskcore already supports exportable org configs (see [SPEC.md](./SPEC.md) §2). ClipHub is the public directory where those exports live.
+ClipHub is to Taskcore what a package registry is to a programming language. Taskcore already supports exportable org configs (see the [company package spec](../docs/companies/companies-spec.md)). ClipHub is the public directory where those exports live.
 
 A user builds a working company in Taskcore — a dev shop, a marketing agency, a research lab, a content studio — exports the template, and publishes it to ClipHub. Anyone can browse, search, download, and spin up that company on their own Taskcore instance.
 
@@ -20,14 +20,14 @@ The tagline: **you can literally download a company.**
 
 A ClipHub package is a **company template export** — the portable artifact format defined in the Taskcore spec. It contains:
 
-| Component             | Description                                                                                                                              |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Company metadata**  | Name, description, intended use case, category                                                                                           |
-| **Org chart**         | Full reporting hierarchy — who reports to whom                                                                                           |
-| **Agent definitions** | Every agent: name, role, title, capabilities description                                                                                 |
-| **Adapter configs**   | Per-agent adapter type and configuration (SOUL.md, HEARTBEAT.md, CLAUDE.md, process commands, webhook URLs — whatever the adapter needs) |
-| **Seed tasks**        | Optional starter tasks and initiatives to bootstrap the company's first run                                                              |
-| **Budget defaults**   | Suggested token/cost budgets per agent and per company                                                                                   |
+| Component | Description |
+|---|---|
+| **Company metadata** | Name, description, intended use case, category |
+| **Org chart** | Full reporting hierarchy — who reports to whom |
+| **Agent definitions** | Every agent: name, role, title, capabilities description |
+| **Adapter configs** | Per-agent adapter type and configuration (SOUL.md, HEARTBEAT.md, CLAUDE.md, process commands, webhook URLs — whatever the adapter needs) |
+| **Seed tasks** | Optional starter tasks and initiatives to bootstrap the company's first run |
+| **Budget defaults** | Suggested token/cost budgets per agent and per company |
 
 Templates are **structure, not state.** No in-progress tasks, no historical cost data, no runtime artifacts. Just the blueprint.
 
@@ -84,11 +84,9 @@ Clicking into a company template shows:
 Two ways to use a template:
 
 **Install (fresh start):**
-
 ```
 taskcore install cliphub:<publisher>/<company-slug>
 ```
-
 Downloads the template and creates a new company in your local Taskcore instance. You add your own API keys, set budgets, customize agents, and hit go.
 
 **Fork:**
@@ -133,17 +131,17 @@ Or use the web UI to upload a template export directly.
 
 When publishing, you specify:
 
-| Field         | Required | Description                                |
-| ------------- | -------- | ------------------------------------------ |
-| `slug`        | yes      | URL-safe identifier (e.g. `lean-dev-shop`) |
-| `name`        | yes      | Display name                               |
-| `description` | yes      | What this company does and who it's for    |
-| `category`    | yes      | Primary category (see below)               |
-| `tags`        | no       | Additional tags for discovery              |
-| `version`     | yes      | Semver (e.g. `1.0.0`)                      |
-| `changelog`   | no       | What changed in this version               |
-| `readme`      | no       | Extended documentation (markdown)          |
-| `license`     | no       | Usage terms                                |
+| Field | Required | Description |
+|---|---|---|
+| `slug` | yes | URL-safe identifier (e.g. `lean-dev-shop`) |
+| `name` | yes | Display name |
+| `description` | yes | What this company does and who it's for |
+| `category` | yes | Primary category (see below) |
+| `tags` | no | Additional tags for discovery |
+| `version` | yes | Semver (e.g. `1.0.0`) |
+| `changelog` | no | What changed in this version |
+| `readme` | no | Extended documentation (markdown) |
+| `license` | no | Usage terms |
 
 ### Versioning
 
@@ -165,17 +163,17 @@ Scans your local exported templates and publishes any that are new or updated. U
 
 Company templates are organized by use case:
 
-| Category                 | Examples                                                           |
-| ------------------------ | ------------------------------------------------------------------ |
-| **Software Development** | Full-stack dev shop, API development team, mobile app studio       |
-| **Marketing & Growth**   | Performance marketing agency, content marketing team, SEO shop     |
-| **Content & Media**      | Content studio, podcast production, newsletter operation           |
-| **Research & Analysis**  | Market research firm, competitive intelligence, data analysis team |
-| **Operations**           | Customer support org, internal ops team, QA/testing shop           |
-| **Sales**                | Outbound sales team, lead generation, account management           |
-| **Finance & Legal**      | Bookkeeping service, compliance monitoring, financial analysis     |
-| **Creative**             | Design agency, copywriting studio, brand development               |
-| **General Purpose**      | Starter templates, minimal orgs, single-agent setups               |
+| Category | Examples |
+|---|---|
+| **Software Development** | Full-stack dev shop, API development team, mobile app studio |
+| **Marketing & Growth** | Performance marketing agency, content marketing team, SEO shop |
+| **Content & Media** | Content studio, podcast production, newsletter operation |
+| **Research & Analysis** | Market research firm, competitive intelligence, data analysis team |
+| **Operations** | Customer support org, internal ops team, QA/testing shop |
+| **Sales** | Outbound sales team, lead generation, account management |
+| **Finance & Legal** | Bookkeeping service, compliance monitoring, financial analysis |
+| **Creative** | Design agency, copywriting studio, brand development |
+| **General Purpose** | Starter templates, minimal orgs, single-agent setups |
 
 Categories are not exclusive — a template can have one primary category plus tags for cross-cutting concerns.
 
@@ -207,23 +205,23 @@ ClipHub is a **separate service** from Taskcore itself. Taskcore is self-hosted;
 
 ### Integration Points
 
-| Layer            | Role                                                                                            |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| **ClipHub Web**  | Browse, search, discover, comment, star — the website                                           |
-| **ClipHub API**  | Registry API for publishing, downloading, searching programmatically                            |
-| **Taskcore CLI** | `taskcore install`, `taskcore publish`, `taskcore cliphub sync` — built into Taskcore           |
-| **Taskcore UI**  | "Browse ClipHub" panel in the Taskcore web UI for discovering templates without leaving the app |
+| Layer | Role |
+|---|---|
+| **ClipHub Web** | Browse, search, discover, comment, star — the website |
+| **ClipHub API** | Registry API for publishing, downloading, searching programmatically |
+| **Taskcore CLI** | `khulnasoft install`, `khulnasoft publish`, `khulnasoft cliphub sync` — built into Taskcore |
+| **Taskcore UI** | "Browse ClipHub" panel in the Taskcore web UI for discovering templates without leaving the app |
 
 ### Tech Stack
 
-| Layer    | Technology                                                |
-| -------- | --------------------------------------------------------- |
-| Frontend | React + Vite (consistent with Taskcore)                   |
-| Backend  | TypeScript + Hono (consistent with Taskcore)              |
-| Database | PostgreSQL                                                |
-| Search   | Vector embeddings for semantic search                     |
-| Auth     | GitHub OAuth                                              |
-| Storage  | Template zips stored in object storage (S3 or equivalent) |
+| Layer | Technology |
+|---|---|
+| Frontend | React + Vite (consistent with Taskcore) |
+| Backend | TypeScript + Hono (consistent with Taskcore) |
+| Database | PostgreSQL |
+| Search | Vector embeddings for semantic search |
+| Auth | GitHub OAuth |
+| Storage | Template zips stored in object storage (S3 or equivalent) |
 
 ### Data Model (Sketch)
 
@@ -262,7 +260,7 @@ Report
 1. Open ClipHub, browse by category or search "dev shop for building SaaS"
 2. Find a template that fits — "Lean SaaS Dev Shop (CEO + CTO + 3 Engineers)"
 3. Read the description, inspect the org chart, check the comments
-4. Run `taskcore install cliphub:acme/lean-saas-shop`
+4. Run `khulnasoft install cliphub:acme/lean-saas-shop`
 5. Taskcore creates the company locally with all agents pre-configured
 6. Set your API keys, adjust budgets, add your initial tasks
 7. Hit go
@@ -270,8 +268,8 @@ Report
 ### "I built something great and want to share it"
 
 1. Build and iterate on a company in Taskcore until it works well
-2. Export: `taskcore export --template my-agency`
-3. Publish: `taskcore publish cliphub my-agency`
+2. Export: `khulnasoft export --template my-agency`
+3. Publish: `khulnasoft publish cliphub my-agency`
 4. Fill in description, category, tags on the web UI
 5. Template is live — others can find and install it
 
@@ -287,7 +285,7 @@ Report
 
 1. Search ClipHub for agent templates: "senior python engineer"
 2. Find a well-starred agent config
-3. Install just that agent: `taskcore install cliphub:acme/senior-python-eng --agent`
+3. Install just that agent: `khulnasoft install cliphub:acme/senior-python-eng --agent`
 4. Assign it to a manager in your existing company
 5. Done
 
@@ -313,7 +311,7 @@ ClipHub is to Taskcore what a package registry is to a language runtime: optiona
 - [ ] Template browsing (list, filter by category)
 - [ ] Template detail page (description, org chart, agent list, install command)
 - [ ] Semantic search (vector embeddings)
-- [ ] `taskcore install cliphub:<publisher>/<slug>` CLI command
+- [ ] `khulnasoft install cliphub:<publisher>/<slug>` CLI command
 - [ ] GitHub OAuth authentication
 - [ ] Stars
 - [ ] Download counts
@@ -328,7 +326,7 @@ ClipHub is to Taskcore what a package registry is to a language runtime: optiona
 - [ ] Verified publisher badges
 - [ ] Automated security scanning of adapter configs
 - [ ] "Browse ClipHub" panel in Taskcore web UI
-- [ ] `taskcore cliphub sync` for bulk publishing
+- [ ] `khulnasoft cliphub sync` for bulk publishing
 - [ ] Publisher profiles and portfolios
 
 ### Not in Scope
