@@ -58,7 +58,9 @@ export function CredentialTag({ mode }: { mode: ModelConnectionMode }) {
           animate={{ opacity: 1, y: 0, transition: TAG_SWAP_ENTER }}
           exit={{ opacity: 0, y: TAG_SWAP_TRAVEL, transition: TAG_SWAP_EXIT }}
         >
-          {CREDENTIAL_TAG_LABEL[mode]}
+          <motion.span layout="position" transition={SOURCE_COLLAPSE_MOVE}>
+            {CREDENTIAL_TAG_LABEL[mode]}
+          </motion.span>
         </motion.span>
       </AnimatePresence>
     </span>
@@ -95,9 +97,7 @@ function ModelSourceTile({
         // had stopped — a cut rather than a release. Across the tile's travel
         // it reads as the choice being let go.
         "transition-(--tp-border-color-background-color) ease-(--motion-ease-standard)",
-        settling
-          ? "duration-(--motion-duration-slow)"
-          : "duration-(--motion-duration-fast)",
+        settling ? "duration-(--motion-duration-slow)" : "duration-(--motion-duration-fast)",
         // Focus is a ring, never a border. The stroke has exactly one job here
         // and lending it to focus as well would mean tabbing across the row
         // looked like picking every tile in turn.
@@ -116,9 +116,13 @@ function ModelSourceTile({
           : "border-border bg-card hover:bg-accent/40",
       )}
     >
-      <span className="flex size-(--sz-30px) shrink-0 items-center justify-center">
+      <motion.span
+        layout="position"
+        transition={SOURCE_COLLAPSE_MOVE}
+        className="flex size-(--sz-30px) shrink-0 items-center justify-center"
+      >
         {source.icon}
-      </span>
+      </motion.span>
       {/*
         One step up the named ladder each — the source name from text-xs (12px)
         to --text-compact (13px), the tag under it from --text-nano (10px) to
@@ -126,14 +130,14 @@ function ModelSourceTile({
         font-size-only token form, so the line box comes from the tile's own
         rhythm rather than the Tailwind scale's paired line-height.
       */}
-      <span className="text-(length:--text-compact) font-medium text-foreground">
+      <motion.span
+        layout="position"
+        transition={SOURCE_COLLAPSE_MOVE}
+        className="text-(length:--text-compact) font-medium text-foreground"
+      >
         {source.label}
-      </span>
-      {mode ? (
-        <CredentialTag mode={mode} />
-      ) : (
-        <span aria-hidden className="h-4" />
-      )}
+      </motion.span>
+      {mode ? <CredentialTag mode={mode} /> : <span aria-hidden className="h-4" />}
     </button>
   );
 }
@@ -188,9 +192,7 @@ export function ModelSourceTiles({
     tiles.current.get(target.id)?.focus();
   };
 
-  const shown = collapsed
-    ? sources.filter((source) => source.id === selectedId)
-    : sources;
+  const shown = collapsed ? sources.filter((source) => source.id === selectedId) : sources;
 
   return (
     <div
@@ -232,11 +234,7 @@ export function ModelSourceTiles({
           >
             <ModelSourceTile
               source={source}
-              mode={
-                source.credentialMode === undefined
-                  ? mode
-                  : source.credentialMode
-              }
+              mode={source.credentialMode === undefined ? mode : source.credentialMode}
               selected={source.id === selectedId}
               onSelect={() => onSelect(source.id)}
               settling={settling}
