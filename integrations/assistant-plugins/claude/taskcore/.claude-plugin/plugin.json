@@ -4,9 +4,9 @@
   "description": "Review your team, delegate work and retrieve durable results in Taskcore.",
   "author": {
     "name": "Taskcore",
-    "url": "https://taskcore.ing"
+    "url": "https://taskcore.khulnasoft.com"
   },
-  "homepage": "https://taskcore.ing",
+  "homepage": "https://taskcore.khulnasoft.com",
   "repository": "https://github.com/khulnasoft/taskcore",
   "license": "MIT",
   "skills": "./skills/",
