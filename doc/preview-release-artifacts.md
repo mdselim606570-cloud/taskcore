@@ -6,13 +6,13 @@ move a source branch, or advance any stable, beta, nightly, or canary alias.
 
 Dispatch `release.yml` on `master` with these inputs:
 
-| Input              | Value                                                     |
-| ------------------ | --------------------------------------------------------- |
-| `channel`          | `preview`                                                 |
-| `source_ref`       | Full lowercase 40-character commit SHA in this repository |
-| `request_id`       | UUID v4 identifying the operator's deployment request     |
-| `preview_migrator` | `true` when exact-source DB/shared packages are needed    |
-| `dry_run`          | `false`                                                   |
+| Input | Value |
+| --- | --- |
+| `channel` | `preview` |
+| `source_ref` | Full lowercase 40-character commit SHA in this repository |
+| `request_id` | UUID v4 identifying the operator's deployment request |
+| `preview_migrator` | `true` when exact-source DB/shared packages are needed |
+| `dry_run` | `false` |
 
 The workflow title is `Stack deploy <request_id> build`. Consumers must find a
 run by this identity, not by the latest run. Preview builds reject workflow
@@ -70,7 +70,7 @@ making the migrator wait for a preview image. Different SHAs remain independent.
 ### Publisher identity
 
 Configure npm trusted publishing for **both packages** with repository
-`taskcore/taskcore`, workflow `release.yml`, and environment `npm-canary`.
+`khulnasoft/taskcore`, workflow `release.yml`, and environment `npm-canary`.
 The image publisher uses the same environment, whose deployment branch policy
 permits only master. Both publishers also check the workflow ref before running.
 This uses the existing publisher identity rather than requiring another workflow
