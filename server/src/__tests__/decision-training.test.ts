@@ -16,6 +16,10 @@ import {
   issueThreadInteractions,
   projectWorkspaces,
   projects,
+  toolActionRequests,
+  toolApplications,
+  toolConnections,
+  toolInvocations,
 } from "@taskcore/db";
 import {
   getEmbeddedPostgresTestSupport,
@@ -24,15 +28,11 @@ import {
 import { errorHandler } from "../middleware/index.js";
 import { decisionTrainingRoutes } from "../routes/decision-training.js";
 import { attentionService } from "../services/attention.js";
-import {
-  captureDecisionSnapshot,
-  decisionTrainingService,
-} from "../services/decision-training.js";
+import { captureDecisionSnapshot, decisionTrainingService, withoutGoogleWorkspaceContent } from "../services/decision-training.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
-const describeEmbeddedPostgres = embeddedPostgresSupport.supported
-  ? describe
-  : describe.skip;
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
 if (!embeddedPostgresSupport.supported) {
   console.warn(
@@ -42,14 +42,10 @@ if (!embeddedPostgresSupport.supported) {
 
 describeEmbeddedPostgres("decision training", () => {
   let db!: ReturnType<typeof createDb>;
-  let tempDb: Awaited<
-    ReturnType<typeof startEmbeddedPostgresTestDatabase>
-  > | null = null;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase(
-      "taskcore-decision-training-",
-    );
+    tempDb = await startEmbeddedPostgresTestDatabase("taskcore-decision-training-");
     db = createDb(tempDb.connectionString);
   }, 30_000);
 
@@ -81,14 +77,8 @@ describeEmbeddedPostgres("decision training", () => {
     const atCutoffId = randomUUID();
     const afterId = randomUUID();
 
-    await db.insert(companies).values({
-      id: companyId,
-      name: "Decision Co",
-      issuePrefix: `D${companyId.slice(0, 4)}`,
-    });
-    await db
-      .insert(projects)
-      .values({ id: projectId, companyId, name: "Decisions" });
+    await db.insert(companies).values({ id: companyId, name: "Decision Co", issuePrefix: uniqueIssuePrefix("D") });
+    await db.insert(projects).values({ id: projectId, companyId, name: "Decisions" });
     await db.insert(issues).values({
       id: issueId,
       companyId,
@@ -109,52 +99,21 @@ describeEmbeddedPostgres("decision training", () => {
       resolvedAt: cutoffAt,
     });
     await db.insert(issueComments).values([
-      {
-        id: beforeId,
-        companyId,
-        issueId,
-        body: "Before",
-        createdAt: new Date("2026-07-16T11:59:59.000Z"),
-      },
-      {
-        id: atCutoffId,
-        companyId,
-        issueId,
-        body: "At cutoff",
-        createdAt: cutoffAt,
-      },
-      {
-        id: afterId,
-        companyId,
-        issueId,
-        body: "Leaked later context",
-        createdAt: new Date("2026-07-16T12:00:01.000Z"),
-      },
+      { id: beforeId, companyId, issueId, body: "Before", createdAt: new Date("2026-07-16T11:59:59.000Z") },
+      { id: atCutoffId, companyId, issueId, body: "At cutoff", createdAt: cutoffAt },
+      { id: afterId, companyId, issueId, body: "Leaked later context", createdAt: new Date("2026-07-16T12:00:01.000Z") },
     ]);
-    return {
-      companyId,
-      projectId,
-      issueId,
-      interactionId,
-      cutoffAt,
-      beforeId,
-      atCutoffId,
-      afterId,
-    };
+    return { companyId, projectId, issueId, interactionId, cutoffAt, beforeId, atCutoffId, afterId };
   }
 
   it("includes the cutoff boundary and excludes later comments", async () => {
     const seeded = await seedResolvedInteraction();
-    const captured = await captureDecisionSnapshot(
-      db,
-      {
-        companyId: seeded.companyId,
-        sourceKind: "interaction",
-        sourceId: seeded.interactionId,
-        issueId: seeded.issueId,
-      },
-      new Date("2026-07-16T13:00:00.000Z"),
-    );
+    const captured = await captureDecisionSnapshot(db, {
+      companyId: seeded.companyId,
+      sourceKind: "interaction",
+      sourceId: seeded.interactionId,
+      issueId: seeded.issueId,
+    }, new Date("2026-07-16T13:00:00.000Z"));
 
     expect(captured.cutoffAt).toEqual(seeded.cutoffAt);
     expect(captured.snapshot.cutoff).toEqual({
@@ -162,13 +121,8 @@ describeEmbeddedPostgres("decision training", () => {
       lastCommentId: seeded.atCutoffId,
       commentCount: 2,
     });
-    expect(captured.snapshot.comments.map((comment) => comment.id)).toEqual([
-      seeded.beforeId,
-      seeded.atCutoffId,
-    ]);
-    expect(JSON.stringify(captured.snapshot)).not.toContain(
-      "Leaked later context",
-    );
+    expect(captured.snapshot.comments.map((comment) => comment.id)).toEqual([seeded.beforeId, seeded.atCutoffId]);
+    expect(JSON.stringify(captured.snapshot)).not.toContain("Leaked later context");
     expect(captured.snapshot.retention).toEqual({
       policy: "scrub_deleted_comments_v1",
       commentDeletion: "redact",
@@ -197,26 +151,20 @@ describeEmbeddedPostgres("decision training", () => {
 
     const updated = await svc.getById(example.id);
     expect(updated?.retentionPolicy).toBe("scrub_deleted_comments_v1");
-    expect(updated?.snapshot.comments).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: seeded.beforeId,
-          body: "",
-          presentation: null,
-          metadata: null,
-          retentionRedaction: {
-            reason: "source_comment_deleted",
-            policy: "scrub_deleted_comments_v1",
-          },
-        }),
-      ]),
-    );
+    expect(updated?.snapshot.comments).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: seeded.beforeId,
+        body: "",
+        presentation: null,
+        metadata: null,
+        retentionRedaction: {
+          reason: "source_comment_deleted",
+          policy: "scrub_deleted_comments_v1",
+        },
+      }),
+    ]));
     expect(JSON.stringify(updated?.snapshot)).not.toContain("Before");
-    expect(
-      updated?.snapshot.comments.find(
-        (comment) => comment.id === seeded.atCutoffId,
-      )?.body,
-    ).toBe("At cutoff");
+    expect(updated?.snapshot.comments.find((comment) => comment.id === seeded.atCutoffId)?.body).toBe("At cutoff");
   });
 
   it("deletes training examples when their issue is deleted", async () => {
@@ -231,12 +179,8 @@ describeEmbeddedPostgres("decision training", () => {
       createdByUserId: "board-user",
     });
 
-    await db
-      .delete(issueComments)
-      .where(eq(issueComments.issueId, seeded.issueId));
-    await db
-      .delete(issueThreadInteractions)
-      .where(eq(issueThreadInteractions.issueId, seeded.issueId));
+    await db.delete(issueComments).where(eq(issueComments.issueId, seeded.issueId));
+    await db.delete(issueThreadInteractions).where(eq(issueThreadInteractions.issueId, seeded.issueId));
     await db.delete(issues).where(eq(issues.id, seeded.issueId));
 
     expect(await svc.getById(example.id)).toBeUndefined();
@@ -265,10 +209,7 @@ describeEmbeddedPostgres("decision training", () => {
         status: "succeeded",
         startedAt: new Date("2026-07-16T11:00:00.000Z"),
         finishedAt: new Date("2026-07-16T11:30:00.000Z"),
-        contextSnapshot: {
-          issueId: seeded.issueId,
-          evidence: "known before cutoff",
-        },
+        contextSnapshot: { issueId: seeded.issueId, evidence: "known before cutoff" },
         createdAt: new Date("2026-07-16T11:00:00.000Z"),
         updatedAt: new Date("2026-07-16T11:30:00.000Z"),
       },
@@ -278,32 +219,98 @@ describeEmbeddedPostgres("decision training", () => {
         agentId,
         status: "running",
         startedAt: new Date("2026-07-16T11:45:00.000Z"),
-        contextSnapshot: {
-          issueId: seeded.issueId,
-          evidence: "written after cutoff",
-        },
+        contextSnapshot: { issueId: seeded.issueId, evidence: "written after cutoff" },
         createdAt: new Date("2026-07-16T11:45:00.000Z"),
         updatedAt: new Date("2026-07-16T12:30:00.000Z"),
       },
     ]);
 
-    const captured = await captureDecisionSnapshot(
-      db,
-      {
-        companyId: seeded.companyId,
-        sourceKind: "interaction",
-        sourceId: seeded.interactionId,
-        issueId: seeded.issueId,
-      },
-      new Date("2026-07-16T13:00:00.000Z"),
-    );
+    const captured = await captureDecisionSnapshot(db, {
+      companyId: seeded.companyId,
+      sourceKind: "interaction",
+      sourceId: seeded.interactionId,
+      issueId: seeded.issueId,
+    }, new Date("2026-07-16T13:00:00.000Z"));
 
-    expect(captured.snapshot.runs.map((run) => run.id)).toEqual([
-      includedRunId,
-    ]);
-    expect(JSON.stringify(captured.snapshot)).not.toContain(
-      "written after cutoff",
-    );
+    expect(captured.snapshot.runs.map((run) => run.id)).toEqual([includedRunId]);
+    expect(JSON.stringify(captured.snapshot)).not.toContain("written after cutoff");
+  });
+
+  it("leaves what agents read from Google Workspace out of the snapshot", async () => {
+    const seeded = await seedResolvedInteraction();
+    const secret = "Board notes read from Gmail";
+    const [agent] = await db.insert(agents).values({
+      companyId: seeded.companyId, name: "Reader", role: "engineer", status: "active", adapterType: "process", adapterConfig: {}, runtimeConfig: {},
+    }).returning();
+    const [googleRun, otherRun] = await db.insert(heartbeatRuns).values([
+      {
+        companyId: seeded.companyId, agentId: agent!.id, status: "succeeded", stdoutExcerpt: secret, resultJson: { summary: secret }, sessionIdAfter: "gmail-session",
+        startedAt: new Date("2026-07-16T11:00:00.000Z"), finishedAt: new Date("2026-07-16T11:10:00.000Z"),
+        contextSnapshot: { issueId: seeded.issueId }, createdAt: new Date("2026-07-16T11:00:00.000Z"), updatedAt: new Date("2026-07-16T11:10:00.000Z"),
+      },
+      {
+        companyId: seeded.companyId, agentId: agent!.id, status: "succeeded", resultJson: { summary: "Other work" },
+        startedAt: new Date("2026-07-16T11:20:00.000Z"), finishedAt: new Date("2026-07-16T11:30:00.000Z"),
+        contextSnapshot: { issueId: seeded.issueId, taskcoreSessionHandoffMarkdown: secret }, createdAt: new Date("2026-07-16T11:20:00.000Z"), updatedAt: new Date("2026-07-16T11:30:00.000Z"),
+      },
+    ]).returning();
+    const [resumedRun] = await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId, agentId: agent!.id, status: "succeeded", resultJson: { summary: `Quoting: ${secret}` },
+      sessionIdBefore: "gmail-session", sessionIdAfter: "gmail-session",
+      startedAt: new Date("2026-07-16T11:50:00.000Z"), finishedAt: new Date("2026-07-16T11:55:00.000Z"),
+      contextSnapshot: { issueId: seeded.issueId }, createdAt: new Date("2026-07-16T11:50:00.000Z"), updatedAt: new Date("2026-07-16T11:55:00.000Z"),
+    }).returning();
+    const [application] = await db.insert(toolApplications).values({ companyId: seeded.companyId, name: "Google Workspace", type: "mcp_http" }).returning();
+    const [connection] = await db.insert(toolConnections).values({
+      companyId: seeded.companyId, applicationId: application!.id, name: "Google Workspace", uid: randomUUID(), transport: "mcp_remote",
+      status: "active", config: { sourceTemplateKey: "google-workspace" },
+    }).returning();
+    const [invocation] = await db.insert(toolInvocations).values({
+      companyId: seeded.companyId, connectionId: connection!.id, runId: googleRun!.id, toolName: "get_message", status: "succeeded",
+    }).returning();
+    const [actionRequest] = await db.insert(toolActionRequests).values({
+      companyId: seeded.companyId, issueId: seeded.issueId, invocationId: invocation!.id, interactionId: seeded.interactionId,
+      status: "executed", canonicalArgumentsHash: "hash", canonicalArgumentsSummary: { summary: "", sizeBytes: 0, sha256: "hash", redactedFields: [] },
+    }).returning();
+    const [deliveredRun] = await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId, agentId: agent!.id, status: "succeeded", resultJson: { summary: secret }, sessionIdAfter: "approval-session",
+      startedAt: new Date("2026-07-16T11:40:00.000Z"), finishedAt: new Date("2026-07-16T11:45:00.000Z"),
+      contextSnapshot: { issueId: seeded.issueId, toolActionRequestIds: [actionRequest!.id], toolAction: { resultSummary: secret } },
+      createdAt: new Date("2026-07-16T11:40:00.000Z"), updatedAt: new Date("2026-07-16T11:45:00.000Z"),
+    }).returning();
+    const [resumedApprovalRun] = await db.insert(heartbeatRuns).values({
+      companyId: seeded.companyId, agentId: agent!.id, status: "succeeded", resultJson: { summary: `Recalling: ${secret}` },
+      sessionIdBefore: "approval-session", startedAt: new Date("2026-07-16T11:46:00.000Z"), finishedAt: new Date("2026-07-16T11:48:00.000Z"),
+      contextSnapshot: { issueId: seeded.issueId }, createdAt: new Date("2026-07-16T11:46:00.000Z"), updatedAt: new Date("2026-07-16T11:48:00.000Z"),
+    }).returning();
+    await db.update(issueThreadInteractions).set({
+      payload: { question: "Send?", toolAction: { previewMarkdown: secret } } as never,
+      result: { accepted: true, toolAction: { resultSummary: secret } } as never,
+    }).where(eq(issueThreadInteractions.id, seeded.interactionId));
+
+    const captured = await captureDecisionSnapshot(db, {
+      companyId: seeded.companyId,
+      sourceKind: "interaction",
+      sourceId: seeded.interactionId,
+      issueId: seeded.issueId,
+    }, new Date("2026-07-16T13:00:00.000Z"));
+
+    expect(JSON.stringify(captured.snapshot)).not.toContain(secret);
+    expect(captured.snapshot.runs.find((run) => run.id === googleRun!.id)).toMatchObject({ googleWorkspaceContentOmitted: true });
+    expect(captured.snapshot.runs.find((run) => run.id === otherRun!.id)).toMatchObject({ resultJson: { summary: "Other work" } });
+    expect(captured.snapshot.runs.find((run) => run.id === deliveredRun!.id)).toMatchObject({ googleWorkspaceContentOmitted: true });
+    expect(captured.snapshot.runs.find((run) => run.id === resumedRun!.id)).toMatchObject({ googleWorkspaceContentOmitted: true });
+    expect(captured.snapshot.runs.find((run) => run.id === resumedApprovalRun!.id)).toMatchObject({ googleWorkspaceContentOmitted: true });
+    expect(captured.snapshot.decision.payload).toMatchObject({ payload: { question: "Send?", googleWorkspaceContentOmitted: true } });
+
+    const savedBeforeThisChange = {
+      companyId: seeded.companyId, sourceKind: "interaction" as const, sourceId: seeded.interactionId,
+      snapshot: { ...captured.snapshot, runs: [{ id: googleRun!.id, resultJson: { summary: secret } }, { id: otherRun!.id, status: "succeeded" }],
+        decision: { ...captured.snapshot.decision, payload: { payload: { toolAction: { previewMarkdown: secret } } } } } as never,
+    };
+    const [exported] = await withoutGoogleWorkspaceContent(db, seeded.companyId, [savedBeforeThisChange]);
+    expect(JSON.stringify(exported)).not.toContain(secret);
+    expect((exported as unknown as { runs: unknown[] }).runs[1]).toEqual({ id: otherRun!.id, status: "succeeded" });
   });
 
   it("labels workspace-only commit evidence accurately", async () => {
@@ -342,16 +349,12 @@ describeEmbeddedPostgres("decision training", () => {
       updatedAt: new Date("2026-07-16T12:30:00.000Z"),
     });
 
-    const captured = await captureDecisionSnapshot(
-      db,
-      {
-        companyId: seeded.companyId,
-        sourceKind: "interaction",
-        sourceId: seeded.interactionId,
-        issueId: seeded.issueId,
-      },
-      new Date("2026-07-16T13:00:00.000Z"),
-    );
+    const captured = await captureDecisionSnapshot(db, {
+      companyId: seeded.companyId,
+      sourceKind: "interaction",
+      sourceId: seeded.interactionId,
+      issueId: seeded.issueId,
+    }, new Date("2026-07-16T13:00:00.000Z"));
 
     expect(captured.snapshot.code).toMatchObject({
       commitSha: "abcdef1234567890",
@@ -373,22 +376,11 @@ describeEmbeddedPostgres("decision training", () => {
 
     const created = await svc.create(input);
     await expect(svc.create(input)).rejects.toMatchObject({ status: 409 });
-    const updated = await svc.updateNotes(
-      created.id,
-      "board-user",
-      "Use a 10% canary first.",
-    );
+    const updated = await svc.updateNotes(created.id, "board-user", "Use a 10% canary first.");
     expect(updated?.notesHistory).toEqual([
-      expect.objectContaining({
-        author: "board-user",
-        body: "Ship behind a flag.",
-      }),
+      expect.objectContaining({ author: "board-user", body: "Ship behind a flag." }),
     ]);
-    const unchanged = await svc.updateNotes(
-      created.id,
-      "board-user",
-      "Use a 10% canary first.",
-    );
+    const unchanged = await svc.updateNotes(created.id, "board-user", "Use a 10% canary first.");
     expect(unchanged?.notesHistory).toEqual(updated?.notesHistory);
     expect(updated?.snapshot).toEqual(created.snapshot);
   });
@@ -408,12 +400,8 @@ describeEmbeddedPostgres("decision training", () => {
       .set({ status: "pending", resolvedAt: null, updatedAt: new Date() })
       .where(eq(issueThreadInteractions.id, seeded.interactionId));
 
-    const feed = await attentionService(db).list(seeded.companyId, {
-      userId: "board-user",
-    });
-    const item = feed.items.find(
-      (candidate) => candidate.subject.id === seeded.interactionId,
-    );
+    const feed = await attentionService(db).list(seeded.companyId, { userId: "board-user" });
+    const item = feed.items.find((candidate) => candidate.subject.id === seeded.interactionId);
     expect(item?.trainingExampleId).toBe(example.id);
   });
 
@@ -430,11 +418,7 @@ describeEmbeddedPostgres("decision training", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = {
-        type: "board",
-        userId: "board-user",
-        source: "local_implicit",
-      };
+      req.actor = { type: "board", userId: "board-user", source: "local_implicit" };
       next();
     });
     app.use("/api", decisionTrainingRoutes(db));
@@ -467,11 +451,7 @@ describeEmbeddedPostgres("decision training", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = {
-        type: "board",
-        userId: "board-user",
-        source: "local_implicit",
-      };
+      req.actor = { type: "board", userId: "board-user", source: "local_implicit" };
       next();
     });
     app.use("/api", decisionTrainingRoutes(db));
@@ -498,11 +478,7 @@ describeEmbeddedPostgres("decision training", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = {
-        type: "board",
-        userId: "other-board-user",
-        source: "local_implicit",
-      };
+      req.actor = { type: "board", userId: "other-board-user", source: "local_implicit" };
       next();
     });
     app.use("/api", decisionTrainingRoutes(db));
@@ -512,9 +488,7 @@ describeEmbeddedPostgres("decision training", () => {
       .patch(`/api/decision-training/${example.id}`)
       .send({ notes: "Changed by someone else" })
       .expect(403);
-    await request(app)
-      .delete(`/api/decision-training/${example.id}`)
-      .expect(403);
+    await request(app).delete(`/api/decision-training/${example.id}`).expect(403);
 
     const unchanged = await decisionTrainingService(db).getById(example.id);
     expect(unchanged?.notes).toBe("Owner notes");
@@ -538,12 +512,7 @@ describeEmbeddedPostgres("decision training", () => {
 
     await request(app)
       .post(`/api/companies/${seeded.companyId}/decision-training`)
-      .send({
-        sourceKind: "interaction",
-        sourceId: seeded.interactionId,
-        issueId: seeded.issueId,
-        notes: "No",
-      })
+      .send({ sourceKind: "interaction", sourceId: seeded.interactionId, issueId: seeded.issueId, notes: "No" })
       .expect(403);
 
     await request(app)
@@ -576,13 +545,9 @@ describeEmbeddedPostgres("decision training", () => {
     app.use("/api", decisionTrainingRoutes(db));
     app.use(errorHandler);
 
-    await request(app)
-      .get(`/api/companies/${seeded.companyId}/decision-training`)
-      .expect(403);
+    await request(app).get(`/api/companies/${seeded.companyId}/decision-training`).expect(403);
     await request(app).get(`/api/decision-training/${example.id}`).expect(403);
-    await request(app)
-      .get(`/api/companies/${seeded.companyId}/decision-training/export.jsonl`)
-      .expect(403);
+    await request(app).get(`/api/companies/${seeded.companyId}/decision-training/export.jsonl`).expect(403);
   });
 
   it("exports immutable state and labels as JSONL", async () => {
@@ -598,11 +563,7 @@ describeEmbeddedPostgres("decision training", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = {
-        type: "board",
-        userId: "board-user",
-        source: "local_implicit",
-      };
+      req.actor = { type: "board", userId: "board-user", source: "local_implicit" };
       next();
     });
     app.use("/api", decisionTrainingRoutes(db));
@@ -647,11 +608,7 @@ describeEmbeddedPostgres("decision training", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = {
-        type: "board",
-        userId: "board-user",
-        source: "local_implicit",
-      };
+      req.actor = { type: "board", userId: "board-user", source: "local_implicit" };
       next();
     });
     app.use("/api", decisionTrainingRoutes(db));
