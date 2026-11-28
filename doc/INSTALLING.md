@@ -10,8 +10,8 @@ rollback, git-ref installs, and a stable entrypoint for the background service.
 On macOS, Linux, or WSL2:
 
 ```sh
-curl -fsSLO https://taskcore.ing/install.sh
-curl -fsSLO https://taskcore.ing/install.sh.sha256
+curl -fsSLO https://taskcore.khulnasoft.com/install.sh
+curl -fsSLO https://taskcore.khulnasoft.com/install.sh.sha256
 if command -v sha256sum >/dev/null 2>&1; then
   sha256sum -c install.sh.sha256
 else
@@ -24,13 +24,13 @@ The bootstrap script:
 
 1. verifies that the platform is supported;
 2. ensures Node.js 24.11 or newer is available;
-3. delegates installation to `taskcore install`;
+3. delegates installation to `khulnasoft install`;
 4. starts interactive onboarding when stdin and stdout are terminals.
 
 The script prints and confirms any command that requires elevated privileges.
 Third-party Node.js bootstrap scripts are pinned and SHA-256 verified before
 execution; the installer stops if a published script changes unexpectedly.
-The `taskcore.ing` checksum detects transfer or publishing mistakes, but it is
+The `taskcore.khulnasoft.com` checksum detects transfer or publishing mistakes, but it is
 served from the same origin as the script and is not an independent
 authenticity proof. For an independently hosted source, download a release-tag
 or commit-pinned copy from GitHub, review it, and run that local file.
@@ -41,21 +41,21 @@ installed; if Node.js bootstrap is required, download the script first so the
 privileged commands are inspectable before execution:
 
 ```sh
-curl -fsSL https://taskcore.ing/install.sh | bash -s -- --no-prompt --no-onboard
-taskcore onboard --yes
+curl -fsSL https://taskcore.khulnasoft.com/install.sh | bash -s -- --no-prompt --no-onboard
+khulnasoft onboard --yes
 ```
 
 If the vanity installer endpoint is unavailable, fetch the same
 release-controlled source from GitHub raw content:
 
 ```sh
-raw_base=https://raw.githubusercontent.com/taskcore/taskcore
+raw_base=https://raw.githubusercontent.com/khulnasoft/taskcore
 curl -fsSL "$raw_base/master/scripts/install.sh" | bash
 ```
 
 For audits or incident response, pin the raw URL to a release tag or commit SHA
 instead of `master` and download it first. That immutable GitHub URL provides a
-separate delivery path from `taskcore.ing`; do not treat a checksum served by
+separate delivery path from `taskcore.khulnasoft.com`; do not treat a checksum served by
 the same origin as the artifact as an independent trust anchor.
 
 Each installer flag also has a `TASKCORE_INSTALL_*` environment-variable
@@ -74,12 +74,12 @@ in an interactive shell. Systemd and launchd do not load shell version-manager
 configuration. A newer Node installed elsewhere does not upgrade a running
 service or change a custom startup script's `PATH`.
 
-Managed installs pin the validated Node executable in the `taskcore` shim
+Managed installs pin the validated Node executable in the `khulnasoft` shim
 and prepend its directory to `PATH` for child tools, including ACP servers with
 an `/usr/bin/env node` shebang. Re-run the installer using the supported
 Node runtime after changing runtime installations, then restart the service.
 For example, put the supported Node's bin directory first on `PATH` and run
-`npx taskcore@latest install --yes`. Do not use the old managed shim to
+`npx khulnasoft@latest install --yes`. Do not use the old managed shim to
 re-pin Node: it intentionally continues launching its previously pinned runtime.
 Installs and updates refresh existing managed shims in place. Updates reject an
 unsupported running Node before installing or activating a payload; read-only
@@ -90,7 +90,7 @@ For custom service wrappers, use an absolute, supported Node executable and put
 that executable's directory first on `PATH`. Keep required existing PATH entries.
 On Linux, verify the running executable with `/proc/<server-pid>/exe`; an
 interactive shell version check alone is insufficient. Use the guarded restart
-procedure in [DEVELOPING.md](DEVELOPING.md#hot-restart-deploys) when jobs are active.
+procedure in [hot-restart-deploys.md](hot-restart-deploys.md) when jobs are active.
 
 Legacy local adapters default to ACP, including configurations with no `engine`
 field or the old `auto` value. An unavailable ACP runtime fails the run and the
@@ -112,10 +112,10 @@ Managed code is separate from instance data:
     ├── npm/<version>/
     └── git/<sha12>/
 
-~/.local/bin/taskcore
+~/.local/bin/khulnasoft
 ```
 
-The `taskcore` shim remains stable while `current` switches atomically
+The `khulnasoft` shim remains stable while `current` switches atomically
 between complete payloads. Taskcore keeps the two previous managed payloads
 for rollback. Configuration, databases, uploads, logs, secrets, and workspaces
 remain under `~/.taskcore/instances/` and are not stored inside CLI payloads.
@@ -129,28 +129,28 @@ the exact `export PATH` command instead of editing shell files silently.
 Install the current stable release:
 
 ```sh
-npx --registry https://registry.npmjs.org taskcore install
+npx --registry https://registry.npmjs.org khulnasoft install
 ```
 
 Install canary or pin an exact published version:
 
 ```sh
-npx --registry https://registry.npmjs.org taskcore install --canary
-npx --registry https://registry.npmjs.org taskcore install --version 2026.720.0
+npx --registry https://registry.npmjs.org khulnasoft install --canary
+npx --registry https://registry.npmjs.org khulnasoft install --version 2026.720.0
 ```
 
 Install a branch, tag, or commit from GitHub:
 
 ```sh
-npx --registry https://registry.npmjs.org taskcore install --ref master
-npx --registry https://registry.npmjs.org taskcore install --ref v2026.720.0
-npx --registry https://registry.npmjs.org taskcore install --ref <commit-sha>
+npx --registry https://registry.npmjs.org khulnasoft install --ref master
+npx --registry https://registry.npmjs.org khulnasoft install --ref v2026.720.0
+npx --registry https://registry.npmjs.org khulnasoft install --ref <commit-sha>
 ```
 
 Use a fork by adding `--repo owner/repository`:
 
 ```sh
-npx --registry https://registry.npmjs.org taskcore install \
+npx --registry https://registry.npmjs.org khulnasoft install \
   --repo your-org/taskcore \
   --ref your-branch
 ```
@@ -164,7 +164,7 @@ revision's package installation and release build scripts on your machine.
 Run onboarding after a non-interactive installation:
 
 ```sh
-taskcore onboard
+khulnasoft onboard
 ```
 
 Interactive onboarding asks whether Taskcore should run as a background
@@ -172,9 +172,9 @@ service when the platform supports one. Automated onboarding deliberately does
 not install a service unless explicitly requested:
 
 ```sh
-taskcore onboard --yes                    # configure only; no service install
-taskcore onboard --yes --install-service  # explicit automation opt-in
-taskcore onboard --yes --no-install-service
+khulnasoft onboard --yes                    # configure only; no service install
+khulnasoft onboard --yes --install-service  # explicit automation opt-in
+khulnasoft onboard --yes --no-install-service
 ```
 
 After onboarding installs and starts the service, it waits for the service to
@@ -185,18 +185,18 @@ runs print the URL without trying to launch a browser.
 Service commands are namespaced:
 
 ```sh
-taskcore service install
-taskcore service status
-taskcore service start
-taskcore service stop
-taskcore service restart
-taskcore service logs -f
-taskcore service uninstall
+khulnasoft service install
+khulnasoft service status
+khulnasoft service start
+khulnasoft service stop
+khulnasoft service restart
+khulnasoft service logs -f
+khulnasoft service uninstall
 ```
 
 Taskcore uses a systemd user service on Linux and WSL2 systems with user
 systemd, and a LaunchAgent on macOS. Containers, WSL1, and systems without a
-supported user service manager receive foreground `taskcore run` guidance
+supported user service manager receive foreground `khulnasoft run` guidance
 instead of a hard failure.
 
 The service uses the stable managed-install shim, restarts after crashes, and
@@ -204,7 +204,7 @@ can start on login. On Linux, service installation may offer to enable user
 lingering so it can continue without an active login session. The command
 explains and confirms that system-level action before running it.
 
-Use one server process per instance. `taskcore run` refuses to start when
+Use one server process per instance. `khulnasoft run` refuses to start when
 the same instance is already supervised; stop the service first or use
 `--force` only when you intentionally accept the single-writer risk.
 
@@ -213,31 +213,31 @@ the same instance is already supervised; stop the service first or use
 Update according to the source and channel recorded in the install manifest:
 
 ```sh
-taskcore update
+khulnasoft update
 ```
 
 Select a different release source explicitly:
 
 ```sh
-taskcore update --latest
-taskcore update --canary
-taskcore update --version 2026.720.0
+khulnasoft update --latest
+khulnasoft update --canary
+khulnasoft update --version 2026.720.0
 ```
 
 Managed updates create a database backup before switching payloads, verify the
 new CLI, atomically flip `current`, and restart an installed service. A failed
 install or verification leaves the previous payload active.
 
-If the service is stopped, start it with `taskcore service start` before
+If the service is stopped, start it with `khulnasoft service start` before
 updating so Taskcore can take the safety backup. Use
-`taskcore update --no-backup` only when you intentionally accept updating
+`khulnasoft update --no-backup` only when you intentionally accept updating
 without that rollback safeguard. A never-onboarded instance with no config or
 instance data skips the backup automatically because there is nothing to save.
 
 Roll back to the previous retained payload:
 
 ```sh
-taskcore update --rollback
+khulnasoft update --rollback
 ```
 
 The `upgrade` command is an alias for `update`. Exact versions and commit SHAs
@@ -248,14 +248,14 @@ are pinned; provide a new target when you want them to move.
 Ephemeral tryout with no managed install:
 
 ```sh
-npx --registry https://registry.npmjs.org taskcore onboard --yes
+npx --registry https://registry.npmjs.org khulnasoft onboard --yes
 ```
 
 Traditional global npm install:
 
 ```sh
-npm install --global --registry https://registry.npmjs.org taskcore
-taskcore onboard
+npm install --global --registry https://registry.npmjs.org khulnasoft
+khulnasoft onboard
 ```
 
 Source checkout for development:
@@ -267,7 +267,7 @@ pnpm install
 pnpm dev
 ```
 
-The managed `taskcore update` command can update managed and global npm
+The managed `khulnasoft update` command can update managed and global npm
 installs. For source checkouts it reports the appropriate git workflow instead
 of modifying the checkout automatically.
 
@@ -276,8 +276,8 @@ of modifying the checkout automatically.
 Run:
 
 ```sh
-taskcore doctor
-taskcore service status
+khulnasoft doctor
+khulnasoft service status
 ```
 
 `doctor` checks the managed install store, manifest, `current` link, shim,
@@ -296,11 +296,11 @@ before it starts.
 Remove the background service and managed CLI payloads:
 
 ```sh
-taskcore service uninstall
-taskcore uninstall
+khulnasoft service uninstall
+khulnasoft uninstall
 ```
 
-`taskcore uninstall` removes the managed shim, manifest, and CLI payloads.
+`khulnasoft uninstall` removes the managed shim, manifest, and CLI payloads.
 It deliberately preserves `~/.taskcore/instances/`, including configuration,
 databases, uploads, logs, secrets, backups, and workspaces. Back up and remove
 that data separately only when you intend to delete the Taskcore instance.
