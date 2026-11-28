@@ -28,6 +28,7 @@ import {
   providerDisplayName,
   relativeTime,
 } from "../lib/utils";
+import { taskStatusIconProps } from "@/lib/task-status-presentation";
 
 const NO_COMPANY = "__none__";
 const PROFILE_SETTINGS_PATH = "/company/settings/instance/profile";
@@ -35,17 +36,11 @@ const PROFILE_SETTINGS_PATH = "/company/settings/instance/profile";
 function initials(name: string | null | undefined) {
   const value = name?.trim() || "User";
   const parts = value.split(/\s+/).filter(Boolean);
-  if (parts.length > 1)
-    return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
+  if (parts.length > 1) return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
   return value.slice(0, 2).toUpperCase();
 }
 
-function totalTokens(
-  stats: Pick<
-    UserProfileWindowStats,
-    "inputTokens" | "cachedInputTokens" | "outputTokens"
-  >,
-) {
+function totalTokens(stats: Pick<UserProfileWindowStats, "inputTokens" | "cachedInputTokens" | "outputTokens">) {
   return stats.inputTokens + stats.cachedInputTokens + stats.outputTokens;
 }
 
@@ -54,26 +49,12 @@ function completionRate(stats: UserProfileWindowStats) {
   return `${Math.round((stats.completedIssues / stats.touchedIssues) * 100)}%`;
 }
 
-function HeroStat({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-}) {
+function HeroStat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-2xl font-semibold tabular-nums sm:text-3xl">
-        {value}
-      </div>
-      <div className="mt-1 text-(length:--text-micro) font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </div>
-      {hint ? (
-        <div className="mt-0.5 text-xs text-muted-foreground/70">{hint}</div>
-      ) : null}
+      <div className="text-2xl font-semibold tabular-nums sm:text-3xl">{value}</div>
+      <div className="mt-1 text-(length:--text-micro) font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+      {hint ? <div className="mt-0.5 text-xs text-muted-foreground/70">{hint}</div> : null}
     </div>
   );
 }
@@ -83,12 +64,8 @@ function WindowColumn({ stats }: { stats: UserProfileWindowStats }) {
   return (
     <div className="flex min-w-0 flex-col gap-4 border-l border-border pl-5 first:border-l-0 first:pl-0">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-(length:--text-micro) font-medium uppercase tracking-wide text-muted-foreground">
-          {stats.label}
-        </h2>
-        <span className="text-(length:--text-micro) text-muted-foreground tabular-nums">
-          {completionRate(stats)} done
-        </span>
+        <h2 className="text-(length:--text-micro) font-medium uppercase tracking-wide text-muted-foreground">{stats.label}</h2>
+        <span className="text-(length:--text-micro) text-muted-foreground tabular-nums">{completionRate(stats)} done</span>
       </div>
 
       <div className="grid grid-cols-2 gap-x-5 gap-y-3">
@@ -100,21 +77,13 @@ function WindowColumn({ stats }: { stats: UserProfileWindowStats }) {
 
       <div className="grid grid-cols-2 gap-x-5 gap-y-1.5 pt-3 text-xs tabular-nums text-muted-foreground">
         <span>Tokens</span>
-        <span className="text-right text-foreground">
-          {formatTokens(tokens)}
-        </span>
+        <span className="text-right text-foreground">{formatTokens(tokens)}</span>
         <span>Spend</span>
-        <span className="text-right text-foreground">
-          {formatCents(stats.costCents)}
-        </span>
+        <span className="text-right text-foreground">{formatCents(stats.costCents)}</span>
         <span>Created</span>
-        <span className="text-right text-foreground">
-          {formatNumber(stats.createdIssues)}
-        </span>
+        <span className="text-right text-foreground">{formatNumber(stats.createdIssues)}</span>
         <span>Open</span>
-        <span className="text-right text-foreground">
-          {formatNumber(stats.assignedOpenIssues)}
-        </span>
+        <span className="text-right text-foreground">{formatNumber(stats.assignedOpenIssues)}</span>
       </div>
     </div>
   );
@@ -124,9 +93,7 @@ function Metric({ value, label }: { value: string; label: string }) {
   return (
     <div className="min-w-0">
       <div className="truncate text-xl font-semibold tabular-nums">{value}</div>
-      <div className="mt-0.5 text-(length:--text-micro) text-muted-foreground">
-        {label}
-      </div>
+      <div className="mt-0.5 text-(length:--text-micro) text-muted-foreground">{label}</div>
     </div>
   );
 }
@@ -134,10 +101,7 @@ function Metric({ value, label }: { value: string; label: string }) {
 function UsageChart({ points }: { points: UserProfileDailyPoint[] }) {
   const totals = points.map((point) => totalTokens(point));
   const maxTokens = Math.max(1, ...totals);
-  const maxCompleted = Math.max(
-    1,
-    ...points.map((point) => point.completedIssues),
-  );
+  const maxCompleted = Math.max(1, ...points.map((point) => point.completedIssues));
   const totalTokensSum = totals.reduce((sum, value) => sum + value, 0);
 
   return (
@@ -145,46 +109,28 @@ function UsageChart({ points }: { points: UserProfileDailyPoint[] }) {
       <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border pb-3">
         <h2 className="text-sm font-semibold">Last 14 days</h2>
         <div className="flex items-baseline gap-4 text-xs text-muted-foreground">
-          <span className="tabular-nums text-foreground">
-            {formatTokens(totalTokensSum)}
-          </span>
+          <span className="tabular-nums text-foreground">{formatTokens(totalTokensSum)}</span>
           <span>tokens total</span>
         </div>
       </div>
       <div className="mt-6 grid grid-cols-(--gtc-57) items-end gap-1.5 sm:gap-2">
         {points.map((point) => {
           const tokens = totalTokens(point);
-          const heightPct =
-            tokens === 0
-              ? 0
-              : Math.max(2, Math.round((tokens / maxTokens) * 100));
-          const completedPct =
-            point.completedIssues === 0
-              ? 0
-              : Math.max(
-                  8,
-                  Math.round((point.completedIssues / maxCompleted) * 36),
-                );
+          const heightPct = tokens === 0 ? 0 : Math.max(2, Math.round((tokens / maxTokens) * 100));
+          const completedPct = point.completedIssues === 0
+            ? 0
+            : Math.max(8, Math.round((point.completedIssues / maxCompleted) * 36));
           return (
-            <div
-              key={point.date}
-              className="group flex h-36 flex-col justify-end"
-            >
+            <div key={point.date} className="group flex h-36 flex-col justify-end">
               <div
                 className="w-full bg-foreground/80 transition-opacity group-hover:bg-foreground"
-                style={{
-                  height: `${heightPct}%`,
-                  minHeight: tokens === 0 ? 1 : undefined,
-                }}
+                style={{ height: `${heightPct}%`, minHeight: tokens === 0 ? 1 : undefined }}
                 title={`${formatShortDate(point.date)}: ${formatTokens(tokens)} tokens, ${point.completedIssues} completed`}
               />
               {completedPct > 0 ? (
                 <div
                   className="mt-1 w-full rounded-full bg-emerald-500/80"
-                  style={{
-                    height: 2,
-                    opacity: Math.min(1, 0.35 + completedPct / 100),
-                  }}
+                  style={{ height: 2, opacity: Math.min(1, 0.35 + completedPct / 100) }}
                 />
               ) : null}
             </div>
@@ -194,9 +140,7 @@ function UsageChart({ points }: { points: UserProfileDailyPoint[] }) {
       <div className="mt-2 grid grid-cols-(--gtc-57) gap-1.5 text-(length:--text-nano) tabular-nums text-muted-foreground sm:gap-2">
         {points.map((point, index) => (
           <div key={point.date} className="text-center">
-            {index === 0 || index === 6 || index === 13
-              ? formatShortDate(point.date)
-              : null}
+            {index === 0 || index === 6 || index === 13 ? formatShortDate(point.date) : null}
           </div>
         ))}
       </div>
@@ -205,8 +149,7 @@ function UsageChart({ points }: { points: UserProfileDailyPoint[] }) {
           <span className="h-2 w-2 bg-foreground/80" /> tokens / day
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-(--sz-3px) w-4 rounded-full bg-emerald-500/80" />{" "}
-          completions
+          <span className="h-(--sz-3px) w-4 rounded-full bg-emerald-500/80" /> completions
         </span>
       </div>
     </section>
@@ -236,32 +179,21 @@ function UsageList({
     <section>
       <div className="flex items-baseline justify-between gap-3 border-b border-border pb-3">
         <h2 className="text-sm font-semibold">{title}</h2>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {rows.length}
-        </span>
+        <span className="text-xs text-muted-foreground tabular-nums">{rows.length}</span>
       </div>
       {rows.length === 0 ? (
         <div className="pt-4 text-sm text-muted-foreground">{empty}</div>
       ) : (
         <ul className="divide-y divide-border">
           {rows.map((row) => (
-            <li
-              key={row.key}
-              className="grid gap-2 py-2.5 sm:grid-cols-(--gtc-17) sm:items-center"
-            >
+            <li key={row.key} className="grid gap-2 py-2.5 sm:grid-cols-(--gtc-17) sm:items-center">
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium">{row.label}</div>
-                <div className="truncate text-xs text-muted-foreground">
-                  {row.sublabel}
-                </div>
+                <div className="truncate text-xs text-muted-foreground">{row.sublabel}</div>
               </div>
               <div className="flex items-baseline gap-4 text-xs tabular-nums sm:justify-end">
-                <span className="text-muted-foreground">
-                  {formatTokens(totalTokens(row))}
-                </span>
-                <span className="font-medium">
-                  {formatCents(row.costCents)}
-                </span>
+                <span className="text-muted-foreground">{formatTokens(totalTokens(row))}</span>
+                <span className="font-medium">{formatCents(row.costCents)}</span>
               </div>
             </li>
           ))}
@@ -287,7 +219,6 @@ export function UserProfile() {
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
-    retry: false,
   });
   const { hidden: hiddenSettings } = useHiddenSettings();
   const canEditProfile =
@@ -296,24 +227,18 @@ export function UserProfile() {
     !hidesInstancePage(hiddenSettings, "instance.profile");
 
   useEffect(() => {
-    setBreadcrumbs([
-      { label: "Users" },
-      { label: data?.user.name ?? userSlug },
-    ]);
+    setBreadcrumbs([{ label: "Users" }, { label: data?.user.name ?? userSlug }]);
   }, [data?.user.name, setBreadcrumbs, userSlug]);
 
   const allTime = data?.stats.find((entry) => entry.key === "all");
   const last7 = data?.stats.find((entry) => entry.key === "last7");
-  const displayName =
-    data?.user.name?.trim() || data?.user.email?.split("@")[0] || "User";
+  const displayName = data?.user.name?.trim() || data?.user.email?.split("@")[0] || "User";
 
   const agentUsageRows = useMemo<UsageRow[]>(
     () =>
       (data?.topAgents ?? []).map((row) => ({
         key: row.agentId ?? "unknown",
-        label:
-          row.agentName ??
-          (row.agentId ? row.agentId.slice(0, 8) : "Taskcore services"),
+        label: row.agentName ?? (row.agentId ? row.agentId.slice(0, 8) : "Taskcore services"),
         sublabel: "Task-linked usage",
         costCents: row.costCents,
         inputTokens: row.inputTokens,
@@ -338,12 +263,7 @@ export function UserProfile() {
   );
 
   if (!selectedCompanyId) {
-    return (
-      <EmptyState
-        icon={UserRound}
-        message="Select an organization to view user profiles."
-      />
-    );
+    return <EmptyState icon={UserRound} message="Select an organization to view user profiles." />;
   }
 
   if (isLoading) {
@@ -351,12 +271,7 @@ export function UserProfile() {
   }
 
   if (error || !data) {
-    return (
-      <EmptyState
-        icon={AlertCircle}
-        message="User profile not found for this organization."
-      />
-    );
+    return <EmptyState icon={AlertCircle} message="User profile not found for this organization." />;
   }
 
   const allTimeTokens = allTime ? totalTokens(allTime) : 0;
@@ -371,24 +286,16 @@ export function UserProfile() {
       <section className="flex flex-col gap-7 border-b border-border pb-8">
         <div className="flex flex-wrap items-center gap-5">
           <Avatar className="size-16 border border-border" size="lg">
-            {data.user.image ? (
-              <AvatarImage src={data.user.image} alt={displayName} />
-            ) : null}
-            <AvatarFallback className="text-lg font-semibold">
-              {initials(displayName)}
-            </AvatarFallback>
+            {data.user.image ? <AvatarImage src={data.user.image} alt={displayName} /> : null}
+            <AvatarFallback className="text-lg font-semibold">{initials(displayName)}</AvatarFallback>
           </Avatar>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h1 className="truncate text-2xl font-semibold">{displayName}</h1>
-              <span className="text-sm text-muted-foreground">
-                @{data.user.slug}
-              </span>
+              <span className="text-sm text-muted-foreground">@{data.user.slug}</span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-              {data.user.email ? (
-                <span className="truncate">{data.user.email}</span>
-              ) : null}
+              {data.user.email ? <span className="truncate">{data.user.email}</span> : null}
               {data.user.email ? <span aria-hidden>·</span> : null}
               <span>{metaParts.join(" · ")}</span>
             </div>
@@ -404,33 +311,15 @@ export function UserProfile() {
         </div>
 
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          <HeroStat
-            label="All-time tokens"
-            value={formatTokens(allTimeTokens)}
-            hint={formatCents(allTime?.costCents ?? 0) + " spent"}
-          />
-          <HeroStat
-            label="Completed"
-            value={formatNumber(allTime?.completedIssues ?? 0)}
-            hint={allTime ? `${completionRate(allTime)} rate` : undefined}
-          />
-          <HeroStat
-            label="Open assigned"
-            value={formatNumber(allTime?.assignedOpenIssues ?? 0)}
-            hint={`${formatNumber(allTime?.createdIssues ?? 0)} created`}
-          />
-          <HeroStat
-            label="7-day actions"
-            value={formatNumber(last7?.activityCount ?? 0)}
-            hint={`${formatNumber(last7?.commentCount ?? 0)} comments`}
-          />
+          <HeroStat label="All-time tokens" value={formatTokens(allTimeTokens)} hint={formatCents(allTime?.costCents ?? 0) + " spent"} />
+          <HeroStat label="Completed" value={formatNumber(allTime?.completedIssues ?? 0)} hint={allTime ? `${completionRate(allTime)} rate` : undefined} />
+          <HeroStat label="Open assigned" value={formatNumber(allTime?.assignedOpenIssues ?? 0)} hint={`${formatNumber(allTime?.createdIssues ?? 0)} created`} />
+          <HeroStat label="7-day actions" value={formatNumber(last7?.activityCount ?? 0)} hint={`${formatNumber(last7?.commentCount ?? 0)} comments`} />
         </div>
       </section>
 
       <section className="grid gap-8 border-b border-border pb-8 lg:grid-cols-3">
-        {data.stats.map((entry) => (
-          <WindowColumn key={entry.key} stats={entry} />
-        ))}
+        {data.stats.map((entry) => <WindowColumn key={entry.key} stats={entry} />)}
       </section>
 
       <UsageChart points={data.daily} />
@@ -439,14 +328,10 @@ export function UserProfile() {
         <section>
           <div className="flex items-baseline justify-between gap-3 border-b border-border pb-3">
             <h2 className="text-sm font-semibold">Recent tasks</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {data.recentIssues.length}
-            </span>
+            <span className="text-xs text-muted-foreground tabular-nums">{data.recentIssues.length}</span>
           </div>
           {data.recentIssues.length === 0 ? (
-            <div className="pt-4 text-sm text-muted-foreground">
-              No touched tasks yet.
-            </div>
+            <div className="pt-4 text-sm text-muted-foreground">No touched tasks yet.</div>
           ) : (
             <ul className="divide-y divide-border">
               {data.recentIssues.map((issue) => (
@@ -455,15 +340,11 @@ export function UserProfile() {
                     to={issueUrl(issue)}
                     className="grid gap-2 py-2.5 transition-colors hover:bg-accent/40 sm:grid-cols-(--gtc-58) sm:items-center"
                   >
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {issue.identifier ?? issue.id.slice(0, 8)}
-                    </span>
+                    <span className="font-mono text-xs text-muted-foreground">{issue.identifier ?? issue.id.slice(0, 8)}</span>
                     <span className="truncate text-sm">{issue.title}</span>
                     <span className="flex items-center gap-3 sm:justify-end">
-                      <IssueStatusBadge status={issue.status} />
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        {relativeTime(issue.updatedAt)}
-                      </span>
+                      <IssueStatusBadge {...taskStatusIconProps(issue)} />
+                      <span className="text-xs tabular-nums text-muted-foreground">{relativeTime(issue.updatedAt)}</span>
                     </span>
                   </Link>
                 </li>
@@ -475,32 +356,21 @@ export function UserProfile() {
         <section>
           <div className="flex items-baseline justify-between gap-3 border-b border-border pb-3">
             <h2 className="text-sm font-semibold">Recent activity</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {data.recentActivity.length}
-            </span>
+            <span className="text-xs text-muted-foreground tabular-nums">{data.recentActivity.length}</span>
           </div>
           {data.recentActivity.length === 0 ? (
-            <div className="pt-4 text-sm text-muted-foreground">
-              No direct user actions recorded yet.
-            </div>
+            <div className="pt-4 text-sm text-muted-foreground">No direct user actions recorded yet.</div>
           ) : (
             <ul className="divide-y divide-border">
               {data.recentActivity.map((event) => (
-                <li
-                  key={event.id}
-                  className="grid gap-2 py-2.5 sm:grid-cols-(--gtc-17) sm:items-center"
-                >
+                <li key={event.id} className="grid gap-2 py-2.5 sm:grid-cols-(--gtc-17) sm:items-center">
                   <div className="min-w-0">
-                    <div className="truncate text-sm">
-                      {event.action.replaceAll("_", " ")}
-                    </div>
+                    <div className="truncate text-sm">{event.action.replaceAll("_", " ")}</div>
                     <div className="truncate text-xs text-muted-foreground">
                       {event.entityType} · {event.entityId.slice(0, 12)}
                     </div>
                   </div>
-                  <span className="text-xs tabular-nums text-muted-foreground sm:justify-self-end">
-                    {relativeTime(event.createdAt)}
-                  </span>
+                  <span className="text-xs tabular-nums text-muted-foreground sm:justify-self-end">{relativeTime(event.createdAt)}</span>
                 </li>
               ))}
             </ul>
@@ -509,16 +379,8 @@ export function UserProfile() {
       </div>
 
       <div className="grid gap-10 xl:grid-cols-2">
-        <UsageList
-          title="Agent attribution"
-          empty="No issue-linked token usage yet."
-          rows={agentUsageRows}
-        />
-        <UsageList
-          title="Provider mix"
-          empty="No provider usage attributed yet."
-          rows={providerUsageRows}
-        />
+        <UsageList title="Agent attribution" empty="No issue-linked token usage yet." rows={agentUsageRows} />
+        <UsageList title="Provider mix" empty="No provider usage attributed yet." rows={providerUsageRows} />
       </div>
     </div>
   );
